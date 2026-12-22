@@ -145,7 +145,7 @@
     "check:quick-quote-minibus-discount": "npx tsx scripts/check-quick-quote-minibus-discount.ts",
     "check:saved-quote": "npx tsx scripts/check-saved-quote.ts",
     "check:return-offer": "npx tsx scripts/check-return-offer.ts && npx tsx scripts/check-return-offer-journey-ux.ts && npx tsx scripts/check-loyalty-offer.ts",
-    "check:booking-changes": "npx tsx scripts/check-booking-change-requests.ts",
+    "check:booking-changes": "npx tsx scripts/check-booking-change-requests.ts && npx tsx scripts/check-cancellation-deadline.ts",
     "check:quote-lock": "npx tsx scripts/check-quote-lock.ts",
     "check:return-offer-journey-ux": "npx tsx scripts/check-return-offer-journey-ux.ts",
     "check:booking-amendment": "npx tsx scripts/check-booking-amendment.ts",

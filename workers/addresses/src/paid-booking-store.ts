@@ -1,3 +1,4 @@
+import { keepCancellationTerms } from "../shared/cancellation-deadline";
 import {
   paidBookingCheckoutKey,
   paidBookingCreatedDayIndexKey,
@@ -86,9 +87,12 @@ async function removeIdFromDayIndex(
 
 export async function savePaidBookingRecord(
   store: KVNamespace,
-  record: PaidBookingRecord,
+  incoming: PaidBookingRecord,
   options?: { previousTripDate?: string; previousReturnDate?: string },
 ): Promise<void> {
+  // Moving a booking never moves its cancellation deadline, whichever route saved it.
+  const stored = await store.get<PaidBookingRecord>(paidBookingRefKey(incoming.paymentReference), "json").catch(() => null);
+  const record = keepCancellationTerms(stored, incoming);
   await store.put(paidBookingRefKey(record.paymentReference), JSON.stringify(record), {
     expirationTtl: RECORD_TTL,
   });
@@ -877,13 +881,13 @@ export async function updatePaidBookingFields(
     }
   }
 
-  const updated: PaidBookingRecord = {
+  const updated: PaidBookingRecord = keepCancellationTerms(record, {
     ...record,
     ...cleaned,
     ...(audit.length > 0
       ? { editHistory: [...(record.editHistory ?? []), ...audit] }
       : {}),
-  };
+  });
 
   await savePaidBookingRecord(store, updated, { previousTripDate });
   return updated;

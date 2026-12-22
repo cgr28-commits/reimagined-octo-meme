@@ -511,7 +511,7 @@ export const FAQS = [
   {
     question: "Can I change the date or time of my booking?",
     answer:
-      "You can request a change through Manage Your Booking up to 24 hours before your scheduled pickup. Every request is subject to availability, applicable pricing and our approval. Your original booking stays confirmed and unchanged until we have confirmed the change in writing and received any additional payment. Within 24 hours of pickup, please contact us directly on WhatsApp and we’ll do our best to help. Changing a booking does not avoid the cancellation policy. If we have sent you a personalised quote, contact us to change its date or time; if you saved a quote yourself on our website, changing the date recalculates the fare.",
+      "You can request a change through Manage Your Booking up to 24 hours before your original pickup. Every request is subject to availability, applicable pricing and our approval. Your original booking stays confirmed and unchanged until we have confirmed the change in writing and received any additional payment. From 24 hours before your original pickup, you can only ask online about minor details: flight numbers, flight delays, passengers, luggage and pickup instructions. For a new date, airport, pickup address or destination, please message us on WhatsApp. Changing a booking never extends its cancellation deadline, and a non-refundable booking stays non-refundable. If we have sent you a personalised quote, contact us to change its date or time; if you saved a quote yourself on our website, changing the date recalculates the fare.",
   },
   {
     question: "What is included in the price?",

@@ -10,6 +10,7 @@ import {
   BOOKING_CHANGE_MAX_CHILD_SEATS,
   BOOKING_CHANGE_MAX_PASSENGERS,
   BOOKING_CHANGE_MAX_SUITCASES,
+  canReportFlightDelay,
   type BookingChangeFields,
   type BookingChangeJourney,
 } from "../../shared/booking-change";
@@ -90,13 +91,14 @@ export default function BookingChangeFieldsEditor({
   onChange: (update: (current: ChangeForm) => ChangeForm) => void;
   returnJourney: boolean;
   showFlight: boolean;
-  /** Inside 24 hours: only the flight number, phone number and notes can be sent online. */
+  /** Past the cancellation deadline: only minor changes. The date, airport and addresses are not offered. */
   journeyLocked?: boolean;
   showMobile?: boolean;
   notesLabel?: string;
   /** The dashboard is dark; the customer page is light. Sets the date and time picker icons to suit. */
   dark?: boolean;
 }) {
+  const showDelay = canReportFlightDelay(form);
   const id = (name: string) => `${idPrefix}-${name}`;
   const set = (patch: Partial<ChangeForm>) => onChange((current) => ({ ...current, ...patch }));
   const input = (name: keyof ChangeForm, text: string, type = "text", extra: Record<string, unknown> = {}) => (
@@ -154,14 +156,22 @@ export default function BookingChangeFieldsEditor({
               </div>
             </div>
           ) : null}
-          <div className="grid grid-cols-3 gap-3">
-            {count("passengers", "Passengers", 1, BOOKING_CHANGE_MAX_PASSENGERS)}
-            {count("suitcases", "Suitcases", 0, BOOKING_CHANGE_MAX_SUITCASES)}
-            {count("childSeats", "Child seats", 0, BOOKING_CHANGE_MAX_CHILD_SEATS)}
-          </div>
-          {form.childSeats > 0 ? input("childSeatNotes", "Child seat details", "text", { placeholder: "e.g. one infant seat, one booster", maxLength: 200 }) : null}
         </>
+      ) : showDelay ? (
+        <div className="space-y-2">
+          <div className={returnJourney ? "grid grid-cols-2 gap-3" : ""}>
+            {input("tripTime", returnJourney ? "Outbound pickup time" : "Pickup time", "time")}
+            {returnJourney ? input("returnTime", "Return pickup time", "time") : null}
+          </div>
+          <p className="text-sm text-white/75">If your flight is delayed, choose a later pickup time on the same day.</p>
+        </div>
       ) : null}
+      <div className="grid grid-cols-3 gap-3">
+        {count("passengers", "Passengers", 1, BOOKING_CHANGE_MAX_PASSENGERS)}
+        {count("suitcases", "Suitcases", 0, BOOKING_CHANGE_MAX_SUITCASES)}
+        {count("childSeats", "Child seats", 0, BOOKING_CHANGE_MAX_CHILD_SEATS)}
+      </div>
+      {form.childSeats > 0 ? input("childSeatNotes", "Child seat details", "text", { placeholder: "e.g. one infant seat, one booster", maxLength: 200 }) : null}
       {showFlight ? (
         <div className={returnJourney ? "grid grid-cols-2 gap-3" : ""}>
           {input("flightNumber", "Flight number", "text", { placeholder: "e.g. EZY1234", maxLength: 16 })}

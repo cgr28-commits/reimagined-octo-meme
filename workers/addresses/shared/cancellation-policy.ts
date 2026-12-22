@@ -1,7 +1,7 @@
 /**
  * Customer-facing cancellation policy copy.
  * Checkout, Terms, FAQ, confirmation emails and /cancellation/ must stay aligned.
- * Refund processing is unchanged — this module is display wording only.
+ * Display wording only: the deadline itself is decided in shared/cancellation-deadline.ts.
  */
 
 export const CANCELLATION_POLICY_PATH = "/cancellation/";
@@ -43,8 +43,13 @@ export const FLIGHT_MONITORING_FAQ_ANSWER =
 export const FLIGHT_MONITORING_SHORT =
   "Where a valid flight number has been provided, we monitor your flight and make reasonable efforts to adjust the collection time. Airport pickups include up to 60 minutes’ complimentary waiting from the actual landing time.";
 
+/** Owner rule, 22 Dec 2026. Enforced in shared/cancellation-deadline.ts. */
+export const CHANGED_BOOKING_CANCELLATION_POLICY =
+  "Changing a booking never extends the cancellation deadline. The deadline stays 24 hours before the pickup time you originally booked, or 24 hours before the new pickup time if you move to an earlier one. Once a booking has become non-refundable it stays non-refundable, whatever new date or time we agree.";
+
 export const CONFIRMATION_EMAIL_CANCELLATION_POLICY = [
   CHECKOUT_CANCELLATION_SUMMARY,
+  CHANGED_BOOKING_CANCELLATION_POLICY,
   COMPANY_CANCEL_REFUND,
   STATUTORY_RIGHTS_NOTE,
 ].join(" ");
@@ -54,6 +59,7 @@ export const UNDER_24H_CANCEL_CUSTOMER_NOTICE =
 
 export const FAQ_CANCEL_ANSWER = [
   CHECKOUT_CANCELLATION_SUMMARY,
+  CHANGED_BOOKING_CANCELLATION_POLICY,
   "A no-show after the complimentary waiting period and reasonable contact attempts is also non-refundable.",
   COMPANY_CANCEL_REFUND,
   "If a significant flight delay means we cannot provide your booked transfer, we cancel that journey and refund in full the amount paid for it. This will not be treated as a customer cancellation or no-show.",
@@ -89,6 +95,10 @@ export const CANCELLATION_POLICY_SECTIONS = [
   {
     title: "Less than 24 hours before pickup",
     content: [LESS_THAN_24H_NON_REFUNDABLE],
+  },
+  {
+    title: "If your booking has been changed",
+    content: [CHANGED_BOOKING_CANCELLATION_POLICY],
   },
   {
     title: DEPOSIT_CASH_POLICY_TITLE,

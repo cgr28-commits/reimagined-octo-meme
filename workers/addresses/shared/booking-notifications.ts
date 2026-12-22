@@ -1376,6 +1376,8 @@ export type CancellationEmailDetails = RefundConfirmationDetails & {
   remainingPaid: string;
   cancelBooking: boolean;
   within24h: boolean;
+  /** The booking was moved after it was made, so its deadline is not 24 hours before the current pickup. */
+  deadlineKept?: boolean;
   reasonCategory: string;
   customerFacingReason?: string;
   bookingRemainsActive: boolean;
@@ -1459,7 +1461,7 @@ export function buildOwnerRefundAuditEmailBody(
     (details.customerFacingReason
       ? `Customer-facing reason: ${details.customerFacingReason}\n`
       : "") +
-    `Within 24h of pickup: ${details.within24h ? "Yes" : "No"}\n` +
+    `Past the cancellation deadline: ${details.within24h ? "Yes" : "No"}\n` +
     (details.cancellationReceivedAt
       ? `Cancellation received: ${formatCancellationReceived(details.cancellationReceivedAt)}\n`
       : "") +
@@ -1640,6 +1642,13 @@ const CUSTOMER_CANCELLATION_OPENING = "Your booking has been successfully cancel
 
 const NON_REFUNDABLE_WITHIN_24H_PAYMENT =
   "As we received your cancellation less than 24 hours before your scheduled pickup, no refund is due under the cancellation terms agreed when you booked, subject to your statutory rights.";
+
+/** The same decision when the booking was moved: the deadline stayed where it was. */
+const NON_REFUNDABLE_AFTER_CHANGE_PAYMENT =
+  "Your booking was changed after you made it, and changing a booking does not extend its cancellation deadline. As we received your cancellation after that deadline, no refund is due under the cancellation terms agreed when you booked, subject to your statutory rights.";
+
+const nonRefundablePayment = (details: { deadlineKept?: boolean }) =>
+  details.deadlineKept ? NON_REFUNDABLE_AFTER_CHANGE_PAYMENT : NON_REFUNDABLE_WITHIN_24H_PAYMENT;
 
 const CUSTOMER_POLICY_ACCEPTED_LINE = "You can read our Cancellation Policy and Terms & Conditions here:";
 const CANCELLATION_POLICY_URL = `${BUSINESS_WEBSITE}${CANCELLATION_POLICY_PATH}`;
@@ -1884,7 +1893,7 @@ export function buildCustomerCancellationEmails(
       // "subject to your statutory rights" is in the non-refundable sentence itself.
       statutoryRights: false,
       policyLink: true,
-      paymentParagraphs: [NON_REFUNDABLE_WITHIN_24H_PAYMENT, NO_FURTHER_PAYMENT_LINE],
+      paymentParagraphs: [nonRefundablePayment(details), NO_FURTHER_PAYMENT_LINE],
     });
     return {
       customer: { subject, text: confirmation.text, html: lightCustomerEmailHtml(confirmation.html) },
@@ -1914,7 +1923,7 @@ export function buildCustomerCancellationEmails(
       statutoryRights: false,
       policyLink: true,
       paymentParagraphs: [
-        NON_REFUNDABLE_WITHIN_24H_PAYMENT,
+        nonRefundablePayment(details),
         `As a goodwill gesture, we have refunded ${what} to your original payment method. ${REFUND_FUNDS_TIMING}`,
         NO_FURTHER_PAYMENT_LINE,
       ],
@@ -1944,7 +1953,7 @@ export function buildCustomerCancellationEmails(
       statutoryRights: false,
       paymentParagraphs: [
         `A refund of ${details.refundAmount} has been issued to your original payment method. ${REFUND_FUNDS_TIMING}`,
-        "Your cancellation was received at least 24 hours before pickup.",
+        details.deadlineKept ? "Your cancellation was received before your cancellation deadline." : "Your cancellation was received at least 24 hours before pickup.",
       ],
     });
     return {

@@ -101,7 +101,7 @@ assert.doesNotMatch(earlyText, /Cancellation Policy and Terms/);
 assert.ok(lateText.includes(CLOSING));
 assert.doesNotMatch(lateText, /SECRET_OWNER_NOTE/);
 assert.doesNotMatch(lateHtml, /#dc2626|color:#b91c1c|color:red/i);
-assert.match(late.owner!.body, /Within 24h of pickup: Yes/);
+assert.match(late.owner!.body, /Past the cancellation deadline: Yes/);
 assert.match(late.owner!.subject, /<24h, no refund/);
 
 assert.ok(earlyText.includes(OPENING));

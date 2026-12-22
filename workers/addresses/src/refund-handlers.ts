@@ -1,3 +1,4 @@
+import { cancellationDeadlineWasKept, cancellationStanding, isPastCancellationDeadline } from "../shared/cancellation-deadline";
 import { returnLegFieldsIfMissing, routeFieldsForUnmeasuredBooking } from "./route-remeasure";
 import { parseJourneyDurationMinutes } from "../shared/smart-conflict";
 import { noteIncidentPaidAnotherWay } from "./unsuccessful-pickups";
@@ -37,7 +38,6 @@ import {
   canMarkExternalRefund,
   EXTERNAL_REFUND_OWNER_NOTES,
   generateRefundOpId,
-  isWithin24HoursOfPickup,
   normalizeCancellationReceivedAt,
   nextBookingStatuses,
   ownerNotesRequired,
@@ -601,7 +601,7 @@ async function processMarkExternalRefund(
     ownerNotes: notes,
     ownerNotesAt: nowIso,
     initiatedBy: options.initiatedBy ?? "owner",
-    within24HoursOfPickup: isWithin24HoursOfPickup(record.tripDate, record.tripTime),
+    within24HoursOfPickup: isPastCancellationDeadline(record),
     requestedAt: nowIso,
     completedAt: nowIso,
     processorAcceptedAt: nowIso,
@@ -967,11 +967,15 @@ export async function processBookingRefundOrCancel(
       error: "Check the 'Cancellation received' date and time — it can't be in the future.",
     };
   }
-  const within24h = isWithin24HoursOfPickup(
-    record.tripDate,
-    record.tripTime,
-    cancellationReceivedAt ? new Date(cancellationReceivedAt) : new Date(),
-  );
+  // The deadline comes from the pickup originally booked: rescheduling never makes a booking refundable again.
+  const within24h = isPastCancellationDeadline(record, cancellationReceivedAt ? new Date(cancellationReceivedAt) : new Date());
+  if (within24h && requestedRefundAmount > 0 && reasonCategory === "customer_cancelled_over_24h") {
+    return {
+      ok: false,
+      paymentReference,
+      error: `This booking is non-refundable: its cancellation deadline${cancellationStanding(record).deadlineLabel ? ` was ${cancellationStanding(record).deadlineLabel}` : " has passed"}. Cancel without a refund, or choose another reason and add a note if you want to make an exception.`,
+    };
+  }
   const notes = (options.ownerNotes ?? "").trim();
   if (
     ownerNotesRequired({
@@ -1023,6 +1027,7 @@ export async function processBookingRefundOrCancel(
     customerFacingReason: options.customerFacingReason?.trim() || undefined,
     initiatedBy: options.initiatedBy ?? (record.isRefundTest ? "owner_refund_test" : "owner"),
     within24HoursOfPickup: within24h,
+    cancellationDeadline: cancellationStanding(record).deadline ?? undefined,
     ...(cancellationReceivedAt ? { cancellationReceivedAt } : {}),
     requestedAt,
     success: false,
@@ -1714,7 +1719,7 @@ async function finishUncertainRefund(
       customerFacingReason: prior.customerFacingReason ?? ctx.customerFacingReason,
       actionKind: prior.actionKind ?? ctx.actionKind,
       within24h:
-        prior.within24HoursOfPickup ?? isWithin24HoursOfPickup(record.tripDate, record.tripTime),
+        prior.within24HoursOfPickup ?? isPastCancellationDeadline(record),
       warnings,
       initialTripDate: ctx.initialTripDate,
       sumUpRefunded: prior.refundAmount > 0,
@@ -2140,6 +2145,7 @@ async function completeRefundSideEffects(
       tripTime: record.tripTime,
       cancelBooking: input.cancelBooking,
       within24h: input.within24h,
+      deadlineKept: cancellationDeadlineWasKept(record),
       reasonCategory: input.reasonCategory,
       customerFacingReason: input.customerFacingReason,
       bookingRemainsActive: operationalAfter === "confirmed",

@@ -78,6 +78,8 @@ export type OwnerChangeRequest = BookingChangeRequest & {
   returnWhen: string;
   bookingChangedSince: ChangeDiff[];
   currentJourney: BookingChangeJourney;
+  /** Whether the booking is refundable, whatever is agreed here. */
+  cancellation?: { nonRefundable: boolean; kept: boolean; deadline: string | null; deadlineLabel: string } | null;
   whatsAppUrl: string | null;
 };
 

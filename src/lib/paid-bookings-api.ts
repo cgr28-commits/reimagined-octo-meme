@@ -64,6 +64,8 @@ export type OwnerPaidBookingSummary = Pick<
   | "termsVersion"
   | "cancellationPolicyVersion"
 > & {
+  /** The cancellation deadline kept from the original pickup (shared/cancellation-deadline.ts). */
+  cancellation?: { nonRefundable: boolean; kept: boolean; deadline: string | null; deadlineLabel: string };
   /** Where refunds stand with Stripe (shared/refund-status.ts). */
   refundProgress?: RefundProgress;
   amountPaid: string;

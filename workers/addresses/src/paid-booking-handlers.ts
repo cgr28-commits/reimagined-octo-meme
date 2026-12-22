@@ -1,3 +1,4 @@
+import { cancellationStanding } from "../shared/cancellation-deadline";
 import { refundProgressOf } from "../shared/refund-status";
 import { cardBalanceOwnerStatusLine } from "../shared/deposit-card-balance";
 import { claimConfirmationResendWindow, CONFIRMATION_RESENT_RECENTLY_MESSAGE, type ResendWindowEnv } from "./confirmation-resend-window";
@@ -536,6 +537,7 @@ export async function handlePaidBookingsListRequest(
         termsAcceptedAt: booking.termsAcceptedAt,
         termsVersion: booking.termsVersion,
         cancellationPolicyVersion: booking.cancellationPolicyVersion,
+        cancellation: cancellationStanding(booking),
         customerName: booking.customerName,
         customerEmail: booking.customerEmail,
         mobileNumber: booking.mobileNumber,

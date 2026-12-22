@@ -121,7 +121,15 @@ export default function OwnerCancelRefundModal({
   const paid = amountPaidNumber(booking);
   const refunded = amountRefundedNumber(booking);
   const remaining = remainingRefundableBalance(paid, refunded);
-  const within24h = isWithin24HoursOfPickup(booking.tripDate, booking.tripTime);
+  // When the customer told us (shown in their email; decides the 24-hour rule). Defaults to now.
+  const [cancellationReceived, setCancellationReceived] = useState(() => toDateTimeLocal(new Date()));
+  // The server's deadline comes from the original pickup, so a moved booking can't become refundable again.
+  const deadline = booking.cancellation?.deadline ? Date.parse(booking.cancellation.deadline) : NaN;
+  const pastDeadlineAt = (at: Date) =>
+    Number.isFinite(deadline) ? at.getTime() > deadline : isWithin24HoursOfPickup(booking.tripDate, booking.tripTime, at);
+  const receivedAt = new Date(cancellationReceived);
+  const within24h = pastDeadlineAt(Number.isNaN(receivedAt.getTime()) ? new Date() : receivedAt);
+  const [openedPastDeadline] = useState(() => pastDeadlineAt(new Date()));
   const fullyRefunded = remaining < 0.01;
   const isReturnCheckout = Boolean(booking.returnJourney);
   const legSplit = isReturnCheckout
@@ -162,7 +170,9 @@ export default function OwnerCancelRefundModal({
           ? "cancel_return_partial"
           : isReturnCheckout
             ? "partial_refund_keep_active"
-            : "cancel_full_refund",
+            : openedPastDeadline
+              ? "cancel_no_refund"
+              : "cancel_full_refund",
   );
   const [fullRefundAlsoCancel, setFullRefundAlsoCancel] = useState(true);
   const [partialAmount, setPartialAmount] = useState(() => {
@@ -176,11 +186,9 @@ export default function OwnerCancelRefundModal({
     return "";
   });
   const [reasonCategory, setReasonCategory] =
-    useState<RefundReasonCategory>("customer_cancelled_over_24h");
+    useState<RefundReasonCategory>(openedPastDeadline ? "customer_cancelled_under_24h" : "customer_cancelled_over_24h");
   const [ownerNotes, setOwnerNotes] = useState("");
   const [customerFacingReason, setCustomerFacingReason] = useState("");
-  // When the customer told us (shown in their email; decides the 24-hour rule). Defaults to now.
-  const [cancellationReceived, setCancellationReceived] = useState(() => toDateTimeLocal(new Date()));
   const [confirmOwnerKey, setConfirmOwnerKey] = useState("");
   const [finalConfirm, setFinalConfirm] = useState(false);
   const [idempotencyKey] = useState(() => `ui-${generateRefundOpId()}`);
@@ -416,7 +424,7 @@ export default function OwnerCancelRefundModal({
           <dd>
             {formatDisplayTripDate(booking.tripDate)} · {booking.tripTime || "—"}
             {within24h ? (
-              <span className="ml-2 text-xs text-amber-900">(within 24 hours)</span>
+              <span className="ml-2 text-xs text-amber-900">(non-refundable)</span>
             ) : null}
           </dd>
         </div>
@@ -434,6 +442,19 @@ export default function OwnerCancelRefundModal({
         <p>Already refunded: £{refunded.toFixed(2)}</p>
         <p className="font-semibold">Remaining refundable: £{remaining.toFixed(2)}</p>
       </div>
+
+      {within24h ? (
+        <p className="mt-3 rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-950" data-non-refundable="true">
+          <strong>This booking is non-refundable.</strong>{" "}
+          {booking.cancellation?.deadlineLabel ? `Its cancellation deadline was ${booking.cancellation.deadlineLabel}. ` : ""}
+          {booking.cancellation?.kept ? "It was moved after it was booked, which doesn’t extend the deadline. " : ""}
+          You can still refund at your discretion: choose another reason and add a note.
+        </p>
+      ) : booking.cancellation?.kept ? (
+        <p className="mt-3 rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-sm text-slate-900">
+          This booking was moved. Its cancellation deadline is still {booking.cancellation.deadlineLabel}.
+        </p>
+      ) : null}
 
       {isReturnCheckout ? (
         <div

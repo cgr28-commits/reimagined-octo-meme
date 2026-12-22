@@ -11,6 +11,7 @@
  * Every step is decided on the server and kept in the request's history. The original booking is only ever
  * changed by the step into "finalised".
  */
+import { matchServedAirportCode } from "./served-airports";
 import { formatUkDate, formatUkTime, parseLondonLocalDateTime } from "./uk-time";
 
 export const BOOKING_CHANGE_RECEIVED_MESSAGE =
@@ -184,6 +185,26 @@ const FARE_FIELDS: Array<keyof BookingChangeFields> = [
 /** Could change the fare or the driver's time (so not just a flight number, phone number or note). */
 export function changesTheJourney(changes: BookingChangeFields): boolean {
   return FARE_FIELDS.some((f) => changes[f] !== undefined);
+}
+
+const FIXED_LATE: Array<keyof BookingChangeFields> = ["tripDate", "returnDate", "pickupLabel", "dropoffLabel"];
+
+/** A delayed flight can move a pickup time on an airport journey. */
+export function canReportFlightDelay(journey: Pick<BookingChangeJourney, "pickupLabel" | "dropoffLabel">): boolean {
+  return [journey.pickupLabel, journey.dropoffLabel].some((l) => /\bairport\b/i.test(l) || Boolean(matchServedAirportCode(l)));
+}
+
+/**
+ * Once the cancellation deadline has passed, only minor changes may be asked for online (owner rule,
+ * 22 Dec 2026): flight numbers, a flight delay, passengers, luggage, contact number and instructions. The date, airport
+ * and addresses are agreed with us directly. True when these changes include something bigger.
+ */
+export function needsDirectContactLate(original: BookingChangeJourney, changes: BookingChangeFields): boolean {
+  if (FIXED_LATE.some((f) => changes[f] !== undefined)) return true;
+  return (["tripTime", "returnTime"] as const).some(
+    // A delay on the same day, never an earlier time.
+    (f) => changes[f] !== undefined && (!canReportFlightDelay(original) || changes[f]! <= original[f].slice(0, 5)),
+  );
 }
 
 export const BOOKING_CHANGE_MAX_PASSENGERS = 8;

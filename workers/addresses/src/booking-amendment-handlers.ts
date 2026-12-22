@@ -8,7 +8,8 @@ import {
   WITHIN_24H_AMENDMENT_HEADLINE,
   isPendingAmendmentExpired,
 } from "../shared/booking-amendment";
-import { hoursUntilPickup, isWithin24HoursOfPickup } from "../shared/refund-ops";
+import { cancellationStanding } from "../shared/cancellation-deadline";
+import { hoursUntilPickup } from "../shared/refund-ops";
 import { corsHeaders } from "../shared/google-places";
 import { INSTANT_QUOTE_MAX_PASSENGERS } from "../shared/passenger-limits";
 import { buildManageBookingUrl } from "../shared/manage-booking-token";
@@ -63,7 +64,7 @@ async function prepareManageRecord(
 }
 
 async function publicAmendmentSummary(env: Env, record: PaidBookingRecord, siteOrigin?: string) {
-  const within24h = isWithin24HoursOfPickup(record.tripDate, record.tripTime);
+  const cancellation = cancellationStanding(record);
   // Only a change started before approvals were introduced is shown here; approved ones are on the request.
   const pending = record.pendingAmendment?.ownerApprovedAt ? null : record.pendingAmendment;
   const [changeRequest, closedReason] = await Promise.all([
@@ -107,7 +108,9 @@ async function publicAmendmentSummary(env: Env, record: PaidBookingRecord, siteO
     journeyFareLabel: `£${Number(record.amount || 0).toFixed(2)}`,
     refundDueAmount: record.refundDueAmount ?? 0,
     amountRefunded: record.amountRefunded ?? 0,
-    within24HoursOfPickup: within24h,
+    /** Past the deadline: only minor changes online, and non-refundable. */
+    within24HoursOfPickup: cancellation.nonRefundable,
+    cancellation,
     hoursUntilPickup: hoursUntilPickup(record.tripDate, record.tripTime),
     originalTripDate: record.originalTripDate,
     originalTripTime: record.originalTripTime,

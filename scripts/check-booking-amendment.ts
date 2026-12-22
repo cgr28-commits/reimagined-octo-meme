@@ -77,7 +77,7 @@ function run() {
   const read = (rel: string) => fs.readFileSync(path.join(root, rel), "utf8");
   const handlers = read("workers/addresses/src/booking-change-requests.ts");
   const commit = read("workers/addresses/src/booking-amendment-commit.ts");
-  assert.match(handlers, /isWithin24HoursOfPickup\(original\.tripDate, original\.tripTime\)/, "the 24-hour rule uses the confirmed pickup");
+  assert.match(handlers, /isPastCancellationDeadline\(booking\) && needsDirectContactLate\(original, parsed\.changes\)/, "the 24-hour rule uses the pickup originally booked");
   assert.match(handlers, /within_24_hours/);
   assert.match(handlers, /403/);
   // Moving to a later date while inside 24h must still be rejected (cancellation bypass).
@@ -196,17 +196,20 @@ function run() {
 
   const terms = fs.readFileSync(path.join(root, "src/lib/terms.ts"), "utf8");
   assert.match(terms, /Changes to Your Booking/);
-  assert.match(terms, /within 24 hours/);
-  // The owner's wording (22 Dec 2026), exactly as he gave it.
+  assert.match(terms, /within 24 hours/i);
+  // The owner's wording (22 Dec 2026), with the stricter 24-hour policy he set later that day.
   for (const agreed of [
-    "Customers may request amendments to their confirmed booking through the Manage Booking facility up to 24 hours before their scheduled pickup.",
+    "Customers may request amendments to their confirmed booking through the Manage Booking facility up to 24 hours before their original scheduled pickup.",
     "All amendment requests are subject to availability, applicable pricing and approval by My Airport Taxi NI.",
     "Submitting an amendment request does not guarantee acceptance. The original booking remains confirmed and unchanged until written confirmation of the amendment has been issued and any additional payment has been received.",
-    "For amendments within 24 hours of the scheduled pickup, customers must contact us directly.",
+    "The travel date, airport, pickup address and destination cannot be changed online during that period. Customers requiring significant changes must contact us directly via WhatsApp. We may agree to exceptional changes at our discretion.",
     "Personalised journey quotes are based on the specified journey details, including the travel date and time. Customers wishing to amend these details must contact us for a revised quotation.",
     "Personalised 5% loyalty offers are valid for 12 months from issuance and may be redeemed against one eligible future airport transfer. Customers are free to select their preferred journey, subject to our service area and availability.",
     "Loyalty offers cannot be combined with other discounts, exchanged for cash or redeemed more than once.",
   ]) assert.ok(terms.includes(JSON.stringify(agreed)), agreed);
+  assert.match(terms, /described in Section 10;/, "the No-Shows section points at Waiting Time");
+  const waiting = [...terms.matchAll(/^    title: "([^"]+)"/gm)].map((m) => m[1]).indexOf("Waiting Time") + 1;
+  assert.equal(waiting, 10, "Waiting Time is still section 10");
   const faqs = fs.readFileSync(path.join(root, "src/lib/data.ts"), "utf8");
   for (const [name, text] of [["terms", terms], ["faqs", faqs], ["whatsapp", fs.readFileSync(path.join(root, "shared/whatsapp-knowledge.ts"), "utf8")]] as const) {
     assert.doesNotMatch(text, /one online change|one free date\/time change/i, `${name} still promises the old single change`);

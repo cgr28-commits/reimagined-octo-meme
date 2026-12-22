@@ -12,7 +12,7 @@ import {
   type ManageBookingSummary,
 } from "@/lib/booking-amendment-api";
 import { ChangeRequestError, customerChanges, type ChangeDiff, type CustomerChangeRequest } from "@/lib/booking-change-api";
-import { bookingChangeDiffs, parseBookingChange, type BookingChangeFields, type BookingChangeJourney } from "../../../shared/booking-change";
+import { bookingChangeDiffs, needsDirectContactLate, parseBookingChange, type BookingChangeFields, type BookingChangeJourney } from "../../../shared/booking-change";
 import { formatUkDateTime, formatUkInstant } from "../../../shared/uk-time";
 import { confirmPaidBooking } from "@/lib/create-payment";
 
@@ -223,6 +223,10 @@ export default function ManageBookingClient() {
       setError(parsed.error);
       return;
     }
+    if (journeyLocked && needsDirectContactLate(journeyOf(booking), parsed.changes)) {
+      setError("For a flight delay, choose a later pickup time on the same day. For anything else, please message us on WhatsApp.");
+      return;
+    }
     setChanges(parsed.changes);
     go("review");
   }
@@ -261,7 +265,8 @@ export default function ManageBookingClient() {
     });
 
   const showFlight = Boolean(booking?.isAirportTrip || booking?.flightNumber || /airport/i.test(`${booking?.pickupLabel} ${booking?.dropoffLabel}`));
-  const journeyLocked = Boolean(booking?.within24HoursOfPickup && (booking.hoursUntilPickup ?? -1) >= 0);
+  const journeyLocked = Boolean(booking?.within24HoursOfPickup);
+  const cancellation = booking?.cancellation;
   const legacyPayment = booking?.pendingAmendment?.status === "awaiting_payment" ? booking.pendingAmendment : null;
 
   return (
@@ -382,6 +387,9 @@ export default function ManageBookingClient() {
                     ...(booking.flightNumber ? [["Flight", booking.flightNumber]] : []),
                     ...(booking.returnFlightNumber ? [["Return flight", booking.returnFlightNumber]] : []),
                     ["Paid", booking.amountPaidLabel],
+                    ...(cancellation?.deadlineLabel && !booking.changesClosedReason
+                      ? [["Cancellation", cancellation.nonRefundable ? "Non-refundable: the cancellation deadline has passed" : `Full refund if you cancel by ${cancellation.deadlineLabel}`]]
+                      : []),
                   ] as string[][]
                 ).map(([name, value]) => (
                   <div key={name}>
@@ -425,7 +433,7 @@ export default function ManageBookingClient() {
                   <p className="text-sm font-semibold text-white">{booking.within24hHeadline}</p>
                   <p className="text-sm text-white/85">{booking.within24hBody}</p>
                   <a href={whatsappUrl} target="_blank" rel="noopener noreferrer" className={secondary}>Contact us on WhatsApp</a>
-                  <p className="text-sm text-white/85">You can still send us a new flight number, phone number or note below.</p>
+                  <p className="text-sm text-white/85">You can still ask us about a flight number, a flight delay, passengers, luggage or pickup instructions below.</p>
                 </div>
               ) : null}
               <BookingChangeFieldsEditor
@@ -435,6 +443,7 @@ export default function ManageBookingClient() {
                 returnJourney={Boolean(booking.returnJourney)}
                 showFlight={showFlight}
                 journeyLocked={journeyLocked}
+                notesLabel={journeyLocked ? "Pickup instructions or other minor details" : undefined}
               />
               {error ? <p className="rounded-xl border border-red-400/40 bg-red-500/10 px-4 py-3 text-sm text-red-100" role="alert">{error}</p> : null}
               <button type="submit" className={primary}>Review my request</button>
@@ -449,6 +458,13 @@ export default function ManageBookingClient() {
                 </p>
               </div>
               <Changes rows={bookingChangeDiffs(journeyOf(booking), changes)} />
+              {cancellation?.deadlineLabel ? (
+                <p className="rounded-xl border border-amber-300/40 bg-amber-500/10 px-4 py-3 text-sm text-white">
+                  {cancellation.nonRefundable
+                    ? "This booking is non-refundable. A change we approve doesn’t make it refundable again."
+                    : `Your cancellation deadline stays ${cancellation.deadlineLabel}. Moving your booking to a later date doesn’t extend it.`}
+                </p>
+              ) : null}
               {contactGate ? <a href={whatsappUrl} target="_blank" rel="noopener noreferrer" className={secondary}>Contact us on WhatsApp</a> : null}
               {error ? <p className="rounded-xl border border-red-400/40 bg-red-500/10 px-4 py-3 text-sm text-red-100" role="alert">{error}</p> : null}
               <button type="button" disabled={busy} onClick={() => void submit()} className={primary}>{busy ? "Sending…" : "Send request for approval"}</button>

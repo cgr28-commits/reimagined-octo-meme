@@ -201,6 +201,8 @@ export type PaidBookingRecord = {
   /** Snapshot of the original booked schedule (set on first date/time amendment). */
   originalTripDate?: string;
   originalTripTime?: string;
+  /** Cancellation deadline already passed when the booking was next moved (shared/cancellation-deadline.ts). */
+  nonRefundableSince?: string;
   /** Count of customer self-service material amendments (quota). */
   dateTimeAmendmentCount?: number;
   /** Append-only date/time amendment history (customer + operator). */

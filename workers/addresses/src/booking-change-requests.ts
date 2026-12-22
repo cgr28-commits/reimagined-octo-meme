@@ -8,6 +8,7 @@
  *  - an alternative needs the customer's acceptance before anything changes;
  *  - extra money is asked for only after approval, and the change is written only once Stripe confirms it;
  *  - a refund is recorded as due only when the owner ticks it, and is still sent from the refund form;
+ *  - no change ever extends the cancellation deadline or makes a booking refundable again;
  *  - rejected, withdrawn, declined, expired or unpaid: the original booking is untouched.
  */
 import {
@@ -22,6 +23,7 @@ import {
   generateBookingChangeId,
   isBookingChangeActive,
   money,
+  needsDirectContactLate,
   parseBookingChange,
   type BookingChangeConflicts,
   type BookingChangeFields,
@@ -45,7 +47,7 @@ import {
   type PaidBookingRecord,
 } from "../shared/paid-booking-record";
 import { RETURN_OFFER_CONFIG } from "../shared/return-offer";
-import { hoursUntilPickup, isWithin24HoursOfPickup } from "../shared/refund-ops";
+import { cancellationStanding, isPastCancellationDeadline } from "../shared/cancellation-deadline";
 import { formatUkDateTime, formatUkInstant } from "../shared/uk-time";
 import { expireStripeCheckoutSession, isStripeCheckoutId, retrieveStripeCheckoutSession } from "../shared/stripe-payments";
 import { journeyStatusOf } from "../shared/tracking";
@@ -536,9 +538,9 @@ async function submitChange(env: ReadyEnv, booking: PaidBookingRecord, body: Rec
   const original = bookingJourneyOf(booking);
   const parsed = parseBookingChange(body.changes, original);
   if (!parsed.ok) return json({ error: parsed.error, reason: "invalid" }, 400, origin);
-  // The existing rule stays: journey changes inside 24 hours are agreed with us directly. A flight number,
-  // phone number or note can still be sent for approval.
-  if (changesTheJourney(parsed.changes) && (hoursUntilPickup(original.tripDate, original.tripTime) ?? -1) >= 0 && isWithin24HoursOfPickup(original.tripDate, original.tripTime)) {
+  // Past the cancellation deadline (24 hours before the ORIGINAL pickup, even if the booking has since been
+  // moved) only minor changes can be asked for online. Everything still needs the owner's approval.
+  if (isPastCancellationDeadline(booking) && needsDirectContactLate(original, parsed.changes)) {
     return json({ error: WITHIN_24H_AMENDMENT_BODY, headline: WITHIN_24H_AMENDMENT_HEADLINE, reason: "within_24_hours", contactRequired: true }, 403, origin);
   }
   if (booking.pendingAmendment?.status === "awaiting_payment" && !booking.pendingAmendment.ownerApprovedAt && Date.parse(booking.pendingAmendment.expiresAt) > Date.now()) {
@@ -697,6 +699,7 @@ export function ownerBookingChange(request: BookingChangeRequest, current?: Paid
     returnWhen: request.original.returnJourney && request.original.returnDate ? formatUkDateTime(request.original.returnDate, request.original.returnTime, { withZoneLabel: false }) : "",
     /** The booking was edited after the customer asked: their change would go on top of these details. */
     bookingChangedSince: request.status === "finalised" ? [] : drifted,
+    cancellation: current ? cancellationStanding(current) : null,
     currentJourney: current ? bookingJourneyOf(current) : request.original,
     whatsAppUrl: whatsAppContactUrl(request),
   };

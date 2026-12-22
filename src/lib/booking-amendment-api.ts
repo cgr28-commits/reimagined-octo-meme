@@ -35,7 +35,9 @@ export type ManageBookingSummary = {
   journeyFareLabel?: string;
   refundDueAmount?: number;
   amountRefunded?: number;
+  /** Past the cancellation deadline of the original pickup: only minor changes online, and non-refundable. */
   within24HoursOfPickup: boolean;
+  cancellation?: { nonRefundable: boolean; kept: boolean; deadline: string | null; deadlineLabel: string };
   hoursUntilPickup: number | null;
   originalTripDate?: string;
   originalTripTime?: string;

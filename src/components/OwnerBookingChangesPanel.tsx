@@ -259,6 +259,14 @@ function ChangeCard({ ownerKey, request: initial, open, onToggle, onDone, onStal
             </p>
           ) : null}
 
+          {request.active && request.cancellation?.deadlineLabel ? (
+            <p className="rounded-xl border border-amber-300/50 bg-amber-500/10 px-4 py-3 text-sm text-white" data-cancellation-standing>
+              {request.cancellation.nonRefundable
+                ? `This booking is non-refundable. Its cancellation deadline was ${request.cancellation.deadlineLabel}. Approving a change won’t make it refundable again.`
+                : `Their cancellation deadline is ${request.cancellation.deadlineLabel}. Approving a change won’t extend it.`}
+            </p>
+          ) : null}
+
           {mode === "view" ? (
             <>
               {request.active ? <Assessment pricing={request.pricing} conflicts={request.conflicts} /> : null}

@@ -49,6 +49,8 @@ export type CardBalanceState = {
   linkSentAt?: string;
   reminderSentAt?: string;
   finalWarningSentAt?: string;
+  /** Owner told the balance is unpaid on a non-refundable (moved) booking: nothing is cancelled or refunded for him. */
+  ownerDecisionAskedAt?: string;
   paidAt?: string;
   paidAmountGbp?: number;
   transactionId?: string;

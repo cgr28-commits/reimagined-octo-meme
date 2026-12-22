@@ -1,6 +1,7 @@
 import { TOURS_LIVE } from "./private-tours-mode";
 import {
   CANCELLATION_POLICY_PAGE_INTRO,
+  CHANGED_BOOKING_CANCELLATION_POLICY,
   COMPANY_CANCEL_REFUND,
   DEPOSIT_CASH_POLICY_PARAGRAPHS,
   DEPOSIT_CASH_POLICY_TITLE,
@@ -192,6 +193,10 @@ const BASE_TERMS_SECTIONS = [
         content: [LESS_THAN_24H_NON_REFUNDABLE],
       },
       {
+        subtitle: "If your booking has been changed",
+        content: [CHANGED_BOOKING_CANCELLATION_POLICY],
+      },
+      {
         subtitle: DEPOSIT_CASH_POLICY_TITLE,
         content: [...DEPOSIT_CASH_POLICY_PARAGRAPHS],
       },
@@ -210,15 +215,17 @@ const BASE_TERMS_SECTIONS = [
     title: "Changes to Your Booking",
     subsections: [
       {
-        // Owner's wording, 22 Dec 2026 (first four paragraphs). Change it only with his approval.
+        // Owner's policy, 22 Dec 2026. Change it only with his approval.
         subtitle: "Booking Amendments",
         content: [
-          "Customers may request amendments to their confirmed booking through the Manage Booking facility up to 24 hours before their scheduled pickup.",
+          "Customers may request amendments to their confirmed booking through the Manage Booking facility up to 24 hours before their original scheduled pickup.",
           "All amendment requests are subject to availability, applicable pricing and approval by My Airport Taxi NI.",
           "Submitting an amendment request does not guarantee acceptance. The original booking remains confirmed and unchanged until written confirmation of the amendment has been issued and any additional payment has been received.",
-          "For amendments within 24 hours of the scheduled pickup, customers must contact us directly.",
+          "Within 24 hours of the original scheduled pickup, and at any time after it, only minor operational amendments may be requested online: flight numbers, flight delays, passenger numbers, luggage requirements, contact details and pickup instructions. These also require our approval.",
+          "The travel date, airport, pickup address and destination cannot be changed online during that period. Customers requiring significant changes must contact us directly via WhatsApp. We may agree to exceptional changes at our discretion.",
           "Changing the journey details (for example addresses, passengers, luggage, vehicle, or return) may change the fare. If the new fare is higher, the additional amount must be paid before the change is confirmed. If the new fare is lower, any refund due is processed by My Airport Taxi NI.",
-          "Changing a booking does not provide a way to avoid the applicable cancellation policy.",
+          `${CHANGED_BOOKING_CANCELLATION_POLICY} This applies to every later change to the same booking, and does not affect your right to a full refund if we cancel.`,
+          "No booking is amended, and no refund for an amendment is made, automatically.",
         ],
       },
       {
@@ -235,7 +242,7 @@ const BASE_TERMS_SECTIONS = [
     title: "No-Shows",
     content: ["A booking may be treated as a no-show where:"],
     list: [
-      "The passenger has not attended the agreed pickup point by the end of the applicable complimentary waiting period described in Section 9; and",
+      "The passenger has not attended the agreed pickup point by the end of the applicable complimentary waiting period described in Section 10; and",
       "We have made reasonable attempts to contact the passenger without success.",
     ],
     contentAfterList: [

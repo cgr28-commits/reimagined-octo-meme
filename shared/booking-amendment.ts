@@ -475,7 +475,7 @@ export function evaluateCustomerDateTimeAmendment(input: {
 /** Customer-facing copy when self-service is blocked inside 24 hours. */
 export const WITHIN_24H_AMENDMENT_HEADLINE = "Need to change your journey?";
 export const WITHIN_24H_AMENDMENT_BODY =
-  "As your pickup is within 24 hours, changes cannot be made automatically. Please contact My Airport Taxi NI and we’ll do our best to accommodate your new journey details, subject to availability.";
+  "Your travel date, airport, pickup address and destination can’t be changed online from 24 hours before your original pickup. Please message us on WhatsApp and we’ll do our best to help, subject to availability. Any change we agree does not make your booking refundable.";
 
 export const FREE_AMENDMENT_HINT =
   "One free online change is available more than 24 hours before pickup. Fare may change if journey details differ.";

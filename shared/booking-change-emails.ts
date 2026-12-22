@@ -1,6 +1,7 @@
 /** Customer emails for booking change requests, in the central branded template (owner brief, 21 Dec 2026). */
 import { renderBrandedEmail, type RenderedBrandedEmail } from "./branded-email-template";
 import { BOOKING_CHANGE_RECEIVED_MESSAGE, bookingChangeDiffs, money, type BookingChangeRequest } from "./booking-change";
+import { CHANGED_BOOKING_CANCELLATION_POLICY } from "./cancellation-policy";
 import { formatUkInstant } from "./uk-time";
 
 export type BookingChangeEmailKind = "received" | "payment" | "rejected" | "alternative";
@@ -19,7 +20,7 @@ export function buildBookingChangeEmail(kind: BookingChangeEmailKind, request: B
   const until = offer ? formatUkInstant(offer.expiresAt) : "";
   const common = {
     summary: { title: kind === "alternative" ? "What we can offer" : "Changes requested", rows },
-    closingParagraphs: ["If you have questions, reply to this email or WhatsApp us at @belfasttaxi."],
+    closingParagraphs: [...(kind === "rejected" ? [] : [CHANGED_BOOKING_CANCELLATION_POLICY]), "If you have questions, reply to this email or WhatsApp us at @belfasttaxi."],
   };
   const hi = `Hi ${firstName(request.customerName)},`;
   if (kind === "received") {
