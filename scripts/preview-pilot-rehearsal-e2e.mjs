@@ -1457,9 +1457,24 @@ async function main() {
       return { page, found, why };
     };
     const enforcedNormal = await priceTable();
+    // The same 340 days as before, asked for in two-week slices and added up: staging keeps every earlier run's offers (870+), which
+    // took one request for the whole period close to or past its 120 s limit. Nothing is left out of the check.
+    const fullReport = async () => {
+      const sum = {};
+      let status = 200;
+      for (let d = 0; d <= 340; d += 14) {
+        const asked = Date.now();
+        const r = await api("GET", `/owner/smart-journey/pilot/report?from=${isoDate(d)}&to=${isoDate(Math.min(340, d + 13))}`, { owner: true });
+        reportSlices.push(Date.now() - asked);
+        if (r.status !== 200 || !r.json?.report) { status = r.status; break; }
+        for (const [k, v] of Object.entries(r.json.report)) if (typeof v === "number") sum[k] = round2((sum[k] ?? 0) + v);
+      }
+      return { status, json: { report: status === 200 ? sum : null } };
+    };
+    const reportSlices = [];
     const reportAsked = Date.now();
-    const displayedBefore = (await api("GET", `/owner/smart-journey/pilot/report?from=${isoDate(0)}&to=${isoDate(340)}`, { owner: true })).json?.report?.offersDisplayed ?? 0;
-    record("Owner's fares report answers on staging's long history", "INFO", `${((Date.now() - reportAsked) / 1000).toFixed(1)} s`);
+    const displayedBefore = (await fullReport()).json.report.offersDisplayed;
+    record("Owner's fares report answers on staging's long history", "INFO", `340 days in ${reportSlices.length} slices: ${((Date.now() - reportAsked) / 1000).toFixed(1)} s in all; slowest slice ${(Math.max(...reportSlices) / 1000).toFixed(1)} s`);
 
     try {
       const sj = await api("POST", "/owner/smart-journey/settings", { owner: true, body: { activated: true } });
@@ -1977,11 +1992,25 @@ async function main() {
         const set = await pilotSet({ enabled: true, area: "service" });
         need(set.status === 200 && set.json?.settings?.area === "service", `area: HTTP ${set.status} ${JSON.stringify(set.json?.settings ?? {}).slice(0, 120)}`);
         await sleep(65_000); // an ordinary setting: up to a minute to reach every location
-        const j = await api("POST", "/owner/smart-journey/journeys", { owner: true, body: { kind: "planned_empty", label: "Rehearsal local airport run", date: day, time: "13:30", from: at(GLEN), to: at(AIRPORT) } });
-        need(j.status === 201 && j.json?.journey?.id, `local empty drive: HTTP ${j.status}`);
-        jobs.push(j.json.journey.id);
-        await sleep(3000);
+        // Two empty drives, one after the other. First Glengormley → the airport: going by City Hall adds about 13 miles, more than
+        // the owner's 12-mile limit, so the fare must be refused (run 50926458349 wrongly expected one here). Then a drive that suits.
         const localBody = { ...quoteBody(day, "13:40"), pickupAddress: CH.label, pickupLat: CH.lat, pickupLng: CH.lng, pickupPlaceId: CH.placeId, dropoffAddress: AIRPORT.label, dropoffLat: AIRPORT.lat, dropoffLng: AIRPORT.lng, dropoffPlaceId: AIRPORT.placeId, airportCode: "BFS" };
+        const emptyDrive = async (label, from) => {
+          const j = await api("POST", "/owner/smart-journey/journeys", { owner: true, body: { kind: "planned_empty", label, date: day, time: "13:30", from: at(from), to: at(AIRPORT) } });
+          need(j.status === 201 && j.json?.journey?.id, `local empty drive: HTTP ${j.status}`);
+          jobs.push(j.json.journey.id);
+          await sleep(3000);
+          return j.json.journey.id;
+        };
+        const farDrive = await emptyDrive("Rehearsal airport run from Glengormley", GLEN);
+        let far = await askOffer(localBody);
+        for (let i = 0; i < 3 && !far.offer && /diary|unverified/.test(String(far.reason)); i++) {
+          await sleep(5000);
+          far = await askOffer(localBody);
+        }
+        record("Whole service area: a local journey that would take the owner too far out of the way gets the normal quote only", !far.offer && far.reason === "no_fit" ? "PASS" : "FAIL", `offer: ${far.offer ? "yes" : "no"}; reason: ${far.reason}`);
+        await removeJob(farDrive);
+        await emptyDrive("Rehearsal airport run from Belfast", CH);
         let local = await askOffer(localBody);
         for (let i = 0; i < 3 && !local.offer && /diary|unverified/.test(String(local.reason)); i++) {
           await sleep(5000);
@@ -2009,7 +2038,7 @@ async function main() {
 
       await section("Report", async () => {
         const before = displayedBefore;
-        const r = await api("GET", `/owner/smart-journey/pilot/report?from=${isoDate(0)}&to=${isoDate(340)}`, { owner: true });
+        const r = await fullReport();
         const rep = r.json?.report;
         // The two mobile journeys showed the pilot card on screen: both must be counted as displayed; offers fetched
         // only through the API (never shown) must not be.
