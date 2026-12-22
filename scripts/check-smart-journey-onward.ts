@@ -364,6 +364,8 @@ async function main() {
     assert.equal(other.body.onward.discountPercent, 12);
     assert.equal(normalizeSjOnwardSettings({ enabled: "yes", discountPercent: 90 }).enabled, false);
     assert.equal(normalizeSjOnwardSettings({ discountPercent: 90 }).discountPercent, 50);
+    const lower = await w.owner("POST", "pricing", { settings: { maxDiscountPercent: 15 } });
+    assert.equal(lower.body.onward.roiReturnDiscountPercent, 15, "never shown above a lowered maximum");
     ok("both percentages and the other onward figures are the owner's to change; the existing figures are untouched");
   }
 
@@ -403,6 +405,9 @@ async function main() {
     assert.equal(await w.kindOf(await w.ask(P.bfs, P.dublin, "15:00", 336)), "none");
     const late = await w.checkout(offered.offer!.token, P.bfs, P.dublin, "15:00", 336);
     assert.equal((late as { reason?: string }).reason, "owner_plan");
+    // Changed his mind: his latest choice for that job stands, even if the older one was saved against another next job.
+    await w.kv.put("smart-journey:choices:v1", JSON.stringify({ version: 2, items: { [`${ref}>pi_test_three_days_later`]: { choice: "return_home", setAt: NOW.toISOString() }, [`${ref}>end`]: { choice: "direct", setAt: new Date(NOW.getTime() + 60_000).toISOString() } } }));
+    assert.equal(await w.kindOf(await w.ask(P.bfs, P.dublin, "15:00", 336)), "onward");
     ok("a 'go home' plan counts whatever comes next, and ends an onward offer already shown");
   }
 
@@ -418,6 +423,8 @@ async function main() {
     assert.ok(hold.ok);
     const key = (hold as { keys: string[] }).keys[0]!;
     assert.equal(await w.kindOf(await w.ask(P.bfs, P.dublin, "13:45", 336)), "none", "held");
+    await ledger.processing?.({ idempotencyKey: key } as never);
+    assert.equal(await w.kindOf(await w.ask(P.bfs, P.dublin, "13:45", 336)), "none", "payment going through");
     await ledger.confirm({ idempotencyKey: key, paymentReference: "pi_test_not_in_diary", fallback: { idempotencyKey: key, kind: "booking", driver: "owner", vehicle: "owner-car", startMs: at("18:15"), endMs: at("19:35") } } as never);
     const now = (await ledger.list(at("00:00"), at("23:59"), "owner")).reservations.find((x) => x.idempotencyKey === key);
     assert.equal(now?.stage, "confirmed");

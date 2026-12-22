@@ -565,11 +565,14 @@ async function findSmartJourneyOfferInner(env: SjOffersEnv, quoteReceipt: unknow
     // earlier than requested), and (2) nothing already reserved needs the driver during the driving it
     // requires: to the passenger, the ride, and on to the next commitment. Safety buffers may be shared;
     // physical driving time may not. The reserved interval then never has to be cut into that driving.
-    const diaryIds = new Set([...built.diary.segments.flatMap((s) => (s.type === "commitment" ? [s.commitment.id] : s.movement.ownId ? [s.movement.ownId] : [])), ...built.diary.otherDrivers.map((c) => c.id)]);
+    // In the diary, and at the same time there: a booking just moved in the ledger but not yet in the diary is not settled.
+    const shown = [
+      ...built.diary.segments.flatMap((s) => (s.type === "commitment" ? [{ id: s.commitment.id, startMs: s.startMs }] : s.movement.ownId ? [{ id: s.movement.ownId, startMs: s.movement.plannedDepartMs }] : [])),
+      ...built.diary.otherDrivers.flatMap((c) => { const t = parseLondonLocalDateTime(c.date, c.time)?.getTime(); return t ? [{ id: c.id, startMs: t }] : []; }),
+    ];
     const inDiary = (x: (typeof live)[number]) =>
-      x.idempotencyKey.startsWith("manual:")
-        ? [...diaryIds].some((id) => x.idempotencyKey.startsWith(`manual:${id}:`))
-        : x.stage === "confirmed" && Boolean(x.paymentReference) && (diaryIds.has(x.paymentReference!) || diaryIds.has(`${x.paymentReference}:return`));
+      shown.some((c) => c.startMs >= x.startMs && c.startMs < x.endMs &&
+        (x.idempotencyKey.startsWith("manual:") ? x.idempotencyKey.startsWith(`manual:${c.id}:`) : x.stage === "confirmed" && Boolean(x.paymentReference) && (c.id === x.paymentReference || c.id === `${x.paymentReference}:return`)));
     const commitmentFor = (m: SjMatch | SjOnwardMatch) => {
       if (m.pickupMs === null || !m.routes) return null;
       if (m.pickupMs - now.getTime() < SJ_SHORT_NOTICE_MS) return null;

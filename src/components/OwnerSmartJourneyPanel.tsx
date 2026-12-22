@@ -2064,7 +2064,7 @@ function PricingPreviewCard({ ownerKey, home, onChanged }: { ownerKey: string; h
           </section>
           {result.onward ? (
             <section className={s.card} data-sj="onward-result">
-              <span className={s.fieldLabel}>Onward fare {!result.onward.enabled ? "(switched off: customers don't see it)" : onwardWins || !result.onward.offer ? "" : "(not used: the price above is lower)"}</span>
+              <span className={s.fieldLabel}>Onward fare {!result.onward.enabled ? "(switched off: customers don't see it)" : onwardWins || !result.onward.offer ? "" : "(not used: the customer gets the price above)"}</span>
               {result.onward.offer ? (
                 <>
                   <div className={s.metricValue} style={{ fontSize: 22, color: result.onward.enabled ? "#16803C" : undefined }}>{gbp(result.onward.offer.priceGbp)}</div>
@@ -2101,7 +2101,7 @@ function PricingPreviewCard({ ownerKey, home, onChanged }: { ownerKey: string; h
 }
 
 /** Onward fares: a discount for a journey starting near where a confirmed job ends. Saved on its own. */
-function OnwardCard({ saved, busy, onSave }: { saved: SjOnwardSettings; busy: boolean; onSave: (v: Partial<SjOnwardSettings>, ok: string) => void }) {
+function OnwardCard({ saved, busy, onSave }: { saved: SjOnwardSettings; busy: boolean; onSave: (v: Partial<SjOnwardSettings>, ok: string) => Promise<SjOnwardSettings | null> }) {
   const [v, setV] = useState<SjOnwardSettings>(saved);
   // Shown as saved after a save of these figures; other saves on the page never discard what is being typed here.
   const savedFigures = JSON.stringify({ ...saved, enabled: false });
@@ -2125,7 +2125,7 @@ function OnwardCard({ saved, busy, onSave }: { saved: SjOnwardSettings; busy: bo
           aria-label="Onward fares"
           disabled={busy}
           className={`${s.toggle} ${saved.enabled ? s.toggleOn : ""}`}
-          onClick={() => onSave({ enabled: !saved.enabled }, saved.enabled ? "Onward fares are off." : "Onward fares are on.")}
+          onClick={() => void onSave({ enabled: !saved.enabled }, saved.enabled ? "Onward fares are off." : "Onward fares are on.")}
         />
       </div>
       <p className={s.muted} style={{ margin: "10px 0" }}>
@@ -2155,7 +2155,7 @@ function OnwardCard({ saved, busy, onSave }: { saved: SjOnwardSettings; busy: bo
           <MoneyInput label="Longest wait after a job" value={v.maxWaitMinutes} onChange={(n) => set("maxWaitMinutes", n)} step={15} suffix="min" />
         </label>
       </div>
-      <button type="button" className={`${s.btn} ${s.btnPrimary}`} disabled={busy} onClick={() => onSave(figures, "Onward figures saved.")} data-sj="save-onward">
+      <button type="button" className={`${s.btn} ${s.btnPrimary}`} disabled={busy} onClick={() => void onSave(figures, "Onward figures saved.").then((now) => now && setV(now))} data-sj="save-onward">
         Save onward figures
       </button>
     </section>
@@ -2189,8 +2189,10 @@ function PricingView({ ownerKey, home }: { ownerKey: string; home: SjPlace | nul
       setData((d) => ({ ...(d ?? r), ...r }));
       if (body.settings) setValues(r.settings);
       setMsg(ok);
+      return r;
     } catch (e) {
       setError(errorText(e));
+      return null;
     } finally {
       setBusy(false);
     }
@@ -2227,7 +2229,7 @@ function PricingView({ ownerKey, home }: { ownerKey: string; home: SjPlace | nul
         </label>
       </section>
 
-      {data.onward ? <OnwardCard saved={data.onward} busy={busy} onSave={(onward, ok) => save({ onward }, ok)} /> : null}
+      {data.onward ? <OnwardCard saved={data.onward} busy={busy} onSave={(onward, ok) => save({ onward }, ok).then((r) => r?.onward ?? null)} /> : null}
 
       <section className={s.card} data-sj="pricing-vehicles">
         <h3 className={s.cardTitle}>Minimum fares and running costs</h3>
