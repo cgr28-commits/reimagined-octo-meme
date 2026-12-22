@@ -37,12 +37,12 @@ import { ukOnIreland } from "../shared/smart-journey-core";
 import { roundCustomerPayableGbp } from "../shared/gbp";
 import { enquiryTypeOf, matchSmartJourneyEnquiry, type SjEnquiryType, type SjMatch } from "../shared/smart-journey-match";
 import { matchOnwardJourney, type SjOnwardMatch } from "../shared/smart-journey-onward";
-import { bestSmartJourneyOffer, driveKeyOf, priceOnwardLeg, priceSmartJourneyLeg, vehicleClassOf, type SjPricedOffer } from "../shared/smart-journey-pricing";
+import { bestSmartJourneyOffer, driveKeyOf, onwardOverrideFor, priceOnwardLeg, priceSmartJourneyLeg, vehicleClassOf, type SjPricedOffer } from "../shared/smart-journey-pricing";
 import { bytesToBase64Url, base64UrlToBytes, hmacSha256, timingSafeEqual, verifyQuoteReceipt, type QuoteReceiptClaims } from "./quote-receipt";
 import { resolveProtectedQuoteRoute } from "./quote-handlers";
 import { corridorEligibility, corridorPilotLive, offerAreaEligibility } from "../shared/smart-journey-corridor";
 import { readCorridorPilot, recordPilotOffer, recordPilotOfferShown, recordPilotOfferWithdrawn, type PilotOfferEvent } from "./smart-journey-pilot";
-import { buildOwnerDiary, readPricing, routesFor, smartJourneyActivated, type SmartJourneyDeps, type SmartJourneyEnv } from "./smart-journey-handlers";
+import { buildOwnerDiary, ownerPlanSetAfter, readPricing, routesFor, smartJourneyActivated, type SmartJourneyDeps, type SmartJourneyEnv } from "./smart-journey-handlers";
 import { budgetedRoutes, within, type RouteBudgetStats } from "./smart-journey-route-budget";
 import type { SjRouteProvider } from "../shared/smart-journey-core";
 import { reservationLedger } from "./booking-reservations-do";
@@ -565,6 +565,11 @@ async function findSmartJourneyOfferInner(env: SjOffersEnv, quoteReceipt: unknow
     // earlier than requested), and (2) nothing already reserved needs the driver during the driving it
     // requires: to the passenger, the ride, and on to the next commitment. Safety buffers may be shared;
     // physical driving time may not. The reserved interval then never has to be cut into that driving.
+    const diaryIds = new Set([...built.diary.segments.flatMap((s) => (s.type === "commitment" ? [s.commitment.id] : s.movement.ownId ? [s.movement.ownId] : [])), ...built.diary.otherDrivers.map((c) => c.id)]);
+    const inDiary = (x: (typeof live)[number]) =>
+      x.idempotencyKey.startsWith("manual:")
+        ? [...diaryIds].some((id) => x.idempotencyKey.startsWith(`manual:${id}:`))
+        : x.stage === "confirmed" && Boolean(x.paymentReference) && (diaryIds.has(x.paymentReference!) || diaryIds.has(`${x.paymentReference}:return`));
     const commitmentFor = (m: SjMatch | SjOnwardMatch) => {
       if (m.pickupMs === null || !m.routes) return null;
       if (m.pickupMs - now.getTime() < SJ_SHORT_NOTICE_MS) return null;
@@ -572,12 +577,12 @@ async function findSmartJourneyOfferInner(env: SjOffersEnv, quoteReceipt: unknow
       const rideEndMs = m.pickupMs + ((m.extraWaitingMinutes ?? 0) + m.routes.passenger.minutes) * 60_000;
       const travelStartMs = rideStartMs - m.routes.toPickup.minutes * 60_000;
       const travelEndMs = rideEndMs + m.routes.onward.minutes * 60_000;
-      // Someone else's unpaid payment page or request nearby: where the car would be is not settled yet, so no onward fare
-      // until it is paid or lapses (at most about 45 minutes for a payment page).
+      // Anything reserved nearby that the diary does not show yet: an unpaid page, a request, a payment going through, or
+      // a paid job whose record has not arrived. Where the car would be is not known, so no onward fare until it is.
       if ("onward" in m) {
         const nearFrom = travelStartMs - onwardSettings.maxWaitMinutes * 60_000;
         const nearTo = travelEndMs + onwardSettings.maxWaitMinutes * 60_000;
-        if (live.some((x) => (x.stage === "held" || x.stage === "requested") && x.startMs < nearTo && x.endMs > nearFrom)) return null;
+        if (live.some((x) => !inDiary(x) && x.startMs < nearTo && x.endMs > nearFrom)) return null;
       }
       if (live.some((x) => { const p = physical(x); return p.startMs < travelEndMs && p.endMs > travelStartMs; })) return null;
       // Meet neighbouring reservations without a gap (their buffers already cover that time).
@@ -614,7 +619,7 @@ async function findSmartJourneyOfferInner(env: SjOffersEnv, quoteReceipt: unknow
       .map(({ m, commitment }) => {
         const movement = byId.get(m.movementId);
         const driveKey = "onward" in m ? m.onward.driveKey : movement ? driveKeyOf(movement) : null;
-        const own = driveKey ? pricing.items.overrides[driveKey] ?? null : null;
+        const own = "onward" in m ? onwardOverrideFor(pricing.items.overrides, m, onwardSettings) : driveKey ? pricing.items.overrides[driveKey] ?? null : null;
         // The pilot's own extra costs (e.g. a toll a detour adds) are added to the drive's, never replacing them.
         const override = pilot.extraCostsGbp > 0 ? { ...(own ?? { setAt: "pilot" }), extraCostsGbp: (own?.extraCostsGbp ?? 0) + pilot.extraCostsGbp } : own;
         return { m, commitment, movement, driveKey, shiftMinutes: m.shiftMinutes, offer: "onward" in m ? priceOnwardLeg({ settings: pricing.items.settings, onward: onwardSettings, match: m, fare, override }) : priceSmartJourneyLeg({ settings: pricing.items.settings, match: m, fare, override }) };
@@ -798,6 +803,11 @@ export async function decideSmartJourneyCheckout(env: SjOffersEnv, input: { toke
   const sjPricing = await readPricing(env.TRACKING_STORE).catch(() => null);
   if (!sjPricing) return gone("sj_pricing_unreadable");
   if (!Number.isInteger(c.sjPricingVersion) || c.sjPricingVersion !== sjPricing.version || !samePence(c.pilotExtraCostsGbp, pilot.extraCostsGbp)) return gone("sj_pricing_changed");
+  // An onward fare rests on him staying available after that job: a plan he has set since (go home, stay) ends it.
+  if (c.driveKey.startsWith("onward>")) {
+    const planned = await ownerPlanSetAfter(env.TRACKING_STORE, c.driveKey.slice("onward>".length)).catch(() => true);
+    if (planned) return gone("owner_plan");
+  }
   if (c.rideStartMs - input.nowMs < SJ_SHORT_NOTICE_MS - SJ_OFFER_TTL_MS) return gone("short_notice");
   const collection = c.type === "airport_collection";
   return {

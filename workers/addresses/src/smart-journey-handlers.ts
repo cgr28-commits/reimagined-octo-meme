@@ -81,10 +81,11 @@ import {
   type SjVehicleClass,
   DEFAULT_SJ_ONWARD_SETTINGS,
   normalizeSjOnwardSettings,
+  onwardOverrideFor,
   priceOnwardLeg,
   type SjOnwardSettings,
 } from "../shared/smart-journey-pricing";
-import { matchOnwardJourney } from "../shared/smart-journey-onward";
+import { matchOnwardJourney, ownerPlanAfter } from "../shared/smart-journey-onward";
 import { mainQuoteRequestBody, priceWithMainQuoteTool, type MainQuoteEnv, type MainQuoteResult } from "./main-quote-pricing";
 
 export type SmartJourneyEnv = DriverAuthEnv & { TRACKING_STORE: KVNamespace };
@@ -120,7 +121,8 @@ type SjPricingDoc = { settings: SjPricingSettings; overrides: Record<string, SjP
 
 export async function readPricing(store: KVNamespace): Promise<Doc<SjPricingDoc>> {
   const doc = await readDoc<SjPricingDoc>(store, SJ_PRICING_KEY, { settings: { ...DEFAULT_SJ_PRICING_SETTINGS }, overrides: {}, onward: { ...DEFAULT_SJ_ONWARD_SETTINGS } });
-  return { version: doc.version, items: { settings: normalizeSjPricingSettings(doc.items.settings), overrides: doc.items.overrides ?? {}, onward: normalizeSjOnwardSettings(doc.items.onward) } };
+  const settings = normalizeSjPricingSettings(doc.items.settings);
+  return { version: doc.version, items: { settings, overrides: doc.items.overrides ?? {}, onward: normalizeSjOnwardSettings(doc.items.onward, settings.maxDiscountPercent) } };
 }
 const MAX_RANGE_DAYS = 31;
 
@@ -129,6 +131,11 @@ export const AIRPORT_ASSUMPTION_NOTE =
   "Airport collection times are planning assumptions (landing + the configured 'ready' and 'latest' minutes), not a guarantee that a passenger will be ready within that time.";
 export const AVAILABILITY_WARNING =
   "Smart Journey never changes customer availability. If this commitment means you cannot take bookings at that time, block it in Availability as well.";
+
+/** Whether the owner has set his own plan for after this job, as saved now (checked again when an onward fare is paid). */
+export async function ownerPlanSetAfter(store: KVNamespace, afterId: string): Promise<boolean> {
+  return ownerPlanAfter((await readDoc<Record<string, SjStoredChoice>>(store, SJ_CHOICES_KEY, {})).items, afterId);
+}
 
 export function isOwnerSmartJourneyPath(pathname: string): boolean {
   return /^\/(api\/)?owner\/smart-journey\/(settings|journeys|choices|diary|check|opportunities|route|pricing|pricing\/preview)$/.test(pathname);
@@ -654,7 +661,7 @@ export async function handleOwnerSmartJourney(request: Request, env: SmartJourne
         doc.items.settings = normalizeSjPricingSettings({ ...doc.items.settings, ...(body.settings as object) });
       }
       if (body.onward && typeof body.onward === "object") {
-        doc.items.onward = normalizeSjOnwardSettings({ ...doc.items.onward, ...(body.onward as object) });
+        doc.items.onward = normalizeSjOnwardSettings({ ...doc.items.onward, ...(body.onward as object) }, doc.items.settings.maxDiscountPercent);
       }
       if (body.override && typeof body.override === "object") {
         const r = normalizeSjPricingOverride(body.override, now);
@@ -744,7 +751,7 @@ export async function handleOwnerSmartJourney(request: Request, env: SmartJourne
     // The onward fare for the same journey, shown whether or not onward fares are switched on, and marked as which.
     const onwardSettings = pricing.items.onward;
     const found = await matchOnwardJourney({ diary: built.diary, enquiry: previewEnquiry, settings: built.settings, routes: built.routes, blocked: built.blocked, choices: built.choices, maxWaitMinutes: onwardSettings.maxWaitMinutes });
-    const onwardPrice = found.match ? priceOnwardLeg({ settings: pricing.items.settings, onward: onwardSettings, match: found.match, fare, override: pricing.items.overrides[found.match.onward.driveKey] ?? null }) : null;
+    const onwardPrice = found.match ? priceOnwardLeg({ settings: pricing.items.settings, onward: onwardSettings, match: found.match, fare, override: onwardOverrideFor(pricing.items.overrides, found.match, onwardSettings) }) : null;
     const onward = {
       enabled: onwardSettings.enabled,
       offer: onwardPrice?.offer ? onwardPrice : null,

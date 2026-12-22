@@ -364,16 +364,36 @@ export const DEFAULT_SJ_ONWARD_SETTINGS: SjOnwardSettings = {
   maxWaitMinutes: 180,
 };
 
-export function normalizeSjOnwardSettings(raw: unknown): SjOnwardSettings {
+/** Each figure clamped to a sensible range; no percentage above the owner's maximum discount, as with the other fares. */
+export function normalizeSjOnwardSettings(raw: unknown, maxDiscountPercent = 50): SjOnwardSettings {
   const s = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   const d = DEFAULT_SJ_ONWARD_SETTINGS;
   return {
     enabled: s.enabled === true,
-    discountPercent: num(s.discountPercent, d.discountPercent, 0, 50),
-    roiReturnDiscountPercent: num(s.roiReturnDiscountPercent, d.roiReturnDiscountPercent, 0, 50),
+    discountPercent: Math.min(maxDiscountPercent, num(s.discountPercent, d.discountPercent, 0, 50)),
+    roiReturnDiscountPercent: Math.min(maxDiscountPercent, num(s.roiReturnDiscountPercent, d.roiReturnDiscountPercent, 0, 50)),
     minimumContributionGbp: money(s.minimumContributionGbp, d.minimumContributionGbp, 500),
     crossBorderCostsGbp: money(s.crossBorderCostsGbp, d.crossBorderCostsGbp, 200),
     maxWaitMinutes: num(s.maxWaitMinutes, d.maxWaitMinutes, 0, 720),
+  };
+}
+
+/**
+ * The owner's own price for the empty drive leaving a job also governs an onward fare from that job (independent review,
+ * 22 Dec 2026): "no offer" means none; his minimum or fixed fare is the least an onward fare may be; his smaller discount
+ * is the most it may take off; his extra costs are counted.
+ */
+export function onwardOverrideFor(overrides: Record<string, SjPricingOverride>, match: SjOnwardMatch, onward: SjOnwardSettings): SjPricingOverride | null {
+  const own = Object.entries(overrides).filter(([key]) => key === match.onward.driveKey || key.startsWith(`${match.onward.afterId}>`)).map(([, o]) => o);
+  if (!own.length) return null;
+  const pct = match.onward.roiReturn ? onward.roiReturnDiscountPercent : onward.discountPercent;
+  const least = Math.max(0, ...own.flatMap((o) => [o.minimumPriceGbp ?? 0, o.fixedFareGbp ?? 0]));
+  return {
+    setAt: own[0]!.setAt,
+    ...(own.some((o) => o.noOffer) ? { noOffer: true } : {}),
+    ...(own.some((o) => o.discountPercent !== undefined) ? { discountPercent: Math.min(pct, ...own.map((o) => o.discountPercent ?? pct)) } : {}),
+    ...(least > 0 ? { minimumPriceGbp: least } : {}),
+    extraCostsGbp: Math.max(0, ...own.map((o) => o.extraCostsGbp ?? 0)),
   };
 }
 

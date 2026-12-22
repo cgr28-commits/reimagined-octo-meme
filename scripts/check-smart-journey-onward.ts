@@ -208,7 +208,7 @@ async function main() {
     assert.equal(r.offer.timeChanged, false);
     // The customer is told what is true: the driver will be nearby, not that he is going their way anyway.
     const card = renderToStaticMarkup(createElement(SmartJourneyOfferCard, { offer: r.offer as never, chosen: false, onChoose: () => undefined, onUseNormal: () => undefined }));
-    assert.match(card, /your driver will already be nearby/);
+    assert.match(card, /your driver has another job ending near your pickup/);
     assert.doesNotMatch(card, /already heading this way/);
     const c = await w.claims(r.offer.token);
     assert.ok(c.driveKey.startsWith("onward>") && c.sourceRefs.some((x) => x.includes(ref)), JSON.stringify(c.sourceRefs));
@@ -365,6 +365,82 @@ async function main() {
     assert.equal(normalizeSjOnwardSettings({ enabled: "yes", discountPercent: 90 }).enabled, false);
     assert.equal(normalizeSjOnwardSettings({ discountPercent: 90 }).discountPercent, 50);
     ok("both percentages and the other onward figures are the owner's to change; the existing figures are untouched");
+  }
+
+  // 9b. His own price for the drive leaving a job governs the onward fare from it too (independent review).
+  {
+    const w = await setup();
+    const ref = await w.book(P.moira, P.bfs, "13:45", BFS_TO);
+    await w.onward();
+    const price = async () => (await w.ask(P.bfs, P.dublin, "15:00", 336)).offer?.priceGbp ?? null;
+    const own = async (o: Record<string, unknown>) => assert.equal((await w.owner("POST", "pricing", { override: { driveKey: `${ref}>end`, ...o } })).status, 200);
+    assert.equal(await price(), 302);
+    await own({ noOffer: true });
+    assert.equal(await price(), null, "no offer means none");
+    assert.equal((await w.preview(P.bfs, P.dublin, "15:00", 336)).onward.offer, null);
+    await own({ minimumPriceGbp: 320 });
+    assert.equal(await price(), 320);
+    await own({ fixedFareGbp: 325 });
+    assert.equal(await price(), 325, "never under a fixed fare he set");
+    await own({ discountPercent: 5 });
+    assert.equal(await price(), 319);
+    await own({ discountPercent: 25 });
+    assert.equal(await price(), 302, "a bigger discount for an empty drive does not deepen the onward one");
+    await own({ clear: true });
+    assert.equal(await price(), 302);
+    assert.equal((await w.onward({ enabled: true, discountPercent: 45 })).onward.discountPercent, 30, "shown capped at his maximum discount");
+    ok("his own price for the drive after a job (no offer, minimum, fixed, smaller discount) governs the onward fare too");
+  }
+
+  // 9c. A plan set in the week view, where the next job is days later, still counts; so does one set after the offer.
+  {
+    const w = await setup();
+    const ref = await w.book(P.moira, P.bfs, "13:45", BFS_TO);
+    await w.onward();
+    const offered = await w.ask(P.bfs, P.dublin, "15:00", 336);
+    assert.equal((await w.checkout(offered.offer!.token, P.bfs, P.dublin, "15:00", 336)).ok, true);
+    await w.kv.put("smart-journey:choices:v1", JSON.stringify({ version: 1, items: { [`${ref}>pi_test_three_days_later`]: { choice: "return_home", setAt: NOW.toISOString() } } }));
+    assert.equal(await w.kindOf(await w.ask(P.bfs, P.dublin, "15:00", 336)), "none");
+    const late = await w.checkout(offered.offer!.token, P.bfs, P.dublin, "15:00", 336);
+    assert.equal((late as { reason?: string }).reason, "owner_plan");
+    ok("a 'go home' plan counts whatever comes next, and ends an onward offer already shown");
+  }
+
+  // 9d. A payment going through, or a paid job the diary doesn't show yet: no onward fare around it.
+  {
+    const w = await setup();
+    await w.book(P.moira, P.bfs, "10:45", BFS_TO);
+    await w.onward();
+    const ledger = reservationLedger(w.env.BOOKING_RESERVATIONS);
+    assert.equal(await w.kindOf(await w.ask(P.bfs, P.dublin, "13:45", 336)), "onward");
+    const derry = { tripDate: DAY, tripTime: "18:45", pickupLabel: P.derry.label, dropoffLabel: P.derry.label, vehicle: SALOON, routeDurationMinutes: 20 };
+    const hold = await reserveForCheckout(w.env as never, { booking: derry as never, reference: "MATNI-LEDGER-ONLY", channel: "website" }, () => undefined);
+    assert.ok(hold.ok);
+    const key = (hold as { keys: string[] }).keys[0]!;
+    assert.equal(await w.kindOf(await w.ask(P.bfs, P.dublin, "13:45", 336)), "none", "held");
+    await ledger.confirm({ idempotencyKey: key, paymentReference: "pi_test_not_in_diary", fallback: { idempotencyKey: key, kind: "booking", driver: "owner", vehicle: "owner-car", startMs: at("18:15"), endMs: at("19:35") } } as never);
+    const now = (await ledger.list(at("00:00"), at("23:59"), "owner")).reservations.find((x) => x.idempotencyKey === key);
+    assert.equal(now?.stage, "confirmed");
+    assert.equal(await w.kindOf(await w.ask(P.bfs, P.dublin, "13:45", 336)), "none", "paid, not in the diary");
+    ok("anything reserved nearby that the diary doesn't show (unpaid, processing or paid) stops onward fares");
+  }
+
+  // 9e. A drop-off whose area the address doesn't show is never assumed to be in Northern Ireland; the source job cancelled.
+  {
+    const w = await setup();
+    await w.book(P.bfs, { label: "Dundalk Institute, Dundalk", lat: 53.984, lng: -6.394 }, "12:00", BFS_FROM);
+    await w.onward();
+    assert.match((await w.preview({ label: "Newry BT35, UK", lat: 54.12, lng: -6.36 }, P.derry, "16:00", 250)).onward.reason, /area where the job before it ends/);
+    const v = await setup();
+    const ref = await v.book(P.moira, P.bfs, "13:45", BFS_TO);
+    await v.onward();
+    const r = await v.ask(P.bfs, P.dublin, "15:00", 336);
+    const d = await v.checkout(r.offer!.token, P.bfs, P.dublin, "15:00", 336);
+    assert.ok(d.ok);
+    await reservationLedger(v.env.BOOKING_RESERVATIONS).sourceChanged(ref, "cancelled");
+    const gone = await reserveForCheckout(v.env as never, { booking: { tripDate: DAY, tripTime: "15:00", pickupLabel: P.bfs.label, dropoffLabel: P.dublin.label, vehicle: SALOON, routeDurationMinutes: 130, airportCode: "BFS", isFromAirport: true } as never, reference: "MATNI-ONWARD-9", channel: "smart-journey", smartJourney: d.claim, interval: d.interval }, () => undefined);
+    assert.equal(gone.ok, false);
+    ok("unknown areas are never guessed; if the job before it is cancelled, the onward fare can no longer be paid");
   }
 
   // 10. After a booking that ends in Dublin, ordinary quotes near home are treated as they are for any booking.

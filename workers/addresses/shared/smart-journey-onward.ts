@@ -17,7 +17,7 @@
  */
 
 import { parseLondonLocalDateTime } from "./uk-time";
-import { areaOfPlace, lowerBoundMinutes, round1, wholelyWithinRoi, type SjPlace, type SjRoute, type SjRouteProvider, type SmartJourneySettings } from "./smart-journey-core";
+import { areaOfPlace, lowerBoundMinutes, round1, ukOnIreland, wholelyWithinRoi, type SjPlace, type SjRoute, type SjRouteProvider, type SmartJourneySettings } from "./smart-journey-core";
 import type { SjDiary, SjMovementChoice } from "./smart-journey-diary";
 import { duration, type SjBlockedPeriod, type SjEnquiry, type SjMatch } from "./smart-journey-match";
 
@@ -46,6 +46,15 @@ export type SjOnwardResult = { match: SjOnwardMatch | null; reason: string };
 const MIN = 60_000;
 
 const hhmm = (ms: number) => new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(ms));
+
+/**
+ * The owner has set his own plan (go home, stay, reposition) for the gap after this job. Any plan for that job counts,
+ * whatever came next when he set it: the dashboard's week shows a later next job than one day's quote does, and a new
+ * booking can change what comes next (independent review, 22 Dec 2026).
+ */
+export function ownerPlanAfter(choices: Record<string, { choice: SjMovementChoice["choice"] }> | undefined, afterId: string): boolean {
+  return Object.entries(choices ?? {}).some(([key, c]) => key.startsWith(`${afterId}>`) && c?.choice !== undefined && c.choice !== "direct");
+}
 
 export async function matchOnwardJourney(input: {
   diary: SjDiary;
@@ -91,10 +100,11 @@ export async function matchOnwardJourney(input: {
   if (!after.job) return none("the commitment before it is not a passenger job");
   if (after.tentative) return none("the job before it is not confirmed yet");
   if (before.some((p) => p.endMs > after.endMs)) return none("another commitment is still running");
-  const choice = input.choices?.[`${after.id}>${next?.id ?? "end"}`];
-  if (choice && choice.choice !== "direct") return none("you have set your own plan for after that job");
+  if (ownerPlanAfter(input.choices, after.id)) return none("you have set your own plan for after that job");
 
-  const roiReturn = areaOfPlace(after.to) === "ROI";
+  const endsIn = areaOfPlace({ ...after.to, ...(after.to.area && after.to.area !== "unknown" ? {} : ukOnIreland(after.to.label, after.to.point!)) });
+  if (endsIn === "unknown") return none("the area where the job before it ends is not confirmed from its address");
+  const roiReturn = endsIn === "ROI";
   if (roiReturn && areaOfPlace(enquiry.to) !== "NI") return none("after a job in the Republic, only journeys to Northern Ireland are offered");
   if (areaOfPlace(enquiry.from) === "unknown" || areaOfPlace(enquiry.to) === "unknown") return none("area not confirmed from the address");
   if (pickupMs - after.endMs > input.maxWaitMinutes * MIN) return none(`more than ${duration(input.maxWaitMinutes)} after the job before it ends`);
