@@ -242,8 +242,8 @@ console.log("\n=== Confirmation and cancellation emails ===");
 
 console.log("\n=== Internal version tracking retained ===");
 {
-  assert.equal(TERMS_LAST_UPDATED, "September 2026 v2");
-  assert.equal(CANCELLATION_POLICY_VERSION, "September 2026 v2");
+  assert.equal(TERMS_LAST_UPDATED, "December 2026");
+  assert.equal(CANCELLATION_POLICY_VERSION, "December 2026");
   assert.match(read("src/components/QuoteCard.tsx"), /cancellationPolicyVersion: CANCELLATION_POLICY_VERSION/);
   assert.match(read("src/components/OwnerJourneyEvidenceClient.tsx"), /Cancellation policy version/);
   console.log("OK  booking/evidence still store and show versions internally");

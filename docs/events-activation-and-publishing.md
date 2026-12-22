@@ -205,8 +205,8 @@ pricing. No return discount, Smart Journey fare or Empty Run fare. The server wo
 presses "Book and pay" and refuses if it differs from the one shown.
 
 **Availability.** One driver: his Saloon, Estate and Business Class bookings, his own journeys (OTS, phone, personal) and
-payment pages other customers have open are one diary, with driving time between jobs, 20 minutes of race traffic on each
-racecourse journey, and the reservation ledger's margins. Checked for the price, before payment and again once the time is
+payment pages other customers have open are one diary, with driving time between jobs, 20 minutes of race traffic and 10
+minutes of waiting on each racecourse journey, and the reservation ledger's margins. Checked for the price, before payment and again once the time is
 held. A taken time offers up to four others at the full fare.
 
 **Sent as a personalised request instead:** airport journeys, 5 to 7 passengers, times inside the notice period or set to
@@ -216,5 +216,13 @@ prices or diary.
 **7-Seater full on 26 December.** Owner Dashboard → availability → block the 7-Seater only, "No availability", 26 Dec 2026
 00:00 to 27 Dec 2026 00:00. Do this only after this change is live: before it, that block also stops Smart Journey fares
 for the owner's own car.
+
+**Waiting (owner approval 22 Dec 2026).** A strict maximum of 10 minutes from the agreed pickup time, or from the driver's
+arrival if later (`shared/race-day-waiting.ts`: one wording for the form, quotation page, emails, Terms and Cancellation
+Policy). The form sends the version it showed and the server keeps it on the booking (`waitingPolicy`). A booking without it
+was made earlier and keeps the standard terms: never add it afterwards. 10 minutes is also held at each pickup, on top of
+the race traffic, and allowed at his other address pickups that day when these journeys are checked. Airport collections
+keep the airport rules. Other times offered are at most 2 hours later than asked for the journey there, 3 hours for the
+journey home.
 
 **Test:** `npm run check:event-instant-booking`.
