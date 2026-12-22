@@ -97,6 +97,12 @@ journeys, emails and the rebuild token are described in `docs/events-activation-
 **Concerts & Events product decisions (owner, 8 Dec 2026 — every session must follow these):**
 - Concerts & Events is **personalised quotation only**. Removing the Events instant quote calculator was
   intentional: **do not restore it**. The homepage and airport instant quote calculators stay unchanged.
+- **One exception (owner, 22 Dec 2026): Down Royal, Boxing Day 2026.** The existing form can show a price and take card
+  payment for the Saloon (default) and Estate. It is **on** (owner go-live, 22 Dec 2026)
+  (`EVENT_INSTANT_BOOKING` on the Worker and `NEXT_PUBLIC_EVENT_INSTANT_BOOKING` in the site build). No discounts on
+  these bookings; both cars are one driver and one diary; the 7-Seater stays request-only and follows the owner's
+  "Block 7-Seater only" dates; Business Class stays a request. Do not add another event without his approval. See
+  `docs/events-activation-and-publishing.md` section 9.
 - The request form keeps Address / Hotel / Airport options, separate outbound and return journey details,
   and collections after midnight. Prices are set manually by the owner in the Owner Dashboard.
 - Individual SEO landing pages only for events the owner specifically selects and approves. Keep the

@@ -3,6 +3,8 @@
  * Customer quote responses are never rewritten here.
  */
 
+import { withSingleDriverJobs } from "../shared/event-instant-booking";
+import { filterUnavailablePeriodsForResource } from "../shared/availability-resource";
 import { ownerPricingEngineOptions } from "../shared/owner-pricing-config";
 import { getOwnerPricingSettings } from "./owner-pricing-store";
 import { ownerAuthorized, type DriverAuthEnv } from "./driver-auth";
@@ -233,7 +235,8 @@ export async function enforceCustomerSmartAvailabilityGate(input: {
     return decideCustomerSmartAvailabilityGate({
       enforce: true,
       booking: input.booking,
-      occupied,
+      // On a day the owner is the only driver, his Business Class jobs take his Saloon and Estate time (22 Dec 2026).
+      occupied: withSingleDriverJobs(occupied, tripDate),
       rules: state.rules,
       exceptions: state.exceptions,
       legacyPeriods: settings.unavailablePeriods,
@@ -302,10 +305,11 @@ export async function bookingClashNeedsRequest(
     const tripDate = String(booking.tripDate || "");
     if (!tripDate) return false;
     const settings = await getBookingSettings(store);
-    const { occupied } = await loadOccupied(store, {
+    const loaded = await loadOccupied(store, {
       fromYmd: addDaysYmd(tripDate, -3),
       toYmd: addDaysYmd(tripDate, 3),
     });
+    const occupied = withSingleDriverJobs(loaded.occupied, tripDate);
     const gate = decideCustomerSmartAvailabilityGate({
       enforce: true,
       booking,
@@ -720,7 +724,8 @@ export async function handleOwnerSmartOpsCalendar(request: Request, env: SmartOp
     exceptions: state.exceptions,
     fromYmd: from,
     toYmd: to,
-    legacyPeriods: settings.unavailablePeriods,
+    // The owner's own blocks: a 7-Seater or Business Class block is not his unavailable time.
+    legacyPeriods: filterUnavailablePeriodsForResource(settings.unavailablePeriods, "owner"),
   };
   const hardIntervals = expandSmartAvailabilityIntervals({
     ...intervalWindow,

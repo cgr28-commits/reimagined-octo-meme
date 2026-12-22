@@ -24,7 +24,7 @@ import { eventJourneyLine, eventJourneyReference, eventJourneysOf, type EventJou
 import type { PaidBookingRecord } from "../shared/paid-booking-record";
 import { journeyStatusOf } from "../shared/tracking";
 import { logBespokeBookingCalendar } from "./bespoke-calendar";
-import { buildBespokeBookingDetails, claimCalendarStep, finishCalendarStep, type BespokePaymentEnv } from "./bespoke-payment";
+import { buildBespokeBookingDetails, claimCalendarStep, finishCalendarStep, instantLegRoute, type BespokePaymentEnv } from "./bespoke-payment";
 import type { BespokeReadyEnv } from "./bespoke-quote-handlers";
 import { getPaidBookingRecord, savePaidBookingRecord } from "./paid-booking-store";
 import { savePaidBookingRecordFromConfirm } from "./refund-handlers";
@@ -52,6 +52,8 @@ export function buildEventJourneyBookingDetails(record: BespokeQuoteRecord, jour
     returnDate: "",
     returnTime: "",
     flightNumber: journey.number === 1 ? base.flightNumber : "",
+    // Its own road time and positions, never the other journey's.
+    ...(record.instant?.legs[journey.number - 1] ? instantLegRoute(record.instant.legs[journey.number - 1]!) : {}),
   };
 }
 
@@ -59,7 +61,7 @@ export function eventMasterNotes(record: BespokeQuoteRecord): string {
   const journeys = eventJourneysOf(record);
   const j = record.journey;
   return [
-    `Concerts & Events booking — manually priced quotation ${record.reference} (v${record.quote?.version ?? "?"}).`,
+    `Concerts & Events booking — ${record.instant ? "priced and booked online" : "manually priced quotation"} ${record.reference} (v${record.quote?.version ?? "?"}).`,
     record.event ? `Event: ${record.event.title}, ${record.event.venue}, ${record.event.date}.` : "",
     `${journeys.length} journeys, each its own driver job, paid in full on this booking.`,
     ...journeys.map((x) => `${eventJourneyLine(x)}.`),
@@ -159,6 +161,7 @@ export async function createEventBookingRecords(
         passengers: details.passengers,
         suitcases: details.suitcases,
         vehicle: details.vehicle,
+        ...(record.instant?.legs[journey.number - 1] ? instantLegRoute(record.instant.legs[journey.number - 1]!) : {}),
         notes: childNotes(record, journey, count, masterLabel),
         paymentMethod: "FULL_ONLINE",
         totalFare: 0,

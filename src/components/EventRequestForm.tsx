@@ -18,6 +18,9 @@ import { FormEvent, useEffect, useId, useRef, useState } from "react";
 import AddressInput from "@/components/AddressInput";
 import TurnstileWidget from "@/components/TurnstileWidget";
 import ScheduleField from "@/components/EventScheduleField";
+import EventInstantPrice from "@/components/EventInstantPrice";
+import { bookInstant, fetchInstantQuote, InstantBookError, isInstantEventId, type InstantLegs, type InstantQuoteView } from "@/lib/event-instant-api";
+import type { InstantLegKind, InstantVehicle } from "../../shared/event-instant-booking";
 import { useMobileDesign3 } from "@/lib/use-mobile-design3";
 import type { SelectedPlace } from "@/lib/selected-place";
 import { TERMS_LAST_UPDATED } from "@/lib/terms";
@@ -168,6 +171,19 @@ export default function EventRequestForm({ event = null }: Props) {
   const [placeIds, setPlaceIds] = useState<{ from: string; collect: string }>({ from: "", collect: "" });
   const successRef = useRef<HTMLDivElement>(null);
 
+  // Instant price (only the events listed in shared/event-instant-booking.ts, and only while switched on). Anything it
+  // can't price or check leaves this form exactly as it was: a personalised quotation request.
+  const instantId = isInstantEventId(event?.id) ? event!.id : null;
+  const [instant, setInstant] = useState<{ enabled: boolean; sevenSeater: string | null }>({ enabled: false, sevenSeater: null });
+  const [quote, setQuote] = useState<{ key: string; view: InstantQuoteView | null } | null>(null);
+  const [vehicle, setVehicle] = useState<InstantVehicle>("saloon");
+  useEffect(() => {
+    if (!instantId) return;
+    const c = new AbortController();
+    void fetchInstantQuote({ eventId: instantId }, c.signal).then((s) => s && setInstant({ enabled: s.enabled, sevenSeater: s.sevenSeater }));
+    return () => c.abort();
+  }, [instantId]);
+
   useEffect(() => {
     if (!reference || !successRef.current) return;
     successRef.current.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -187,6 +203,44 @@ export default function EventRequestForm({ event = null }: Props) {
   const showGroupNote = passengerCount >= GROUP_VEHICLE_FROM_PASSENGERS;
   const airportSelected = (fields.needTo && fields.fromKind === "airport") || (fields.needFrom && fields.collectKind === "airport");
   const onlineAvailable = Boolean(TURNSTILE_SITE_KEY);
+
+  const instantLegs: InstantLegs = {
+    ...(fields.needTo ? { to_event: { address: fields.fromAddress, placeId: placeIds.from, date: fields.toDate, time: fields.toTime } } : {}),
+    ...(fields.needFrom ? { from_event: { address: fields.collectAddress, placeId: placeIds.collect, date: fields.collectDate, time: fields.collectTime } } : {}),
+  };
+  const asked = Object.values(instantLegs);
+  const instantOn = Boolean(instantId) && instant.enabled && !airportSelected && passengerCount <= 4 && asked.every((l) => !l.date || l.date === fields.eventDate);
+  const waitingFor = !asked.length
+    ? "Choose the transport you need to see your price."
+    : asked.some((l) => !l.address || !l.placeId)
+      ? "Choose your address from the list to see your price."
+      : asked.some((l) => !l.time)
+        ? "Choose your time to see your price."
+        : !passengerCount
+          ? "Choose how many passengers to see your price."
+          : null;
+  const quoteKey = instantOn && !waitingFor ? JSON.stringify([instantLegs, passengerCount]) : "";
+  const current = quote && quote.key === quoteKey ? quote.view : null;
+  const quoteLoading = Boolean(quoteKey) && quote?.key !== quoteKey;
+  const bookable = instantOn && !waitingFor && current?.mode === "book" ? current.fares[vehicle] : null;
+  /** A price is on its way or the time is taken: the form can't be sent as it stands. */
+  const holdSubmit = instantOn && !waitingFor && (quoteLoading || current?.mode === "unavailable");
+  const sevenSeaterFull = showGroupNote ? instant.sevenSeater : null;
+
+  useEffect(() => {
+    if (!quoteKey || !instantId) return;
+    const c = new AbortController();
+    const [legs, passengers] = JSON.parse(quoteKey) as [InstantLegs, number];
+    const t = setTimeout(() => {
+      void fetchInstantQuote({ eventId: instantId, passengers, legs }, c.signal).then((s) => {
+        if (!c.signal.aborted) setQuote({ key: quoteKey, view: s?.enabled ? (s.quote ?? null) : null });
+      });
+    }, 400);
+    return () => {
+      clearTimeout(t);
+      c.abort();
+    };
+  }, [quoteKey, instantId]);
 
   const set = <K extends keyof Fields>(key: K, value: Fields[K]) => {
     setFields((f) => ({ ...f, [key]: value }));
@@ -325,6 +379,28 @@ export default function EventRequestForm({ event = null }: Props) {
     return base;
   }
 
+  /** Book and pay: the server works everything out again and opens the existing secure card page. */
+  async function payNow(expectedTotalGbp: number) {
+    setSubmitting(true);
+    try {
+      window.location.assign(await bookInstant({ ...buildPayload(), vehicle, expectedTotalGbp, legs: instantLegs }));
+      return; // Stay on "Opening secure payment…" while the browser leaves.
+    } catch (e) {
+      const problem = e instanceof InstantBookError ? e : null;
+      setFormError(problem?.message ?? "Something went wrong. No payment has been taken. Please try again.");
+      if (problem?.quote) setQuote({ key: quoteKey, view: problem.quote });
+      else if (problem?.code === "reservation_unavailable") setQuote(null);
+      if (problem && Object.keys(problem.errors).length > 0) {
+        const mapped = mapServerErrors(problem.errors);
+        setErrors(mapped);
+        focusFirst(mapped);
+      }
+      setToken("");
+      setResetSignal((n) => n + 1);
+    }
+    setSubmitting(false);
+  }
+
   async function onSubmit(ev: FormEvent) {
     ev.preventDefault();
     setFormError("");
@@ -337,6 +413,20 @@ export default function EventRequestForm({ event = null }: Props) {
     }
     if (!token) {
       setFormError("Please wait for the security check to finish, then try again.");
+      return;
+    }
+    if (sevenSeaterFull) {
+      setErrors({ passengers: `${sevenSeaterFull}.` });
+      setFormError("Please check the highlighted fields.");
+      focusFirst({ passengers: sevenSeaterFull });
+      return;
+    }
+    if (holdSubmit) {
+      setFormError(quoteLoading ? "We're still checking your price. Please try again in a moment." : "Please choose one of the times we can offer.");
+      return;
+    }
+    if (bookable) {
+      await payNow(bookable.totalGbp);
       return;
     }
     setSubmitting(true);
@@ -575,7 +665,12 @@ export default function EventRequestForm({ event = null }: Props) {
             </div>
           ) : null}
         </div>
-        {showGroupNote ? (
+        {sevenSeaterFull ? (
+          <div className="rounded-xl border border-amber-300/30 bg-amber-400/10 p-4" role="status" data-seven-seater-full>
+            <p className="text-sm font-semibold text-white">{sevenSeaterFull}</p>
+            <p className="mt-1 text-sm leading-relaxed text-white/75">Our Saloon and Estate carry up to 4 passengers.</p>
+          </div>
+        ) : showGroupNote ? (
           <div className="rounded-xl border border-amber-300/30 bg-amber-400/10 p-4" role="note" data-group-note>
             <p className="text-sm font-semibold text-white">Group transport, subject to availability</p>
             <p className="mt-1 text-sm leading-relaxed text-white/75">
@@ -592,6 +687,20 @@ export default function EventRequestForm({ event = null }: Props) {
           <textarea id={id("specialRequirements")} className={`${inputClass} min-h-28 resize-y`} value={fields.specialRequirements} maxLength={1000} placeholder="e.g. accessibility needs, child seats, a preferred meeting point" onChange={(e) => set("specialRequirements", e.target.value)} />
         </div>
       </fieldset>
+
+      {instantOn ? (
+        <EventInstantPrice
+          card={cardClass}
+          legend={legendClass}
+          loading={quoteLoading}
+          quote={current}
+          waitingFor={waitingFor}
+          vehicle={vehicle}
+          onVehicle={setVehicle}
+          onTime={(leg: InstantLegKind, time: string) => set(leg === "to_event" ? "toTime" : "collectTime", time)}
+          date={fields.eventDate}
+        />
+      ) : null}
 
       <fieldset className={cardClass}>
         <legend className={legendClass}>Your details</legend>
@@ -629,7 +738,7 @@ export default function EventRequestForm({ event = null }: Props) {
         <label className="flex min-h-11 items-start gap-3 text-sm leading-relaxed text-white/80" htmlFor={id("privacyAcknowledged")}>
           <input id={id("privacyAcknowledged")} type="checkbox" className="mt-0.5 h-5 w-5 shrink-0 accent-emerald" checked={fields.privacyAcknowledged} onChange={(e) => set("privacyAcknowledged", e.target.checked)} aria-invalid={Boolean(errors.privacyAcknowledged)} aria-describedby={describedBy("privacyAcknowledged")} />
           <span>
-            I have read the <Link href="/privacy/" className="text-emerald underline" target="_blank">privacy notice</Link>. We use your details only to reply to this request.
+            I have read the <Link href="/privacy/" className="text-emerald underline" target="_blank">privacy notice</Link>. {bookable ? "We use your details only to arrange this journey." : "We use your details only to reply to this request."}
           </span>
         </label>
         {err("privacyAcknowledged")}
@@ -639,14 +748,16 @@ export default function EventRequestForm({ event = null }: Props) {
         <TurnstileWidget siteKey={TURNSTILE_SITE_KEY} action={BESPOKE_TURNSTILE_ACTION} onToken={setToken} resetSignal={resetSignal} />
         <button
           type="submit"
-          disabled={submitting || !onlineAvailable}
+          disabled={submitting || !onlineAvailable || holdSubmit || Boolean(sevenSeaterFull)}
           data-event-request-submit
           className="inline-flex min-h-12 w-full items-center justify-center rounded-full bg-[#2fbf4a] px-6 py-3 text-base font-extrabold text-[#071c38] [-webkit-text-fill-color:#071c38] transition-colors hover:bg-[#28a842] disabled:opacity-60 sm:w-auto"
         >
-          {submitting ? "Sending your request…" : REQUEST_CTA}
+          {bookable ? (submitting ? "Opening secure payment…" : `Book and pay £${bookable.totalGbp.toFixed(2).replace(/\.00$/, "")}`) : submitting ? "Sending your request…" : REQUEST_CTA}
         </button>
         <p className="text-sm text-white/55">
-          No payment now and no booking yet. We reply with a personal quotation; your transport is confirmed only when you accept it and pay online.
+          {bookable
+            ? "You pay securely by card on the next page. Your booking is confirmed once your payment is complete."
+            : "No payment now and no booking yet. We reply with a personal quotation; your transport is confirmed only when you accept it and pay online."}
         </p>
       </div>
     </form>

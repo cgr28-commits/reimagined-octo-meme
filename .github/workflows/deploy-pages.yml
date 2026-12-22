@@ -89,6 +89,9 @@ jobs:
           # Concerts & Events personalised requests (owner go-live, 8 Dec 2026). Business Class stays off,
           # it has its own separate switch, which is not set. Rollback: remove this line and redeploy.
           export NEXT_PUBLIC_EVENTS_REQUEST_PAGES="1"
+          # Down Royal Boxing Day 2026: price and card payment on that one form (owner go-live, 22 Dec 2026).
+          # The Worker has its own switch (EVENT_INSTANT_BOOKING). Rollback: remove this line and redeploy.
+          export NEXT_PUBLIC_EVENT_INSTANT_BOOKING="1"
           # Smart Journey in the Owner Dashboard only (owner approval, 13 Dec 2026). Owner-key only;
           # stays switched off until the owner taps "Turn on for me". No customer page loads it.
           # Rollback: remove this line and redeploy.

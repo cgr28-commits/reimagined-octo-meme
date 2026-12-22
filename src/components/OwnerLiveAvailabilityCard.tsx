@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { resolveCurrentAvailabilityStatus } from "../../shared/smart-availability";
 import { fetchSmartOpsState } from "@/lib/smart-ops-api";
 import { fetchBookingSettings } from "@/lib/short-notice-api";
+import { filterUnavailablePeriodsForResource } from "../../shared/availability-resource";
 import type { UnavailablePeriodSummary } from "@/lib/short-notice-api";
 import type { SmartAvailabilityException, SmartAvailabilityRule } from "../../shared/smart-availability";
 
@@ -30,7 +31,8 @@ export default function OwnerLiveAvailabilityCard({
       if (cancelled) return;
       setRules(smart.state.rules || []);
       setExceptions(smart.state.exceptions || []);
-      setPeriods(settings?.unavailablePeriods || []);
+      // A 7-Seater or Business Class block is not the owner's own unavailable time.
+      setPeriods(filterUnavailablePeriodsForResource(settings?.unavailablePeriods, "owner"));
     }).catch(() => undefined);
     const timer = window.setInterval(() => setNowMs(Date.now()), 30_000);
     return () => {
