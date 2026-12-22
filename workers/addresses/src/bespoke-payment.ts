@@ -16,6 +16,7 @@
 
 import { attachCheckoutChecked, confirmQuotationPayment, releaseCheckout, reservationsMode, reserveForCheckout, RESERVATION_TAKEN_MESSAGE, withHoldRoadTimes } from "./booking-reservations-wiring";
 import { protectEventJourneys } from "./booking-protection-paths";
+import type { InstantLeg } from "../shared/event-instant-booking";
 import { notifyOwnerPush } from "./owner-push";
 import { stripeActiveFor, type PaymentProviderEnv } from "./payment-provider";
 import {
@@ -124,6 +125,9 @@ export function bespokeOnlinePaymentAvailable(env: BespokePaymentEnv, customerEm
 
 export function buildBespokeBookingDetails(record: BespokeQuoteRecord): PaidBookingDetails {
   const j = record.journey;
+  // Booked online from an event form: the measured road times (race traffic included) and positions go with the booking,
+  // so the hold, the jobs and every later availability check use the same ones.
+  const [first, second] = record.instant?.legs ?? [];
   const service =
     record.category === "event"
       ? `Event Transfer — ${record.event?.title ?? "event"}`
@@ -162,13 +166,25 @@ export function buildBespokeBookingDetails(record: BespokeQuoteRecord): PaidBook
     // return-offer emails and airport pickup reminders skip bespoke bookings.
     bookingType: "bespoke",
     bespokeQuoteReference: record.reference,
+    ...(first ? instantLegRoute(first) : {}),
+    ...(second ? { returnRouteDurationMinutes: second.minutes } : {}),
+  };
+}
+
+/** One journey's road time and positions, as saved with a booking. */
+export function instantLegRoute(leg: InstantLeg): Partial<PaidBookingDetails> {
+  return {
+    routeDurationMinutes: leg.minutes,
+    ...(leg.distanceKm ? { routeDistanceKm: leg.distanceKm } : {}),
+    ...(leg.pickupPoint ? { pickupLat: leg.pickupPoint.lat, pickupLng: leg.pickupPoint.lng } : {}),
+    ...(leg.dropoffPoint ? { dropoffLat: leg.dropoffPoint.lat, dropoffLng: leg.dropoffPoint.lng } : {}),
   };
 }
 
 function bookingNotes(record: BespokeQuoteRecord): string {
   const j = record.journey;
   return [
-    `Bespoke ${BESPOKE_QUOTE_CATEGORY_LABELS[record.category]} — manually priced quotation ${record.reference} (v${record.quote?.version ?? "?"}).`,
+    `Bespoke ${BESPOKE_QUOTE_CATEGORY_LABELS[record.category]} — ${record.instant ? "priced and booked online" : "manually priced quotation"} ${record.reference} (v${record.quote?.version ?? "?"}).`,
     record.event ? `Event: ${record.event.title}, ${record.event.venue}, ${record.event.date}.` : "",
     j.additionalStops.length ? `Stops: ${j.additionalStops.join("; ")}.` : "",
     j.luggage ? `Luggage: ${j.luggage}.` : "",
@@ -226,6 +242,9 @@ export async function startBespokeCheckout(
   }
   if (!record.quote) return fail(409, "invalid_status", "This quotation is not available for payment.");
 
+  const { ownerCanDrive } = await import("./event-instant-booking");
+  // A page already open is handed back below, so only a new one is checked (its own hold is left out).
+  if (record.status === "QUOTED" && !(await ownerCanDrive(env, record, null, nowOf(deps)))) return fail(409, "reservation_unavailable", RESERVATION_TAKEN_MESSAGE);
   const begun = await applyAction(env, deps, reference, {
     type: "system_begin_payment",
     quoteVersion: record.quote.version,
@@ -297,7 +316,11 @@ export async function startBespokeCheckout(
   // page is closed at once and never handed out, as for a Smart Journey page (19 Dec 2026): otherwise it could be
   // paid with nothing holding the time. The attempt is let go, so a later "Accept and pay" starts afresh (and is
   // refused while the time is taken). Watch-only never refuses.
-  const held = await attachCheckoutChecked(env as never, reservation, created.checkoutId, reservedPayableUntilMs);
+  const held =
+    (await attachCheckoutChecked(env as never, reservation, created.checkoutId, reservedPayableUntilMs)) &&
+    // Two customers at the same moment: each now sees the other's hold, so times that don't overlap but leave no time to
+    // drive between them are refused before either page is handed out.
+    (await ownerCanDrive(env, begun.record, attempt.checkoutReference, nowOf(deps)));
   if (!held && reservationsMode(env as never) === "enforce") {
     await expireStripeCheckoutSession(created.checkoutId).catch(() => undefined);
     await releaseCheckout(env as never, attempt.checkoutReference, "payment page closed: its hold was released while it was made", undefined, { onlyIfHeld: true });

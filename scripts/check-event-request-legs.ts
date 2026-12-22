@@ -194,7 +194,15 @@ for (const kind of ["address", "hotel", "airport"]) assert.ok(form.includes(`EVE
 assert.ok(form.includes("AddressInput"), "live address and hotel autocomplete");
 assert.ok(form.includes("data-collect-day=\"after-midnight\""), "after-midnight collection");
 assert.ok(form.includes("not a booking") || form.includes("not a booking yet"), "acknowledgement says it is not a booking");
-assert.ok(!/instant|fixed price/i.test(form.replace(/personal fixed/gi, "")), "no instant quote wording in the request form");
+// Owner approval, 22 Dec 2026: one event (Down Royal, Boxing Day) can show a price and take payment. Every other event stays
+// a personalised quotation, so the price sits behind the switch and the list of approved events, and no wording is loose in the form.
+const { INSTANT_EVENTS } = await import("../shared/event-instant-booking");
+assert.deepEqual(INSTANT_EVENTS.map((e) => e.date + " " + e.venueName), ["2026-12-26 Down Royal Racecourse"], "only the approved event is priced online");
+assert.ok(form.includes("const instantId = isInstantEventId(event?.id) ? event!.id : null;") && form.includes("const instantOn = Boolean(instantId) && instant.enabled"), "the price needs the approved event and both switches");
+assert.ok(form.includes("{instantOn ? (\n        <EventInstantPrice"), "the price card appears only then");
+assert.match(read("src/lib/event-instant-api.ts"), /EVENT_INSTANT_BOOKING_BUILT && instantEventById\(id\) !== null/);
+const formWords = form.replace(/^\s*(\/\/|\*|\/\*).*$/gm, "").replace(/personal fixed/gi, "");
+assert.ok(!/instant (quote|price)|fixed price/i.test(formWords), "no instant quote wording in the request form itself");
 assert.ok(read("src/components/EventTransferRequestClient.tsx").includes("EventRequestForm"));
 assert.ok(read("src/app/business-class-request/page.tsx").includes("BespokeRequestForm"), "Business Class form untouched");
 // Protected areas are not edited by this change.

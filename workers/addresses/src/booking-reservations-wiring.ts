@@ -2538,3 +2538,8 @@ export async function attachCheckoutChecked(env: ReservationsEnv, outcome: Reser
   }
   return all;
 }
+
+/** The owner's reserved time between two moments, for checking whether he is free (event instant booking, 22 Dec 2026). Read only. */
+export async function ownerReservationsBetween(env: ReservationsEnv, fromMs: number, toMs: number) {
+  return (await reservationLedger(env.BOOKING_RESERVATIONS!).list(fromMs, toMs, OWNER_DRIVER)).reservations;
+}
