@@ -26,7 +26,7 @@ import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import http from "node:http";
 import https from "node:https";
-import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, existsSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 
@@ -1110,7 +1110,7 @@ async function main() {
     // The owner's journeys need days inside their 60-day protection window; the owner-issued quotation takes the
     // farthest of those; everything else (reservation length, emergency stop) takes what is left.
     const pool = [...nonD];
-    // The whole-area part has a day to itself: taken out before any other part is given one.
+    // The whole-area part (and the onward fares in it) has a day to itself: taken out before any other part is given one.
     const AREA_DAY = pool.pop();
     const spare0 = pool.length >= 6 ? pool : [...pool].reverse();
     // The reservation-length checks use spare[0] and spare[1]: the days set aside inside the audit window come first.
@@ -2223,6 +2223,43 @@ async function main() {
           const paid = page.ok ? await payPage(page.checkoutId, "area-1") : { ok: false };
           const entry = paid.ok ? (await claimsOn(day)).find((r) => r.paymentReference === paid.paymentReference && r.stage === "confirmed") : null;
           record("Whole service area: the local fare is paid with Stripe's test card at the fare and confirmed; its driver time is reserved", page.ok && paid.ok && entry ? "PASS" : "FAIL", `page: ${describe(page)}; paid: ${paid.ok}; ledger: ${span(entry)}`);
+          if (existsSync("shared/smart-journey-onward.ts")) {
+          // Onward fares: off to begin with; on, the next journey starts where that paid job ends.
+          const onwardSet = (body) => api("POST", "/owner/smart-journey/pricing", { owner: true, body: { onward: body } });
+          const onwardAt = (time) => ({ ...airportBody(day, time), dropoffAddress: NEWRY.label, dropoffLat: NEWRY.lat, dropoffLng: NEWRY.lng, dropoffPlaceId: NEWRY.placeId });
+          let onwardTime = "15:45";
+          let onwardBody = onwardAt(onwardTime);
+          const offNow = await askOffer(onwardBody);
+          const on = await onwardSet({ enabled: true, discountPercent: 10 });
+          await sleep(65_000);
+          let next = await askOffer(onwardBody);
+          for (let i = 0; i < 3 && !next.offer && /diary|unverified/.test(String(next.reason)); i++) { await sleep(10_000); next = await askOffer(onwardBody); }
+          if (!next.offer) {
+            // Why each time is or isn't on offer, by the customer's own availability check and the owner's preview.
+            const seen = [];
+            for (const t of ["15:15", "15:45", "16:15", "16:45", "17:00"]) {
+              const o = t === onwardTime ? next : await askOffer(onwardAt(t));
+              const av = await api("POST", "/quote/availability", { body: { pickupLabel: AIRPORT.label, dropoffLabel: NEWRY.label, tripDate: day, tripTime: t, returnJourney: false, vehicle: T.booking.vehicle, airportCode: "BFS", isFromAirport: true, routeDurationMinutes: 75, pickupLat: AIRPORT.lat, pickupLng: AIRPORT.lng, dropoffLat: NEWRY.lat, dropoffLng: NEWRY.lng } });
+              const pv = await api("POST", "/owner/smart-journey/pricing/preview", { owner: true, body: { enquiry: { from: { label: AIRPORT.label, lat: AIRPORT.lat, lng: AIRPORT.lng }, to: { label: NEWRY.label, lat: NEWRY.lat, lng: NEWRY.lng }, date: day, time: t }, normalFareGbp: o.q.json.amount } });
+              seen.push(`${t}: ${o.offer ? `£${o.offer.priceGbp}` : o.reason}; availability ${JSON.stringify({ b: av.json?.blocked, r: av.json?.requestOnly, c: av.json?.code ?? av.json?.reason, a: (av.json?.alternativeTimes ?? []).map((x) => x.tripTime).slice(0, 4) })}; preview ${pv.json?.onward?.offer?.priceGbp ?? pv.json?.onward?.reason ?? `HTTP ${pv.status}`}`);
+              if (o.offer?.onward && !next.offer) { next = o; onwardTime = t; }
+            }
+            const led = (await claimsOn(day)).filter((x) => !["released", "invalidated"].includes(x.stage)).map((x) => `${x.stage} ${span(x)}`);
+            record("Diagnosis: onward fare, time by time", "INFO", `${seen.join(" || ")} || ledger: ${led.join(", ")}; labels ${AIRPORT.label} / ${NEWRY.label}`);
+          }
+          record("Onward fares: off, the next journey gets the normal quote; on, it gets a discounted onward fare", !offNow.offer && on.status === 200 && next.offer?.onward === true && next.offer.priceGbp < next.q.json.amount ? "PASS" : "FAIL", `off: ${offNow.reason}; on HTTP ${on.status}: ${next.offer ? `£${next.q.json.amount} → £${next.offer.priceGbp}` : next.reason}; lookup ${next.offerMs} ms`);
+          if (next.offer) {
+            const who = (label) => ({ quote: next.q, offerToken: next.offer.token, offerPrice: next.offer.priceGbp, places: { pickupPlaceId: AIRPORT.placeId, dropoffPlaceId: NEWRY.placeId }, labels: { pickupLabel: AIRPORT.label, dropoffLabel: NEWRY.label, isFromAirport: true, airportCode: "BFS", flightNumber: "TS1234" }, at: [AIRPORT, NEWRY] });
+            const op = await openPage(day, onwardTime, "ONW-1", who());
+            const rival2 = await openPage(day, onwardTime, "ONW-2", who());
+            const opaid = op.ok ? await payPage(op.checkoutId, "onward-1") : { ok: false };
+            await sleep(3000);
+            const oe = opaid.ok ? (await claimsOn(day)).find((r) => r.paymentReference === opaid.paymentReference && r.stage === "confirmed") : null;
+            record("Onward fares: paid once with Stripe's test card at the onward fare, its time reserved; a second customer is refused", op.ok && op.amount < next.q.json.amount + EXTRAS && noPage(rival2) && oe ? "PASS" : "FAIL", `page: ${describe(op)}; second: ${describe(rival2)}; paid: ${opaid.ok}; ledger: ${span(oe)}`);
+          }
+          const offAgain = await onwardSet({ enabled: false });
+          record("Onward fares: switched off again", offAgain.status === 200 && offAgain.json?.onward?.enabled === false ? "PASS" : "FAIL", `HTTP ${offAgain.status}`);
+          } else record("Onward fares (#1304)", "INFO", "not in the code under test, so not run");
           const rival = await openPage(day, "13:50", "AREA-rival", { quote: null });
           record("Whole service area: an ordinary booking cannot take that local fare's reserved time", entry ? (noPage(rival) ? "PASS" : "FAIL") : "INFO", describe(rival));
         }
@@ -2267,6 +2304,7 @@ async function main() {
       // Staging clean-up: pilot off, offers off, rehearsal jobs removed (the workflow then redeploys watch-only).
       await pilotStop({ resume: true }).catch(() => undefined);
       await pilotSet({ enabled: false }).catch(() => undefined);
+      await api("POST", "/owner/smart-journey/pricing", { owner: true, body: { onward: { enabled: false } } }).catch(() => undefined);
       await api("POST", "/owner/smart-journey/offers", { owner: true, body: { enabled: false } }).catch(() => undefined);
       for (const id of jobs) await removeJob(id).catch(() => undefined);
       // Owner-approval requests this run's fictional customers created (e.g. the shared-protection check).
