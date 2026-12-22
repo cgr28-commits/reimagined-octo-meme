@@ -252,11 +252,12 @@
   html:root:root:root:root:root:root:root:root[data-mobile-d3] main > section.homepage-hero[data-desktop-roomy]:not(:has([data-quote-results], [data-checkout-aside])) #quote#quote#quote [data-d2-stepper-label] [data-stepper-label-phone] { display: inline !important; }
   html:root:root:root:root:root:root:root:root[data-mobile-d3] main > section.homepage-hero[data-desktop-roomy]:not(:has([data-quote-results], [data-checkout-aside])) #quote#quote#quote [data-d2-stepper-label] { white-space: nowrap !important; overflow: visible !important; }
 
-  /* Airport shortcuts: name, then a small plane and the airport code */
-  html:root:root:root:root:root:root:root:root[data-mobile-d3] main > section.homepage-hero[data-desktop-roomy]:not(:has([data-quote-results], [data-checkout-aside])) #quote#quote#quote [data-quick-picks] {
+  /* Airport shortcuts: name, then a small plane and the airport code. The same buttons on the homepage and on
+     the airport landing pages that show them ([data-airport-quick-picks], owner, 22 Dec 2026). */
+  html:root:root:root:root:root:root:root:root[data-mobile-d3] main > section.homepage-hero:is([data-desktop-roomy], [data-airport-quick-picks]):not(:has([data-quote-results], [data-checkout-aside])) #quote#quote#quote [data-quick-picks] {
     gap: 0.4rem !important;
   }
-  html:root:root:root:root:root:root:root:root[data-mobile-d3] main > section.homepage-hero[data-desktop-roomy]:not(:has([data-quote-results], [data-checkout-aside])) #quote#quote#quote [data-quick-picks] > button[data-quick-pick] {
+  html:root:root:root:root:root:root:root:root[data-mobile-d3] main > section.homepage-hero:is([data-desktop-roomy], [data-airport-quick-picks]):not(:has([data-quote-results], [data-checkout-aside])) #quote#quote#quote [data-quick-picks] > button[data-quick-pick] {
     flex: 1 1 0 !important;
     min-width: 0 !important;
     flex-direction: column !important;
@@ -274,7 +275,7 @@
     white-space: nowrap;
     color: #071c38 !important;
   }
-  html:root:root:root:root:root:root:root:root[data-mobile-d3] main > section.homepage-hero[data-desktop-roomy]:not(:has([data-quote-results], [data-checkout-aside])) #quote#quote#quote [data-quick-picks] > button[data-quick-pick]::after {
+  html:root:root:root:root:root:root:root:root[data-mobile-d3] main > section.homepage-hero:is([data-desktop-roomy], [data-airport-quick-picks]):not(:has([data-quote-results], [data-checkout-aside])) #quote#quote#quote [data-quick-picks] > button[data-quick-pick]::after {
     content: attr(data-quick-pick);
     display: block;
     margin-top: 0.12rem;
@@ -285,12 +286,12 @@
     color: #3b4c66;
     background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%232fc30a'%3E%3Cpath d='M21 15.5v-2l-8-5V3.5a1.5 1.5 0 0 0-3 0V8.5l-8 5v2l8-2.5V18l-2 1.5V21l3.5-1 3.5 1v-1.5L13 18v-5z'/%3E%3C/svg%3E") left center / 0.8rem no-repeat;
   }
-  html:root:root:root:root:root:root:root:root[data-mobile-d3] main > section.homepage-hero[data-desktop-roomy]:not(:has([data-quote-results], [data-checkout-aside])) #quote#quote#quote [data-quick-picks] > button[data-quick-pick][data-quick-pick-chosen] {
+  html:root:root:root:root:root:root:root:root[data-mobile-d3] main > section.homepage-hero:is([data-desktop-roomy], [data-airport-quick-picks]):not(:has([data-quote-results], [data-checkout-aside])) #quote#quote#quote [data-quick-picks] > button[data-quick-pick][data-quick-pick-chosen] {
     background: #e6f7ea !important;
     border-color: #2fbf4a !important;
     box-shadow: 0 0 0 1px #2fbf4a inset, 0 2px 6px -2px rgba(47, 191, 74, 0.35) !important;
   }
-  html:root:root:root:root:root:root:root:root[data-mobile-d3] main > section.homepage-hero[data-desktop-roomy]:not(:has([data-quote-results], [data-checkout-aside])) #quote#quote#quote [data-quick-picks] > button[data-quick-pick]:active {
+  html:root:root:root:root:root:root:root:root[data-mobile-d3] main > section.homepage-hero:is([data-desktop-roomy], [data-airport-quick-picks]):not(:has([data-quote-results], [data-checkout-aside])) #quote#quote#quote [data-quick-picks] > button[data-quick-pick]:active {
     background: #e6f7ea !important;
     border-color: #2fbf4a !important;
   }
@@ -388,8 +389,8 @@
     align-items: flex-end;
     line-height: 1.2 !important;
   }
-  html:root:root:root:root:root:root:root:root[data-mobile-d3] main > section.homepage-hero[data-desktop-roomy]:not(:has([data-quote-results], [data-checkout-aside])) #quote#quote#quote [data-quick-picks] { gap: 0.25rem !important; }
-  html:root:root:root:root:root:root:root:root[data-mobile-d3] main > section.homepage-hero[data-desktop-roomy]:not(:has([data-quote-results], [data-checkout-aside])) #quote#quote#quote [data-quick-picks] > button[data-quick-pick] {
+  html:root:root:root:root:root:root:root:root[data-mobile-d3] main > section.homepage-hero:is([data-desktop-roomy], [data-airport-quick-picks]):not(:has([data-quote-results], [data-checkout-aside])) #quote#quote#quote [data-quick-picks] { gap: 0.25rem !important; }
+  html:root:root:root:root:root:root:root:root[data-mobile-d3] main > section.homepage-hero:is([data-desktop-roomy], [data-airport-quick-picks]):not(:has([data-quote-results], [data-checkout-aside])) #quote#quote#quote [data-quick-picks] > button[data-quick-pick] {
     padding: 0.3rem 0.05rem !important;
     font-size: 0.66rem !important;
     letter-spacing: -0.01em;
