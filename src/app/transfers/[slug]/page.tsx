@@ -227,6 +227,9 @@ export default async function TransferRoutePage({ params }: Props) {
           {...(identity
             ? { heroBackground: identity.heroBackground, showRotatingCards: identity.showRotatingCards }
             : {})}
+          {...(identity?.design3HeroImageUrl
+            ? { design3TownHero: true, desktopRoomy: true, design3HeroImageUrl: identity.design3HeroImageUrl }
+            : {})}
           journeyLinks={DUBLIN_JOURNEY_LINKS[page.slug]}
           airportQuickPicks
           journey={{

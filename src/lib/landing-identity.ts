@@ -7,6 +7,11 @@
 export type LandingIdentity = {
   /** Optimised hero basename shown behind the heading and quote tool (768px+). */
   heroBackground: { baseName: string; widths: readonly number[] };
+  /**
+   * Photo behind the heading and quote tool on phones, tablets and desktops, shown the way the airport
+   * pages show theirs (Design 3 hero). Without it the top of the page stays plain navy.
+   */
+  design3HeroImageUrl?: string;
   /** The homepage's rotating cards under the quote tool. Off on landing pages. */
   showRotatingCards: boolean;
   /** Two or three lines shown with the page photo. */
@@ -21,6 +26,8 @@ const LANDING_IDENTITY: Record<string, LandingIdentity> = {
   // Phase 1 prototype: Belfast to Dublin Airport.
   "belfast-to-dublin-airport": {
     heroBackground: { baseName: "dublin-airport", widths: [960, 1920] },
+    // The phone homepage's Dublin Airport dusk photo, on every screen size (owner, 22 Dec 2026).
+    design3HeroImageUrl: "/images/hero/mobile-dublin-airport-dusk.webp",
     showRotatingCards: false,
     headingHighlight: { toAirport: "Dublin Airport", fromAirport: "Belfast" },
     keyFacts: [
