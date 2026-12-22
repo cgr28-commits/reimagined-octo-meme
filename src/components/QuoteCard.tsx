@@ -9994,11 +9994,11 @@ function QuoteCard({
         ) : null}
         trustBadge={<GoogleReviewsBadge className="!px-2.5 !py-1 !text-xs" />}
         onDepositSelect={() => {
+          setPaymentMethod(PAYMENT_METHOD_DEPOSIT_CARD_BALANCE);
+          setCashAgreementAccepted(false);
           // A deposit is paid on the normal fare (Smart Journey fares are paid in full): going on with a deposit is
           // going on at the original fare (independent review, 22 Dec 2026).
           if (smartJourneyQuoteOfferVisible) smartJourneyIntentRef.current = "original";
-          setPaymentMethod(PAYMENT_METHOD_DEPOSIT_CARD_BALANCE);
-          setCashAgreementAccepted(false);
         }}
         businessClassInclusions={renderBusinessClassInclusions()}
         priceUnavailable={authoritativeQuoteFailed}
