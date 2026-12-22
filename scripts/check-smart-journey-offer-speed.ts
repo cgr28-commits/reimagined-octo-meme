@@ -134,7 +134,8 @@ async function setup() {
   await owner("POST", "/owner/smart-journey/settings", { activated: true });
   assert.equal((await owner("POST", "/owner/smart-journey/journeys", { kind: "external_booking", label: "OTS job", externalSource: "ots", date: DAY, time: "07:00", from: P.glengormley, to: P.dub, confirmed: true })).status, 201);
   await setOffersSwitch(kv, true, NOW);
-  await kv.put(PILOT_KEY, JSON.stringify({ enabled: true }));
+  // These timings are about the Belfast–Dublin corridor setting (the whole-area setting is tested in check-smart-journey-service-area).
+  await kv.put(PILOT_KEY, JSON.stringify({ enabled: true, area: "belfast_dublin" }));
   const receipt = (from: typeof P.dub, to: typeof P.dub, over: Partial<QuoteReceiptClaims> = {}) =>
     signQuoteReceipt({ pricingVersion: 1, pickupPlaceId: "p1", dropoffPlaceId: "p2", pickupAddress: from.label, dropoffAddress: to.label,
       vehicleType: "Standard Saloon (1–4 passengers)", passengers: 2, suitcases: 2, outboundDate: DAY, outboundTime: "11:00",
@@ -159,7 +160,7 @@ async function main() {
     const calls = { n: 0 };
     const rec = await s.receipt(P.cityHall, P.newry, { transferAmountGbp: 140, journeyFareGbp: 140, airportFixedCostsGbp: 0 });
     const t = await timed(() => findSmartJourneyOffer(s.env as never, rec, { now: () => NOW, locate: s.at(P.cityHall, P.newry), innerRoutes: roadsWithDelay(5000, calls) }));
-    assert.equal(t.v.reason, "outside_pilot:outside_corridor");
+    assert.equal(t.v.reason, "outside_area:outside_corridor");
     assert.equal(calls.n, 0, "no road lookups for a journey outside the corridor");
     assert.ok(t.ms < 300, `answered in ${t.ms} ms`);
     rows.push(`Not eligible (Belfast → Newry): ${t.ms} ms, no offer, 0 road lookups`);

@@ -304,6 +304,11 @@ BOOKING_RESERVATIONS_MODE = "enforce"
 SMART_JOURNEY_SELF_CHECK = "1"
 # The mode the owner has approved (the self-check reports any other). Change together with BOOKING_RESERVATIONS_MODE.
 SMART_JOURNEY_EXPECTED_MODE = "enforce"
+# Smart Journey customer fares allowed on this server (whole service area, or Belfast–Dublin only, as the owner chooses
+# in the dashboard). PENDING Colin's explicit approval: merged only once he gives it. Fares still need, in the Owner Dashboard, Smart Journey
+# on, the customer fares switch on and "Smart Journey fares" on; the emergency stop and the customer fares switch turn
+# them off at once without a deploy. To withdraw the permission: delete this line (or revert the PR).
+SMART_JOURNEY_OFFERS = "1"
 # Google review sequence, booking-form line ("After your journey we may email or WhatsApp you to ask
 # for a Google review." with a "No thanks" box). Owner approval 19 Dec 2026: the line and its
 # privacy-policy paragraph are built into the website (NEXT_PUBLIC_REVIEW_NOTICE=1 in deploy-pages.yml).
