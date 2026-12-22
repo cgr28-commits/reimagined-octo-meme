@@ -36,7 +36,7 @@ async function main() {
       "out-of-area",
       "up to 4 passengers",
       "google places",
-      "more than 24 hours",
+      "up to 24 hours before",
       "belfast international",
       "dublin airport",
       "saloon",

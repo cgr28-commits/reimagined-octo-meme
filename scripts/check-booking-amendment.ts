@@ -197,6 +197,20 @@ function run() {
   const terms = fs.readFileSync(path.join(root, "src/lib/terms.ts"), "utf8");
   assert.match(terms, /Changes to Your Booking/);
   assert.match(terms, /within 24 hours/);
+  // The owner's wording (22 Dec 2026), exactly as he gave it.
+  for (const agreed of [
+    "Customers may request amendments to their confirmed booking through the Manage Booking facility up to 24 hours before their scheduled pickup.",
+    "All amendment requests are subject to availability, applicable pricing and approval by My Airport Taxi NI.",
+    "Submitting an amendment request does not guarantee acceptance. The original booking remains confirmed and unchanged until written confirmation of the amendment has been issued and any additional payment has been received.",
+    "For amendments within 24 hours of the scheduled pickup, customers must contact us directly.",
+    "Personalised journey quotes are based on the specified journey details, including the travel date and time. Customers wishing to amend these details must contact us for a revised quotation.",
+    "Personalised 5% loyalty offers are valid for 12 months from issuance and may be redeemed against one eligible future airport transfer. Customers are free to select their preferred journey, subject to our service area and availability.",
+    "Loyalty offers cannot be combined with other discounts, exchanged for cash or redeemed more than once.",
+  ]) assert.ok(terms.includes(JSON.stringify(agreed)), agreed);
+  const faqs = fs.readFileSync(path.join(root, "src/lib/data.ts"), "utf8");
+  for (const [name, text] of [["terms", terms], ["faqs", faqs], ["whatsapp", fs.readFileSync(path.join(root, "shared/whatsapp-knowledge.ts"), "utf8")]] as const) {
+    assert.doesNotMatch(text, /one online change|one free date\/time change/i, `${name} still promises the old single change`);
+  }
 
   console.log("check-booking-amendment: all assertions passed");
 }

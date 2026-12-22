@@ -175,7 +175,7 @@ assert.match(handlers, /customerEmailStatus/);
 console.log("OK  processor_accepted before side effects; reconcile on retry");
 
 console.log("=== Terms / Privacy unchanged good parts ===");
-assert.equal(TERMS_LAST_UPDATED, "September 2026 v2");
+assert.equal(TERMS_LAST_UPDATED, "December 2026");
 assert.equal(CANCELLATION_POLICY_VERSION, "September 2026 v2");
 // Privacy notice updated 24 Nov 2026 for Private Tours enquiries (facbb3ab / 19147a03), and 19 Dec 2026 for review requests.
 assert.equal(PRIVACY_LAST_UPDATED, "19 December 2026");

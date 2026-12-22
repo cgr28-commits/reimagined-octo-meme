@@ -12,7 +12,7 @@ import {
   STATUTORY_RIGHTS_NOTE,
 } from "../../shared/cancellation-policy";
 
-export const TERMS_LAST_UPDATED = "September 2026 v2";
+export const TERMS_LAST_UPDATED = "December 2026";
 
 const BASE_TERMS_SECTIONS = [
   {
@@ -119,6 +119,16 @@ const BASE_TERMS_SECTIONS = [
       "Codes cannot be combined with any other offer, special price or discount on the same booking, cannot be exchanged for cash, and cannot be added to a booking after payment.",
       "If a booking made with a code is cancelled in time for a full refund, the code can be used again until its original expiry date. We may withdraw a code that is being misused.",
     ],
+    subsections: [
+      {
+        // Owner's wording, 22 Dec 2026. Change it only with his approval.
+        subtitle: "Customer Loyalty Discount",
+        content: [
+          "Personalised 5% loyalty offers are valid for 12 months from issuance and may be redeemed against one eligible future airport transfer. Customers are free to select their preferred journey, subject to our service area and availability.",
+          "Loyalty offers cannot be combined with other discounts, exchanged for cash or redeemed more than once.",
+        ],
+      },
+    ],
   },
   {
     title: "Booking & Payment",
@@ -198,14 +208,27 @@ const BASE_TERMS_SECTIONS = [
   },
   {
     title: "Changes to Your Booking",
-    content: [
-      "You may request one online change to your booking when more than 24 hours’ notice is provided, subject to availability.",
-      "Requests made within 24 hours of the scheduled pickup cannot be amended automatically and must be agreed directly with My Airport Taxi NI.",
-      "We will always try to accommodate reasonable changes, but availability cannot be guaranteed.",
-      "Changing a booking does not provide a way to avoid the applicable cancellation policy.",
-      "Online amendments are always recalculated using current authoritative pricing. Changing the journey details (for example addresses, passengers, luggage, vehicle, or return) may change the fare. If the new fare is higher, the additional amount must be paid before the change is confirmed. If the new fare is lower, any refund due is processed by My Airport Taxi NI.",
-      "Where a change materially alters the journey, including pickup, destination, passengers or luggage, the fare is recalculated the same way.",
-      "A saved quote is not a booking. When a saved quote includes a pickup date and time, you can book at the price shown until the hold time stated in the quote: up to seven days, two hours for journeys less than 24 hours away, and never past the pickup time. If you change the date, time or other journey details before paying, the fare is recalculated using current pricing and the held price no longer applies.",
+    subsections: [
+      {
+        // Owner's wording, 22 Dec 2026 (first four paragraphs). Change it only with his approval.
+        subtitle: "Booking Amendments",
+        content: [
+          "Customers may request amendments to their confirmed booking through the Manage Booking facility up to 24 hours before their scheduled pickup.",
+          "All amendment requests are subject to availability, applicable pricing and approval by My Airport Taxi NI.",
+          "Submitting an amendment request does not guarantee acceptance. The original booking remains confirmed and unchanged until written confirmation of the amendment has been issued and any additional payment has been received.",
+          "For amendments within 24 hours of the scheduled pickup, customers must contact us directly.",
+          "Changing the journey details (for example addresses, passengers, luggage, vehicle, or return) may change the fare. If the new fare is higher, the additional amount must be paid before the change is confirmed. If the new fare is lower, any refund due is processed by My Airport Taxi NI.",
+          "Changing a booking does not provide a way to avoid the applicable cancellation policy.",
+        ],
+      },
+      {
+        // Owner's wording, 22 Dec 2026 (first paragraph). Change it only with his approval.
+        subtitle: "Issued Quotes",
+        content: [
+          "Personalised journey quotes are based on the specified journey details, including the travel date and time. Customers wishing to amend these details must contact us for a revised quotation.",
+          "A quote you save yourself on our website is not a booking. When a saved quote includes a pickup date and time, you can book at the price shown until the hold time stated in the quote: up to seven days, two hours for journeys less than 24 hours away, and never past the pickup time. If you change the date, time or other journey details before paying, the fare is recalculated using current pricing and the held price no longer applies.",
+        ],
+      },
     ],
   },
   {

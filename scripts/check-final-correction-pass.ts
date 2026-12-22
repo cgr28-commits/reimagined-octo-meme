@@ -158,7 +158,7 @@ async function main() {
     assert.match(text, /up to 4 passengers/i);
     assert.match(text, /7 Seater Minibus/i);
     assert.equal(/5–7 passengers|tailored minibus quote/i.test(text), false);
-    assert.match(text, /more than 24 hours/i);
+    assert.match(text, /up to 24 hours before/i);
     assert.equal(/5\+|5 or more|5–8|up to 8|larger groups can still|8 passengers|8\+/i.test(text), false);
   });
 
@@ -189,7 +189,7 @@ async function main() {
     assert.match(text, /manual approval/i);
     assert.match(text, /pounds sterling \(GBP\)/i);
     assert.match(text, /Applicable tolls/i);
-    assert.match(text, /more than 24 hours/i);
+    assert.match(text, /up to 24 hours before/i);
     assert.match(text, /refund of the amount actually paid/i);
     assert.equal(/administration charge of|10%|£5 .*cancel/i.test(text), false);
     assert.match(text, /up to 4 passengers|Vehicles & capacity/i);
