@@ -253,12 +253,20 @@ async function websiteCommitments(store: KVNamespace, fromYmd: string, toYmd: st
 async function blockedPeriods(store: KVNamespace, fromYmd: string, toYmd: string): Promise<SjBlockedPeriod[]> {
   try {
     const [state, booking] = await Promise.all([getSmartOpsState(store), getBookingSettings(store)]);
-    return expandSmartAvailabilityIntervals({ rules: state.rules, exceptions: state.exceptions, legacyPeriods: booking.unavailablePeriods, fromYmd, toYmd }).map(
+    // The owner's own blocks only: blocking the 7-Seater or Business Class doesn't make him unavailable (22 Dec 2026).
+    return expandSmartAvailabilityIntervals({ rules: state.rules, exceptions: state.exceptions, legacyPeriods: booking.unavailablePeriods.filter((p) => p.resource !== "minibus" && p.resource !== "executive"), fromYmd, toYmd }).map(
       (i) => ({ startMs: i.startMs, endMs: i.endMs, label: "blocked in Availability" }),
     );
   } catch {
     return [];
   }
+}
+
+/** What the owner is driving (bookings, open requests, his own journeys), placed on the map. Read-only. */
+export async function ownerCommitments(env: SmartJourneyEnv, fromYmd: string, toYmd: string, deps: SmartJourneyDeps = {}): Promise<{ commitments: SjCommitment[]; journeysFromLedger: boolean }> {
+  const [website, journeys] = await Promise.all([websiteCommitments(env.TRACKING_STORE, fromYmd, toYmd), readJourneys(env)]);
+  await placeUnlocatedBookings(env, website, deps).catch(() => undefined);
+  return { commitments: [...website, ...expandManualJourneys(journeys.items, fromYmd, toYmd)], journeysFromLedger: journeys.fromLedger };
 }
 
 export function routesFor(deps: SmartJourneyDeps): SjRouteProvider {

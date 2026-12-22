@@ -195,6 +195,11 @@ BESPOKE_QUOTES_ENABLED = "1"
 # activates Events by setting this to "1" together with NEXT_PUBLIC_EVENTS_REQUEST_PAGES=1 in the
 # website build (deploy-pages.yml). Neither is set to on without his explicit approval.
 EVENT_REQUESTS_ENABLED = "1"
+# Instant Saloon / Estate price and Stripe payment on the Down Royal Boxing Day form (events listed in
+# shared/event-instant-booking.ts). OFF until Colin says "go live"; the website build needs
+# NEXT_PUBLIC_EVENT_INSTANT_BOOKING=1 as well. "0" = the form sends a personalised quotation request, as before.
+# Rollback: "0". Bookings already paid carry on unchanged.
+EVENT_INSTANT_BOOKING = "0"
 # Smart Quote & Approval Centre, Stage 2: private recommended fares on the owner's enquiry cards.
 # OFF until the owner approves switching it on. "0" = the routes answer 404 and the cards show nothing new.
 # It never contacts a customer and never changes a price, quotation, booking, payment or setting.
