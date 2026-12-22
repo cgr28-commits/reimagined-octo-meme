@@ -1972,16 +1972,19 @@ function QuoteCard({
         search: window.location.search,
         returnOfferToken,
       });
-      // Browser Back from our payment page restores the page as it was: keep the journey.
-      if (event.persisted && hasPaymentHandoff()) {
-        consumePaymentHandoff();
-        // The page comes back exactly as it was left: on its way to payment. Free its buttons again (they would stay on
-        // "Opening secure payment…"), and offer the payment page the customer left, as a fresh load does: same journey
-        // and price only (see activeOpenCheckout). A page made at the Smart Journey fare keeps that fare for its whole
-        // payment window (owner, 22 Dec 2026), which the 20-minute offer alone would not (independent review).
+      // The browser kept the page exactly as it was left: on its way to payment. Free its payment buttons again, which
+      // would otherwise stay on "Preparing your secure payment…" / "Opening secure payment…" (independent review).
+      if (event.persisted && (paymentNavigating.current || hasPaymentHandoff())) {
         paymentNavigating.current = false;
         paymentSubmitLock.current = false;
         setPaymentLoading(false);
+      }
+      // Browser Back from our payment page restores the page as it was: keep the journey.
+      if (event.persisted && hasPaymentHandoff()) {
+        consumePaymentHandoff();
+        // Offer the payment page the customer left, as a fresh load does: same journey and price only (see
+        // activeOpenCheckout). A page made at the Smart Journey fare keeps that fare for its whole payment window
+        // (owner, 22 Dec 2026), which the 20-minute offer alone would not (independent review).
         const existing = readOpenCheckoutSession();
         if (existing) setOpenCheckout(existing);
         return;
@@ -7535,7 +7538,15 @@ function QuoteCard({
     if (!openWebsiteFareBreakdown || testChargeAmount !== null) {
       return null;
     }
-    const payable = formatQuote(openWebsiteFareBreakdown.finalAmountPayableGbp);
+    // A chosen Smart Journey fare (back on the quote screen) is a saving line, so the breakdown ends on the same amount
+    // as the quote screen's total (independent review, 22 Dec 2026).
+    const smartJourneyLines =
+      smartJourneyActive && smartJourneyOffer
+        ? [{ label: "Smart Journey saving", gbp: -Math.round((smartJourneyOffer.normalFareGbp - smartJourneyOffer.priceGbp) * 100) / 100 }]
+        : [];
+    const payable = formatQuote(
+      Math.round((openWebsiteFareBreakdown.finalAmountPayableGbp + smartJourneyLines.reduce((sum, line) => sum + line.gbp, 0)) * 100) / 100,
+    );
     return (
       <details
         className="relative rounded-xl quote-panel px-3 py-2.5"
@@ -7580,6 +7591,7 @@ function QuoteCard({
           </div>
           <PromotionalPriceBreakdown
             alwaysShow
+            extraLines={smartJourneyLines}
             breakdown={openWebsiteFareBreakdown}
             service={expressSelection.service ?? "drop-off"}
             freeAirportAccessSelected={
@@ -9899,20 +9911,28 @@ function QuoteCard({
           : null);
     const priceUpdating =
       vehicleFareUpdating && !authoritativeQuoteFailed && authoritativeTotal == null;
+    // Back on the quote screen with the Smart Journey fare chosen: the total shown is that fare, as on the vehicle, the
+    // sticky footer and at payment (independent review, 22 Dec 2026). Only the transfer price is replaced.
+    const shownTotal =
+      smartJourneyActive && smartJourneyOffer && authoritativeTotal != null && Number.isFinite(authoritativeTotal)
+        ? Math.round((authoritativeTotal - smartJourneyOffer.normalFareGbp + smartJourneyOffer.priceGbp) * 100) / 100
+        : authoritativeTotal;
     const liveLabel =
-      authoritativeTotal != null && Number.isFinite(authoritativeTotal)
-        ? formatQuote(authoritativeTotal)
+      shownTotal != null && Number.isFinite(shownTotal)
+        ? formatQuote(shownTotal)
         : null;
     const amountLabel = authoritativeQuoteFailed
       ? AUTHORITATIVE_QUOTE_UNAVAILABLE_MESSAGE
       : liveLabel
         ? liveLabel
         : "Calculating…";
-    // Pickup 30+ days away: show the 20% deposit right under the price.
+    // Pickup 30+ days away: show the 20% deposit right under the price. Not on a chosen Smart Journey fare, which is
+    // paid in full (as at payment).
     const quoteDepositOffer =
       authoritativeTotal != null &&
       !priceUpdating &&
       !appliedPersonalQuote &&
+      !smartJourneyActive &&
       testChargeAmount == null &&
       !isAvailabilityRequest &&
       cardBalanceDepositEnabled &&
@@ -9974,6 +9994,9 @@ function QuoteCard({
         ) : null}
         trustBadge={<GoogleReviewsBadge className="!px-2.5 !py-1 !text-xs" />}
         onDepositSelect={() => {
+          // A deposit is paid on the normal fare (Smart Journey fares are paid in full): going on with a deposit is
+          // going on at the original fare (independent review, 22 Dec 2026).
+          if (smartJourneyQuoteOfferVisible) smartJourneyIntentRef.current = "original";
           setPaymentMethod(PAYMENT_METHOD_DEPOSIT_CARD_BALANCE);
           setCashAgreementAccepted(false);
         }}

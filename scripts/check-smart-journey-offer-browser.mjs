@@ -262,6 +262,9 @@ try {
       const c = await contrastOf(el);
       assert.ok(c >= 4.5, `${width}px: readable (${c}:1)`);
     }
+    // Until chosen, the quote's own price (desktop price panel, phone vehicle list) is the normal fare.
+    for (const el of await page.locator("[data-quote-result-price]:visible").all()) assert.match(await el.innerText(), /£70(?!\d)/, "until chosen, the quote's own price is the normal fare");
+    assert.doesNotMatch((await page.locator("[data-vehicle-price-amount]:visible").allInnerTexts()).join(" "), /£56/, "until chosen, the vehicles show their normal fares");
     await noSideways(page);
     await shot(page, `${width}-1-quote-offer`, panel);
 
@@ -301,7 +304,16 @@ try {
     await page.locator("[data-back-to-quote]:visible").first().click();
     await quoteOffer(page).waitFor();
     const sticky = page.locator("[data-d2-sticky-price]:visible");
-    if (await sticky.count()) assert.match(await sticky.first().innerText(), /£56(?!\d)/, "the quote screen's total is the chosen fare");
+    if (await sticky.count()) assert.match(await sticky.first().innerText(), /£56(?!\d)/, "the sticky total is the chosen fare");
+    assert.match((await page.locator("[data-vehicle-price-amount]:visible").allInnerTexts()).join(" "), /£56(?!\d)/, "the chosen vehicle shows the chosen fare");
+    const shownPrices = await page.locator("[data-quote-result-price]:visible").all();
+    for (const el of shownPrices) assert.match(await el.innerText(), /£56(?!\d)/, "the quote screen's price is the chosen fare");
+    if (width >= 1200) assert.equal(shownPrices.length, 1, "desktop: the price panel's total is checked");
+    for (const el of await page.locator("[data-quote-price-breakdown]:visible").all()) {
+      assert.match(await el.innerText(), /See how your £56 quote is calculated/, "the breakdown ends on the chosen fare");
+      assert.match(await el.locator("[data-breakdown-amount-payable]").textContent(), /£56(?!\d)/);
+    }
+    assert.equal(await page.locator("[data-quote-deposit-note]:visible").count(), 0, "no deposit offered on a Smart Journey fare");
     await goOn(page, mainContinue(page));
     await checkoutCard(page).waitFor();
     assert.equal(await checkoutCard(page).getAttribute("data-smart-journey-chosen"), "true", "still chosen");
