@@ -168,6 +168,7 @@ const types = (r: ReturnType<typeof compareBookingsWithLedger>) => r.issues.map(
   const on = compareBookingsWithLedger(base({ ...live, offers: { enabled: true, allowed: true } }));
   assert.equal(on.ok, true, "fares on, as approved: all normal");
   assert.match(summaryEmail(on).body, /Mode: enforce \(double bookings are refused\)\. Smart Journey fares: on\./);
+  assert.match(summaryEmail(compareBookingsWithLedger(base({ ...live, offers: { enabled: true, allowed: true, live: false } }))).body, /Smart Journey fares: off\./, "emergency stop on: the summary says off");
   assert.equal(compareBookingsWithLedger(base({ ...live, offers: { enabled: false, allowed: true } })).ok, true, "the owner's own switch off is not an alert");
   assert.deepEqual(types(compareBookingsWithLedger(base({ ...live, offers: { enabled: true, allowed: false } }))), ["settings"], "approved but not possible on this server: reported");
   assert.deepEqual(types(compareBookingsWithLedger(base({ ...live, mode: "shadow", offers: { enabled: true, allowed: false } }))), ["settings", "settings"], "protection dropping to watch-only is still reported");

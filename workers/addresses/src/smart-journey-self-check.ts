@@ -72,7 +72,7 @@ export type SelfCheckReport = {
   ranAt: string;
   ok: boolean;
   mode: string;
-  offers: { enabled: boolean; allowed: boolean };
+  offers: { enabled: boolean; allowed: boolean; /** Customers can get one now: every switch on and no emergency stop. */ live?: boolean };
   counts: {
     activeBookings: number;
     legsChecked: number;
@@ -100,7 +100,7 @@ export type SelfCheckInputs = {
   nowMs: number;
   mode: string;
   expectedMode: string;
-  offers: { enabled: boolean; allowed: boolean };
+  offers: { enabled: boolean; allowed: boolean; /** Customers can get one now: every switch on and no emergency stop. */ live?: boolean };
   /** The owner has approved customer fares (22 Dec 2026): fares on is normal, and a server that can't offer them is reported. */
   offersExpected?: boolean;
   bookings: SelfCheckBooking[];
@@ -339,7 +339,7 @@ export function summaryEmail(report: SelfCheckReport, missedNote?: string): { su
     report.ok ? "All normal." : `${report.issues.length} thing${report.issues.length === 1 ? "" : "s"} to look at:`,
     ...report.issues.map(issueLine),
     "",
-    `Mode: ${report.mode}${report.mode === "enforce" ? " (double bookings are refused)" : " (watch-only)"}. Smart Journey fares: ${report.offers.enabled && report.offers.allowed ? "on" : "off"}.`,
+    `Mode: ${report.mode}${report.mode === "enforce" ? " (double bookings are refused)" : " (watch-only)"}. Smart Journey fares: ${(report.offers.live ?? (report.offers.enabled && report.offers.allowed)) ? "on" : "off"}.`,
     `Active bookings: ${c.activeBookings}. Journeys checked: ${c.legsChecked}. Live reservations: ${c.liveEntries}.`,
     `Clash flags: ${c.flaggedClashes} (real ${c.realClashes}, false alerts ${c.falseAlerts}).`,
     ...(missedNote ? ["", missedNote] : []),
