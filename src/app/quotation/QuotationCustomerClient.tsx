@@ -9,6 +9,7 @@ import {
   fetchBespokeQuotation,
   startBespokeQuotationCheckout,
 } from "@/lib/bespoke-quote-api";
+import RaceDayWaitingPolicy from "@/components/RaceDayWaitingPolicy";
 import GoogleAdsConversion from "@/components/GoogleAdsConversion";
 import { whatsAppChatUrl } from "@/lib/contact-card";
 import { reportGolfBookingPaid } from "@/lib/golf-tracking";
@@ -238,6 +239,7 @@ export default function QuotationCustomerClient() {
           Thank you — your payment has been received. We are confirming your booking and will be in touch shortly. Please don&apos;t pay again.
         </p>
       ) : null}
+      {quote.waitingPolicy ? <RaceDayWaitingPolicy /> : null}
       {quote.quote?.payable || (paymentAvailable && quote.status === "PAYMENT_STARTED") ? (
         <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-5 text-sm">
           {paymentAvailable ? (

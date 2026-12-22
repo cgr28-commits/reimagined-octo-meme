@@ -185,6 +185,7 @@ function bookingNotes(record: BespokeQuoteRecord): string {
   const j = record.journey;
   return [
     `Bespoke ${BESPOKE_QUOTE_CATEGORY_LABELS[record.category]} — ${record.instant ? "priced and booked online" : "manually priced quotation"} ${record.reference} (v${record.quote?.version ?? "?"}).`,
+    record.waitingPolicy ? `Strict ${record.waitingPolicy.minutes}-minute waiting policy applies (shown before booking).` : "",
     record.event ? `Event: ${record.event.title}, ${record.event.venue}, ${record.event.date}.` : "",
     j.additionalStops.length ? `Stops: ${j.additionalStops.join("; ")}.` : "",
     j.luggage ? `Luggage: ${j.luggage}.` : "",
