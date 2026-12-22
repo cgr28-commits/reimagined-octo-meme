@@ -8,7 +8,7 @@ import {
   WITHIN_24H_AMENDMENT_HEADLINE,
   isPendingAmendmentExpired,
 } from "../shared/booking-amendment";
-import { cancellationStanding } from "../shared/cancellation-deadline";
+import { cancellationStanding, onlyMinorChangesOnline } from "../shared/cancellation-deadline";
 import { hoursUntilPickup } from "../shared/refund-ops";
 import { corsHeaders } from "../shared/google-places";
 import { INSTANT_QUOTE_MAX_PASSENGERS } from "../shared/passenger-limits";
@@ -108,8 +108,8 @@ async function publicAmendmentSummary(env: Env, record: PaidBookingRecord, siteO
     journeyFareLabel: `£${Number(record.amount || 0).toFixed(2)}`,
     refundDueAmount: record.refundDueAmount ?? 0,
     amountRefunded: record.amountRefunded ?? 0,
-    /** Past the deadline: only minor changes online, and non-refundable. */
-    within24HoursOfPickup: cancellation.nonRefundable,
+    /** Only minor changes can be asked for online now. */
+    within24HoursOfPickup: onlyMinorChangesOnline(record),
     cancellation,
     hoursUntilPickup: hoursUntilPickup(record.tripDate, record.tripTime),
     originalTripDate: record.originalTripDate,

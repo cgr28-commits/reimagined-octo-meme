@@ -422,6 +422,7 @@ export async function finalizeAmendmentTopUpCheckout(input: {
     historyNote: `Approved change; extra payment received (${topUpPaymentReference})`,
     fareNote: `Additional payment received: £${topUpAmount.toFixed(2)}`,
     idempotencyKey: pending.idempotencyKey,
+    acceptsCancellationTerms: pending.acceptsCancellationTerms,
     moneyFields: {
       originalAmount,
       additionalPayments: [...previousAdditional, additionalEntry],

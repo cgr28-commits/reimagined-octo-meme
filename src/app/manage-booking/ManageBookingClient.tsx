@@ -12,7 +12,7 @@ import {
   type ManageBookingSummary,
 } from "@/lib/booking-amendment-api";
 import { ChangeRequestError, customerChanges, type ChangeDiff, type CustomerChangeRequest } from "@/lib/booking-change-api";
-import { bookingChangeDiffs, needsDirectContactLate, parseBookingChange, type BookingChangeFields, type BookingChangeJourney } from "../../../shared/booking-change";
+import { bookingChangeDiffs, movesThePickup, needsDirectContactLate, parseBookingChange, type BookingChangeFields, type BookingChangeJourney } from "../../../shared/booking-change";
 import { formatUkDateTime, formatUkInstant } from "../../../shared/uk-time";
 import { confirmPaidBooking } from "@/lib/create-payment";
 
@@ -233,7 +233,7 @@ export default function ManageBookingClient() {
 
   const submit = () =>
     run(async () => {
-      const result = await customerChanges.submit(key, changes);
+      const result = await customerChanges.submit(key, changes, movesThePickup(changes));
       setRequest(result.changeRequest);
       go("view");
     });
@@ -324,6 +324,9 @@ export default function ManageBookingClient() {
             </span>
           </div>
           <p className="text-sm leading-relaxed text-white/85">{request.message}</p>
+          {request.status === "pending" && request.expiresLabel ? (
+            <p className="text-sm text-white/85">If it isn’t approved by your confirmed pickup time, {request.expiresLabel}, it expires and your original booking stands.</p>
+          ) : null}
           {request.offer ? (
             <div className="space-y-3 rounded-xl border border-white/15 bg-navy/50 p-4">
               <p className="text-sm font-semibold text-white">{request.status === "alternative_proposed" ? "What we can offer" : "Agreed change"}</p>
@@ -387,8 +390,12 @@ export default function ManageBookingClient() {
                     ...(booking.flightNumber ? [["Flight", booking.flightNumber]] : []),
                     ...(booking.returnFlightNumber ? [["Return flight", booking.returnFlightNumber]] : []),
                     ["Paid", booking.amountPaidLabel],
-                    ...(cancellation?.deadlineLabel && !booking.changesClosedReason
-                      ? [["Cancellation", cancellation.nonRefundable ? "Non-refundable: the cancellation deadline has passed" : `Full refund if you cancel by ${cancellation.deadlineLabel}`]]
+                    ...(cancellation && !booking.changesClosedReason
+                      ? [["Cancellation", cancellation.nonRefundable
+                          ? "Non-refundable: the cancellation deadline has passed"
+                          : cancellation.needsReview
+                            ? "Please contact us. We’ll check the terms you booked under"
+                            : `Full refund if you cancel before ${cancellation.deadlineLabel}`]]
                       : []),
                   ] as string[][]
                 ).map(([name, value]) => (
@@ -458,11 +465,14 @@ export default function ManageBookingClient() {
                 </p>
               </div>
               <Changes rows={bookingChangeDiffs(journeyOf(booking), changes)} />
-              {cancellation?.deadlineLabel ? (
+              {cancellation?.nonRefundable ? (
                 <p className="rounded-xl border border-amber-300/40 bg-amber-500/10 px-4 py-3 text-sm text-white">
-                  {cancellation.nonRefundable
-                    ? "This booking is non-refundable. A change we approve doesn’t make it refundable again."
-                    : `Your cancellation deadline stays ${cancellation.deadlineLabel}. Moving your booking to a later date doesn’t extend it.`}
+                  This booking is non-refundable. A change we approve doesn’t make it refundable again.
+                </p>
+              ) : movesThePickup(changes) ? (
+                <p className="rounded-xl border border-amber-300/40 bg-amber-500/10 px-4 py-3 text-sm text-white" data-cancellation-terms>
+                  By sending this request, you agree that moving your booking to a later time doesn’t extend your cancellation deadline
+                  {cancellation?.deadlineLabel ? <>, which stays <strong>{cancellation.deadlineLabel}</strong></> : null}. If you move it to an earlier time, the deadline is 24 hours before the new pickup.
                 </p>
               ) : null}
               {contactGate ? <a href={whatsappUrl} target="_blank" rel="noopener noreferrer" className={secondary}>Contact us on WhatsApp</a> : null}

@@ -77,7 +77,7 @@ function run() {
   const read = (rel: string) => fs.readFileSync(path.join(root, rel), "utf8");
   const handlers = read("workers/addresses/src/booking-change-requests.ts");
   const commit = read("workers/addresses/src/booking-amendment-commit.ts");
-  assert.match(handlers, /isPastCancellationDeadline\(booking\) && needsDirectContactLate\(original, parsed\.changes\)/, "the 24-hour rule uses the pickup originally booked");
+  assert.match(handlers, /onlyMinorChangesOnline\(booking\) && needsDirectContactLate\(original, parsed\.changes\)/, "the 24-hour rule uses the pickup originally booked");
   assert.match(handlers, /within_24_hours/);
   assert.match(handlers, /403/);
   // Moving to a later date while inside 24h must still be rejected (cancellation bypass).
@@ -196,10 +196,10 @@ function run() {
 
   const terms = fs.readFileSync(path.join(root, "src/lib/terms.ts"), "utf8");
   assert.match(terms, /Changes to Your Booking/);
-  assert.match(terms, /within 24 hours/i);
+  assert.match(terms, /From 24 hours before the original scheduled pickup until/);
   // The owner's wording (22 Dec 2026), with the stricter 24-hour policy he set later that day.
   for (const agreed of [
-    "Customers may request amendments to their confirmed booking through the Manage Booking facility up to 24 hours before their original scheduled pickup.",
+    "Customers may request amendments to their confirmed booking through the Manage Booking facility more than 24 hours before their original scheduled pickup.",
     "All amendment requests are subject to availability, applicable pricing and approval by My Airport Taxi NI.",
     "Submitting an amendment request does not guarantee acceptance. The original booking remains confirmed and unchanged until written confirmation of the amendment has been issued and any additional payment has been received.",
     "The travel date, airport, pickup address and destination cannot be changed online during that period. Customers requiring significant changes must contact us directly via WhatsApp. We may agree to exceptional changes at our discretion.",

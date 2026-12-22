@@ -133,6 +133,8 @@ export type BookingChangeRequest = {
   submittedAt: string;
   updatedAt: string;
   expiresAt: string;
+  /** Agreed when asking: moving the booking keeps its cancellation deadline. */
+  acceptsCancellationTerms?: boolean;
   audit: BookingChangeAuditEntry[];
 };
 
@@ -195,7 +197,7 @@ export function canReportFlightDelay(journey: Pick<BookingChangeJourney, "pickup
 }
 
 /**
- * Once the cancellation deadline has passed, only minor changes may be asked for online (owner rule,
+ * From 24 hours before pickup, only minor changes may be asked for online (owner rule,
  * 22 Dec 2026): flight numbers, a flight delay, passengers, luggage, contact number and instructions. The date, airport
  * and addresses are agreed with us directly. True when these changes include something bigger.
  */
@@ -325,24 +327,42 @@ export function bookingChangeCustomerMessage(request: Pick<BookingChangeRequest,
     case "withdrawn":
       return "You withdrew this request. Your original booking remains confirmed and unchanged.";
     case "expired":
-      return "This request ran out of time. Your original booking remains confirmed and unchanged.";
+      return "This request has expired. Your original booking remains confirmed and unchanged.";
   }
 }
 
 const HOUR = 3_600_000;
-/** An open request never outlives the journey it is about, before or after the change. */
-export function bookingChangeExpiry(input: { original: BookingChangeJourney; changes: BookingChangeFields; hours: number; now?: Date }): string {
-  const now = (input.now ?? new Date()).getTime();
-  const next = applyBookingChange(input.original, input.changes);
-  const pickups = [
-    parseLondonLocalDateTime(input.original.tripDate, input.original.tripTime),
-    parseLondonLocalDateTime(next.tripDate, next.tripTime),
-  ].filter((d): d is Date => Boolean(d)).map((d) => d.getTime()).filter((ms) => ms > now);
-  return new Date(Math.min(now + input.hours * HOUR, ...pickups)).toISOString();
+/** The next pickup on the booking as it stands: the outbound one, or the return once that has gone. */
+export function nextConfirmedPickup(j: Pick<BookingChangeJourney, "tripDate" | "tripTime" | "returnJourney" | "returnDate" | "returnTime">, now = new Date()): Date | null {
+  const pickups = [parseLondonLocalDateTime(j.tripDate, j.tripTime), j.returnJourney && j.returnDate && j.returnTime ? parseLondonLocalDateTime(j.returnDate, j.returnTime) : null];
+  return pickups.find((d): d is Date => Boolean(d && d.getTime() > now.getTime())) ?? null;
 }
 
-export const PENDING_CHANGE_HOURS = 7 * 24;
+/** A request waits until the confirmed pickup it is about, and no longer. */
+export function pendingChangeExpiry(original: BookingChangeJourney, now = new Date()): string {
+  return (nextConfirmedPickup(original, now) ?? now).toISOString();
+}
+
+/** An extra payment, or an answer to an alternative: 24 hours, or the confirmed pickup if that is sooner. */
 export const CHANGE_OFFER_HOURS = 24;
+export function changeOfferExpiry(original: BookingChangeJourney, now = new Date()): string {
+  return new Date(Math.min(now.getTime() + CHANGE_OFFER_HOURS * HOUR, Date.parse(pendingChangeExpiry(original, now)))).toISOString();
+}
+
+/** The time being asked for has itself gone by while the request was waiting. */
+export function requestedTimeHasPassed(original: BookingChangeJourney, changes: BookingChangeFields, now = new Date()): boolean {
+  const next = applyBookingChange(original, changes);
+  const gone = (date: string, time: string) => (parseLondonLocalDateTime(date, time)?.getTime() ?? 0) <= now.getTime();
+  return Boolean(
+    ((changes.tripDate !== undefined || changes.tripTime !== undefined) && gone(next.tripDate, next.tripTime)) ||
+      ((changes.returnDate !== undefined || changes.returnTime !== undefined) && gone(next.returnDate, next.returnTime)),
+  );
+}
+
+/** Moves the pickup, so the customer is asked to agree that the cancellation deadline stays. */
+export function movesThePickup(changes: BookingChangeFields): boolean {
+  return changes.tripDate !== undefined || changes.tripTime !== undefined;
+}
 
 export function generateBookingChangeId(): string {
   const bytes = new Uint8Array(12);

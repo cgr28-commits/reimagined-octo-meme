@@ -1,3 +1,4 @@
+import type { CancellationStanding } from "../../shared/cancellation-deadline";
 import type { RefundProgress } from "../../shared/refund-status";
 import type { PaidBookingRecord } from "../../shared/paid-booking-record";
 import { resolveWorkerBaseUrl } from "@/lib/worker-api";
@@ -65,7 +66,7 @@ export type OwnerPaidBookingSummary = Pick<
   | "cancellationPolicyVersion"
 > & {
   /** The cancellation deadline kept from the original pickup (shared/cancellation-deadline.ts). */
-  cancellation?: { nonRefundable: boolean; kept: boolean; deadline: string | null; deadlineLabel: string };
+  cancellation?: CancellationStanding;
   /** Where refunds stand with Stripe (shared/refund-status.ts). */
   refundProgress?: RefundProgress;
   amountPaid: string;

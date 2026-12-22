@@ -12,19 +12,21 @@
  *  - rejected, withdrawn, declined, expired or unpaid: the original booking is untouched.
  */
 import {
-  CHANGE_OFFER_HOURS,
-  PENDING_CHANGE_HOURS,
   applyBookingChange,
   bookingChangeCustomerMessage,
   bookingChangeDiffs,
-  bookingChangeExpiry,
+  changeOfferExpiry,
   bookingChangeStatusLabel,
   changesTheJourney,
   generateBookingChangeId,
   isBookingChangeActive,
   money,
+  movesThePickup,
+  nextConfirmedPickup,
   needsDirectContactLate,
   parseBookingChange,
+  pendingChangeExpiry,
+  requestedTimeHasPassed,
   type BookingChangeConflicts,
   type BookingChangeFields,
   type BookingChangeJourney,
@@ -47,7 +49,7 @@ import {
   type PaidBookingRecord,
 } from "../shared/paid-booking-record";
 import { RETURN_OFFER_CONFIG } from "../shared/return-offer";
-import { cancellationStanding, isPastCancellationDeadline } from "../shared/cancellation-deadline";
+import { cancellationStanding, onlyMinorChangesOnline } from "../shared/cancellation-deadline";
 import { formatUkDateTime, formatUkInstant } from "../shared/uk-time";
 import { expireStripeCheckoutSession, isStripeCheckoutId, retrieveStripeCheckoutSession } from "../shared/stripe-payments";
 import { journeyStatusOf } from "../shared/tracking";
@@ -141,6 +143,7 @@ export async function bookingClosedReason(store: KVNamespace, b: PaidBookingReco
   if (jobs.some((j) => journeyStatusOf(j) === "unsuccessful_pickup")) return "This booking is closed and can’t be changed online. Please contact us.";
   const outbound = jobs.find((j) => j.journeyLeg !== "return");
   if (outbound && journeyStatusOf(outbound) === "completed" && !b.returnJourney) return "This journey has already been completed, so it can’t be changed.";
+  if (!nextConfirmedPickup(bookingJourneyOf(b))) return "The pickup time on this booking has passed, so it can’t be changed online. Please message us on WhatsApp.";
   return null;
 }
 
@@ -351,8 +354,15 @@ async function carryOutOffer(env: ReadyEnv, request: BookingChangeRequest, offer
   const closed = await bookingClosedReason(env.TRACKING_STORE, booking);
   if (closed) return { ok: false, code: "failed", error: closed };
   const proposed = proposedFields(bookingJourneyOf(booking), offer.changes);
+  if (requestedTimeHasPassed(bookingJourneyOf(booking), offer.changes)) {
+    return { ok: false, code: "failed", error: "The new time has already passed, so this change can’t be made. The original booking is unchanged." };
+  }
 
   if (offer.additionalPayment > 0) {
+    const { CHECKOUT_PAGE_MINUTES } = await import("./booking-reservations-wiring");
+    if (Date.parse(offer.expiresAt) - Date.now() < (CHECKOUT_PAGE_MINUTES + 1) * 60_000) {
+      return { ok: false, code: "failed", error: "There isn’t enough time before pickup for an online payment. The original booking is unchanged." };
+    }
     const moved = await store.transition({
       id: request.id,
       from: [request.status],
@@ -406,6 +416,7 @@ async function carryOutOffer(env: ReadyEnv, request: BookingChangeRequest, offer
     fareNote: refundDue > 0
       ? buildLowerFareAmendmentFareNote({ newFare: offer.newFare, refundDue })
       : "Your change request has been approved. There is nothing extra to pay.",
+    acceptsCancellationTerms: request.acceptsCancellationTerms,
     idempotencyKey: `change:${request.paymentReference}:${request.id}`,
     ...(refundDue > 0
       ? {
@@ -456,6 +467,7 @@ export function publicBookingChange(request: BookingChangeRequest | null | undef
     active: isBookingChangeActive(request.status),
     statusLabel: bookingChangeStatusLabel(request.status),
     message: bookingChangeCustomerMessage(request),
+    expiresLabel: formatUkInstant(request.expiresAt),
     submittedAt: request.submittedAt,
     requested: bookingChangeDiffs(request.original, request.requested),
     ...(showOffer
@@ -538,9 +550,9 @@ async function submitChange(env: ReadyEnv, booking: PaidBookingRecord, body: Rec
   const original = bookingJourneyOf(booking);
   const parsed = parseBookingChange(body.changes, original);
   if (!parsed.ok) return json({ error: parsed.error, reason: "invalid" }, 400, origin);
-  // Past the cancellation deadline (24 hours before the ORIGINAL pickup, even if the booking has since been
-  // moved) only minor changes can be asked for online. Everything still needs the owner's approval.
-  if (isPastCancellationDeadline(booking) && needsDirectContactLate(original, parsed.changes)) {
+  // From 24 hours before pickup (the original one too, if the booking has been moved) only minor changes can
+  // be asked for online. Everything still needs the owner's approval.
+  if (onlyMinorChangesOnline(booking) && needsDirectContactLate(original, parsed.changes)) {
     return json({ error: WITHIN_24H_AMENDMENT_BODY, headline: WITHIN_24H_AMENDMENT_HEADLINE, reason: "within_24_hours", contactRequired: true }, 403, origin);
   }
   if (booking.pendingAmendment?.status === "awaiting_payment" && !booking.pendingAmendment.ownerApprovedAt && Date.parse(booking.pendingAmendment.expiresAt) > Date.now()) {
@@ -575,9 +587,10 @@ async function submitChange(env: ReadyEnv, booking: PaidBookingRecord, body: Rec
     requested: parsed.changes,
     pricing,
     conflicts,
+    ...(movesThePickup(parsed.changes) && body.acceptsCancellationTerms === true ? { acceptsCancellationTerms: true } : {}),
     submittedAt: at,
     updatedAt: at,
-    expiresAt: bookingChangeExpiry({ original, changes: parsed.changes, hours: PENDING_CHANGE_HOURS }),
+    expiresAt: pendingChangeExpiry(original),
     audit: [{ at, by: "Customer", action: "Change requested", status: "pending", detail: bookingChangeDiffs(original, parsed.changes).map((d) => `${d.label}: ${d.oldValue} → ${d.newValue}`).join("; ").slice(0, 1000) }],
   };
   const saved = await store.submit(record);
@@ -605,7 +618,7 @@ async function answerAlternative(env: ReadyEnv, current: BookingChangeRequest, b
   if (!result.ok) {
     if (result.code === "conflict") {
       // The time went while the customer was deciding: back to the owner, booking unchanged.
-      const back = await bookingChangeStore(env).transition({ id: current.id, from: ["alternative_proposed"], version: current.version, to: "pending", patch: { expiresAt: bookingChangeExpiry({ original: current.original, changes: current.offer.changes, hours: PENDING_CHANGE_HOURS }) }, audit: { by: "System", action: "Customer accepted, but the time is no longer free" } });
+      const back = await bookingChangeStore(env).transition({ id: current.id, from: ["alternative_proposed"], version: current.version, to: "pending", patch: { expiresAt: pendingChangeExpiry(current.original) }, audit: { by: "System", action: "Customer accepted, but the time is no longer free" } });
       if (back.ok) await alertOwnerOfBookingChange(env, back.record, "Alternative accepted, but the time has gone");
       return json({ error: "Sorry, that time has just been taken. Your original booking is unchanged, and we’ll be in touch with another option.", changeRequest: publicBookingChange(back.record) }, 409, origin);
     }
@@ -624,6 +637,9 @@ async function payForChange(request: Request, env: ReadyEnv, booking: PaidBookin
   if (booking.isAmendmentTestFixture) return json({ error: "Test bookings can’t open a real payment page." }, 422, origin);
   const closed = await bookingClosedReason(env.TRACKING_STORE, booking);
   if (closed) return json({ error: closed }, 409, origin);
+  if (requestedTimeHasPassed(bookingJourneyOf(booking), offer.changes)) {
+    return json({ error: "The new time has already passed, so this change can’t be made. Your original booking is unchanged.", changeRequest: publicBookingChange(current) }, 409, origin);
+  }
   const wiring = await import("./booking-reservations-wiring");
   // A page must close before the offer does, so nobody can pay for a change that has ended.
   const minutesLeft = Math.floor((Date.parse(offer.expiresAt) - Date.now()) / 60_000);
@@ -640,6 +656,7 @@ async function payForChange(request: Request, env: ReadyEnv, booking: PaidBookin
     proposed,
     createdBy: "Owner",
     ownerApprovedAt: offer.agreedAt,
+    acceptsCancellationTerms: current.acceptsCancellationTerms,
     expiresAt: offer.expiresAt,
   });
   // The new time is checked and held before the customer is asked to pay.
@@ -807,7 +824,7 @@ export async function handleOwnerChangeRequests(request: Request, env: ChangeReq
       recalculatedFare: pricing.ok ? pricing.recalculatedFare : null,
       ...(note ? { note } : {}),
       agreedAt,
-      expiresAt: bookingChangeExpiry({ original: bookingJourneyOf(booking), changes, hours: CHANGE_OFFER_HOURS }),
+      expiresAt: changeOfferExpiry(bookingJourneyOf(booking)),
     };
 
     if (action === "propose") {

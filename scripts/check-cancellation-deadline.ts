@@ -7,7 +7,9 @@
 import assert from "node:assert/strict";
 import { fictionalCustomer } from "./fixtures/fictional-customers";
 import { createWorkerHarness, OWNER_KEY } from "./lib/worker-harness";
-import { cancellationDeadlineOf, isPastCancellationDeadline, keepCancellationTerms } from "../shared/cancellation-deadline";
+import { cancellationDeadlineOf, cancellationStatus, keepCancellationTerms, onlyMinorChangesOnline, type CancellationTermsRecord } from "../shared/cancellation-deadline";
+import { changeOfferExpiry, pendingChangeExpiry, type BookingChangeJourney } from "../shared/booking-change";
+import { sweepBookingChanges } from "../workers/addresses/src/booking-change-requests";
 import { paidBookingRefKey, type PaidBookingRecord } from "../shared/paid-booking-record";
 import { processCardBalanceQueue, enqueueCardBalanceBooking } from "../workers/addresses/src/card-balance";
 import { getPaidBookingRecord, savePaidBookingRecord, updatePaidBookingFields } from "../workers/addresses/src/paid-booking-store";
@@ -25,7 +27,7 @@ const BFS = "Belfast International Airport (BFS), Airport Road, Crumlin BT29 4AB
 const HOUR = 3_600_000;
 type Harness = ReturnType<typeof createWorkerHarness>;
 
-/** UK date and time a number of hours from now, on a whole five minutes. */
+/** Northern Ireland date and time a number of hours from now, on a whole five minutes. */
 function inHours(hours: number) {
   const at = new Date(Math.ceil((Date.now() + hours * HOUR) / 300_000) * 300_000);
   const p = Object.fromEntries(
@@ -48,7 +50,7 @@ async function booked(h: Harness, extra: Partial<PaidBookingRecord> = {}) {
     c,
     ref: c.paymentReference,
     read: async () => (await getPaidBookingRecord(h.kv, c.paymentReference))!,
-    ask: (changes: unknown) => h.post("/paid-bookings/change-request", { ...key, changes }),
+    ask: (changes: unknown, acceptsCancellationTerms = false) => h.post("/paid-bookings/change-request", { ...key, changes, acceptsCancellationTerms }),
     lookup: async () => (await h.post("/paid-bookings/amend-lookup", key)).data.booking,
     card: async () => (await h.get("/owner/change-requests", { owner: true })).data.requests[0],
     cancel: (extraOptions: Record<string, unknown>) =>
@@ -58,34 +60,76 @@ async function booked(h: Harness, extra: Partial<PaidBookingRecord> = {}) {
 
 async function main() {
   // ── The rule itself ──────────────────────────────────────────────────────────────────────────────
+  const at = (iso: string) => new Date(iso);
+  const status = (b: CancellationTermsRecord, iso: string) => cancellationStatus(b, at(iso));
   {
-    const at = (iso: string) => new Date(iso);
-    const first = { tripDate: "2027-01-10", tripTime: "12:00" };
-    assert.equal(isPastCancellationDeadline(first, at("2027-01-09T12:00:00Z")), false, "exactly 24 hours before is still in time");
-    assert.equal(isPastCancellationDeadline(first, at("2027-01-09T12:00:01Z")), true);
+    const first: CancellationTermsRecord = { tripDate: "2027-01-10", tripTime: "12:00", deadlineRuleAgreed: "booking" };
+    assert.equal(status(first, "2027-01-09T11:59:59Z"), "refundable");
+    assert.equal(status(first, "2027-01-09T12:00:00Z"), "non_refundable", "exactly 24 hours before is already late");
+    const older: CancellationTermsRecord = { tripDate: "2027-01-10", tripTime: "12:00", cancellationPolicyVersion: "September 2026 v2" };
+    assert.equal(status(older, "2027-01-09T12:00:00Z"), "refundable", "older customers were promised 'at least 24 hours'");
+    assert.equal(status(older, "2027-01-09T12:00:01Z"), "non_refundable");
+    ok("more than 24 hours is refundable, 24 hours or less is not, and older bookings keep their own wording");
+
     // Moved in good time to a later date: the first deadline still applies.
-    const later = keepCancellationTerms(first, { tripDate: "2027-02-10", tripTime: "12:00" }, at("2027-01-02T09:00:00Z"));
+    const later = keepCancellationTerms(first, { ...first, tripDate: "2027-02-10" }, at("2027-01-02T09:00:00Z"));
     assert.equal(cancellationDeadlineOf(later)!.toISOString(), "2027-01-09T12:00:00.000Z");
-    assert.equal(isPastCancellationDeadline(later, at("2027-01-08T12:00:00Z")), false);
-    assert.equal(isPastCancellationDeadline(later, at("2027-01-20T12:00:00Z")), true, "weeks before the new pickup, but after the original deadline");
+    assert.equal(status(later, "2027-01-08T12:00:00Z"), "refundable");
+    assert.equal(status(later, "2027-01-20T12:00:00Z"), "non_refundable", "weeks before the new pickup, but after the original deadline");
     // Moved late, then again and again, back and forth: never refundable again.
-    let b: Parameters<typeof keepCancellationTerms>[0] & typeof first = first;
+    let b = first;
     for (const [date, when] of [["2027-03-01", "2027-01-10T01:00:00Z"], ["2027-06-01", "2027-02-01T01:00:00Z"], ["2027-01-10", "2027-02-02T01:00:00Z"], ["2027-12-01", "2027-02-03T01:00:00Z"]]) {
-      b = keepCancellationTerms(b, { tripDate: date!, tripTime: "12:00" }, at(when!));
-      assert.equal(isPastCancellationDeadline(b, at("2027-02-04T01:00:00Z")), true, date);
+      b = keepCancellationTerms(b, { ...first, tripDate: date! }, at(when!));
+      assert.equal(status(b, "2027-02-04T01:00:00Z"), "non_refundable", date);
     }
     // Moved earlier: the earlier deadline. If that one passes, a later move doesn't bring the first one back.
-    const earlier = keepCancellationTerms(first, { tripDate: "2027-01-05", tripTime: "12:00" }, at("2027-01-01T09:00:00Z"));
+    const earlier = keepCancellationTerms(first, { ...first, tripDate: "2027-01-05" }, at("2027-01-01T09:00:00Z"));
     assert.equal(cancellationDeadlineOf(earlier)!.toISOString(), "2027-01-04T12:00:00.000Z");
     const back = keepCancellationTerms(earlier, { ...earlier, tripDate: "2027-01-20" }, at("2027-01-04T18:00:00Z"));
-    assert.equal(isPastCancellationDeadline(back, at("2027-01-04T18:01:00Z")), true);
-    // Summer time.
-    assert.equal(cancellationDeadlineOf({ tripDate: "2027-07-14", tripTime: "09:00" })!.toISOString(), "2027-07-13T08:00:00.000Z");
+    assert.equal(status(back, "2027-01-04T18:01:00Z"), "non_refundable");
     ok("the deadline is always the original one, through any number of moves, and never comes back");
 
-    const old = { tripDate: "2027-02-10", tripTime: "15:00", editHistory: [{ field: "tripDate", previousValue: "2027-01-10" }, { field: "tripTime", previousValue: "12:00" }, { field: "tripDate", previousValue: "2027-01-20" }] };
-    assert.equal(cancellationDeadlineOf(old)!.toISOString(), "2027-01-09T12:00:00.000Z");
-    ok("a booking moved before this rule existed is read from its own history");
+    // Northern Ireland time: summer time, and the two weekends the clocks change.
+    const deadline = (tripDate: string, tripTime: string) => cancellationDeadlineOf({ tripDate, tripTime, deadlineRuleAgreed: "booking" })!.toISOString();
+    assert.equal(deadline("2027-07-14", "09:00"), "2027-07-13T08:00:00.000Z");
+    assert.equal(deadline("2027-03-28", "12:00"), "2027-03-27T11:00:00.000Z");
+    assert.equal(deadline("2027-10-31", "12:00"), "2027-10-30T12:00:00.000Z");
+    ok("Northern Ireland time is used all year, including when the clocks change");
+  }
+
+  // ── Bookings made before this goes live ──────────────────────────────────────────────────────────
+  const OLD = { cancellationPolicyVersion: "September 2026 v2", createdAt: "2026-11-01T10:00:00Z" };
+  {
+    // Moved from 10 January to 10 February before go-live.
+    const history = { editHistory: [{ field: "tripDate", previousValue: "2027-01-10" }] };
+    const moved: CancellationTermsRecord = { ...OLD, tripDate: "2027-02-10", tripTime: "12:00", ...history };
+    assert.equal(status(moved, "2027-01-05T12:00:00Z"), "refundable", "in time on any reading");
+    assert.equal(status(moved, "2027-01-20T12:00:00Z"), "review", "never refused because of a rule they didn't agree to");
+    assert.equal(status(moved, "2027-02-10T01:00:00Z"), "non_refundable", "late under their own terms too");
+    assert.equal(onlyMinorChangesOnline(moved, at("2027-01-20T12:00:00Z")), false, "and they can still ask for changes");
+    for (const [name, gap] of [
+      ["moved, but nothing says from when", { dateTimeAmendmentCount: 1 }],
+      ["history with no previous date", { amendmentHistory: [{ before: {} }] }],
+      ["an original date with no time", { originalTripDate: "2027-01-10" }],
+      ["no readable pickup", { tripTime: "" }],
+    ] as const) {
+      const b: CancellationTermsRecord = { ...OLD, tripDate: "2027-02-10", tripTime: "12:00", ...(gap as object) };
+      assert.equal(status(b, "2027-01-02T12:00:00Z"), "review", name);
+      assert.equal(cancellationDeadlineOf(b), null, `${name}: no date is made up`);
+    }
+    ok("older bookings are never refused under the new rule; unclear ones go to the owner and no date is invented");
+
+    // The owner moves an older booking himself after go-live: the customer hasn't agreed to the new rule.
+    const plain: CancellationTermsRecord = { ...OLD, tripDate: "2027-01-10", tripTime: "12:00" };
+    const byOwner = keepCancellationTerms(plain, { ...plain, tripDate: "2027-02-10" }, at("2027-01-02T09:00:00Z"));
+    assert.equal(status(byOwner, "2027-01-20T12:00:00Z"), "review");
+    // The customer asks for the move and agrees: the rule applies from then on.
+    const agreed = { ...byOwner, deadlineRuleAgreed: "change" as const };
+    assert.equal(status(agreed, "2027-01-20T12:00:00Z"), "non_refundable");
+    // Already non-refundable under their own terms when it was moved: moving doesn't undo that.
+    const late = keepCancellationTerms(plain, { ...plain, tripDate: "2027-02-10" }, at("2027-01-10T01:00:00Z"));
+    assert.equal(status(late, "2027-01-20T12:00:00Z"), "non_refundable");
+    ok("moves after go-live: the rule applies once the customer agrees, and a late move never restores a refund");
   }
 
   // ── No save route can reset it ───────────────────────────────────────────────────────────────────
@@ -93,20 +137,25 @@ async function main() {
     const h = createWorkerHarness();
     const b = await booked(h);
     const first = await b.read();
+    assert.equal(first.deadlineRuleAgreed, "booking", "new bookings follow the rule");
     await updatePaidBookingFields(h.kv, b.ref, { ...inHours(24 * 20) });
     let now = await b.read();
-    assert.equal(now.originalTripDate, first.tripDate);
-    assert.equal(now.originalTripTime, first.tripTime);
+    assert.equal(now.deadlineTripDate, first.tripDate);
+    assert.equal(now.deadlineTripTime, first.tripTime);
     assert.ok(now.nonRefundableSince);
     // An old copy written back, a copy with the fields removed, and a direct attempt to rewrite them.
-    const { originalTripDate: _a, originalTripTime: _b, nonRefundableSince: _c, ...stripped } = now;
-    void _a; void _b; void _c;
+    const { deadlineTripDate: _a, deadlineTripTime: _b, nonRefundableSince: _c, deadlineRuleAgreed: _d, ...stripped } = now;
+    void _a; void _b; void _c; void _d;
     await savePaidBookingRecord(h.kv, stripped as PaidBookingRecord);
-    await updatePaidBookingFields(h.kv, b.ref, { originalTripDate: "2030-01-01", originalTripTime: "12:00", ...inHours(24 * 30) });
+    await savePaidBookingRecord(h.kv, { ...stripped, deadlineTripDate: "2030-01-01", deadlineTripTime: "12:00", ...inHours(24 * 30) } as PaidBookingRecord);
     now = await b.read();
-    assert.equal(now.originalTripDate, first.tripDate);
-    assert.ok(isPastCancellationDeadline(now));
+    assert.equal(now.deadlineTripDate, first.tripDate);
+    assert.equal(cancellationStatus(now), "non_refundable");
     ok("no save, stale copy or rewritten field can reset or remove the original deadline");
+
+    const old = await booked(createWorkerHarness(), { ...OLD, ...inHours(24 * 5) });
+    assert.equal((await old.read()).deadlineRuleAgreed, undefined);
+    ok("an older booking saved again is not quietly put on the new terms");
   }
 
   // ── What can be asked for online after the deadline ──────────────────────────────────────────────
@@ -154,7 +203,7 @@ async function main() {
     // Asked for in good time, approved after the original deadline.
     const b = await booked(h, inHours(30));
     const newDate = inHours(24 * 20).tripDate;
-    assert.equal((await b.ask({ tripDate: newDate })).status, 200);
+    assert.equal((await b.ask({ tripDate: newDate }, true)).status, 200);
     const stored = await b.read();
     await h.kv.put(paidBookingRefKey(b.ref), JSON.stringify({ ...stored, ...inHours(10) }));
     const found = await b.read();
@@ -165,7 +214,7 @@ async function main() {
     assert.equal(approved.status, 200, JSON.stringify(approved.data));
     const moved = await b.read();
     assert.equal(moved.tripDate, newDate, "the owner's exceptional approval still works");
-    assert.equal(moved.originalTripDate, found.tripDate);
+    assert.equal(moved.deadlineTripDate, found.tripDate);
     const mail = h.emailsTo(b.c.email).at(-1)!;
     assert.match(mail.text, /This booking is non-refundable/);
     assert.doesNotMatch(mail.html, /100% refund(?![^<]*never extends the cancellation deadline)/, "never quotes the refund rule without the changed-booking rule");
@@ -201,9 +250,111 @@ async function main() {
     const page = await b.lookup();
     assert.equal(page.cancellation.nonRefundable, false);
     assert.equal(page.cancellation.kept, true);
-    assert.equal(page.originalTripDate, inHours(24 * 5).tripDate);
     assert.equal((await b.ask({ passengers: 3 })).status, 200);
     ok("before the original deadline a moved booking is still refundable, with that deadline shown");
+  }
+
+  // ── An older customer, start to finish ───────────────────────────────────────────────────────────
+  {
+    const h = createWorkerHarness();
+    // Booked and moved before go-live: the original date has gone, the new one is weeks away.
+    const b = await booked(h, { ...OLD, ...inHours(24 * 20), editHistory: [{ field: "tripDate", previousValue: inHours(-72).tripDate }] } as never);
+    const page = await b.lookup();
+    assert.equal(page.cancellation.status, "review");
+    assert.equal(page.within24HoursOfPickup, false);
+    for (const attempt of [
+      { actionKind: "cancel_full_refund", reasonCategory: "customer_cancelled_over_24h" },
+      { cancelBooking: true, refundFullRemaining: false, actionKind: "cancel_no_refund", reasonCategory: "customer_cancelled_under_24h" },
+    ]) {
+      const r = await b.cancel(attempt);
+      assert.equal(r.ok, false);
+      assert.match(r.error!, /needs your decision/);
+    }
+    assert.equal(h.stripeCalls.length, 0);
+    assert.equal((await b.read()).status, "confirmed");
+    const decided = await b.cancel({ cancelBooking: true, refundFullRemaining: false, actionKind: "cancel_no_refund", reasonCategory: "other", ownerNotes: "Checked the messages: agreed non-refundable" });
+    assert.equal(decided.ok, true, decided.error);
+    const entry = (await b.read()).refundHistory!.at(-1)!;
+    assert.equal(entry.refundReviewedByOwner, true);
+    assert.equal(entry.within24HoursOfPickup, false);
+    ok("an unclear older booking is neither refunded nor refused until the owner decides, and his reason is kept");
+  }
+  {
+    const h = createWorkerHarness();
+    const b = await booked(h, { ...OLD, ...inHours(24 * 5) });
+    const before = await b.read();
+    await b.ask({ tripDate: inHours(24 * 30).tripDate }, true);
+    const card = await b.card();
+    const approved = await h.post("/owner/change-requests/approve", { id: card.id, version: card.version, fare: { mode: "keep" }, seenFare: null, acceptConflict: true }, { owner: true });
+    assert.equal(approved.status, 200, JSON.stringify(approved.data));
+    const after = await b.read();
+    assert.equal(after.deadlineRuleAgreed, "change");
+    assert.equal(after.deadlineTripDate, before.tripDate);
+    assert.equal(after.cancellationPolicyVersion, OLD.cancellationPolicyVersion, "what they first agreed to stays on record");
+    ok("an older customer who asks to move and agrees is put on the rule from that change, with both agreements on record");
+  }
+
+  // ── Time limits ──────────────────────────────────────────────────────────────────────────────────
+  {
+    const j = (tripDate: string, tripTime: string, extra = {}) => ({ tripDate, tripTime, returnJourney: false, returnDate: "", returnTime: "", ...extra }) as BookingChangeJourney;
+    const now = at("2027-07-10T12:00:00Z");
+    assert.equal(pendingChangeExpiry(j("2027-07-30", "09:00"), now), "2027-07-30T08:00:00.000Z", "waits until pickup, however far off");
+    assert.equal(changeOfferExpiry(j("2027-07-30", "09:00"), now), "2027-07-11T12:00:00.000Z", "24 hours");
+    assert.equal(changeOfferExpiry(j("2027-07-10", "18:00"), now), "2027-07-10T17:00:00.000Z", "or pickup, if sooner");
+    assert.equal(pendingChangeExpiry(j("2027-07-05", "09:00", { returnJourney: true, returnDate: "2027-07-20", returnTime: "10:00" }), now), "2027-07-20T09:00:00.000Z", "the return, once the outbound has gone");
+    ok("a request waits until the confirmed pickup; an extra payment 24 hours, or pickup if sooner");
+
+    const h = createWorkerHarness();
+    const b = await booked(h, inHours(10));
+    const original = await b.read();
+    assert.equal((await b.ask({ flightNumber: "EZY55", passengers: 3 })).status, 200);
+    const pickup = Date.parse((await b.card()).expiresAt);
+    assert.ok(Math.abs(pickup - (Date.now() + 10 * HOUR)) < 6 * 60_000);
+    await sweepBookingChanges(h.env as never, new Date(pickup - 60_000));
+    assert.equal((await b.card()).status, "pending", "still open a minute before");
+    const mails = h.emails.length;
+    await sweepBookingChanges(h.env as never, new Date(pickup));
+    const gone = await b.card();
+    assert.equal(gone.status, "expired");
+    assert.equal((await h.post("/owner/change-requests/approve", { id: gone.id, version: gone.version, fare: { mode: "keep" }, seenFare: null, acceptConflict: true }, { owner: true })).status, 409, "an expired request can't be approved");
+    assert.deepEqual({ ...(await b.read()), manageBookingToken: 0 }, { ...original, manageBookingToken: 0 }, "the booking is untouched");
+    assert.equal(h.stripeCalls.length, 0);
+    assert.equal(h.emails.length, mails);
+    ok("a request nobody answered expires at pickup time and leaves the booking exactly as it was");
+  }
+  {
+    const h = createWorkerHarness();
+    const b = await booked(h, inHours(24 * 10));
+    await b.ask({ passengers: 3 });
+    const card = await b.card();
+    const approved = await h.post("/owner/change-requests/approve", { id: card.id, version: card.version, fare: { mode: "custom", amount: 60 }, seenFare: null, acceptConflict: true }, { owner: true });
+    assert.equal(approved.status, 200, JSON.stringify(approved.data));
+    const waiting = await b.card();
+    assert.equal(waiting.status, "awaiting_payment");
+    assert.ok(Math.abs(Date.parse(waiting.expiresAt) - (Date.now() + 24 * HOUR)) < 60_000);
+    await sweepBookingChanges(h.env as never, new Date(Date.parse(waiting.expiresAt)));
+    assert.equal((await b.card()).status, "expired");
+    const after = await b.read();
+    assert.equal(after.passengers, 2);
+    assert.equal(after.amount, 53);
+    ok("an unpaid extra expires after 24 hours and the original booking and fare stand");
+
+    // Too close to pickup for the payment page: nothing half-done.
+    const h2 = createWorkerHarness();
+    const soon = await booked(h2, inHours(0.3));
+    await soon.ask({ passengers: 3 });
+    const c2 = await soon.card();
+    const r2 = await h2.post("/owner/change-requests/approve", { id: c2.id, version: c2.version, fare: { mode: "custom", amount: 60 }, seenFare: null, acceptConflict: true }, { owner: true });
+    assert.equal(r2.status, 409);
+    assert.match(r2.data.error, /isn’t enough time/);
+    assert.equal((await soon.read()).passengers, 2);
+    // After the pickup time, nothing can be asked for online.
+    const h3 = createWorkerHarness();
+    const past = await booked(h3, inHours(-1));
+    const r3 = await past.ask({ flightNumber: "EZY55" });
+    assert.equal(r3.status, 409);
+    assert.match(r3.data.error, /has passed/);
+    ok("minor changes stop at the pickup time, and an extra payment is never asked for too late to pay");
   }
 
   // ── The one automatic refund on the site ─────────────────────────────────────────────────────────
@@ -229,6 +380,12 @@ async function main() {
     await enqueueCardBalanceBooking(h2.kv, usual.ref);
     await processCardBalanceQueue(h2.env as never, cancelUnpaid, now);
     assert.equal(cancels, 1, "an ordinary unpaid deposit booking keeps its published terms");
+    const h3 = createWorkerHarness();
+    const unclear = await booked(h3, { ...OLD, ...inHours(60), ...(deposit as object), editHistory: [{ field: "tripDate", previousValue: inHours(-72).tripDate }] } as never);
+    await enqueueCardBalanceBooking(h3.kv, unclear.ref);
+    await processCardBalanceQueue(h3.env as never, cancelUnpaid, now);
+    assert.equal(cancels, 1, "an unclear older booking is left for the owner");
+    assert.equal(h3.emails.filter((e) => /needs your decision/.test(e.subject)).length, 1);
     ok("not paying the balance can't be used to get a non-refundable deposit back");
   }
   say(`\nAll ${passed} cancellation deadline checks passed.`);

@@ -1,4 +1,5 @@
-import { cancellationDeadlineWasKept, cancellationStanding, isPastCancellationDeadline } from "../shared/cancellation-deadline";
+import { withMovedBookingWording } from "../shared/moved-booking-cancellation-email";
+import { cancellationDeadlineWasKept, cancellationStanding, cancellationStatus } from "../shared/cancellation-deadline";
 import { returnLegFieldsIfMissing, routeFieldsForUnmeasuredBooking } from "./route-remeasure";
 import { parseJourneyDurationMinutes } from "../shared/smart-conflict";
 import { noteIncidentPaidAnotherWay } from "./unsuccessful-pickups";
@@ -601,7 +602,7 @@ async function processMarkExternalRefund(
     ownerNotes: notes,
     ownerNotesAt: nowIso,
     initiatedBy: options.initiatedBy ?? "owner",
-    within24HoursOfPickup: isPastCancellationDeadline(record),
+    within24HoursOfPickup: (cancellationStatus(record) === "non_refundable"),
     requestedAt: nowIso,
     completedAt: nowIso,
     processorAcceptedAt: nowIso,
@@ -968,7 +969,9 @@ export async function processBookingRefundOrCancel(
     };
   }
   // The deadline comes from the pickup originally booked: rescheduling never makes a booking refundable again.
-  const within24h = isPastCancellationDeadline(record, cancellationReceivedAt ? new Date(cancellationReceivedAt) : new Date());
+  // Moved under older terms, or its history is incomplete: neither a refund nor a refusal is automatic.
+  const standing = cancellationStatus(record, cancellationReceivedAt ? new Date(cancellationReceivedAt) : new Date());
+  const within24h = standing === "non_refundable";
   if (within24h && requestedRefundAmount > 0 && reasonCategory === "customer_cancelled_over_24h") {
     return {
       ok: false,
@@ -977,6 +980,13 @@ export async function processBookingRefundOrCancel(
     };
   }
   const notes = (options.ownerNotes ?? "").trim();
+  if (standing === "review" && cancelBooking && !notes && reasonCategory !== "business_cancelled") {
+    return {
+      ok: false,
+      paymentReference,
+      error: "This booking needs your decision: it was changed before the current cancellation terms, or its history is incomplete. Check what the customer agreed to, then add a note saying why you are or aren’t refunding it.",
+    };
+  }
   if (
     ownerNotesRequired({
       reasonCategory,
@@ -1028,6 +1038,7 @@ export async function processBookingRefundOrCancel(
     initiatedBy: options.initiatedBy ?? (record.isRefundTest ? "owner_refund_test" : "owner"),
     within24HoursOfPickup: within24h,
     cancellationDeadline: cancellationStanding(record).deadline ?? undefined,
+    ...(standing === "review" ? { refundReviewedByOwner: true } : {}),
     ...(cancellationReceivedAt ? { cancellationReceivedAt } : {}),
     requestedAt,
     success: false,
@@ -1719,7 +1730,7 @@ async function finishUncertainRefund(
       customerFacingReason: prior.customerFacingReason ?? ctx.customerFacingReason,
       actionKind: prior.actionKind ?? ctx.actionKind,
       within24h:
-        prior.within24HoursOfPickup ?? isPastCancellationDeadline(record),
+        prior.within24HoursOfPickup ?? (cancellationStatus(record) === "non_refundable"),
       warnings,
       initialTripDate: ctx.initialTripDate,
       sumUpRefunded: prior.refundAmount > 0,
@@ -2126,7 +2137,7 @@ async function completeRefundSideEffects(
   const remainingAfter = remainingRefundableBalance(paidAfter, cumulative);
   const operationalAfter = resolveOperationalStatus(record);
 
-  const emailBundle = buildCustomerCancellationEmails(
+  const emailBundle = withMovedBookingWording(buildCustomerCancellationEmails(
     {
       customerName: record.customerName,
       paymentReference: record.paymentReference,
@@ -2145,7 +2156,6 @@ async function completeRefundSideEffects(
       tripTime: record.tripTime,
       cancelBooking: input.cancelBooking,
       within24h: input.within24h,
-      deadlineKept: cancellationDeadlineWasKept(record),
       reasonCategory: input.reasonCategory,
       customerFacingReason: input.customerFacingReason,
       bookingRemainsActive: operationalAfter === "confirmed",
@@ -2168,7 +2178,10 @@ async function completeRefundSideEffects(
         (record.refundHistory ?? []).find((e) => e.id === input.auditId)?.initiatedBy ?? "owner",
     },
     BUSINESS_NAME,
-  );
+  ), cancellationDeadlineWasKept(record));
+  if (!emailBundle.customer && (record.refundHistory ?? []).some((e) => e.id === input.auditId && e.refundReviewedByOwner)) {
+    warnings.push("The standard emails don't cover this decision, so the customer hasn't been emailed. Please message them yourself.");
+  }
 
   let customerEmailSent = false;
   let ownerEmailSent = false;

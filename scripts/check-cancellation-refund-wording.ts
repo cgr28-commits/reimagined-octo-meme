@@ -52,11 +52,11 @@ console.log("=== Shared 24-hour policy ===");
 {
   assert.match(
     CHECKOUT_CANCELLATION_SUMMARY,
-    /Cancel at least 24 hours before your scheduled pickup for a 100% refund of the amount actually paid/,
+    /Cancel more than 24 hours before your scheduled pickup for a 100% refund of the amount actually paid, including any deposit/,
   );
   assert.match(
     CHECKOUT_CANCELLATION_SUMMARY,
-    /Cancellations less than 24 hours before pickup are non-refundable/,
+    /Cancellations 24 hours or less before pickup are non-refundable/,
   );
   assert.match(STATUTORY_RIGHTS_NOTE, /cannot legally be excluded/);
   assert.match(SPECIFIC_DATE_TRANSPORT_NOTE, /passenger transport on a specific date/);
@@ -129,15 +129,15 @@ console.log("\n=== Terms Cancellations & Refunds ===");
     ]),
     cancelSection.footer ?? "",
   ].join("\n");
-  assert.match(termsText, /At least 24 hours before pickup/);
+  assert.match(termsText, /More than 24 hours before pickup/);
   assert.match(
     termsText,
-    /If we receive your cancellation at least 24 hours before the scheduled pickup time, we will issue a 100% refund of the amount actually paid/,
+    /If we receive your cancellation more than 24 hours before the scheduled pickup time, we will issue a 100% refund of the amount actually paid, including any deposit/,
   );
-  assert.match(termsText, /Less than 24 hours before pickup/);
+  assert.match(termsText, /24 hours or less before pickup/);
   assert.match(
     termsText,
-    /If we receive your cancellation less than 24 hours before the scheduled pickup time, the booking is non-refundable/,
+    /If we receive your cancellation 24 hours or less before the scheduled pickup time, the booking is non-refundable/,
   );
   assert.match(termsText, /Significant flight delays/);
   assert.match(termsText, new RegExp(SIGNIFICANT_FLIGHT_DELAY_POLICY.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
@@ -190,13 +190,13 @@ console.log("\n=== FAQ aligned ===");
   const cancelFaq = FAQS.find((f) => /cancel/i.test(f.question));
   assert.ok(cancelFaq);
   assert.equal(cancelFaq!.answer, FAQ_CANCEL_ANSWER);
-  assert.match(cancelFaq!.answer, /at least 24 hours/);
+  assert.match(cancelFaq!.answer, /more than 24 hours/);
   assert.match(cancelFaq!.answer, /non-refundable/);
   assert.match(cancelFaq!.answer, /statutory/);
   assert.match(cancelFaq!.answer, /cooling-off/);
   assert.match(cancelFaq!.answer, /will not be treated as a customer cancellation or no-show/);
-  assert.match(cancelFaq!.answer, /at least 24 hours before your scheduled pickup for a 100% refund of the amount actually paid/);
-  assert.match(cancelFaq!.answer, /Cancellations less than 24 hours before pickup are non-refundable/);
+  assert.match(cancelFaq!.answer, /more than 24 hours before your scheduled pickup for a 100% refund of the amount actually paid/);
+  assert.match(cancelFaq!.answer, /Cancellations 24 hours or less before pickup are non-refundable/);
   assertNoContradictoryCancellationCopy("FAQ", cancelFaq!.answer);
   const flightFaq = FAQS.find((f) => f.question === "Do you monitor flights?");
   assert.ok(flightFaq);
@@ -232,7 +232,7 @@ console.log("\n=== Confirmation and cancellation emails ===");
   );
   assert.match(
     CONFIRMATION_EMAIL_CANCELLATION_POLICY,
-    /at least 24 hours before your scheduled pickup for a 100% refund of the amount actually paid/,
+    /more than 24 hours before your scheduled pickup for a 100% refund of the amount actually paid/,
   );
   assert.match(CONFIRMATION_EMAIL_CANCELLATION_POLICY, /non-refundable/);
   assert.match(UNDER_24H_CANCEL_CUSTOMER_NOTICE, /this booking is non-refundable/);

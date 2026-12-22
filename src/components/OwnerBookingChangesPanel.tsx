@@ -259,11 +259,13 @@ function ChangeCard({ ownerKey, request: initial, open, onToggle, onDone, onStal
             </p>
           ) : null}
 
-          {request.active && request.cancellation?.deadlineLabel ? (
+          {request.active && request.cancellation ? (
             <p className="rounded-xl border border-amber-300/50 bg-amber-500/10 px-4 py-3 text-sm text-white" data-cancellation-standing>
               {request.cancellation.nonRefundable
                 ? `This booking is non-refundable. Its cancellation deadline was ${request.cancellation.deadlineLabel}. Approving a change won’t make it refundable again.`
-                : `Their cancellation deadline is ${request.cancellation.deadlineLabel}. Approving a change won’t extend it.`}
+                : request.cancellation.needsReview
+                  ? "If they cancel, the refund needs your decision: this booking was moved before the current terms, or its history is incomplete. Approving a change won’t settle that."
+                  : `Their cancellation deadline is ${request.cancellation.deadlineLabel}. Approving a change won’t extend it.`}
             </p>
           ) : null}
 
@@ -271,7 +273,7 @@ function ChangeCard({ ownerKey, request: initial, open, onToggle, onDone, onStal
             <>
               {request.active ? <Assessment pricing={request.pricing} conflicts={request.conflicts} /> : null}
               {request.rejectionReason ? <p className="text-sm text-white/85">You told them: {request.rejectionReason}</p> : null}
-              {request.status !== "pending" && request.active ? <p className="text-sm text-white/75">Runs out {formatUkInstant(request.expiresAt)}. The original booking stands until then.</p> : null}
+              {request.active ? <p className="text-sm text-white/85">{request.status === "pending" ? "Expires at their pickup time" : "Expires"}: {formatUkInstant(request.expiresAt)}. The original booking stands until then.</p> : null}
               <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
                 {canDecide ? <button type="button" className={primary} onClick={() => setMode("approve")}>Approve Request</button> : null}
                 {canDecide ? <button type="button" className={secondary} onClick={() => setMode("propose")}>Amend and Propose Alternative</button> : null}

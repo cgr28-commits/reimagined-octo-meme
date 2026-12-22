@@ -1,4 +1,5 @@
 /** Booking change requests: the customer's calls and the owner's (owner brief, 21 Dec 2026). */
+import type { CancellationStanding } from "../../shared/cancellation-deadline";
 import { resolveWorkerBaseUrl } from "@/lib/worker-api";
 import type {
   BookingChangeConflicts,
@@ -22,6 +23,7 @@ export type CustomerChangeRequest = {
   statusLabel: string;
   message: string;
   submittedAt: string;
+  expiresLabel?: string;
   requested: ChangeDiff[];
   offer?: {
     changes: ChangeDiff[];
@@ -62,7 +64,7 @@ async function customerCall<T>(path: string, body: Record<string, unknown>): Pro
 
 type Changed = { changeRequest: CustomerChangeRequest };
 export const customerChanges = {
-  submit: (key: CustomerChangeKey, changes: BookingChangeFields) => customerCall<Changed>("", { ...key, changes }),
+  submit: (key: CustomerChangeKey, changes: BookingChangeFields, acceptsCancellationTerms: boolean) => customerCall<Changed>("", { ...key, changes, acceptsCancellationTerms }),
   withdraw: (key: CustomerChangeKey, id: string) => customerCall<Changed>("/withdraw", { ...key, id }),
   respond: (key: CustomerChangeKey, id: string, version: number, accept: boolean) => customerCall<Changed>("/respond", { ...key, id, version, accept }),
   pay: (key: CustomerChangeKey, id: string) => customerCall<{ paymentUrl: string; amountLabel: string }>("/pay", { ...key, id }),
@@ -79,7 +81,7 @@ export type OwnerChangeRequest = BookingChangeRequest & {
   bookingChangedSince: ChangeDiff[];
   currentJourney: BookingChangeJourney;
   /** Whether the booking is refundable, whatever is agreed here. */
-  cancellation?: { nonRefundable: boolean; kept: boolean; deadline: string | null; deadlineLabel: string } | null;
+  cancellation?: CancellationStanding | null;
   whatsAppUrl: string | null;
 };
 

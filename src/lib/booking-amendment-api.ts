@@ -1,3 +1,4 @@
+import type { CancellationStanding } from "../../shared/cancellation-deadline";
 import { resolveWorkerBaseUrl } from "@/lib/worker-api";
 import type { CustomerChangeRequest } from "@/lib/booking-change-api";
 
@@ -35,9 +36,9 @@ export type ManageBookingSummary = {
   journeyFareLabel?: string;
   refundDueAmount?: number;
   amountRefunded?: number;
-  /** Past the cancellation deadline of the original pickup: only minor changes online, and non-refundable. */
+  /** From 24 hours before pickup: only minor changes can be asked for online. */
   within24HoursOfPickup: boolean;
-  cancellation?: { nonRefundable: boolean; kept: boolean; deadline: string | null; deadlineLabel: string };
+  cancellation?: CancellationStanding;
   hoursUntilPickup: number | null;
   originalTripDate?: string;
   originalTripTime?: string;

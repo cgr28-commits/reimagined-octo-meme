@@ -136,7 +136,7 @@ const BASE_TERMS_SECTIONS = [
     content: [
       "For Saloon, Estate or similar larger vehicle, and Business Class transfers where an instant fare is shown, you may pay online by card at the end of the website quote. Your booking is confirmed once payment is completed.",
       "Deposit + Cash: if you select Deposit + Cash, the amount charged online is a deposit towards the total fare. Your booking is confirmed once the deposit has been successfully paid. The remaining balance shown at checkout must be paid in cash to your driver on the day of travel. Card payment is not available for the remaining balance, so you must ensure that you have sufficient cash available at the time of pickup. Deposit + Cash is not available on Personal Quotes, Quick Quotes, saved quote links, short-notice payment links, Request Only payment links, or airport-to-airport specialist payment links.",
-      "Card deposit (journeys at least 30 days ahead): this is a separate option from Deposit + Cash. You pay a 20% deposit by card to confirm your booking, and the remaining balance is also paid by card. Seven days before your pickup we email you a secure payment link for the balance, followed by reminders. If the balance has not been paid three days before your pickup, the booking is cancelled automatically and your deposit is refunded in full. If you cancel 24 hours or more before pickup, everything you have paid is refunded in line with our cancellation policy.",
+      "Card deposit (journeys at least 30 days ahead): this is a separate option from Deposit + Cash. You pay a 20% deposit by card to confirm your booking, and the remaining balance is also paid by card. Seven days before your pickup we email you a secure payment link for the balance, followed by reminders. If the balance has not been paid three days before your pickup, the booking is cancelled automatically and your deposit is refunded in full. If you cancel more than 24 hours before pickup, everything you have paid is refunded in line with our cancellation policy.",
       "For out-of-area pickup requests, and Republic of Ireland city destinations that require a fixed quote, the process is: request a quote or booking, wait for us to confirm the fare and job, then pay via the secure payment link we email. Your booking is confirmed after payment is received.",
       "Payment may be made:",
     ],
@@ -185,11 +185,11 @@ const BASE_TERMS_SECTIONS = [
     content: [CANCELLATION_POLICY_PAGE_INTRO],
     subsections: [
       {
-        subtitle: "At least 24 hours before pickup",
+        subtitle: "More than 24 hours before pickup",
         content: [MORE_THAN_24H_REFUND],
       },
       {
-        subtitle: "Less than 24 hours before pickup",
+        subtitle: "24 hours or less before pickup",
         content: [LESS_THAN_24H_NON_REFUNDABLE],
       },
       {
@@ -218,14 +218,15 @@ const BASE_TERMS_SECTIONS = [
         // Owner's policy, 22 Dec 2026. Change it only with his approval.
         subtitle: "Booking Amendments",
         content: [
-          "Customers may request amendments to their confirmed booking through the Manage Booking facility up to 24 hours before their original scheduled pickup.",
+          "Customers may request amendments to their confirmed booking through the Manage Booking facility more than 24 hours before their original scheduled pickup.",
           "All amendment requests are subject to availability, applicable pricing and approval by My Airport Taxi NI.",
           "Submitting an amendment request does not guarantee acceptance. The original booking remains confirmed and unchanged until written confirmation of the amendment has been issued and any additional payment has been received.",
-          "Within 24 hours of the original scheduled pickup, and at any time after it, only minor operational amendments may be requested online: flight numbers, flight delays, passenger numbers, luggage requirements, contact details and pickup instructions. These also require our approval.",
+          "From 24 hours before the original scheduled pickup until the scheduled pickup time, only minor operational amendments may be requested online: flight numbers, flight delays, passenger numbers, luggage requirements, contact details and pickup instructions. These also require our approval.",
           "The travel date, airport, pickup address and destination cannot be changed online during that period. Customers requiring significant changes must contact us directly via WhatsApp. We may agree to exceptional changes at our discretion.",
           "Changing the journey details (for example addresses, passengers, luggage, vehicle, or return) may change the fare. If the new fare is higher, the additional amount must be paid before the change is confirmed. If the new fare is lower, any refund due is processed by My Airport Taxi NI.",
           `${CHANGED_BOOKING_CANCELLATION_POLICY} This applies to every later change to the same booking, and does not affect your right to a full refund if we cancel.`,
-          "No booking is amended, and no refund for an amendment is made, automatically.",
+          "An amendment request that has not been approved expires at the confirmed pickup time. A request for additional payment expires after 24 hours, or at the confirmed pickup time if that is sooner. An expired request leaves the original booking confirmed and unchanged.",
+          "Submitting an amendment request never cancels a booking or triggers a refund. Any refund arising from an amendment requires our approval. All times are Northern Ireland local time.",
         ],
       },
       {

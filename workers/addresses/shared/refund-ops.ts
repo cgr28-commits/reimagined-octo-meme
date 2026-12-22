@@ -136,6 +136,8 @@ export type RefundAuditEntry = {
   idempotencyKey: string;
   actionKind: RefundActionKind;
   operationState: RefundOperationState;
+  /** The terms weren't clear for this booking, so the owner decided and noted why. */
+  refundReviewedByOwner?: boolean;
   /** The booking's cancellation deadline at that moment. */
   cancellationDeadline?: string;
   /** Set when only one return-booking leg was cancelled. */

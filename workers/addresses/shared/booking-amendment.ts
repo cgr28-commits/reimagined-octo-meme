@@ -475,7 +475,7 @@ export function evaluateCustomerDateTimeAmendment(input: {
 /** Customer-facing copy when self-service is blocked inside 24 hours. */
 export const WITHIN_24H_AMENDMENT_HEADLINE = "Need to change your journey?";
 export const WITHIN_24H_AMENDMENT_BODY =
-  "Your travel date, airport, pickup address and destination can’t be changed online from 24 hours before your original pickup. Please message us on WhatsApp and we’ll do our best to help, subject to availability. Any change we agree does not make your booking refundable.";
+  "Your travel date, airport, pickup address and destination can’t be changed online from 24 hours before your original pickup time. Please message us on WhatsApp and we’ll do our best to help, subject to availability. Any change we agree does not make your booking refundable.";
 
 export const FREE_AMENDMENT_HINT =
   "One free online change is available more than 24 hours before pickup. Fare may change if journey details differ.";
@@ -652,6 +652,7 @@ export function buildHigherFarePendingAmendment(input: {
   proposed: Record<string, string | number | boolean | null | undefined>;
   createdBy?: "Owner" | "Customer";
   ownerApprovedAt?: string;
+  acceptsCancellationTerms?: boolean;
   expiresAt?: string;
   now?: Date;
 }): PendingBookingAmendment {
@@ -664,6 +665,7 @@ export function buildHigherFarePendingAmendment(input: {
     expiresAt: input.expiresAt ?? computePendingAmendmentExpiresAt(now),
     createdBy: input.createdBy ?? "Customer",
     ...(input.ownerApprovedAt ? { ownerApprovedAt: input.ownerApprovedAt } : {}),
+    ...(input.acceptsCancellationTerms ? { acceptsCancellationTerms: true } : {}),
     proposed: input.proposed,
     previousFare: fare.previousFare,
     newFare: fare.newFare,

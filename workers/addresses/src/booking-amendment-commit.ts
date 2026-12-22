@@ -96,6 +96,8 @@ export async function commitBookingAmendment(input: {
   historyNote: string;
   fareNote: string;
   idempotencyKey: string;
+  /** The customer agreed that moving the booking keeps its cancellation deadline. */
+  acceptsCancellationTerms?: boolean;
   /** Money fields that belong to this change (a top-up received, or a refund the owner authorised). */
   moneyFields?: PaidBookingUpdateFields;
   topUp?: { amount: number; paymentReference: string };
@@ -151,6 +153,7 @@ export async function commitBookingAmendment(input: {
       amount: input.newFare,
       originalTripDate: booking.originalTripDate || booking.tripDate,
       originalTripTime: booking.originalTripTime || booking.tripTime,
+      ...(input.acceptsCancellationTerms && !booking.deadlineRuleAgreed ? { deadlineRuleAgreed: "change" as const } : {}),
       ...(scheduleOrRouteChanged
         ? {
             dateTimeAmendmentCount: Math.max(0, Number(booking.dateTimeAmendmentCount) || 0) + 1,

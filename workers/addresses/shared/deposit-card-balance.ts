@@ -181,7 +181,7 @@ export function cardBalanceExplainer(balanceGbp: number, dueDateLabel: string): 
   return (
     `We'll email you a secure card payment link for the remaining ${formatGbpAmountExact(balanceGbp)} on ${dueDateLabel} ` +
     `(${CARD_BALANCE_DUE_DAYS_BEFORE} days before your journey). If it isn't paid ${CARD_BALANCE_CANCEL_DAYS_BEFORE} days before pickup, ` +
-    `the booking is cancelled and your deposit refunded in full. Cancel 24 hours or more before pickup for a full refund.`
+    `the booking is cancelled and your deposit refunded in full. Cancel more than 24 hours before pickup for a full refund.`
   );
 }
 

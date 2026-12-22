@@ -12,7 +12,7 @@
  * closed for this cancellation is skipped, so a retry never refunds or cancels twice.
  */
 
-import { isPastCancellationDeadline } from "../shared/cancellation-deadline";
+import { cancellationStatus } from "../shared/cancellation-deadline";
 import { formatPaidAmount } from "../shared/booking-notifications";
 import { MANUAL_PAYMENT_METHOD_LABELS, type BespokePaymentEntry, type BespokeQuoteRecord } from "../shared/bespoke-quote";
 import type { PaidBookingRecord } from "../shared/paid-booking-record";
@@ -102,7 +102,7 @@ export async function closeCancelledGolfBooking(
         ownerNotes,
         ownerNotesAt: nowIso,
         initiatedBy: "owner",
-        within24HoursOfPickup: isPastCancellationDeadline(paid),
+        within24HoursOfPickup: cancellationStatus(paid) === "non_refundable",
         requestedAt: c.recordedAt,
         // Money and refund reports date a refund by when the money was actually returned.
         completedAt: refundNow > 0 ? c.refundedAt ?? nowIso : nowIso,

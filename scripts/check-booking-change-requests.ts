@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { fictionalCustomer } from "./fixtures/fictional-customers";
 import { standardFareTestDate } from "./lib/standard-fare-date";
 import { createWorkerHarness } from "./lib/worker-harness";
-import { BOOKING_CHANGE_RECEIVED_MESSAGE, bookingChangeExpiry } from "../shared/booking-change";
+import { BOOKING_CHANGE_RECEIVED_MESSAGE, changeOfferExpiry } from "../shared/booking-change";
 import type { PaidBookingRecord } from "../shared/paid-booking-record";
 import { sweepBookingChanges } from "../workers/addresses/src/booking-change-requests";
 import { bookingChangeStore } from "../workers/addresses/src/booking-change-store";
@@ -458,7 +458,7 @@ async function main() {
 
   // Summer time: an offer ends at the right UK moment.
   assert.equal(
-    bookingChangeExpiry({ original: { tripDate: "2027-07-14", tripTime: "09:00" } as never, changes: {}, hours: 48, now: new Date("2027-07-13T12:00:00Z") }),
+    changeOfferExpiry({ tripDate: "2027-07-14", tripTime: "09:00" } as never, new Date("2027-07-13T12:00:00Z")),
     "2027-07-14T08:00:00.000Z",
   );
   ok("expiry follows UK local time, including summer time");

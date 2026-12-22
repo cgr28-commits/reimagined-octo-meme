@@ -1,5 +1,6 @@
 "use client";
 
+import { standingAt, type CancellationStatus } from "../../shared/cancellation-deadline";
 import { useMemo, useState } from "react";
 import {
   REFUND_REASON_LABELS,
@@ -123,13 +124,18 @@ export default function OwnerCancelRefundModal({
   const remaining = remainingRefundableBalance(paid, refunded);
   // When the customer told us (shown in their email; decides the 24-hour rule). Defaults to now.
   const [cancellationReceived, setCancellationReceived] = useState(() => toDateTimeLocal(new Date()));
-  // The server's deadline comes from the original pickup, so a moved booking can't become refundable again.
-  const deadline = booking.cancellation?.deadline ? Date.parse(booking.cancellation.deadline) : NaN;
-  const pastDeadlineAt = (at: Date) =>
-    Number.isFinite(deadline) ? at.getTime() > deadline : isWithin24HoursOfPickup(booking.tripDate, booking.tripTime, at);
+  // The server works out which deadline counts, so a moved booking can't become refundable again.
+  const statusAt = (at: Date): CancellationStatus =>
+    booking.cancellation
+      ? standingAt(booking.cancellation, at)
+      : isWithin24HoursOfPickup(booking.tripDate, booking.tripTime, at)
+        ? "non_refundable"
+        : "refundable";
   const receivedAt = new Date(cancellationReceived);
-  const within24h = pastDeadlineAt(Number.isNaN(receivedAt.getTime()) ? new Date() : receivedAt);
-  const [openedPastDeadline] = useState(() => pastDeadlineAt(new Date()));
+  const standing = statusAt(Number.isNaN(receivedAt.getTime()) ? new Date() : receivedAt);
+  const within24h = standing === "non_refundable";
+  const needsReview = standing === "review";
+  const [openedStatus] = useState(() => statusAt(new Date()));
   const fullyRefunded = remaining < 0.01;
   const isReturnCheckout = Boolean(booking.returnJourney);
   const legSplit = isReturnCheckout
@@ -170,7 +176,7 @@ export default function OwnerCancelRefundModal({
           ? "cancel_return_partial"
           : isReturnCheckout
             ? "partial_refund_keep_active"
-            : openedPastDeadline
+            : openedStatus !== "refundable"
               ? "cancel_no_refund"
               : "cancel_full_refund",
   );
@@ -186,7 +192,9 @@ export default function OwnerCancelRefundModal({
     return "";
   });
   const [reasonCategory, setReasonCategory] =
-    useState<RefundReasonCategory>(openedPastDeadline ? "customer_cancelled_under_24h" : "customer_cancelled_over_24h");
+    useState<RefundReasonCategory>(
+    openedStatus === "review" ? "other" : openedStatus === "non_refundable" ? "customer_cancelled_under_24h" : "customer_cancelled_over_24h",
+  );
   const [ownerNotes, setOwnerNotes] = useState("");
   const [customerFacingReason, setCustomerFacingReason] = useState("");
   const [confirmOwnerKey, setConfirmOwnerKey] = useState("");
@@ -244,7 +252,8 @@ export default function OwnerCancelRefundModal({
     return { cancelBooking, actionKind, refundFullRemaining, amount, refundAmount, cancelLeg };
   }, [actionChoice, fullRefundAlsoCancel, partialAmount, remaining]);
 
-  const notesNeeded = ownerNotesRequired({
+  const notesNeeded = (needsReview && resolved.cancelBooking) ||
+    ownerNotesRequired({
     reasonCategory,
     refundAmount: resolved.refundAmount,
     refundFullRemaining: resolved.refundFullRemaining,
@@ -449,6 +458,11 @@ export default function OwnerCancelRefundModal({
           {booking.cancellation?.deadlineLabel ? `Its cancellation deadline was ${booking.cancellation.deadlineLabel}. ` : ""}
           {booking.cancellation?.kept ? "It was moved after it was booked, which doesn’t extend the deadline. " : ""}
           You can still refund at your discretion: choose another reason and add a note.
+        </p>
+      ) : needsReview ? (
+        <p className="mt-3 rounded-lg border border-amber-400 bg-amber-50 px-3 py-2 text-sm text-amber-950" data-needs-review="true">
+          <strong>This refund needs your decision.</strong> The booking was moved before the current cancellation terms, or its history is
+          incomplete, so the website won’t refund or refuse it for you. Check what the customer agreed to, choose, and add a note.
         </p>
       ) : booking.cancellation?.kept ? (
         <p className="mt-3 rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-sm text-slate-900">

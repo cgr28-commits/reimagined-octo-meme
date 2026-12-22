@@ -11,7 +11,7 @@ export const COMPACT_CANCELLATION_REASSURANCE = "100% Refund — Cancel 24+ Hour
 export const CHECKOUT_CANCELLATION_HEADING = "Cancellation policy";
 
 export const CHECKOUT_CANCELLATION_SUMMARY =
-  "Cancel at least 24 hours before your scheduled pickup for a 100% refund of the amount actually paid. Cancellations less than 24 hours before pickup are non-refundable.";
+  "Cancel more than 24 hours before your scheduled pickup for a 100% refund of the amount actually paid, including any deposit. Cancellations 24 hours or less before pickup are non-refundable.";
 
 export const VIEW_FULL_CANCELLATION_POLICY_LABEL = "View full Cancellation Policy";
 
@@ -45,7 +45,7 @@ export const FLIGHT_MONITORING_SHORT =
 
 /** Owner rule, 22 Dec 2026. Enforced in shared/cancellation-deadline.ts. */
 export const CHANGED_BOOKING_CANCELLATION_POLICY =
-  "Changing a booking never extends the cancellation deadline. The deadline stays 24 hours before the pickup time you originally booked, or 24 hours before the new pickup time if you move to an earlier one. Once a booking has become non-refundable it stays non-refundable, whatever new date or time we agree.";
+  "Changing a booking never extends the cancellation deadline. The deadline stays 24 hours before the pickup time you originally booked, or 24 hours before the new pickup time if you move to an earlier one. Once a booking has become non-refundable it stays non-refundable, whatever new date or time we agree. All times are Northern Ireland local time. If you booked before these terms were published, the terms you agreed to when you booked still apply to that booking.";
 
 export const CONFIRMATION_EMAIL_CANCELLATION_POLICY = [
   CHECKOUT_CANCELLATION_SUMMARY,
@@ -55,7 +55,7 @@ export const CONFIRMATION_EMAIL_CANCELLATION_POLICY = [
 ].join(" ");
 
 export const UNDER_24H_CANCEL_CUSTOMER_NOTICE =
-  "Your cancellation was received less than 24 hours before the scheduled pickup. Under our cancellation policy this booking is non-refundable.";
+  "Your cancellation was received 24 hours or less before the scheduled pickup. Under our cancellation policy this booking is non-refundable.";
 
 export const FAQ_CANCEL_ANSWER = [
   CHECKOUT_CANCELLATION_SUMMARY,
@@ -72,28 +72,28 @@ export const CANCELLATION_POLICY_PAGE_INTRO =
   "The same cancellation policy applies to airport, long-distance and cross-border transfers.";
 
 export const MORE_THAN_24H_REFUND =
-  "If we receive your cancellation at least 24 hours before the scheduled pickup time, we will issue a 100% refund of the amount actually paid.";
+  "If we receive your cancellation more than 24 hours before the scheduled pickup time, we will issue a 100% refund of the amount actually paid, including any deposit.";
 
 export const LESS_THAN_24H_NON_REFUNDABLE =
-  "If we receive your cancellation less than 24 hours before the scheduled pickup time, the booking is non-refundable.";
+  "If we receive your cancellation 24 hours or less before the scheduled pickup time, the booking is non-refundable.";
 
 export const DEPOSIT_CASH_POLICY_TITLE = "Deposit + Cash bookings";
 
 export const DEPOSIT_CASH_POLICY_PARAGRAPHS = [
   "If you select Deposit + Cash, the amount charged online is a deposit towards the total fare. Your booking is confirmed once the deposit has been successfully paid. The remaining balance shown at checkout must be paid in cash to your driver on the day of travel. Card payment is not available for the remaining balance, so you must ensure that you have sufficient cash available at the time of pickup.",
   "Deposit + Cash is offered on eligible website instant quotes only. The remaining cash balance is due to the driver at pickup and cannot be paid by card.",
-  "If you cancel at least 24 hours before pickup, we refund 100% of the amount actually paid — the card deposit. The unpaid cash balance is not charged.",
-  "If you cancel less than 24 hours before pickup, the card deposit is non-refundable. The unpaid cash balance is not charged.",
+  "If you cancel more than 24 hours before pickup, we refund 100% of the amount actually paid — the card deposit. The unpaid cash balance is not charged.",
+  "If you cancel 24 hours or less before pickup, the card deposit is non-refundable. The unpaid cash balance is not charged.",
   "A no-show is non-refundable in the same way. The unpaid cash balance is not charged.",
 ] as const;
 
 export const CANCELLATION_POLICY_SECTIONS = [
   {
-    title: "At least 24 hours before pickup",
+    title: "More than 24 hours before pickup",
     content: [MORE_THAN_24H_REFUND],
   },
   {
-    title: "Less than 24 hours before pickup",
+    title: "24 hours or less before pickup",
     content: [LESS_THAN_24H_NON_REFUNDABLE],
   },
   {

@@ -6,7 +6,7 @@
  * Never moves money and never calls Stripe: the payment and any refund live on the master only.
  */
 
-import { isPastCancellationDeadline } from "../shared/cancellation-deadline";
+import { cancellationStatus } from "../shared/cancellation-deadline";
 import { eventJourneyReference } from "../shared/event-journeys";
 import type { PaidBookingRecord } from "../shared/paid-booking-record";
 import {
@@ -91,7 +91,7 @@ export async function closeCancelledEventJourneys(
         ownerNotes: `Closed with the main booking ${masterLabel} (${input.label}). No money is held on this journey.`,
         ownerNotesAt: nowIso,
         initiatedBy: "owner",
-        within24HoursOfPickup: isPastCancellationDeadline(paid),
+        within24HoursOfPickup: cancellationStatus(paid) === "non_refundable",
         requestedAt: nowIso,
         completedAt: nowIso,
         sumUpStatus: "not_applicable",
