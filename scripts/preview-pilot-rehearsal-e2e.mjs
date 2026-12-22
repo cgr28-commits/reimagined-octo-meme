@@ -920,17 +920,24 @@ async function main() {
     {
       // The "upcoming" list reads every booking staging has ever held in one request, and is capped at 180 days and 250
       // bookings whatever is asked for. From a far Cloudflare location it now takes over 120 s (22 Dec, runs 51092460624,
-      // 51117249111, 51117272525). The calendar view of the same endpoint is read in six-week blocks instead: every day to
-      // the end of the period, each request still held to the same 120 s, and any block that fails or is full stops the run.
+      // 51117249111, 51117272525). The calendar view of the same endpoint is read in two-week blocks instead: every day to
+      // the end of the period, each request still held to the same 120 s, and a full block is split until nothing is cut off, and a failed one stops the run.
       const listDays = async (days) => {
         const started = Date.now();
         const byRef = new Map();
-        for (let k = 0; k <= days; k += 42) {
-          const r = await api("GET", `/paid-bookings?mode=range&from=${isoDate(k)}&to=${isoDate(Math.min(k + 41, days))}&limit=400`, { owner: true });
-          need(r.status === 200 && Array.isArray(r.json?.bookings), `staging bookings from day ${k}: HTTP ${r.status}`);
-          need(r.json.bookings.length < 400, `staging bookings from day ${k}: the list is full, so some would be missed`);
-          for (const b of r.json.bookings) byRef.set(String(b.paymentReference), b);
-        }
+        const read = async (a, b) => {
+          const r = await api("GET", `/paid-bookings?mode=range&from=${isoDate(a)}&to=${isoDate(b)}&limit=400`, { owner: true });
+          need(r.status === 200 && Array.isArray(r.json?.bookings), `staging bookings, days ${a} to ${b}: HTTP ${r.status}`);
+          if (r.json.bookings.length >= 400) {
+            // Full: some could be missing. Read each half on its own until nothing is cut off.
+            need(b > a, `staging bookings on day ${a}: 400 or more on one day, so some would be missed`);
+            const mid = Math.floor((a + b) / 2);
+            await read(a, mid);
+            return read(mid + 1, b);
+          }
+          for (const x of r.json.bookings) byRef.set(String(x.paymentReference), x);
+        };
+        for (let k = 0; k <= days; k += 14) await read(k, Math.min(k + 13, days));
         return { status: 200, seconds: Math.round((Date.now() - started) / 1000), json: { bookings: [...byRef.values()] } };
       };
       const listed = await listDays(180);
