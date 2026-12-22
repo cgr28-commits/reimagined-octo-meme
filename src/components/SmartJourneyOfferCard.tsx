@@ -54,7 +54,7 @@ export function SmartJourneyOfferCard({
         {gbp(offer.priceGbp)} <span className="text-sm font-semibold" style={{ color: "#4B5B70" }}>instead of {gbp(offer.normalFareGbp)}</span>
       </p>
       <p className="mt-1 text-sm leading-snug">
-        Save {gbp(offer.savingGbp)}: your driver is already heading this way. {smartJourneyTimeLine(offer)}
+        Save {gbp(offer.savingGbp)}: {offer.onward ? "your driver will already be nearby." : "your driver is already heading this way."} {smartJourneyTimeLine(offer)}
       </p>
       {chosen ? (
         <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
