@@ -1468,6 +1468,12 @@ async function main() {
         reportSlices.push(Date.now() - asked);
         if (r.status !== 200 || !r.json?.report) { status = r.status; break; }
         for (const [k, v] of Object.entries(r.json.report)) if (typeof v === "number") sum[k] = round2((sum[k] ?? 0) + v);
+        // Offers this rehearsal asks for with the owner key are reported apart as tests (#1302): count them here as before.
+        const t = r.json.report.testOffers;
+        if (t) {
+          sum.offersGenerated = round2((sum.offersGenerated ?? 0) + t.generated);
+          sum.offersDisplayed = round2((sum.offersDisplayed ?? 0) + t.displayed);
+        }
       }
       return { status, json: { report: status === 200 ? sum : null } };
     };
