@@ -11,8 +11,9 @@ import {
   SPECIFIC_DATE_TRANSPORT_NOTE,
   STATUTORY_RIGHTS_NOTE,
 } from "../../shared/cancellation-policy";
+import { RACE_DAY_WAITING_TERMS } from "../../shared/race-day-waiting";
 
-export const TERMS_LAST_UPDATED = "September 2026 v2";
+export const TERMS_LAST_UPDATED = "December 2026";
 
 const BASE_TERMS_SECTIONS = [
   {
@@ -157,6 +158,10 @@ const BASE_TERMS_SECTIONS = [
           "Waiting beyond this period may incur additional charges.",
         ],
       },
+      {
+        subtitle: "Down Royal, Boxing Day 2026: strict 10-minute waiting policy",
+        content: [...RACE_DAY_WAITING_TERMS],
+      },
     ],
   },
   {
@@ -219,6 +224,7 @@ const BASE_TERMS_SECTIONS = [
       "A customer leaving the airport or another pickup location without contacting us may also be treated as a no-show where this prevents the journey from being provided.",
       "Incorrect booking information will only result in a booking being treated as a no-show where it prevents us from providing the journey after reasonable attempts to contact the customer.",
       "A no-show is non-refundable.",
+      "Journeys covered by the Down Royal Boxing Day 2026 waiting policy (see Waiting Time) may be treated as a no-show under that policy.",
     ],
   },
   {
