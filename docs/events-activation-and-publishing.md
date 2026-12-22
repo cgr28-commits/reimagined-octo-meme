@@ -195,7 +195,7 @@ jobs and calendar present).
 Owner approval 22 Dec 2026, for this one event (`INSTANT_EVENTS` in `shared/event-instant-booking.ts`). Every other event
 stays a personalised quotation.
 
-**Switches (both off).** `EVENT_INSTANT_BOOKING` in `workers/addresses/wrangler.toml` (`"1"` = on) and
+**Switches (both on since the owner's go-live, 22 Dec 2026).** `EVENT_INSTANT_BOOKING` in `workers/addresses/wrangler.toml` (`"1"` = on) and
 `NEXT_PUBLIC_EVENT_INSTANT_BOOKING="1"` in the site build (`.github/workflows/deploy-pages.yml`). With either off the
 form takes a personalised request, as before. Turning the Worker switch off stops new prices and payments at once;
 bookings already paid are not affected.

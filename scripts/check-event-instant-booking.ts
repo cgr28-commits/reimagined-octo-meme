@@ -598,7 +598,7 @@ async function main() {
     assert.equal(q.quote, undefined);
     assert.equal((await book(bookBody(to("11:00"), saloonThere))).status, 404);
     assert.equal(sessions.size, 0);
-    assert.match(readFileSync("workers/addresses/wrangler.toml", "utf8"), /EVENT_INSTANT_BOOKING = "0"/, "off in the repository");
+    assert.match(readFileSync("workers/addresses/wrangler.toml", "utf8"), /^EVENT_INSTANT_BOOKING = "1"/m, "on for the live Worker (owner go-live, 22 Dec 2026)");
     ok("10. switched off, there is no price and no online booking");
   }
 
