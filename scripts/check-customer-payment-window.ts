@@ -4,6 +4,7 @@
  */
 
 import assert from "node:assert/strict";
+import { mockOutside } from "./lib/mock-outside";
 import fs from "node:fs";
 import path from "node:path";
 import {
@@ -32,6 +33,9 @@ import {
 } from "../workers/addresses/src/short-notice-handlers";
 import { getShortNoticeByReference, saveShortNoticeBooking } from "../workers/addresses/src/short-notice-store";
 import type { PaidBookingDetails } from "../shared/booking-notifications";
+
+// The backup email service, answering as it does without an account: nothing is sent.
+mockOutside({ "api.mailchannels.net": () => new Response("Authorization Required", { status: 401 }) });
 
 const root = path.resolve(import.meta.dirname, "..");
 

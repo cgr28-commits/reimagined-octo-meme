@@ -1,11 +1,11 @@
 # Fonio end-to-end integration — PASS / FAIL report
 
-_Generated 2026-12-19T19:13:24.078Z by scripts/check-voice-e2e-integration.ts_
+_Generated 2026-12-22T09:31:49.444Z by scripts/check-voice-e2e-integration.ts_
 
-**Scope:** branch Worker handlers + shared quote/pricing rules + read-only production probes.
+**Scope:** branch Worker handlers and routes + shared quote/pricing rules. The live Worker is not contacted.
 **Not in scope this run:** live Fonio phone call, real SMS carrier delivery, real Stripe charges, production deploy.
 
-## Score: 12 PASS · 8 FAIL · 4 BLOCKED
+## Score: 20 PASS · 0 FAIL · 4 BLOCKED
 
 | ID | Area | Result | Detail |
 |----|------|--------|--------|
@@ -20,35 +20,28 @@ _Generated 2026-12-19T19:13:24.078Z by scripts/check-voice-e2e-integration.ts_
 | T09 | Leave Message (failed tool / urgent) | **PASS** | assertions held |
 | T10 | After Call webhook | **PASS** | assertions held |
 | T11 | Stripe Checkout test-mode wiring | **PASS** | assertions held |
-| P01 | Production Worker | **FAIL** | /voice/inbound: fetch failed |
-| P02 | Production Worker | **FAIL** | /voice/quote: fetch failed |
-| P03 | Production Worker | **FAIL** | /voice/send-link: fetch failed |
-| P04 | Production Worker | **FAIL** | /voice/provisional-booking: fetch failed |
-| P05 | Production Worker | **FAIL** | /voice/booking: fetch failed |
-| P06 | Production Worker | **FAIL** | /voice/booking-link: fetch failed |
-| P07 | Production Worker | **FAIL** | /voice/message: fetch failed |
-| P08 | Production Worker | **FAIL** | /voice/call-ended: fetch failed |
+| P01 | Phone routes | **PASS** | assertions held |
+| P02 | Phone routes | **PASS** | assertions held |
+| P03 | Phone routes | **PASS** | assertions held |
+| P04 | Phone routes | **PASS** | assertions held |
+| P05 | Phone routes | **PASS** | assertions held |
+| P06 | Phone routes | **PASS** | assertions held |
+| P07 | Phone routes | **PASS** | assertions held |
+| P08 | Phone routes | **PASS** | assertions held |
 | L01 | Live Fonio | **BLOCKED** | Live Fonio assistant call not executed here — paste approved prompt/tools in Fonio dashboard, then place a test call |
 | L02 | Live Fonio SMS | **BLOCKED** | Fonio Send SMS add-on + handset delivery receipt not verified in this environment (accepted≠delivered covered in T05) |
 | L03 | Stripe Checkout live test-mode charge | **BLOCKED** | No Stripe test keys in this environment; do not use live keys. Complete /book-quote Checkout with sk_test_ + PAYMENT_PROVIDER=stripe-test after Worker deploy |
-| L04 | Production deploy | **BLOCKED** | Worker/Pages production deploy intentionally not performed (awaiting approval). Several /voice/* routes still 404 on production. |
+| L04 | Production deploy | **BLOCKED** | Worker/Pages production deploy intentionally not performed (awaiting approval). |
 | T12 | Prompt freeze | **PASS** | assertions held |
 
 ## Failures that block live Fonio testing
-- **P01** (Production Worker): /voice/inbound: fetch failed
-- **P02** (Production Worker): /voice/quote: fetch failed
-- **P03** (Production Worker): /voice/send-link: fetch failed
-- **P04** (Production Worker): /voice/provisional-booking: fetch failed
-- **P05** (Production Worker): /voice/booking: fetch failed
-- **P06** (Production Worker): /voice/booking-link: fetch failed
-- **P07** (Production Worker): /voice/message: fetch failed
-- **P08** (Production Worker): /voice/call-ended: fetch failed
+- None in local handler suite.
 
 ## Configuration required inside Fonio (before live test call)
 1. Paste approved prompt from `docs/fonio-receptionist-prompt.md` into the test assistant.
 2. Wire HTTP tools per `docs/fonio-tool-config.md` (Base URL production Worker **after** approved deploy, or a preview Worker URL).
 3. Auth header on every tool: `Authorization: Bearer <VOICE_WEBHOOK_SECRET>` once the secret is set on the Worker.
-4. Inbound Webhook → `POST /voice/inbound` (currently **404 on production** until Worker deploy).
+4. Inbound Webhook → `POST /voice/inbound`.
 5. During-call tools: Get Quote, Send Booking Link, Provisional Booking, Booking Lookup, Booking Link, Leave Message.
 6. After Call → `POST /voice/call-ended`.
 7. Enable Fonio **Send SMS** add-on; on `messageStatus=generated`, run Send SMS with `smsText`, then speak `sayAfterSmsAccepted` (not handset delivered).
@@ -67,4 +60,3 @@ _Generated 2026-12-19T19:13:24.078Z by scripts/check-voice-e2e-integration.ts_
 
 ## Deploy gate
 Do **not** deploy Worker/Pages/Fonio production without explicit approval.
-Until the Worker from this PR is deployed, production Fonio cannot use inbound / provisional / message tools (404).

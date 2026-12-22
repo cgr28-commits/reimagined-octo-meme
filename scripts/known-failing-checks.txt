@@ -52,7 +52,6 @@ scripts/check-mobile-quote-step-scroll.ts | AssertionError [ERR_ASSERTION]: The 
 scripts/check-mobile-quote-top-spacing.ts | AssertionError [ERR_ASSERTION]: The input did not match the regular expression /order-# min-w-# md:order-# lg:order-#/. Input: 'import Link from "next/link";\n' + @ scripts/check-mobile-quote-top-spacing.ts:23
 scripts/check-mobile-result-action-browser.cjs | Error [ERR_MODULE_NOT_FOUND]: Cannot find module '<path>/special-date-fares' imported from <path>/owner-pricing-config.ts
 scripts/check-no-public-from-prices.ts | AssertionError [ERR_ASSERTION]: Forbidden public price marketing: src<path>/page.tsx matches /from\s*£\s*\d+/i @ scripts/check-no-public-from-prices.ts:79
-scripts/check-ots-pricing-daily.ts | exit 1: Summary: # pass / # fail / # error / # skipped
 scripts/check-owner-daily-driver-layout.ts | AssertionError [ERR_ASSERTION]: The input was expected to not match the regular expression <path>/. Input: '"use client";\n' + @ scripts/check-owner-daily-driver-layout.ts:206
 scripts/check-owner-mobile-ui.ts | AssertionError [ERR_ASSERTION]: The input did not match the regular expression /Driver updates/. Input: '"use client";\n' + @ scripts/check-owner-mobile-ui.ts:82
 scripts/check-owner-name-board-browser.ts | exit 1: }
