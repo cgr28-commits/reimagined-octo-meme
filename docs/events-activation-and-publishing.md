@@ -201,7 +201,8 @@ form takes a personalised request, as before. Turning the Worker switch off stop
 bookings already paid are not affected.
 
 **Price.** The website's calculator, one way for each journey, in each car, with the owner's live settings and festive
-pricing. No return discount, Smart Journey fare or Empty Run fare. The server works the price out again when the customer
+pricing. Booking both ways takes the website's return discount (5%) off the two vehicle fares together, whether or not the
+addresses match, never off tolls (owner, 22 Dec 2026). No Smart Journey fare, Empty Run fare or promo code. The server works the price out again when the customer
 presses "Book and pay" and refuses if it differs from the one shown.
 
 **Availability.** One driver: his Saloon, Estate and Business Class bookings, his own journeys (OTS, phone, personal) and
