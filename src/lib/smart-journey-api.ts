@@ -192,6 +192,7 @@ export type SjCorridorReport = {
   emptyMilesSaved: number;
   estimatedContributionGbp: number;
   byDirection: Record<"southbound" | "northbound" | "local", { offers: number; displayed: number; accepted: number }>;
+  testOffers?: { generated: number; displayed: number };
 };
 
 export const smartJourneyApi = {

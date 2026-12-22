@@ -163,6 +163,20 @@ const types = (r: ReturnType<typeof compareBookingsWithLedger>) => r.issues.map(
   assert.deepEqual(types(compareBookingsWithLedger(base({ offers: { enabled: true, allowed: false } }))), ["settings"]);
   ok("settings: mode not watch-only, or customer offers on → reported");
 
+  // Customer fares approved (22 Dec 2026): on is normal; every genuine alert still comes through.
+  const live = { mode: "enforce", expectedMode: "enforce", offersExpected: true };
+  const on = compareBookingsWithLedger(base({ ...live, offers: { enabled: true, allowed: true } }));
+  assert.equal(on.ok, true, "fares on, as approved: all normal");
+  assert.match(summaryEmail(on).body, /Mode: enforce \(double bookings are refused\)\. Smart Journey fares: on\./);
+  assert.equal(compareBookingsWithLedger(base({ ...live, offers: { enabled: false, allowed: true } })).ok, true, "the owner's own switch off is not an alert");
+  assert.deepEqual(types(compareBookingsWithLedger(base({ ...live, offers: { enabled: true, allowed: false } }))), ["settings"], "approved but not possible on this server: reported");
+  assert.deepEqual(types(compareBookingsWithLedger(base({ ...live, mode: "shadow", offers: { enabled: true, allowed: false } }))), ["settings", "settings"], "protection dropping to watch-only is still reported");
+  assert.deepEqual(types(compareBookingsWithLedger(base({ ...live, offers: { enabled: true, allowed: true }, bookings: [x, y] as never, ledger: [flagged, entryFor(y)] }))), ["real_clash"], "a real clash is still reported");
+  assert.deepEqual(types(compareBookingsWithLedger(base({ ...live, offers: { enabled: true, allowed: true }, bookings: [x] as never, ledger: [] }))), ["missing"], "a missing reservation is still reported");
+  const toml = readFileSync("workers/addresses/wrangler.toml", "utf8");
+  assert.equal(/^SMART_JOURNEY_EXPECTED_OFFERS = "1"$/m.test(toml), /^SMART_JOURNEY_OFFERS = "1"$/m.test(toml), "the expected setting matches the live one");
+  ok("settings: fares approved and on → normal; watch-only, a real clash or a missing reservation → still reported");
+
   const past = booking("PAY-PAST-0001", "10:00", { tripDate: "2027-01-01" });
   const test = booking("PAY-TEST-0001", "10:00", { isRefundTest: true });
   assert.equal(compareBookingsWithLedger(base({ bookings: [past, test] as never })).ok, true);

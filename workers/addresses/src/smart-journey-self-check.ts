@@ -4,7 +4,7 @@
  * a reservation, a payment or a setting, and never contacts a customer.
  *
  * Every hour (on the existing hourly trigger) it compares the upcoming paid bookings with the ledger:
- *   - settings      watch-only mode as expected; customer offers off and not allowed;
+ *   - settings      the approved mode; customer fares on or off as approved;
  *   - missing       an active booking leg with no confirmed entry;
  *   - duplicate     an active booking leg with more than one entry;
  *   - stale_time    an entry whose time no longer matches the booking (e.g. edited and not followed);
@@ -101,6 +101,8 @@ export type SelfCheckInputs = {
   mode: string;
   expectedMode: string;
   offers: { enabled: boolean; allowed: boolean };
+  /** The owner has approved customer fares (22 Dec 2026): fares on is normal, and a server that can't offer them is reported. */
+  offersExpected?: boolean;
   bookings: SelfCheckBooking[];
   ledger: SelfCheckLedgerEntry[];
   /** Accepted driver per booking leg, keyed `${paymentReference}:${leg}`; absent = the owner. */
@@ -136,7 +138,17 @@ export function compareBookingsWithLedger(input: SelfCheckInputs): SelfCheckRepo
 
   if (input.mode !== input.expectedMode)
     add({ type: "settings", key: `settings:mode:${input.mode}`, ref: "-", detail: `Reservations mode is "${input.mode}", expected "${input.expectedMode}".` });
-  if (input.offers.enabled || input.offers.allowed)
+  if (input.offersExpected) {
+    // Switching the fares off from the dashboard is the owner's own choice, so it isn't an alert. The server being
+    // unable to offer them (a setting changed, or reservations not enforced) is.
+    if (!input.offers.allowed)
+      add({
+        type: "settings",
+        key: "settings:offers:expected-on",
+        ref: "-",
+        detail: "Smart Journey fares are approved, but this server is not allowed to offer them, so no customer can get one.",
+      });
+  } else if (input.offers.enabled || input.offers.allowed)
     add({
       type: "settings",
       key: `settings:offers:${input.offers.enabled}:${input.offers.allowed}`,
@@ -327,7 +339,7 @@ export function summaryEmail(report: SelfCheckReport, missedNote?: string): { su
     report.ok ? "All normal." : `${report.issues.length} thing${report.issues.length === 1 ? "" : "s"} to look at:`,
     ...report.issues.map(issueLine),
     "",
-    `Mode: ${report.mode} (watch-only). Customer offers: ${report.offers.enabled ? "ON" : "off"}${report.offers.allowed ? ", ALLOWED" : ", not allowed"}.`,
+    `Mode: ${report.mode}${report.mode === "enforce" ? " (double bookings are refused)" : " (watch-only)"}. Smart Journey fares: ${report.offers.enabled && report.offers.allowed ? "on" : "off"}.`,
     `Active bookings: ${c.activeBookings}. Journeys checked: ${c.legsChecked}. Live reservations: ${c.liveEntries}.`,
     `Clash flags: ${c.flaggedClashes} (real ${c.realClashes}, false alerts ${c.falseAlerts}).`,
     ...(missedNote ? ["", missedNote] : []),
@@ -434,7 +446,7 @@ export async function runSmartJourneySelfCheck(deps: SelfCheckDeps): Promise<Sel
         "The automatic Smart Journey check found:",
         ...fresh.map(issueLine),
         "",
-        "Nothing has been changed (watch-only). No customer has been contacted.",
+        "This check changed nothing and contacted no customer.",
         `Checked at ${fmt(nowMs)} UK time.`,
       ].join("\n"),
     );

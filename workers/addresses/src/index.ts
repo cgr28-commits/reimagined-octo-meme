@@ -6087,7 +6087,12 @@ export default {
       const found = sjBody && (await allowBookingFunnelRequest(request, env).catch(() => true))
         ? await Promise.race([
             // A return-offer link means no Smart Journey fare (no discount stacking).
-            findSmartJourneyOffer(env as never, sjBody.quoteReceipt, {}, { returnOfferToken: sjBody.returnOfferToken }),
+            findSmartJourneyOffer(env as never, sjBody.quoteReceipt, {}, {
+              returnOfferToken: sjBody.returnOfferToken,
+              origin,
+              availabilityPreview: customerSmartAvailabilityPreviewRequested(request),
+              ownerTest: ownerAuthorized(request, env),
+            }),
             new Promise<{ offer: null; reason: string }>((resolve) => setTimeout(() => resolve({ offer: null, reason: "timeout" }), 8000)),
           ])
         : { offer: null, reason: "invalid" };
