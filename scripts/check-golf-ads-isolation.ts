@@ -70,7 +70,10 @@ const PROTECTED: Array<[string, string]> = [
   // Owner brief 21 Dec 2026 (loyalty offer, go-live needs Colin's approval): on a /book/?returnOffer= link the
   // journey is open instead of locked, with new wording. Without that link nothing changes, and no Ads, golf
   // or tracking code changed; scripts/check-loyalty-offer.ts and check-return-offer-journey-ux.ts assert it.
-  ["src/components/QuoteCard.tsx", "27cb7d9ace9257227ab078f961fd109ed1c72513e8c6bee41eb9cf9de2ad94c7"],
+  // Owner request 22 Dec 2026 (20% deposit switch, go-live needs Colin's approval): if the server refuses a deposit
+  // because it is switched off, the form goes back to the full fare and asks for the terms again. No Ads, golf or
+  // tracking code changed; scripts/check-deposit-switch.ts asserts it.
+  ["src/components/QuoteCard.tsx", "3bd8575d7ae3383ede87058b2ecb5d5c9dcfaf01564b0f46f55e74023ed70e40"],
   // Email migration stage 3 (owner order, 8 Dec 2026: branded paid confirmations): one routing hook
   // around the existing customer confirmation send, plus two imports. No tracking, pricing,
   // payment or Ads code changed; scripts/check-paid-confirmation.ts asserts the hook.
