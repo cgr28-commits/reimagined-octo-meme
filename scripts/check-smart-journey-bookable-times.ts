@@ -199,6 +199,24 @@ async function main() {
     ok(`2. ${moved} fares that move the pickup: each is checked at its moved time, and never offered if that can't be booked`);
   }
 
+  // 2a. A busy day costs few extra reads: the settings and bookings are read once however many times are checked.
+  {
+    const s = await setup();
+    for (let i = 0; i < 12; i++)
+      await savePaidBookingRecord(s.kv as never, { paymentReference: `pi_test_busy_${i}`, checkoutId: `cs_test_busy_${i}`, amount: 60, currency: "GBP", status: "confirmed", tripDate: DAY, tripTime: hhmm(i * 20), pickupLabel: P.moira.label, dropoffLabel: P.bfs.label, vehicle: SALOON, routeDurationMinutes: 10, customerName: "Fictional Customer", customerEmail: "customer@example.test" } as never);
+    assert.equal((await s.ownDrive(P.glengormley, P.moira, "18:00"))!.status, 201);
+    const kv = s.kv as unknown as { get: (...a: unknown[]) => Promise<unknown>; list: (...a: unknown[]) => Promise<unknown> };
+    const [get, list] = [kv.get.bind(kv), kv.list.bind(kv)];
+    let reads = 0;
+    kv.get = (...a) => { reads++; return get(...a); };
+    kv.list = (...a) => { reads++; return list(...a); };
+    const count = async (deps: Record<string, unknown>) => { reads = 0; await s.ask(P.glengormley, P.moira, "17:45", deps); return reads; };
+    const without = await count({ timeBookable: async () => true });
+    const withCheck = await count({});
+    assert.ok(withCheck - without <= 40, `extra reads: ${withCheck - without}`);
+    ok(`2a. busy day (13 bookings): the check adds ${withCheck - without} reads to ${without}`);
+  }
+
   // 2b. A time the owner has closed himself, or takes only as a request: the normal quote only.
   for (const mode of ["no_availability", "request_only"] as const) {
     const s = await setup();

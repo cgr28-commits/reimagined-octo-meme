@@ -325,13 +325,31 @@ export const SJ_OFFER_BUDGET = { locateMs: 2500, routesDeadlineMs: 3500, routeCa
 type InnerResult = { offer: SjCustomerOffer | null; reason: string; event?: PilotOfferEvent };
 export type SjOfferTiming = { totalMs: number; phase?: string; marks?: Record<string, number>; locateMs?: number; diaryMs?: number; matchMs?: number; routes?: RouteBudgetStats };
 
+/** The same store, but each value and list is read once: one offer checks several times against the same settings and bookings. */
+function readOnce(store: KVNamespace | undefined): KVNamespace | undefined {
+  if (!store) return undefined;
+  const seen = new Map<string, Promise<unknown>>();
+  const once = (key: string, read: () => Promise<unknown>) => {
+    let p = seen.get(key);
+    if (!p) seen.set(key, (p = read()));
+    return p;
+  };
+  return new Proxy(store, {
+    get(target, prop) {
+      if (prop === "get") return (...a: unknown[]) => once(`get:${JSON.stringify(a)}`, () => (target.get as (...x: unknown[]) => Promise<unknown>)(...a));
+      if (prop === "list") return (...a: unknown[]) => once(`list:${JSON.stringify(a)}`, () => (target.list as (...x: unknown[]) => Promise<unknown>)(...a));
+      const v = Reflect.get(target, prop) as unknown;
+      return typeof v === "function" ? v.bind(target) : v;
+    },
+  });
+}
+
 /**
  * Whether a customer could pay for this time straight away, by the checkout's own rules (/payments, in the same order):
  * not a time the owner has closed, not refused by the availability check, and not a time taken as a request the owner
  * confirms first (a request-only period, or a clash when the owner's setting is "request").
  */
-async function customerTimeBookable(env: SjOffersEnv, booking: CustomerBookingAvailabilityInput, request: SjOfferRequest, now: Date): Promise<boolean> {
-  const store = env.TRACKING_STORE;
+async function customerTimeBookable(env: SjOffersEnv, store: KVNamespace | undefined, booking: CustomerBookingAvailabilityInput, request: SjOfferRequest, now: Date): Promise<boolean> {
   if (!store) return false;
   const [{ enforceCustomerSmartAvailabilityGate }, { evaluateOwnerNoAvailabilityFromStore, shouldForceShortNotice }] = await Promise.all([
     import("./smart-ops-handlers"),
@@ -349,7 +367,8 @@ async function customerTimeBookable(env: SjOffersEnv, booking: CustomerBookingAv
     }),
     shouldForceShortNotice(store, booking as never, now),
   ]);
-  return !closed.blocked && !gate.blocked && !gate.requestOnly && !held.shortNotice && !held.noAvailability;
+  // A clash taken as a request is in "held", which leaves out jobs another driver has accepted, as the checkout does.
+  return !closed.blocked && !gate.blocked && !held.shortNotice && !held.noAvailability;
 }
 
 export async function findSmartJourneyOffer(env: SjOffersEnv, quoteReceipt: unknown, deps: OfferDeps = {}, request: SjOfferRequest = {}): Promise<{ offer: SjCustomerOffer | null; reason: string; timing?: SjOfferTiming }> {
@@ -457,8 +476,9 @@ async function findSmartJourneyOfferInner(env: SjOffersEnv, quoteReceipt: unknow
     const routes = deps.routes ?? budgetedRoutes(deps.innerRoutes ?? routesFor({}), { store: env.TRACKING_STORE, deadlineAtMs: t0 + SJ_OFFER_BUDGET.routesDeadlineMs, perCallMs: SJ_OFFER_BUDGET.routeCallMs });
     // The website and the checkout refuse a time the owner's availability check says is taken (/quote/availability and
     // /payments). A Smart Journey fare is only ever shown for a time that check allows too (owner request, 22 Dec 2026).
+    const availabilityStore = readOnce(env.TRACKING_STORE);
     const bookable = (tripDate: string, tripTime: string) =>
-      (deps.timeBookable ?? ((b) => customerTimeBookable(env, b, request, now)))({
+      (deps.timeBookable ?? ((b) => customerTimeBookable(env, availabilityStore, b, request, now)))({
         pickupLabel: r.pickupAddress,
         dropoffLabel: r.dropoffAddress,
         tripDate,
@@ -585,7 +605,8 @@ async function findSmartJourneyOfferInner(env: SjOffersEnv, quoteReceipt: unknow
       if (tries < 3 && (await bookable(day, time))) break;
       movedTimeRefused = true;
       const refusedMs = best.m.pickupMs;
-      choices = tries < 3 ? choices.filter((c) => c.m.pickupMs !== refusedMs) : [];
+      // After a few refusals, only a fare at the time asked for (already checked) is still considered.
+      choices = choices.filter((c) => (tries < 3 ? c.m.pickupMs !== refusedMs : ymd(c.m.pickupMs!) === r.outboundDate && hhmm(c.m.pickupMs!) === r.outboundTime));
       best = bestSmartJourneyOffer(choices);
     }
     if (!best && movedTimeRefused) return { offer: null, reason: "time_unavailable" };
