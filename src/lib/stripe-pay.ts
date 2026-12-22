@@ -38,11 +38,6 @@ export type StripeSessionInfo = {
   cardHold: boolean;
   /** "short_notice": held while the owner confirms availability. */
   holdKind?: "short_notice" | null;
-  /**
-   * Set only when this page's own journey reservation is genuinely held (enforced, every leg), as the time the
-   * page stops being payable. The page shows the 30-minute reservation notice only then (21 Dec 2026).
-   */
-  reservedUntil?: string | null;
   code?: string;
   error?: string;
 };

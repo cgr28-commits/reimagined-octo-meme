@@ -114,6 +114,17 @@ export async function recordPilotOfferShown(store: KVNamespace | undefined, pick
   }
 }
 
+/** Reads run this many at a time: one after another, a long history took the owner's report past two minutes. */
+const REPORT_READS_AT_ONCE = 6;
+
+async function inGroups<T, R>(items: T[], read: (item: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = [];
+  for (let i = 0; i < items.length; i += REPORT_READS_AT_ONCE) {
+    out.push(...(await Promise.all(items.slice(i, i + REPORT_READS_AT_ONCE).map(read))));
+  }
+  return out;
+}
+
 async function keysFor(store: KVNamespace, prefix: string, from: string, to: string): Promise<string[]> {
   const out: string[] = [];
   let cursor: string | undefined;
@@ -157,12 +168,12 @@ export async function pilotReport(store: KVNamespace, from: string, to: string):
   let cursor: string | undefined;
   do {
     const page = await store.list({ prefix: EVENTS_PREFIX, cursor, limit: 1000 });
-    for (const k of page.keys) {
+    const inRange = page.keys.filter((k) => {
       const day = k.name.slice(EVENTS_PREFIX.length, EVENTS_PREFIX.length + 10);
-      if (day < from || day > to) continue;
-      const e = (await store.get(k.name, "json").catch(() => null)) as PilotOfferEvent | null;
-      if (e?.offerId) events.push(e);
-    }
+      return day >= from && day <= to;
+    });
+    const read = await inGroups(inRange, async (k) => (await store.get(k.name, "json").catch(() => null)) as PilotOfferEvent | null);
+    for (const e of read) if (e?.offerId) events.push(e);
     cursor = page.list_complete ? undefined : page.cursor;
   } while (cursor);
   // Offers generated but not returned (their record was too slow and may have landed later) are never counted.
@@ -174,10 +185,8 @@ export async function pilotReport(store: KVNamespace, from: string, to: string):
   const displayed = events.filter((e) => shown.has(e.offerId));
   const byOffer = new Map(events.map((e) => [e.offerId, e]));
   // Bookings on the offers' own trip dates (not a capped "upcoming" list, which a busy store can cut short).
-  const bookings = [];
-  for (const day of [...new Set(events.map((e) => e.pickupDate))].sort()) {
-    bookings.push(...(await listPaidBookingsForTripRange(store, day, day, { limit: 400 }).catch(() => [])));
-  }
+  const tripDays = [...new Set(events.map((e) => e.pickupDate))].sort();
+  const bookings = (await inGroups(tripDays, (day) => listPaidBookingsForTripRange(store, day, day, { limit: 400 }).catch(() => []))).flat();
   const accepted = bookings.filter((b) => {
     const sj = (b as { smartJourney?: { offerId?: string } }).smartJourney;
     const cancelled = b.status === "cancelled" || b.operationalStatus === "cancelled" || b.status === "refunded";
