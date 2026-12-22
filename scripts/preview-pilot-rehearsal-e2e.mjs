@@ -1437,9 +1437,21 @@ async function main() {
       }
       need(times, `no free pair of times on staging for 26 December (${JSON.stringify(quote).slice(0, 200)})`);
       const apart = (f) => f.legs.reduce((s, l) => s + l.fareGbp, 0);
-      const right = (f) => f.returnDiscount?.percent === 5 && Math.abs(f.totalGbp - apart(f) * 0.95) <= 1 && Math.abs(f.returnDiscount.savingGbp - (apart(f) - f.totalGbp)) < 0.01;
+      // The website calculator's exact one-way fare (before rounding to the pound) and measured drive: the form must match these to the penny rules.
+      const CAR = { saloon: "Standard Saloon (1–4 passengers)", estate: "Estate Car (1–4 passengers)" };
+      const oneWay = async (from, to, time, v) => {
+        const r = await api("POST", "/quote/calculate", { body: { pickupAddress: from, dropoffAddress: to, returnJourney: false, outboundDate: EVENT.day, outboundTime: time, passengers: 2, suitcases: 0, vehicleType: CAR[v], quoteProtocol: "optional-terminal-access-v4" } });
+        const minutes = Number(r.json?.diagnostics?.routeDurationMinutes);
+        need(r.status === 200 && r.json?.ok && r.json.vehicleType === CAR[v] && minutes > 0, `calculator one way HTTP ${r.status} ${v} minutes ${minutes}`);
+        return { exact: Number(r.json.emptyRunNormalAmountGbp) > 0 ? Number(r.json.emptyRunNormalAmountGbp) : Number(r.json.amount), minutes };
+      };
+      const calc = async (home) => Object.fromEntries(await Promise.all(["saloon", "estate"].map(async (v) => [v, [await oneWay(HALL, EVENT.venue, times[0], v), await oneWay(EVENT.venue, home, times[1], v)]])));
+      const expectedTotal = (pair) => Math.round((pair[0].exact + pair[1].exact) * 0.95);
+      const right = (f, pair) => f.returnDiscount?.percent === 5 && f.totalGbp === expectedTotal(pair) && f.legs.every((l, i) => l.fareGbp === Math.round(pair[i].exact)) && Math.abs(f.returnDiscount.savingGbp - (apart(f) - f.totalGbp)) < 0.01;
+      const sums = (c) => ["saloon", "estate"].map((v) => `${v} exact £${c[v][0].exact} + £${c[v][1].exact}, less 5% = £${((c[v][0].exact + c[v][1].exact) * 0.95).toFixed(2)}`).join("; ");
+      const same = await calc(HALL);
       const text = (q) => ["saloon", "estate"].map((v) => `${v} £${q.fares[v].legs.map((l) => l.fareGbp).join(" + £")} = £${q.fares[v].totalGbp}`).join("; ");
-      record("Down Royal return, same address: 5% off both vehicle fares together, Saloon and Estate", right(quote.fares.saloon) && right(quote.fares.estate) ? "PASS" : "FAIL", `${times.join(" / ")}: ${text(quote)}`);
+      record("Down Royal return, same address: 5% off both vehicle fares together, Saloon and Estate", right(quote.fares.saloon, same.saloon) && right(quote.fares.estate, same.estate) ? "PASS" : "FAIL", `${times.join(" / ")}: ${text(quote)} | ${sums(same)}`);
       const home = await api("POST", "/quote/calculate", { body: { pickupAddress: HALL, dropoffAddress: EVENT.venue, returnJourney: true, journeyMode: "return", outboundDate: EVENT.day, outboundTime: times[0], returnDate: EVENT.day, returnTime: times[1], passengers: 2, suitcases: 0, vehicleType: "Standard Saloon (1–4 passengers)", quoteProtocol: "optional-terminal-access-v4" } });
       record("Down Royal return: the same price as the homepage calculator's return", home.status === 200 && Math.abs(Math.round(home.json.amount) - quote.fares.saloon.totalGbp) < 0.01 ? "PASS" : "FAIL", `homepage £${home.json?.amount}; form £${quote.fares.saloon.totalGbp}`);
       const out = await ask({ to_event: leg(HALL, times[0]) });
@@ -1450,7 +1462,8 @@ async function main() {
       const legs = { to_event: leg(HALL, times[0]), from_event: leg(MARKET, times[1]) };
       const mixed = await ask(legs);
       need(mixed.mode === "book", `different addresses: ${JSON.stringify(mixed).slice(0, 200)}`);
-      record("Down Royal return, different drop-off address: still 5% off both fares together", right(mixed.fares.saloon) && right(mixed.fares.estate) ? "PASS" : "FAIL", text(mixed));
+      const apartHome = await calc(MARKET);
+      record("Down Royal return, different drop-off address: still 5% off both fares together", right(mixed.fares.saloon, apartHome.saloon) && right(mixed.fares.estate, apartHome.estate) ? "PASS" : "FAIL", `${text(mixed)} | ${sums(apartHome)}`);
       const fare = mixed.fares.estate;
       const book = (vehicle, expected, waiting = "down-royal-2026-12-22") => api("POST", "/bespoke-quotes/instant-book", { body: {
         category: "event", customerName: "Pilot Test Down Royal", customerEmail: nextEmail(), customerPhone: "07700 900461", passengers: 2, eventId: EVENT.eventId,
@@ -1469,18 +1482,23 @@ async function main() {
       let status = null;
       for (let i = 0; i < 20; i++) {
         status = (await api("POST", "/bespoke-quotes/payment-status", { body: { token, checkoutId: id } })).json;
-        if (status?.quote?.status === "CONFIRMED" && status.paidBooking) break;
+        if (status?.quote?.status === "CONFIRMED") break;
         await sleep(3000);
       }
       const label = Number(String(paid.label).replace(/[^\d.]/g, ""));
-      record("Down Royal, different addresses, Estate: paid on Stripe's test page for exactly the discounted price; the Google Ads value is the same", label === fare.totalGbp && status?.quote?.status === "CONFIRMED" && status?.paidBooking?.valueGbp === fare.totalGbp ? "PASS" : "FAIL", `form £${fare.totalGbp}; Stripe button "${paid.label}"; booking ${status?.quote?.status}; Google Ads value £${status?.paidBooking?.valueGbp}`);
+      record("Down Royal, different addresses, Estate: paid on Stripe's test page for exactly the discounted price, and confirmed", label === fare.totalGbp && status?.quote?.status === "CONFIRMED" ? "PASS" : "FAIL", `form £${fare.totalGbp}; Stripe button "${paid.label}"; booking ${status?.quote?.status}`);
+      // By design (instantPaidBooking): Stripe test payments and previews never report. The live value is covered by check-event-instant-booking.ts.
+      record("Down Royal: a test payment reports nothing to Google Ads", status?.quote?.status === "CONFIRMED" && status.paidBooking === undefined ? "PASS" : "FAIL", `paidBooking ${JSON.stringify(status?.paidBooking)}`);
       const kept = (await claimsOn(EVENT.day)).filter((r) => r.stage === "confirmed" && held.some((h) => h.startMs === r.startMs && h.endMs === r.endMs));
       const mins = held.map((h) => Math.round((h.endMs - h.startMs) / 60_000));
-      record("Down Royal: both journeys reserved on the one driver, each with its drive, 20 minutes' traffic, 10 minutes' waiting and the margins", held.length === 2 && kept.length === 2 && mins.every((m) => m > 30 + 30 + 60) && held.every((h) => h.driver === "owner") ? "PASS" : "FAIL", `held ${held.map((h) => span(h)).join(", ")}; confirmed ${kept.length} of 2 (margins 60, traffic and waiting 30, the rest is the drive)`);
-      const clash = await ask({ to_event: leg(HALL, times[0]) });
+      record("Down Royal: both journeys reserved on the one driver, each with its drive, 20 minutes' traffic, 10 minutes' waiting and the margins", held.length === 2 && kept.length === 2 && mins.every((m, i) => Math.abs(m - (Math.ceil(apartHome.estate[i].minutes) + 20 + 10 + 60)) <= 1) && held.every((h) => h.driver === "owner") ? "PASS" : "FAIL", `held ${held.map((h) => span(h)).join(", ")}; confirmed ${kept.length} of 2 (measured drives ${apartHome.estate.map((x) => x.minutes).join(" and ")} min + 20 traffic + 10 waiting + 60 margins)`);
+      // 45 minutes after the paid collection: taken, with later times still inside the three hours the form looks at.
+      const near = `${String(Math.floor((Number(times[1].slice(0, 2)) * 60 + Number(times[1].slice(3)) + 45) / 60)).padStart(2, "0")}:${String((Number(times[1].slice(3)) + 45) % 60).padStart(2, "0")}`;
+      const clash = await ask({ from_event: leg(HALL, near) });
       const other = clash.mode === "unavailable" ? clash.legs[0].alternatives : [];
-      const again = other.length ? await ask({ to_event: leg(HALL, other[0]) }) : null;
-      record("Down Royal: the next customer is refused that time and offered others at the full fare", clash.mode === "unavailable" && (!again || (again.mode === "book" && again.fares.saloon.totalGbp === out.fares.saloon.totalGbp)) ? "PASS" : "FAIL", `${clash.mode}; other times ${other.join(", ") || "none that day"}; first at £${again?.fares?.saloon?.totalGbp ?? "-"}`);
+      const again = other.length ? await ask({ from_event: leg(HALL, other[0]) }) : null;
+      const fullFare = other.length ? await oneWay(EVENT.venue, HALL, other[0], "saloon") : null;
+      record("Down Royal: the next customer is refused that time and offered others at the full fare", clash.mode === "unavailable" && again?.mode === "book" && again.fares.saloon.totalGbp === Math.round(fullFare.exact) && !again.fares.saloon.returnDiscount ? "PASS" : "FAIL", `${near} ${clash.mode}; other times ${other.join(", ") || "none"}; first at £${again?.fares?.saloon?.totalGbp ?? "-"} (calculator £${fullFare?.exact ?? "-"})`);
 
       // A concert quotation, home to a different address: the fare suggested to the owner has the 5% in it.
       const day = isoDate(47);
