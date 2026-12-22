@@ -1,50 +1,35 @@
 import { BUSINESS_NAME } from "./business-email";
 import { renderBrandedEmail, type RenderedBrandedEmail } from "./branded-email-template";
-import {
-  firstNameFromCustomerName,
-  formatReturnOfferPercent,
-  type ReturnOfferDirection,
-} from "./return-offer";
+import { firstNameFromCustomerName, formatReturnOfferPercent } from "./return-offer";
+import { formatUkDate, todayLondonDate } from "./uk-time";
 
 export type ReturnOfferEmail = RenderedBrandedEmail;
 
+/** The 5% loyalty offer email (owner wording, 21 Dec 2026), for any future airport transfer. */
 export function buildReturnOfferEmail(input: {
-  direction: ReturnOfferDirection;
   customerName: string;
-  airportName: string;
   ctaUrl: string;
+  expiresAt?: string;
 }): ReturnOfferEmail {
-  const first = firstNameFromCustomerName(input.customerName);
-  const airport = input.airportName.trim() || "the airport";
   const saving = formatReturnOfferPercent();
-  const visitor = input.direction === "airport_to_local";
-  const subject = visitor
-    ? `Need a transfer back to the airport? Save ${saving}`
-    : `Need your journey home? Save ${saving} on your return`;
-
+  const until = input.expiresAt ? formatUkDate(todayLondonDate(new Date(input.expiresAt))) : "";
   return renderBrandedEmail({
-    subject,
-    eyebrow: visitor ? "Return airport transfer" : "Return journey offer",
-    headline: subject,
-    preheader: `Your ${saving} return saving will be applied automatically.`,
+    subject: `A little thank you: ${saving} off your next airport transfer`,
+    eyebrow: "A little thank you",
+    headline: `${saving} off your next airport transfer`,
+    preheader: `Your exclusive ${saving} discount will be applied automatically.`,
     paragraphs: [
-      `Hi ${first},`,
-      visitor
-        ? "We hope you’re enjoying your stay."
-        : `Thanks for booking your journey to ${airport} with ${BUSINESS_NAME}.`,
-      visitor
-        ? `If you haven’t arranged your journey back to ${airport} yet, you can book your airport transfer with ${BUSINESS_NAME} and save ${saving}.`
-        : `If you haven’t arranged your journey home yet, you can book your return airport transfer with us and save ${saving}.`,
-      "Use the button below and we’ll reverse your original journey for you.",
-      visitor
-        ? "You can change the pickup date, time or location before booking."
-        : "You can change the date, time or locations before booking.",
+      `Hi ${firstNameFromCustomerName(input.customerName)},`,
+      `Thank you for choosing ${BUSINESS_NAME}.`,
+      `As a valued customer, we’re delighted to offer you an exclusive ${saving} discount on your next airport transfer.`,
+      "Whether you’re returning home, flying through a different airport or planning your next trip, use your personalised link below to choose your pickup location, destination, date and time.",
+      `Your exclusive ${saving} discount will be applied automatically.`,
     ],
-    button: {
-      label: visitor ? `Book My Airport Return & Save ${saving}` : `Book My Return & Save ${saving}`,
-      url: input.ctaUrl,
-    },
+    button: { label: `Claim my ${saving} discount`, url: input.ctaUrl },
     showPaymentBadges: true,
-    closingParagraphs: [`Your ${saving} return saving will be applied automatically.`],
+    closingParagraphs: [
+      `Your offer is personal to you and can be used once${until ? `, until ${until}` : " within 12 months"}. It can’t be combined with other discounts.`,
+      "We look forward to welcoming you again!",
+    ],
   });
 }

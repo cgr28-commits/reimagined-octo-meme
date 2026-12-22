@@ -3,9 +3,10 @@
  *
  * Canonical state after finalize: PaidBookingRecord (KV booking:ref:{ref}).
  *
- * Customer self-service (material or schedule):
- * - ≤24h before confirmed pickup (Europe/London): blocked — contact required.
- * - >24h: one self-service amendment allowed (quota), always server-repriced.
+ * Customers never change a booking themselves (owner, 21 Dec 2026). They send a change request
+ * (shared/booking-change.ts) that the owner approves, rejects or answers with an alternative:
+ * - ≤24h before confirmed pickup (Europe/London): journey changes are not taken online — contact required.
+ * - Any extra payment is taken only after approval; the booking changes only once it is paid.
  *
  * Owner/admin may amend anytime (completed-journey protections still apply)
  * and may optionally override the authoritative fare (audit logged).
@@ -552,6 +553,11 @@ export function validatePendingAmendmentForPayment(input: {
   booking: PaidBookingRecord;
   amendmentId?: string;
   now?: Date;
+  /**
+   * Stripe has already confirmed this payment. The time limit was checked when the page was made and the
+   * page closes before the offer ends, so a customer who paid in time is never refused here.
+   */
+  alreadyPaid?: boolean;
 }): ValidatePendingAmendmentResult {
   const now = input.now ?? new Date();
   const booking = input.booking;
@@ -590,7 +596,17 @@ export function validatePendingAmendmentForPayment(input: {
     };
   }
 
-  if (isPendingAmendmentExpired(pending, now)) {
+  // The owner approves every customer change before anything can be paid (21 Dec 2026).
+  if (!pending.ownerApprovedAt && !input.alreadyPaid) {
+    return {
+      ok: false,
+      reason: "approval_required",
+      message: "This change needs our approval first. Please send a change request.",
+      booking,
+    };
+  }
+
+  if (!(input.alreadyPaid && pending.ownerApprovedAt) && isPendingAmendmentExpired(pending, now)) {
     return {
       ok: false,
       reason: "expired",
@@ -599,8 +615,9 @@ export function validatePendingAmendmentForPayment(input: {
     };
   }
 
-  // 24h gate uses the *confirmed* (current) pickup — cannot escape late policy mid-top-up.
-  if (isWithin24HoursOfPickup(booking.tripDate, booking.tripTime, now)) {
+  // 24h gate uses the *confirmed* (current) pickup — cannot escape late policy mid-top-up. A change the
+  // owner has approved himself is his decision, and its own time limit applies instead.
+  if (!pending.ownerApprovedAt && isWithin24HoursOfPickup(booking.tripDate, booking.tripTime, now)) {
     return {
       ok: false,
       reason: "within_24_hours",
@@ -634,6 +651,8 @@ export function buildHigherFarePendingAmendment(input: {
   newFare: number;
   proposed: Record<string, string | number | boolean | null | undefined>;
   createdBy?: "Owner" | "Customer";
+  ownerApprovedAt?: string;
+  expiresAt?: string;
   now?: Date;
 }): PendingBookingAmendment {
   const now = input.now ?? new Date();
@@ -642,8 +661,9 @@ export function buildHigherFarePendingAmendment(input: {
   return {
     amendmentId,
     createdAt: now.toISOString(),
-    expiresAt: computePendingAmendmentExpiresAt(now),
+    expiresAt: input.expiresAt ?? computePendingAmendmentExpiresAt(now),
     createdBy: input.createdBy ?? "Customer",
+    ...(input.ownerApprovedAt ? { ownerApprovedAt: input.ownerApprovedAt } : {}),
     proposed: input.proposed,
     previousFare: fare.previousFare,
     newFare: fare.newFare,

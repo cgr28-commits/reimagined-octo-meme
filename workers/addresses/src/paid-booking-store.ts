@@ -765,6 +765,8 @@ export type PaidBookingUpdateFields = Partial<
     | "tripTime"
     | "pickupLabel"
     | "dropoffLabel"
+    | "pickupPlaceId"
+    | "dropoffPlaceId"
     | "mobileNumber"
     | "tripLabel"
     | "customerName"

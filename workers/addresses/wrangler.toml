@@ -89,6 +89,12 @@ class_name = "SocialCentre"
 name = "REVIEW_SEQUENCES"
 class_name = "ReviewSequences"
 
+# Booking change requests (every customer change waits for the owner) and single use of each 5% loyalty
+# offer (owner brief, 21 Dec 2026). Additive: creates the new class only.
+[[durable_objects.bindings]]
+name = "BOOKING_CHANGES"
+class_name = "BookingChanges"
+
 [[migrations]]
 tag = "v1-refund-coordinator"
 new_sqlite_classes = ["RefundCoordinator"]
@@ -146,6 +152,12 @@ new_sqlite_classes = ["SocialCentre"]
 [[migrations]]
 tag = "v12-review-sequences"
 new_sqlite_classes = ["ReviewSequences"]
+
+# Booking change requests and loyalty offer claims (additive, new class only). Take the next free tag if
+# another PR merges first.
+[[migrations]]
+tag = "v13-booking-changes"
+new_sqlite_classes = ["BookingChanges"]
 
 [build]
 command = "node ../../scripts/sync-worker-shared.mjs && npm run typecheck"

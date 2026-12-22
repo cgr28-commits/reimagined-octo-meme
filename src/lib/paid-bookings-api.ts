@@ -167,10 +167,11 @@ export type OwnerPaidBookingSummary = Pick<
   returnOffer?: {
     eligible: boolean;
     reason?: string;
-    type?: string;
     status?: string;
     scheduledAt?: string;
     sentAt?: string;
+    expiresAt?: string;
+    whatsAppPreparedAt?: string;
     redeemed?: boolean;
     returnBookingPaymentReference?: string;
     canSendNow?: boolean;
@@ -774,6 +775,9 @@ export async function editOwnerPaidBooking(
 }
 
 export type SendManualReturnOfferResult = {
+  /** WhatsApp only: the ready message, and a link that opens the customer's chat with it filled in. */
+  message?: string;
+  whatsAppUrl?: string;
   ok: boolean;
   paymentReference: string;
   customerEmail?: string;
@@ -783,9 +787,11 @@ export type SendManualReturnOfferResult = {
   reason?: string;
 };
 
+/** 5% loyalty offer: "email" sends it; "whatsapp" only prepares the message for the owner to send. */
 export async function sendManualReturnOfferNow(
   ownerKey: string,
   paymentReference: string,
+  channel: "email" | "whatsapp" = "email",
 ): Promise<SendManualReturnOfferResult> {
   const response = await fetch(`${WORKER_BASE}/paid-bookings/return-offer/send`, {
     method: "POST",
@@ -794,7 +800,7 @@ export async function sendManualReturnOfferNow(
       "Content-Type": "application/json",
       "X-Owner-Key": ownerKey.trim(),
     },
-    body: JSON.stringify({ paymentReference }),
+    body: JSON.stringify({ paymentReference, channel }),
   });
   const payload = await parseJson(response);
   const returnOffer =
@@ -807,7 +813,7 @@ export async function sendManualReturnOfferNow(
       paymentReference,
       returnOffer,
       reason: typeof payload.reason === "string" ? payload.reason : undefined,
-      error: String(payload.error ?? "Failed to send return offer"),
+      error: String(payload.error ?? "The offer could not be prepared"),
     };
   }
   return {
@@ -815,6 +821,8 @@ export async function sendManualReturnOfferNow(
     paymentReference: String(payload.paymentReference ?? paymentReference),
     customerEmail: typeof payload.customerEmail === "string" ? payload.customerEmail : undefined,
     sentAt: typeof payload.sentAt === "string" ? payload.sentAt : undefined,
+    message: typeof payload.message === "string" ? payload.message : undefined,
+    whatsAppUrl: typeof payload.whatsAppUrl === "string" ? payload.whatsAppUrl : undefined,
     returnOffer,
   };
 }

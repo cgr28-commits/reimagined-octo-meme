@@ -210,7 +210,7 @@ export function formatCustomerPromoPricingHtmlRows(
   }
   if ((fields.returnOfferSavingGbp ?? 0) > 0) {
     rows.push({
-      label: "Return journey saving",
+      label: "Loyalty offer saving",
       value: `−${formatGbpFare(fields.returnOfferSavingGbp ?? 0)}`,
     });
   }

@@ -84,7 +84,8 @@ export function TooSoonCheckoutNotice({
   overnight = false,
 }: {
   leadHours: number;
-  onChooseAnotherTime: () => void;
+  /** Left out on quotes for an agreed time, which the customer can't move. */
+  onChooseAnotherTime?: () => void;
   /** Too soon only because we're closed overnight (22:00–07:00). */
   overnight?: boolean;
 }) {
@@ -102,13 +103,15 @@ export function TooSoonCheckoutNotice({
         <p className="text-sm font-semibold leading-snug text-white">{overnightTooSoonHeading()}</p>
         <p className="mt-1 text-xs leading-snug text-white/80 sm:text-sm">{first}</p>
         <p className="mt-1 text-xs leading-snug text-white/80 sm:text-sm">{second}</p>
-        <button
-          type="button"
-          onClick={onChooseAnotherTime}
-          className="btn-secondary mt-3 min-h-11 w-full"
-        >
-          {CHOOSE_ANOTHER_PICKUP_TIME_LABEL}
-        </button>
+        {onChooseAnotherTime ? (
+          <button
+            type="button"
+            onClick={onChooseAnotherTime}
+            className="btn-secondary mt-3 min-h-11 w-full"
+          >
+            {CHOOSE_ANOTHER_PICKUP_TIME_LABEL}
+          </button>
+        ) : null}
       </div>
     );
   }
@@ -124,16 +127,24 @@ export function TooSoonCheckoutNotice({
         My Airport Taxi NI specialises in pre-booked airport transfers, so we’re unable to guarantee
         immediate pickups.
       </p>
-      <p className="mt-1 text-xs leading-snug text-white/80 sm:text-sm">
-        Please choose a pickup time at least {leadTimeHoursLabel(hours)} from now.
-      </p>
-      <button
-        type="button"
-        onClick={onChooseAnotherTime}
-        className="btn-secondary mt-3 min-h-11 w-full"
-      >
-        {CHOOSE_ANOTHER_PICKUP_TIME_LABEL}
-      </button>
+      {onChooseAnotherTime ? (
+        <>
+          <p className="mt-1 text-xs leading-snug text-white/80 sm:text-sm">
+            Please choose a pickup time at least {leadTimeHoursLabel(hours)} from now.
+          </p>
+          <button
+            type="button"
+            onClick={onChooseAnotherTime}
+            className="btn-secondary mt-3 min-h-11 w-full"
+          >
+            {CHOOSE_ANOTHER_PICKUP_TIME_LABEL}
+          </button>
+        </>
+      ) : (
+        <p className="mt-1 text-xs leading-snug text-white/80 sm:text-sm">
+          Pickups need at least {leadTimeHoursLabel(hours)} notice. Please message us on WhatsApp to arrange a new time.
+        </p>
+      )}
     </div>
   );
 }

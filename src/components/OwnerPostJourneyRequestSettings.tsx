@@ -63,9 +63,9 @@ export default function OwnerPostJourneyRequestSettings({ ownerKey, settings, on
     try {
       const saved = await setReturnOfferEmails(ownerKey, !offersOn);
       onSaved(saved);
-      setMessage(offersOn ? "Automatic return offers switched off." : "Automatic return offers on for new bookings.");
+      setMessage(offersOn ? "Automatic 5% offers switched off." : "Automatic 5% offers on for new bookings.");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not save return offer settings.");
+      setError(err instanceof Error ? err.message : "Could not save the 5% offer setting.");
     } finally {
       setSaving(false);
     }
@@ -83,17 +83,18 @@ export default function OwnerPostJourneyRequestSettings({ ownerKey, settings, on
 
       <div className="mt-4 flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <p className="font-semibold text-white">Automatic 5% return journey emails · {loaded ? (offersOn ? "On" : "Off") : "Loading…"}</p>
+          <p className="font-semibold text-white">Automatic 5% loyalty offer emails · {loaded ? (offersOn ? "On" : "Off") : "Loading…"}</p>
           <p className="mt-1 text-sm text-white/65">
             Email one offer for each eligible one-way booking made after you switch this on.
-            Customers who already booked a return are skipped. Manual offers stay available.
+            Customers who already booked a return are skipped. Each offer works once, on any airport transfer, for
+            12 months. You can still send one yourself from any completed booking.
           </p>
         </div>
         <button
           type="button"
           role="switch"
           aria-checked={offersOn}
-          aria-label="Automatic 5% return journey emails"
+          aria-label="Automatic 5% loyalty offer emails"
           disabled={saving || !loaded}
           onClick={() => void toggleOffers()}
           className={`relative mt-1 inline-flex h-8 w-14 shrink-0 items-center rounded-full transition-colors disabled:opacity-60 ${

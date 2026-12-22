@@ -55,6 +55,11 @@ export type PendingBookingAmendment = {
   /** ISO expiry — unpaid proposals must not be payable after this. */
   expiresAt: string;
   createdBy: "Owner" | "Customer";
+  /**
+   * When the owner approved this change. Required before a payment page can be made (21 Dec 2026).
+   * Only an amendment started before that rule can be without it.
+   */
+  ownerApprovedAt?: string;
   proposed: Record<string, string | number | boolean | null | undefined>;
   previousFare: number;
   newFare: number;

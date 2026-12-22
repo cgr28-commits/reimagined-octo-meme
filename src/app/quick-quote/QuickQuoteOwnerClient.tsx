@@ -3,6 +3,7 @@
 import { useDashboardTerminalAccessFees } from "@/lib/use-dashboard-terminal-access";
 import { useEffect, useMemo, useRef, useState } from "react";
 import AddressInput from "@/components/AddressInput";
+import OwnerSentQuotes from "@/components/OwnerSentQuotes";
 import { ownerFareBreakdownLines, type OwnerFareBreakdown } from "@/lib/owner-fare-breakdown";
 import CombinedAirportAccessSelector from "@/components/CombinedAirportAccessSelector";
 import ExpressDropOffSelector from "@/components/ExpressDropOffSelector";
@@ -1700,6 +1701,8 @@ onSelectedChange={(selected) => {
           ) : null}
         </section>
       ) : null}
+
+      <OwnerSentQuotes ownerKey={ownerKey} refreshKey={bookingUrl} />
     </div>
   );
 }

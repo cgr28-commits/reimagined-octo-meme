@@ -945,7 +945,7 @@ export async function setReturnOfferEmails(ownerKey: string, enabled: boolean): 
   const payload = await parseJson(response);
   const saved = payload.settings as BookingSettings | undefined;
   if (!response.ok || !saved || Boolean(saved.returnOffersEnabledSince) !== enabled) {
-    throw new Error("Could not confirm the return offer setting. Refresh to check.");
+    throw new Error("Could not confirm the 5% offer setting. Refresh to check.");
   }
   return saved;
 }

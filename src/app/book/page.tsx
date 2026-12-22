@@ -7,8 +7,8 @@ import ReturnOfferBookClient from "./ReturnOfferBookClient";
 import StandaloneBrandBar from "@/components/StandaloneBrandBar";
 
 export const metadata: Metadata = {
-  title: "Book your return | My Airport Taxi NI",
-  description: "Book your return airport transfer with a 5% return journey saving.",
+  title: "Your 5% offer | My Airport Taxi NI",
+  description: "Book your next airport transfer with your personal 5% discount.",
   robots: { index: false, follow: false },
 };
 

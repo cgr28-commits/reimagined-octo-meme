@@ -47,8 +47,7 @@ import {
   attachCalendarEventIdToTrackingJob,
   findTrackingJobsByPaymentReference,
 } from "./tracking-store";
-import { getReturnOfferByTokenHash, markReturnOfferRedeemed } from "./return-offer-store";
-import { hashReturnOfferToken } from "../shared/return-offer";
+import { redeemLoyaltyOfferForBooking } from "./loyalty-offer-claims";
 import { maybeRecordMarketingFromPayload } from "./marketing-handlers";
 import { trySendBrandedCustomerEmail, trySendOwnerOperationalEmail } from "./worker-email";
 import { paidConfirmationRoutesToEmailCentre, sendPaidConfirmationViaEmailCentre } from "./paid-confirmation-email";
@@ -677,6 +676,18 @@ async function finalizePaidCheckoutOnce(input: {
     });
   }
 
+  // 5% loyalty offer: spent only now, with the booking paid and saved. Read from the booking itself, so a
+  // short-notice request the owner approved later spends it too. Never blocks the confirmation.
+  if (bookingForSave.returnOfferOriginalPaymentReference && paymentReference) {
+    await redeemLoyaltyOfferForBooking(env as never, {
+      offerRef: bookingForSave.returnOfferOriginalPaymentReference,
+      bookingReference: paymentReference,
+      alertOwner: async (subject, body) => {
+        await trySendOwnerOperationalEmail(env, { to: ownerInbox(env), subject, body });
+      },
+    });
+  }
+
   if (
     paidBookingStoreConfigured(env.TRACKING_STORE) &&
     paymentReference &&
@@ -881,17 +892,6 @@ async function finalizePaidCheckoutOnce(input: {
         paymentReference,
         checkoutId,
       });
-    }
-    if (pending?.returnOfferToken && pending.returnOfferOriginalPaymentReference) {
-      const tokenHash = await hashReturnOfferToken(pending.returnOfferToken);
-      const offer = await getReturnOfferByTokenHash(env.TRACKING_STORE, tokenHash);
-      if (offer && offer.status === "SENT") {
-        await markReturnOfferRedeemed(
-          env.TRACKING_STORE,
-          offer.originalPaymentReference,
-          paymentReference,
-        );
-      }
     }
   }
 

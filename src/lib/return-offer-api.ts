@@ -14,7 +14,7 @@ export async function fetchReturnOfferByToken(
 ): Promise<ReturnOfferLookupResult> {
   const trimmed = token.trim();
   if (!trimmed) {
-    return { ok: false, error: "This return offer link is invalid." };
+    return { ok: false, error: "This offer link is invalid." };
   }
   const url = new URL("/return-offers/by-token", `${WORKER_BASE}/`);
   url.searchParams.set("t", trimmed);
@@ -32,7 +32,7 @@ export async function fetchReturnOfferByToken(
       error:
         typeof payload?.error === "string"
           ? payload.error
-          : "This return offer link is invalid or no longer available.",
+          : "This offer link is invalid or no longer available.",
       reason: payload?.reason,
     };
   }

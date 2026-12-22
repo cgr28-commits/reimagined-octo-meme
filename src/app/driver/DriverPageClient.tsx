@@ -16,6 +16,8 @@ import {
 import OwnerA2aQuotesPanel from "@/components/OwnerA2aQuotesPanel";
 import OwnerBespokeRequestsPanel from "@/components/OwnerBespokeRequestsPanel";
 import OwnerGolfEnquiriesPanel from "@/components/OwnerGolfEnquiriesPanel";
+import OwnerSentQuotes from "@/components/OwnerSentQuotes";
+import OwnerBookingChangesPanel, { BookingChangesCard } from "@/components/OwnerBookingChangesPanel";
 import OwnerEmailCentrePanel from "@/components/OwnerEmailCentrePanel";
 import OwnerBelfastEventsPanel from "@/components/OwnerBelfastEventsPanel";
 import OwnerEventToursPanel from "@/components/OwnerEventToursPanel";
@@ -2908,6 +2910,20 @@ export default function DriverPageClient({
     window.scrollTo({ top: 0 });
   }, []);
 
+  // A tapped "new change request" alert or email link opens the requests straight away.
+  useEffect(() => {
+    if (!isOwnerPortal) return;
+    const open = () => {
+      if (window.location.hash !== "#changes") return;
+      setOwnerToolTab("booking-changes");
+      setMobileShowingClassic(true);
+      window.history.replaceState({}, "", window.location.pathname + window.location.search);
+    };
+    open();
+    window.addEventListener("hashchange", open);
+    return () => window.removeEventListener("hashchange", open);
+  }, [isOwnerPortal]);
+
   // In the mobile layout, the existing tools' own "Back to More" returns to the mobile dashboard.
   useEffect(() => {
     if (ownerUi === "mobile" && mobileShowingClassic && ownerToolTab === "more") {
@@ -3753,6 +3769,13 @@ export default function DriverPageClient({
                 </div>
               ) : null}
 
+              {isOwnerView && savedKey && ownerToolTab === "booking-changes" ? (
+                <div role="tabpanel" aria-label="Booking Change Requests">
+                  <OwnerToolBackBar title="Booking changes" onBack={() => setOwnerToolTab("more")} />
+                  <OwnerBookingChangesPanel ownerKey={savedKey} />
+                </div>
+              ) : null}
+
               {isOwnerView && savedKey && ownerToolTab === "golf-enquiries" ? (
                 <div role="tabpanel" aria-label="Golf enquiries" data-bespoke-owner-panel>
                   <OwnerToolBackBar title="Golf enquiries" onBack={() => setOwnerToolTab("more")} />
@@ -3798,6 +3821,7 @@ export default function DriverPageClient({
                   aria-labelledby="owner-tool-tab-personal-quotes"
                 >
                   <OwnerPersonalQuotesPanel ownerKey={savedKey} />
+                  <div className="mt-5"><OwnerSentQuotes ownerKey={savedKey} /></div>
                 </div>
               ) : null}
 
@@ -3817,6 +3841,7 @@ export default function DriverPageClient({
                 role="tabpanel"
                 aria-labelledby="owner-tool-tab-jobs"
               >
+              {!mobileLayout ? <BookingChangesCard ownerKey={savedKey} onOpen={() => setOwnerToolTab("booking-changes")} /> : null}
               <OwnerLiveAvailabilityCard
                 ownerKey={savedKey}
                 onOpenAvailability={() => setOwnerToolTab("availability")}

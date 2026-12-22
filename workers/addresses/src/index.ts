@@ -387,8 +387,7 @@ import {
 import { processDailyQuoteReport } from "./daily-quote-report";
 import {
   handleCustomerAmendLookup,
-  handleCustomerAmendSchedule,
-  handleCustomerAmendPay,
+  handleCustomerAmendRetired,
   handleCustomerAmendReturn,
   handleCustomerAmendAbandon,
   isPaidBookingAmendLookupPath,
@@ -397,6 +396,7 @@ import {
   isPaidBookingAmendReturnPath,
   isPaidBookingAmendAbandonPath,
 } from "./booking-amendment-handlers";
+import { handleCustomerChangeRequest, handleOwnerChangeRequests, isCustomerChangeRequestPath, isOwnerChangeRequestPath, sweepBookingChanges } from "./booking-change-requests";
 import { handleDriverUpdateBookingRequest } from "./driver-booking-handlers";
 import {
   handleDriverAssignRequest,
@@ -438,6 +438,11 @@ export { SocialCentre } from "./social-centre-do";
 // Google review sequence (owner brief, 19 Dec 2026): sequence records, click tokens and stop lists.
 // Inert until the owner switches the sequence on in the dashboard; today's single request is unchanged.
 export { ReviewSequences } from "./review-sequence-do";
+// Booking change requests and single use of each 5% loyalty offer (owner brief, 21 Dec 2026).
+export { BookingChanges } from "./booking-changes-do";
+import { claimLoyaltyOffer, moveLoyaltyClaim, releaseLoyaltyClaim, releaseLoyaltyOfferForCheckout, type LoyaltyClaim } from "./loyalty-offer-claims";
+import { loyaltyOfferProblemMessage } from "../shared/loyalty-offer";
+import { QUOTE_LOCKED_CODE, QUOTE_LOCK_MESSAGE, changesLockedSchedule } from "../shared/quote-lock";
 import { processDueReviewStages, recordBookingReviewNotice, refreshReviewSequenceStatuses, retryQueuedBookingReviewNotices, runReviewDailyTasks } from "./review-sequence";
 import { handleReviewSequenceRequest, isReviewSequencePath } from "./review-sequence-routes";
 import { handleSocialCentreRoute, isSocialCentrePath } from "./social-centre";
@@ -580,7 +585,9 @@ import {
 } from "./quote-stats";
 import { handleQuoteAvailabilityRequest, handleQuoteCalculateRequest } from "./quote-handlers";
 import {
+  handleOwnerAmendQuickQuote,
   handleOwnerCreateQuickQuote,
+  handleOwnerListQuickQuotes,
   handlePublicQuickQuoteLookup,
   handlePublicQuickQuoteReschedule,
   parseQuickQuoteSchedule,
@@ -613,6 +620,7 @@ import {
   parseQuickQuoteVehicleChoice,
   quickQuoteAmountsEqual,
   quickQuoteCalculatedAmount,
+  quickQuoteLockedFields,
   quickQuoteCheckoutStandardWebsiteAmount,
   quickQuoteMaxPassengersForVehicle,
   isApprovedQuickQuoteStoredFare,
@@ -834,6 +842,8 @@ type Env = {
   SOCIAL_CENTRE?: DurableObjectNamespace;
   /** Google review sequence store (one Durable Object). Unused until the owner switches the sequence on. */
   REVIEW_SEQUENCES?: DurableObjectNamespace;
+  /** Booking change requests and loyalty offer claims. */
+  BOOKING_CHANGES?: DurableObjectNamespace;
   /** "1" only when the website build shows the booking-form line (owner approval needed). Unset = off. */
   REVIEW_NOTICE_SITE_LIVE?: string;
   RESEND_EMAIL_EVENTS_SECRET?: string;
@@ -2445,6 +2455,7 @@ async function handlePaymentRequest(
   let personalQuotedAmount: number | undefined;
   const returnOfferToken = String(body.returnOfferToken ?? "").trim() || undefined;
   let returnOfferOriginalPaymentReference: string | undefined;
+  let loyaltyClaim: LoyaltyClaim | null = null;
   // Email promo code (open website bookings only). Terms, eligibility and the discount are
   // all decided here on the server; the browser only names the code it wants to use.
   const promoCodeRaw = String(body.promoCode ?? "").trim();
@@ -2652,7 +2663,7 @@ async function handlePaymentRequest(
       },
     );
     if (!resolved.ok) {
-      return json({ error: resolved.error }, resolved.status, origin);
+      return json({ error: resolved.error, ...(resolved.code ? { code: resolved.code } : {}) }, resolved.status, origin);
     }
     // Live-priced quotes: never charge a different amount from the one the
     // customer accepted on their link. A changed price asks them to refresh.
@@ -2762,6 +2773,10 @@ async function handlePaymentRequest(
         Boolean(record.journey.returnJourney),
       );
       if (!("error" in requested) && quickQuoteScheduleChanged(record.journey, requested)) {
+        const locked = quickQuoteLockedFields(record);
+        if (changesLockedSchedule(record.journey, locked, requested)) {
+          return json({ error: QUOTE_LOCK_MESSAGE, code: QUOTE_LOCKED_CODE }, 409, origin);
+        }
         return json(
           {
             error: "The price needs updating for your new pickup time. Please check the updated price and try again.",
@@ -3639,11 +3654,14 @@ async function handlePaymentRequest(
         pickupLabel: booking.pickupLabel,
         dropoffLabel: booking.dropoffLabel,
         returnJourney: Boolean(booking.returnJourney),
+        isAirportTransfer: Boolean(airportContext.airportCode || airportContext.isAirportToAirport),
       });
-      if (resolvedOffer.ok) {
-        returnOfferDiscountRate = resolvedOffer.discountRate;
-        returnOfferOriginalPaymentReference = resolvedOffer.record.originalPaymentReference;
+      // A link that can't be used is refused in words; the full price is never charged instead.
+      if (!resolvedOffer.ok) {
+        return json({ error: loyaltyOfferProblemMessage(resolvedOffer.reason), code: "loyalty_offer_unavailable", reason: resolvedOffer.reason }, 409, origin);
       }
+      returnOfferDiscountRate = resolvedOffer.discountRate;
+      returnOfferOriginalPaymentReference = resolvedOffer.record.originalPaymentReference;
     }
     // Belt and braces for the rule above: a return-offer discount and a Smart Journey fare never combine.
     if (smartJourneyCheckout && returnOfferDiscountRate > 0) {
@@ -3746,7 +3764,7 @@ async function handlePaymentRequest(
       }
     }
 
-    if (promoCodeRequested) {
+    if (promoCodeRequested || returnOfferDiscountRate > 0) {
       // A signed quote receipt already carries any Empty Run (special price) saving; check
       // whether this journey gets one so a promo code is never stacked on top of it.
       if (receiptClaims && !emptyRunAppliedToFare) {
@@ -3775,6 +3793,12 @@ async function handlePaymentRequest(
         });
         if (special?.applied) emptyRunAppliedToFare = true;
       }
+      // The 5% loyalty offer never goes on top of a special price either.
+      if (returnOfferDiscountRate > 0 && emptyRunAppliedToFare) {
+        return json({ error: loyaltyOfferProblemMessage("not_combinable"), code: "loyalty_offer_unavailable", reason: "not_combinable" }, 409, origin);
+      }
+    }
+    if (promoCodeRequested) {
       const promoReturnBlocked = promoBlockedByReturnDiscount(
         Boolean(booking.returnJourney),
         ownerPricingEngineOptions(pricing).returnDiscountRate,
@@ -4153,6 +4177,18 @@ async function handlePaymentRequest(
     promoReservation = { code: promoTerms.code, key: tempKey };
   }
 
+  // The 5% loyalty offer: one booking can hold it at a time. The customer's own earlier unpaid page for it
+  // is closed first (and its time let go), so only the newest price can ever be paid.
+  if (returnOfferOriginalPaymentReference) {
+    const claimed = await claimLoyaltyOffer(env, returnOfferOriginalPaymentReference, {
+      onPageClosed: (reference) => releaseCheckout(env as never, reference, "replaced by the customer's newer 5% offer page", undefined, { onlyIfHeld: true }),
+    });
+    if (!claimed.ok) {
+      return json({ error: loyaltyOfferProblemMessage(claimed.reason), code: "loyalty_offer_unavailable", reason: claimed.reason }, 409, origin);
+    }
+    loyaltyClaim = claimed.claim;
+  }
+
   // Short-notice window: save request — do NOT open SumUp. Luggage quantity does not hold payment.
   if (!shortNoticeToken && !a2aQuoteToken) {
     const notice = await shouldForceShortNotice(env.TRACKING_STORE, booking);
@@ -4206,6 +4242,9 @@ async function handlePaymentRequest(
         if (promoReservation) {
           // Held until the owner decides (or the pickup passes); same customer may move it.
           await movePromoReservation(env, promoReservation, `sn:${created.record.reference}`, promoHoldUntilPickup(booking));
+        }
+        if (loyaltyClaim) {
+          await moveLoyaltyClaim(env, loyaltyClaim, { key: `sn:${created.record.reference}`, untilMs: promoHoldUntilPickup(booking).getTime() });
         }
         const amountLabel = formatPaidAmount(created.record.amount);
         // Shared reservations (Stage 2c): the request holds the time until the owner decides (or
@@ -4591,6 +4630,7 @@ async function handlePaymentRequest(
       ? await reserveForCheckout(env as never, reservationRequest!)
       : null;
     if (reservation && !reservation.ok) {
+      await releaseLoyaltyClaim(env, loyaltyClaim);
       if (personalQuoteCode && personalQuoteReservationAttemptId) {
         await clearPersonalQuoteReservation(env.TRACKING_STORE, personalQuoteCode, { attemptId: personalQuoteReservationAttemptId });
       }
@@ -4645,6 +4685,7 @@ async function handlePaymentRequest(
         });
       }
       if (reservation?.ok) await releaseCheckout(env as never, checkoutReference, "payment page not created", undefined, { onlyIfHeld: true });
+      await releaseLoyaltyClaim(env, loyaltyClaim);
       throw error;
     }
     // The hold is tied to the page. If it was released while the page was being made (time paid for by another booking,
@@ -4665,6 +4706,13 @@ async function handlePaymentRequest(
         409,
         origin,
       );
+    }
+
+    // The offer went to a newer page while this one was being made: close this one before anyone can pay it.
+    if (loyaltyClaim && !(await moveLoyaltyClaim(env, loyaltyClaim, { checkoutId: checkout.checkoutId, checkoutReference: checkout.checkoutReference, untilMs: checkoutPayableUntilMs }))) {
+      if (isStripeCheckoutId(checkout.checkoutId)) await expireStripeCheckoutSession(checkout.checkoutId).catch(() => undefined);
+      await releaseCheckout(env as never, checkoutReference, "5% offer taken by a newer page", undefined, { onlyIfHeld: true });
+      return json({ error: loyaltyOfferProblemMessage("in_use"), code: "loyalty_offer_unavailable", reason: "in_use" }, 409, origin);
     }
 
     timing.sumup = performance.now() - sumupStarted;
@@ -5371,6 +5419,7 @@ async function handleStripeWebhookRequest(request: Request, env: Env): Promise<R
   if (event.type === "checkout.session.expired" || event.type === "checkout.session.async_payment_failed") {
     // The payment page closed without payment: the customer's promo code is free to use again.
     await releasePromoForCheckout(env, sessionId);
+    await releaseLoyaltyOfferForCheckout(env, sessionId);
   }
 
   const forward = new Request(
@@ -6084,6 +6133,13 @@ export default {
       return handleQuoteAvailabilityRequest(request, origin, env);
     }
 
+    if ((url.pathname === "/owner/quick-quotes" || url.pathname === "/api/owner/quick-quotes") && request.method === "GET") {
+      return handleOwnerListQuickQuotes(request, env, origin);
+    }
+    if (url.pathname === "/owner/quick-quotes/amend" || url.pathname === "/api/owner/quick-quotes/amend") {
+      return handleOwnerAmendQuickQuote(request, env, origin);
+    }
+
     if (
       (url.pathname === "/owner/quick-quotes" || url.pathname === "/api/owner/quick-quotes") &&
       (request.method === "POST" || request.method === "OPTIONS")
@@ -6223,15 +6279,21 @@ export default {
       );
     }
 
+    if (isCustomerChangeRequestPath(url.pathname)) {
+      return handleCustomerChangeRequest(request, env, origin);
+    }
+    if (isOwnerChangeRequestPath(url.pathname)) {
+      return handleOwnerChangeRequests(request, env, origin);
+    }
     if (isPaidBookingAmendLookupPath(url.pathname) && request.method === "POST") {
       return handleCustomerAmendLookup(request, env, origin);
     }
 
     if (isPaidBookingAmendSchedulePath(url.pathname) && request.method === "POST") {
-      return handleCustomerAmendSchedule(request, env, origin);
+      return handleCustomerAmendRetired(origin);
     }
     if (isPaidBookingAmendPayPath(url.pathname) && request.method === "POST") {
-      return handleCustomerAmendPay(request, env, origin);
+      return handleCustomerAmendRetired(origin);
     }
     if (isPaidBookingAmendReturnPath(url.pathname) && request.method === "POST") {
       return handleCustomerAmendReturn(request, env, origin);
@@ -8011,6 +8073,12 @@ export default {
           })
           .catch((error) => console.error("Short-notice hold sweep failed", error)),
       );
+      // Booking change requests: end those that ran out of time, every 15 minutes. Changes no booking.
+      if (new Date(event.scheduledTime).getUTCMinutes() % 15 === 0) {
+        ctx.waitUntil(sweepBookingChanges(env, new Date(event.scheduledTime)).then((r) => {
+          if (r.closed || r.repaired) console.log("Booking change sweep", JSON.stringify(r));
+        }).catch((error) => console.error("Booking change sweep failed", error instanceof Error ? error.message : error)));
+      }
       ctx.waitUntil(recoverMeetGreetEmails(env).catch(error => console.error("Meet & Greet queue recovery failed", error)));
       // Reached the card page but didn't pay: alert the owner + "finish your booking" email after 10 minutes.
       ctx.waitUntil(processUnfinishedPayments(env, new Date(event.scheduledTime)).then(result => {

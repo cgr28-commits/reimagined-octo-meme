@@ -87,11 +87,6 @@ export type QuoteProgressiveRouteProps = {
   /** Bumped when addresses/intent change (kept for parent; scroll owned by QuoteCard). */
   showStageScrollKey?: string;
   journeyKindLabel?: string;
-  /**
-   * Valid Return Offer only: lock direction/airport and hide the same-order
-   * One way / Return · 5% toggle. Ordinary bookings must leave this unset.
-   */
-  lockReturnOfferJourney?: boolean;
   /** Homepage stacked journey cards; landing pages keep the compact grid. */
   presentation?: "default" | "homepage";
 };
@@ -139,7 +134,6 @@ export default function QuoteProgressiveRoute({
   scheduleFields = null,
   showStageScrollKey: _showStageScrollKey = "",
   journeyKindLabel,
-  lockReturnOfferJourney = false,
   presentation = "default",
 }: QuoteProgressiveRouteProps) {
   void _showStageScrollKey;
@@ -182,34 +176,7 @@ export default function QuoteProgressiveRoute({
         </p>
       </div>
 
-      {lockReturnOfferJourney ? (
-        <div className="space-y-3">
-          <div
-            className="rounded-2xl border border-emerald/35 bg-emerald/10 px-4 py-3"
-            data-return-offer-direction={journeyIntent ?? ""}
-          >
-            <p className="text-sm font-bold text-white">
-              {QUOTE_JOURNEY_INTENT_OPTIONS.find((option) => option.id === journeyIntent)?.title ||
-                "Airport transfer"}
-            </p>
-            <p className="mt-1 text-xs leading-snug quote-secondary">
-              Single return journey from your original trip — direction is set from your booking.
-            </p>
-          </div>
-          {airportChosen ? (
-            <div id="quote-section-airport" className="space-y-2">
-              <p className="form-label mb-0">Airport</p>
-              <p
-                className="rounded-2xl border border-emerald/35 bg-emerald/10 px-4 py-3 text-sm font-bold text-white"
-                data-return-offer-airport={selectedAirportCode}
-              >
-                {customerAirportTitle(selectedAirportCode)}
-              </p>
-            </div>
-          ) : null}
-        </div>
-      ) : (
-        <>
+      <>
           <div
             className={
               presentation === "homepage"
@@ -303,8 +270,7 @@ export default function QuoteProgressiveRoute({
               )}
             </div>
           )}
-        </>
-      )}
+      </>
 
       {showAddresses && showRouteFields && (
         <div id="quote-section-addresses" className="scroll-mt-44 space-y-4 md:scroll-mt-28">
@@ -371,7 +337,7 @@ export default function QuoteProgressiveRoute({
         </div>
       )}
 
-      {showJourneyModeFields && !lockReturnOfferJourney && (
+      {showJourneyModeFields && (
         <div
           id="journey-type-selector"
           className="scroll-mt-44 space-y-3 md:scroll-mt-28"

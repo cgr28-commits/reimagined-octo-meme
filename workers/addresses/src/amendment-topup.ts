@@ -1,29 +1,19 @@
-import { routeFieldsAfterAddressChange } from "./route-remeasure";
-import { removeFlightyFlightEvents, resyncFlightyFlightEvents } from "./flighty-calendar";
-import { calendarEventIdsForEdit } from "../shared/refund-leg-cancel";
 import { cardPaymentsConfigured, createHostedCheckout, hostedCheckoutStillOpen, stripeActiveFor } from "./payment-provider";
 import { createStripeCheckoutSession, expireStripeCheckoutSession } from "../shared/stripe-payments";
 /**
- * SumUp top-up payments for higher-fare customer schedule amendments.
- * Creates a difference-only checkout and commits the amendment only after PAID.
+ * Extra payments for changes the owner has approved. Creates a difference-only payment page and
+ * commits the change only after it is paid.
  */
 
-import {
-  buildHigherFarePendingAmendment,
-  summarizeAmendmentChanges,
-  validatePendingAmendmentForPayment,
-  type DateTimeAmendmentAuditEntry,
-} from "../shared/booking-amendment";
+import { validatePendingAmendmentForPayment } from "../shared/booking-amendment";
 import { formatPaidAmount, type PaidBookingDetails } from "../shared/booking-notifications";
 import { paidBookingRecordToDetails } from "../shared/paid-booking-canonical";
 import type {
   PaidBookingAdditionalPayment,
-  PaidBookingAmendmentEvent,
   PaidBookingRecord,
   PendingBookingAmendment,
 } from "../shared/paid-booking-record";
 import { grossAmountCollectedOf } from "../shared/paid-booking-record";
-import { matchServedAirportCode } from "../shared/served-airports";
 import {
   buildCheckoutReference,
   createSumUpHostedCheckout,
@@ -31,13 +21,6 @@ import {
   getSuccessfulTransactionId,
   type SumUpCheckoutDetails,
 } from "../shared/sumup-checkout";
-import { buildPickupDateTimeLocal } from "../shared/tracking";
-import {
-  getGoogleAccessToken,
-  parseServiceAccountJson,
-  rescheduleCalendarEvents,
-  transferEventEndDateTime,
-} from "./google-calendar";
 import {
   getPaidBookingRecord,
   updatePaidBookingFields,
@@ -47,15 +30,10 @@ import {
   markPendingCheckoutFinalized,
   savePendingCheckout,
 } from "./pending-checkout-store";
-import { sendUpdatedConfirmationForPaymentReference } from "./send-updated-confirmation";
-import {
-  findTrackingJobByPaymentReference,
-  getTrackingJob,
-  reindexTrackingJobDate,
-  saveTrackingJob,
-  trackingStoreConfigured,
-} from "./tracking-store";
-import { syncReturnLegTrackingJob } from "./return-leg-sync";
+import { commitBookingAmendment } from "./booking-amendment-commit";
+import { claimBookingChangePayment, markBookingChangePaid } from "./booking-change-store";
+import { trySendOwnerOperationalEmail } from "./worker-email";
+import { BUSINESS_MAILBOX } from "../shared/business-email";
 import type { WorkerEmailEnv } from "./worker-email";
 
 export {
@@ -74,6 +52,8 @@ export type AmendmentTopUpEnv = WorkerEmailEnv & {
   STRIPE_TEST_EMAILS?: string;
   GOOGLE_CALENDAR_SERVICE_ACCOUNT_JSON?: string;
   GOOGLE_CALENDAR_ID?: string;
+  BOOKING_CHANGES?: DurableObjectNamespace;
+  BOOKING_TO_EMAIL?: string;
 };
 
 export async function createOrReuseAmendmentTopUpCheckout(input: {
@@ -352,10 +332,16 @@ export async function finalizeAmendmentTopUpCheckout(input: {
   const validation = validatePendingAmendmentForPayment({
     booking,
     amendmentId: amendmentId || pending?.amendmentId,
+    alreadyPaid: true,
   });
 
   // Payment succeeded but amendment no longer valid — do not mutate journey; flag owner.
   if (!validation.ok || !pending) {
+    await trySendOwnerOperationalEmail(input.env, {
+      to: input.env.BOOKING_TO_EMAIL?.trim() || BUSINESS_MAILBOX,
+      subject: `Extra payment needs refunding – ${booking.customerReference || bookingRef}`,
+      body: `${booking.customerName} paid ${amountPaid} for a booking change that is no longer open, so the booking was not changed. Please refund it from the booking in your dashboard (${topUpPaymentReference}).`,
+    }).catch(() => undefined);
     await updatePaidBookingFields(
       input.env.TRACKING_STORE,
       bookingRef,
@@ -388,70 +374,22 @@ export async function finalizeAmendmentTopUpCheckout(input: {
     };
   }
 
-  const newTripDate = String(pending.proposed.tripDate || booking.tripDate);
-  const newTripTime = String(pending.proposed.tripTime || booking.tripTime);
-  const newPickupLabel = String(pending.proposed.pickupLabel || booking.pickupLabel);
-  const newDropoffLabel = String(pending.proposed.dropoffLabel || booking.dropoffLabel);
-  const newPassengers =
-    pending.proposed.passengers !== undefined && pending.proposed.passengers !== null
-      ? Number(pending.proposed.passengers)
-      : booking.passengers;
-  const newSuitcases =
-    pending.proposed.suitcases !== undefined && pending.proposed.suitcases !== null
-      ? Number(pending.proposed.suitcases)
-      : booking.suitcases;
-  const newChildSeats =
-    pending.proposed.childSeats !== undefined && pending.proposed.childSeats !== null
-      ? Number(pending.proposed.childSeats)
-      : booking.childSeats;
-  const newChildSeatNotes =
-    pending.proposed.childSeatNotes !== undefined
-      ? String(pending.proposed.childSeatNotes || "")
-      : booking.childSeatNotes;
-  const newFlightNumber =
-    pending.proposed.flightNumber !== undefined
-      ? String(pending.proposed.flightNumber || "")
-      : booking.flightNumber;
-  const newMobileNumber =
-    pending.proposed.mobileNumber !== undefined
-      ? String(pending.proposed.mobileNumber || "")
-      : booking.mobileNumber;
-  const pickupAirport = matchServedAirportCode(newPickupLabel);
-  const dropoffAirport = matchServedAirportCode(newDropoffLabel);
-  let resolvedAirportCode =
-    pending.proposed.airportCode !== undefined
-      ? String(pending.proposed.airportCode || "")
-      : booking.airportCode;
-  let resolvedFromAirport =
-    pending.proposed.isFromAirport !== undefined
-      ? Boolean(pending.proposed.isFromAirport)
-      : Boolean(booking.isFromAirport);
-  let resolvedIsAirportTrip =
-    pending.proposed.isAirportTrip !== undefined
-      ? Boolean(pending.proposed.isAirportTrip)
-      : Boolean(booking.isAirportTrip);
-
-  // Prefer label detection so Dublin/BFS/BHD changes reprice correctly even if
-  // an older pending payload omitted airportCode fields.
-  if (pickupAirport && !dropoffAirport) {
-    resolvedAirportCode = pickupAirport;
-    resolvedFromAirport = true;
-    resolvedIsAirportTrip = true;
-  } else if (dropoffAirport && !pickupAirport) {
-    resolvedAirportCode = dropoffAirport;
-    resolvedFromAirport = false;
-    resolvedIsAirportTrip = true;
-  } else if (pickupAirport && dropoffAirport) {
-    resolvedAirportCode = dropoffAirport;
-    resolvedFromAirport = true;
-    resolvedIsAirportTrip = true;
+  // Stripe's message and the customer's return can arrive together: only one of them writes the change.
+  const claim = await claimBookingChangePayment(input.env, pending.amendmentId);
+  if (claim === "busy" || claim === "done") {
+    return {
+      ok: true,
+      paid: true,
+      alreadyFinalized: true,
+      amendmentCommitted: claim === "done",
+      amountPaid,
+      paymentReference: topUpPaymentReference,
+      bookingPaymentReference: bookingRef,
+      customerEmailSent: false,
+      booking: amendmentBookingSnapshot(booking),
+    };
   }
 
-  const newAirportCode = resolvedAirportCode;
-  const newIsFromAirport = resolvedFromAirport;
-  const newIsAirportTrip = resolvedIsAirportTrip;
-  const previousTripDate = booking.tripDate;
-  const previousTripTime = booking.tripTime;
   const changedAt = new Date().toISOString();
   const previousAdditional = booking.additionalPayments ?? [];
   const topUpAmount = Math.round(Number(pending.additionalPaymentAmount) * 100) / 100;
@@ -472,96 +410,26 @@ export async function finalizeAmendmentTopUpCheckout(input: {
     transactionCode: getSuccessfulTransactionCode(input.checkout) || undefined,
   };
 
-  const historyEntry: DateTimeAmendmentAuditEntry = {
-    changedAt,
-    previousTripDate,
-    previousTripTime,
-    newTripDate,
-    newTripTime,
-    changedBy: "Customer",
-    farePreserved: false,
-    previousFare: pending.previousFare,
-    newFare: pending.newFare,
-    notes: `Higher-fare amendment top-up paid (${topUpPaymentReference})`,
-  };
-
-  const amendmentEvent: PaidBookingAmendmentEvent = {
+  // The owner approved this change and it is now paid: the one place that writes it to the booking.
+  const committed = await commitBookingAmendment({
+    env: input.env,
+    booking,
     amendmentId: pending.amendmentId,
-    changedAt,
-    changedBy: "Customer",
-    before: {
-      tripDate: previousTripDate,
-      tripTime: previousTripTime,
-      pickupLabel: booking.pickupLabel,
-      dropoffLabel: booking.dropoffLabel,
-      passengers: booking.passengers,
-      suitcases: booking.suitcases,
-      childSeats: booking.childSeats,
-      flightNumber: booking.flightNumber,
-      mobileNumber: booking.mobileNumber,
-      amount: pending.previousFare,
-    },
-    after: {
-      tripDate: newTripDate,
-      tripTime: newTripTime,
-      pickupLabel: newPickupLabel,
-      dropoffLabel: newDropoffLabel,
-      passengers: newPassengers,
-      suitcases: newSuitcases,
-      childSeats: newChildSeats,
-      flightNumber: newFlightNumber,
-      mobileNumber: newMobileNumber,
-      amount: pending.newFare,
-    },
+    proposed: pending.proposed,
     previousFare: pending.previousFare,
     newFare: pending.newFare,
-    difference: topUpAmount,
-    additionalPaymentAmount: topUpAmount,
-    additionalPaymentReference: topUpPaymentReference,
+    changedBy: "Customer",
+    historyNote: `Approved change; extra payment received (${topUpPaymentReference})`,
+    fareNote: `Additional payment received: £${topUpAmount.toFixed(2)}`,
     idempotencyKey: pending.idempotencyKey,
-  };
-
-  // A changed address gets its road time measured again (or cleared): reservations never keep the old route's.
-  const routePatch = await routeFieldsAfterAddressChange(input.env, booking, { pickupLabel: newPickupLabel, dropoffLabel: newDropoffLabel });
-  const updated = await updatePaidBookingFields(
-    input.env.TRACKING_STORE,
-    bookingRef,
-    {
-      ...routePatch,
-      tripDate: newTripDate,
-      tripTime: newTripTime,
-      pickupLabel: newPickupLabel,
-      dropoffLabel: newDropoffLabel,
-      passengers: newPassengers,
-      suitcases: newSuitcases,
-      childSeats: newChildSeats,
-      childSeatNotes: newChildSeatNotes,
-      flightNumber: newFlightNumber,
-      mobileNumber: newMobileNumber,
-      airportCode: newAirportCode || undefined,
-      isFromAirport: newIsFromAirport,
-      isAirportTrip: newIsAirportTrip,
-      originalTripDate: booking.originalTripDate || previousTripDate,
-      originalTripTime: booking.originalTripTime || previousTripTime,
-      dateTimeAmendmentCount: Math.max(0, Number(booking.dateTimeAmendmentCount) || 0) + 1,
-      dateTimeAmendmentHistory: [...(booking.dateTimeAmendmentHistory ?? []), historyEntry],
-      amendmentHistory: [...(booking.amendmentHistory ?? []), amendmentEvent],
+    moneyFields: {
       originalAmount,
       additionalPayments: [...previousAdditional, additionalEntry],
-      amount: pending.newFare,
       amountPaidLabel: formatPaidAmount(totalPaid),
-      pendingAmendment: { ...pending, status: "committed" },
     },
-    { appendAudit: true, changedBy: "Customer" },
-  );
-  // Shared reservations (Stage 2c): the new time is claimed and offers resting on the old one end.
-  if (updated) {
-    await import("./booking-reservations-wiring")
-      .then(({ bookingChanged }) => bookingChanged(input.env as never, booking, updated))
-      .catch(() => undefined);
-  }
-
-  if (!updated) {
+    topUp: { amount: topUpAmount, paymentReference: topUpPaymentReference },
+  });
+  if (!committed.ok) {
     return {
       ok: false,
       paid: true,
@@ -572,80 +440,7 @@ export async function finalizeAmendmentTopUpCheckout(input: {
       error: "Could not commit amendment after payment",
     };
   }
-
-  // Clear pending after commit (status committed kept in history via amendmentHistory).
-  await updatePaidBookingFields(
-    input.env.TRACKING_STORE,
-    bookingRef,
-    { pendingAmendment: null },
-    { appendAudit: false },
-  );
-
-  if (trackingStoreConfigured(input.env.TRACKING_STORE)) {
-    const token = updated.trackingToken?.trim();
-    let job = token ? await getTrackingJob(input.env.TRACKING_STORE, token) : null;
-    if (!job) {
-      job = await findTrackingJobByPaymentReference(input.env.TRACKING_STORE, bookingRef);
-    }
-    if (job) {
-      const prevDate = job.tripDate;
-      job.tripDate = newTripDate;
-      job.tripTime = newTripTime;
-      job.pickupLabel = newPickupLabel;
-      job.dropoffLabel = newDropoffLabel;
-      const pickupAt = buildPickupDateTimeLocal(job.tripDate, job.tripTime);
-      if (pickupAt) job.pickupAt = pickupAt;
-      await saveTrackingJob(input.env.TRACKING_STORE, job);
-      if (job.tripDate !== prevDate) {
-        await reindexTrackingJobDate(input.env.TRACKING_STORE, job.token, prevDate, job.tripDate);
-      }
-    }
-    // Addresses changed here also belong on the return leg's tracking record (it runs the other way).
-    await syncReturnLegTrackingJob(input.env.TRACKING_STORE, booking, updated, job);
-  }
-
-  if (
-    input.env.GOOGLE_CALENDAR_SERVICE_ACCOUNT_JSON?.trim() &&
-    input.env.GOOGLE_CALENDAR_ID?.trim() &&
-    updated.calendarEventIds.length > 0
-  ) {
-    try {
-      const serviceAccount = parseServiceAccountJson(
-        input.env.GOOGLE_CALENDAR_SERVICE_ACCOUNT_JSON,
-      );
-      const accessToken = await getGoogleAccessToken(serviceAccount);
-      const startDateTime = `${newTripDate}T${newTripTime}`;
-      await rescheduleCalendarEvents(
-        accessToken,
-        input.env.GOOGLE_CALENDAR_ID.trim(),
-        calendarEventIdsForEdit(updated).outbound,
-        {
-          startDateTime,
-          endDateTime: transferEventEndDateTime(startDateTime),
-          location: updated.pickupLabel,
-          updateNote:
-            `Amended after top-up payment ${topUpPaymentReference}\n` +
-            `Was: ${previousTripDate} ${previousTripTime}\nNow: ${newTripDate} ${newTripTime}\n` +
-            `Fare: £${pending.previousFare.toFixed(2)} → £${pending.newFare.toFixed(2)}\n`,
-        },
-      );
-    } catch {
-      // Calendar failure must not undo payment/commit.
-    }
-  }
-
-  await resyncFlightyFlightEvents(input.env, updated);
-
-  const emailResult = await sendUpdatedConfirmationForPaymentReference({
-    env: input.env,
-    paymentReference: bookingRef,
-    whatChanged: summarizeAmendmentChanges(
-      booking as unknown as Record<string, unknown>,
-      updated as unknown as Record<string, unknown>,
-    ),
-    fareNote: `Additional payment received: £${topUpAmount.toFixed(2)}`,
-    amendmentId: pending.amendmentId,
-  });
+  await markBookingChangePaid(input.env, pending.amendmentId, { amount: topUpAmount, reference: topUpPaymentReference, checkoutId: input.checkoutId, paidAt: changedAt });
 
   await markPendingCheckoutFinalized(
     input.env.TRACKING_STORE,
@@ -653,8 +448,7 @@ export async function finalizeAmendmentTopUpCheckout(input: {
     topUpPaymentReference,
   );
 
-  const fresh =
-    (await getPaidBookingRecord(input.env.TRACKING_STORE, bookingRef)) || updated;
+  const fresh = committed.booking;
 
   return {
     ok: true,
@@ -663,8 +457,8 @@ export async function finalizeAmendmentTopUpCheckout(input: {
     amountPaid,
     paymentReference: topUpPaymentReference,
     bookingPaymentReference: bookingRef,
-    customerEmailSent: Boolean(emailResult?.sent),
-    emailWarning: emailResult?.sent ? undefined : emailResult?.error,
+    customerEmailSent: committed.customerEmailSent,
+    emailWarning: committed.emailWarning,
     booking: amendmentBookingSnapshot(fresh),
   };
 }

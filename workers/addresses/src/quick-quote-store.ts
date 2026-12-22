@@ -126,6 +126,21 @@ export async function markQuickQuotePaid(
   return next;
 }
 
+const OWNER_RECENT_KEY = "quick-quote-owner:recent";
+const OWNER_RECENT_MAX = 40;
+
+/** Newest first. A quote that has since been removed from storage simply drops off the list. */
+export async function rememberOwnerQuickQuote(store: KVNamespace, id: string): Promise<void> {
+  const ids = (await store.get<string[]>(OWNER_RECENT_KEY, "json")) ?? [];
+  await store.put(OWNER_RECENT_KEY, JSON.stringify([id, ...ids.filter((x) => x !== id)].slice(0, OWNER_RECENT_MAX)));
+}
+
+export async function listRecentOwnerQuickQuotes(store: KVNamespace): Promise<QuickQuoteRecord[]> {
+  const ids = (await store.get<string[]>(OWNER_RECENT_KEY, "json")) ?? [];
+  const records = await Promise.all(ids.map((id) => getQuickQuote(store, id)));
+  return records.filter((r): r is QuickQuoteRecord => r !== null);
+}
+
 /** Simple per-owner hourly rate limit for link creation. */
 export async function consumeQuickQuoteCreateQuota(
   store: KVNamespace,

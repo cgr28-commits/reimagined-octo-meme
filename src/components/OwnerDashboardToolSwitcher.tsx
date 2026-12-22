@@ -28,6 +28,7 @@ export type OwnerDashboardToolTab =
   | "empty-legs"
   | "smart-journey"
   | "social-media"
+  | "booking-changes"
   | "name-board"
   | "tap-scan";
 
@@ -48,6 +49,11 @@ export const OWNER_MORE_DESTINATIONS: {
   label: string;
   hint: string;
 }[] = [
+  {
+    id: "booking-changes",
+    label: "Booking Change Requests",
+    hint: "Approve, reject or answer changes customers have asked for. Nothing changes until you decide",
+  },
   {
     id: "name-board",
     label: "Name Board",
@@ -115,7 +121,7 @@ export const OWNER_MORE_DESTINATIONS: {
     hint: "Artist and tour SEO landing pages: group dates, edit content, upload a hero, preview, publish. Separate from event listing approval",
   },
   { id: "a2a-quotes", label: "A2A Quotes", hint: "Address-to-address quote queue" },
-  { id: "personal-quotes", label: "Personal Quotes", hint: "Personal quote codes" },
+  { id: "personal-quotes", label: "Personal & Sent Quotes", hint: "Create personal quotes; amend, reissue or cancel quotes you have sent" },
   { id: "same-fare", label: "Same Fare Test", hint: "Same-fare amendment test" },
 ];
 

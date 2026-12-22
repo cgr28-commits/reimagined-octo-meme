@@ -239,6 +239,8 @@ export async function buildAuthoritativeSavedQuotePricing(input: {
    * never price differently from the website. Omitted only by offline unit tests.
    */
   env?: MainQuoteEnv;
+  /** Changes to a booking made with a 5% loyalty offer: the saving stays on the new fare. */
+  loyaltyOfferDiscountRate?: number;
 }): Promise<
   | { ok: true; pricing: SavedQuotePricingSnapshot; quote: Extract<QuoteServiceResult, { ok: true }> }
   | { ok: false; message: string; reason: string }
@@ -421,6 +423,7 @@ export async function buildAuthoritativeSavedQuotePricing(input: {
       outboundOneWayBeforeAccessGbp: quote.outboundOneWayBeforeAccessGbp,
       returnOneWayBeforeAccessGbp: quote.returnOneWayBeforeAccessGbp,
       returnDiscountRate: options.returnDiscountRate,
+      ...(input.loyaltyOfferDiscountRate ? { returnOfferDiscountRate: input.loyaltyOfferDiscountRate } : {}),
     }).finalAmountPayableGbp;
   }
 
