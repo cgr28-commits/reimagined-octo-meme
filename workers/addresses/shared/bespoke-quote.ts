@@ -14,6 +14,7 @@
  * - Nothing here issues refunds. "Refund required" is a manual owner step.
  */
 
+import type { InstantBookingDetails } from "./event-instant-booking";
 import { BUSINESS_CLASS_MAX_PASSENGERS } from "./passenger-limits";
 import { emailAddressProblem } from "./email-typo";
 import { parseLondonLocalDateTime, todayLondonDate } from "./uk-time";
@@ -429,6 +430,8 @@ export type BespokeQuoteRecord = {
   event?: BespokeQuoteEventInfo;
   /** Golf Transfers only: rounds, party, journeys, referral, conversion markers. */
   golf?: GolfDetails;
+  /** Priced and booked online by the customer from an event form (event-instant-booking.ts). Set by the server only. */
+  instant?: InstantBookingDetails;
   consent: BespokeQuoteConsent;
   owner: BespokeQuoteOwnerFields;
   quote?: BespokeQuoteOffer;
@@ -1811,6 +1814,8 @@ export function bespokeOwnerCanEdit(status: BespokeQuoteStatus): boolean {
 // ---------------------------------------------------------------------------
 
 export type BespokeQuotePublicView = {
+  /** Priced and booked online from an event form (not a personal quotation). */
+  instant?: boolean;
   reference: string;
   category: BespokeQuoteCategory;
   categoryLabel: string;
@@ -1860,6 +1865,7 @@ export function toBespokeQuotePublicView(record: BespokeQuoteRecord, now: Date):
     reference: record.reference,
     category: record.category,
     categoryLabel: BESPOKE_QUOTE_CATEGORY_LABELS[record.category],
+    ...(record.instant ? { instant: true } : {}),
     status: record.status,
     statusLabel: BESPOKE_QUOTE_PUBLIC_STATUS_LABELS[record.status],
     customerFirstName: record.customer.name.split(/\s+/)[0] ?? "",

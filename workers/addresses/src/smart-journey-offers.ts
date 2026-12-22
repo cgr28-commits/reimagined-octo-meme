@@ -31,6 +31,7 @@
  * settings, per-drive prices and the pilot's extra costs) are as they were when it was made (round 3).
  */
 
+import { isInstantEventJourney } from "../shared/event-instant-booking";
 import { matchServedAirportCode } from "../shared/served-airports";
 import { parseLondonLocalDateTime } from "../shared/uk-time";
 import { ukOnIreland } from "../shared/smart-journey-core";
@@ -425,6 +426,8 @@ async function findSmartJourneyOfferInner(env: SjOffersEnv, quoteReceipt: unknow
     if (r.returnJourney) return { offer: null, reason: "return_journey" };
     // An Empty Run special price is already a discount: never a Smart Journey fare on top (the checkout refuses it too).
     if (r.emptyRun) return { offer: null, reason: "special_price" };
+    // No discounts on Down Royal Boxing Day journeys, wherever they are quoted (owner, 22 Dec 2026).
+    if (isInstantEventJourney(r.pickupAddress, r.dropoffAddress, r.outboundDate)) return { offer: null, reason: "event_no_discount" };
     const vehicle = vehicleClassOf(r.vehicleType);
     if (vehicle !== "standard" && vehicle !== "estate") return { offer: null, reason: "vehicle" };
     const requestedMs = parseLondonLocalDateTime(r.outboundDate, r.outboundTime)?.getTime();
