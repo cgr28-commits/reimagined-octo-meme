@@ -116,7 +116,7 @@ const quiet = () => undefined;
 // owner-pricing defaults here (no settings are stored): their receipts carry version 1, and the Christmas rate applies
 // all day, so the pickups these tests move stay in the same fare period. Surcharge periods are tested end to end in
 // check-smart-journey-surcharge-periods.ts.
-const PILOT_ANYWHERE = () => ({ eligible: true as const, direction: "southbound" as const, from: "test", to: "test" });
+const PILOT_ANYWHERE = () => ({ eligible: true as const, scope: "belfast-dublin" as const, direction: "southbound" as const, from: "test", to: "test" });
 const pilotOn = (kv: KVNamespace) => kv.put("smart-journey:pilot:belfast-dublin:v1", JSON.stringify({ enabled: true }));
 const DAY = "2026-12-20";
 const NOW = new Date("2026-12-14T09:00:00Z");
@@ -159,7 +159,9 @@ async function main() {
     assert.deepEqual(liveModes, ['"enforce"'], "the live Worker sets reservations exactly once, to enforce (approved 21 Dec for 22 Dec)");
     const expected = [...live.matchAll(/^[ \t]*SMART_JOURNEY_EXPECTED_MODE[ \t]*=[ \t]*(.*)$/gm)].map((m) => m[1].trim());
     assert.deepEqual(expected, ['"enforce"'], "the self-check expects the same mode, set once");
-    assert.ok(!/SMART_JOURNEY_OFFERS/.test(live), "the live Worker never mentions the customer-offers switch");
+    // Customer fares on production: Colin's approval (set exactly once, to "1"); the dashboard switches decide when and where.
+    const liveOffers = [...live.matchAll(/^[ \t]*SMART_JOURNEY_OFFERS[ \t]*=[ \t]*(.*)$/gm)].map((m) => m[1].trim());
+    assert.deepEqual(liveOffers, ['"1"'], "the live Worker allows customer fares exactly once (only merged with Colin's approval)");
     const staging = readFileSync("workers/addresses/wrangler.bespoke-preview.toml", "utf8");
     assert.match(staging, /^BOOKING_RESERVATIONS_MODE = "enforce"$/m);
     assert.match(staging, /^SMART_JOURNEY_OFFERS = "1"$/m);
@@ -675,7 +677,7 @@ async function main() {
     const src = (f: string) => readFileSync(f, "utf8");
     const index = src("workers/addresses/src/index.ts");
     assert.match(index, /const reservation = booking\s*\? await reserveForCheckout/, "main checkout path reserves first");
-    assert.match(index, /if \(reservation\?\.ok\) await releaseCheckout\(env as never, checkoutReference, "payment page not created"\)/);
+    assert.match(index, /if \(reservation\?\.ok\) await releaseCheckout\(env as never, checkoutReference, "payment page not created", undefined, \{ onlyIfHeld: true \}\)/, "a page that wasn't made frees its own unpaid hold, never a paid one (#1296 review, finding 8)");
     assert.match(index, /reference: `\$\{created\.record\.reference\}-HOLD`/, "short-notice requests hold their time");
     assert.match(index, /await releaseCheckout\(env as never, `\$\{reference\.trim\(\)\}-HOLD`/, "declines free it");
     assert.match(src("workers/addresses/src/bespoke-payment.ts"), /reserveForCheckout\(env as never, \{ booking: reservationBooking/);
