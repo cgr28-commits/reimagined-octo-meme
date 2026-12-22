@@ -672,12 +672,16 @@ function keysFor(b: BookingSnapshot, claims: OccupancyClaim[]): string[] {
  * from the booking store does not carry the checkout reference its entry was made under at
  * checkout, so keysFor() alone cannot find that entry. Every confirmed entry carries the payment.
  */
-async function entriesOfPayment(ledger: ReturnType<typeof reservationLedger>, paymentReference: string, claims: OccupancyClaim[]): Promise<Array<{ id: string; startMs: number; endMs: number; kind?: string }>> {
+async function entriesOfPayment(
+  ledger: ReturnType<typeof reservationLedger>,
+  paymentReference: string,
+  claims: OccupancyClaim[],
+): Promise<Array<{ id: string; startMs: number; endMs: number; kind?: string; driver?: string; vehicle?: string }>> {
   if (!paymentReference || !claims.length) return [];
   const listed = await ledger.list(Math.min(...claims.map((c) => c.startMs)), Math.max(...claims.map((c) => c.endMs)));
   return listed.reservations
     .filter((r) => r.paymentReference === paymentReference && r.stage !== "released" && r.stage !== "invalidated")
-    .map((r) => ({ id: r.id, startMs: r.startMs, endMs: r.endMs, kind: r.kind }));
+    .map((r) => ({ id: r.id, startMs: r.startMs, endMs: r.endMs, kind: r.kind, driver: r.driver, vehicle: r.vehicle }));
 }
 
 export type ChangeSummary = { released: number; reclaimed: number; offersWithdrawn: number; smartJourneyBookingsAffected: string[]; clashes: string[] };
@@ -749,11 +753,26 @@ export async function bookingChanged(env: ReservationsEnv, previous: BookingSnap
       const r = (await ledger.release({ idempotencyKey: key }, why).catch(() => null)) as { ok?: boolean; reservation?: { id?: string } } | null;
       if (r?.ok && !done.has(String(r.reservation?.id ?? ""))) summary.released++;
     }
+    // A journey another driver has accepted stays with that driver and their car when its time or route changes
+    // (independent review of #1285, 21 Dec 2026: the moved journey was recorded again on the owner, so the owner's
+    // diary was blocked at the new time and the self-check showed "wrong driver"). Taken from the journey's own entry
+    // only when that entry belongs to this journey alone; otherwise the journey's usual driver, as before.
+    const keptDriver = new Map<string, { driver: string; vehicle: string }>();
+    if (!cancelled) {
+      for (const leg of LEGS) {
+        const legBefore = before.filter((c) => c.leg === leg);
+        const otherBefore = before.filter((c) => c.leg !== leg);
+        const own = entries.filter((e) => overlapsAny(e, legBefore) && !overlapsAny(e, otherBefore));
+        const e = own.length === 1 ? own[0] : null;
+        if (e?.driver && e.vehicle && e.driver !== OWNER_DRIVER) keptDriver.set(leg, { driver: e.driver, vehicle: e.vehicle });
+      }
+    }
     for (const c of scoped ? after.filter((x) => changedLegs!.includes(x.leg)) : after) {
+      const who = keptDriver.get(c.leg) ?? { driver: c.driver, vehicle: c.vehicle };
       const r = (await ledger.confirm({
         idempotencyKey: paidKey(current.paymentReference, c.leg, c.startMs),
         paymentReference: current.paymentReference,
-        fallback: { idempotencyKey: paidKey(current.paymentReference, c.leg, c.startMs), kind: "booking", driver: c.driver, vehicle: c.vehicle, startMs: c.startMs, endMs: c.endMs },
+        fallback: { idempotencyKey: paidKey(current.paymentReference, c.leg, c.startMs), kind: "booking", driver: who.driver, vehicle: who.vehicle, startMs: c.startMs, endMs: c.endMs },
       })) as { ok?: boolean; ownerAlert?: boolean };
       await closeOverlappingPages(env, r, "booking changed onto this time", log);
       if (r?.ok) summary.reclaimed++;
