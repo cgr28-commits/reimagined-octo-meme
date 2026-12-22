@@ -1050,6 +1050,26 @@ async function main() {
     // The reservation-length checks use spare[0] and spare[1]: the days set aside inside the audit window come first.
     const spare = [...lenDays.filter((d) => !D.includes(d)), ...spare0.filter((d) => !lenDays.includes(d))];
     record("Test days handed out", "INFO", `pilot ${D.length}; owner journeys ${journeyDays.length}; owner quotation ${ownerQuoteDay ? 1 : 0}; spare ${spare.length}`);
+    // #1296: one page is opened now and left unpaid; it is looked at again near the end, once Stripe has closed it.
+    let windowPage = null;
+    const sessionOf = (id) => api("GET", `/payments/stripe-session?checkout=${encodeURIComponent(id)}`);
+    await section("Payment window: opened", async () => {
+      const day = spare[0];
+      const before = (await claimsOn(day)).length;
+      const q = await api("POST", "/quote/calculate", { body: quoteBody(day, "21:45") });
+      need(q.status === 200, `quote HTTP ${q.status}`);
+      await sleep(2000);
+      const afterQuote = (await claimsOn(day)).length;
+      const page = await openPage(day, "21:45", "WIN-1", { quote: q });
+      need(page.ok, describe(page));
+      const openedAt = Date.now();
+      const s1 = await sessionOf(page.checkoutId);
+      const mins = s1.json?.reservedUntil ? (Date.parse(s1.json.reservedUntil) - openedAt) / 60_000 : null;
+      const entry = (await claimsOn(day)).find((r) => r.checkoutId === page.checkoutId);
+      windowPage = { day, id: page.checkoutId, untilMs: Date.parse(s1.json?.reservedUntil ?? "") };
+      record("Payment window: a quote reserves nothing; the payment page reserves the time and is payable for 30 minutes", afterQuote === before && entry?.stage === "held" && mins !== null && mins >= 29 && mins <= 32 ? "PASS" : "FAIL", `entries before the quote ${before}, after ${afterQuote}; page: ${entry?.stage} ${span(entry)}; reserved for ${mins === null ? "not said" : mins.toFixed(1)} min`);
+    });
+
     await section("Reservation length", async () => {
       need(spare.length >= 3, `only ${spare.length} spare clean days for the reservation-length bookings`);
       const mins = (e) => (e ? Math.round((e.endMs - e.startMs) / 60_000) : null);
@@ -2032,6 +2052,26 @@ async function main() {
           const paid = page.ok ? await payPage(page.checkoutId, "area-1") : { ok: false };
           const entry = paid.ok ? (await claimsOn(day)).find((r) => r.paymentReference === paid.paymentReference && r.stage === "confirmed") : null;
           record("Whole service area: the local fare is paid with Stripe's test card at the fare and confirmed; its driver time is reserved", page.ok && paid.ok && entry ? "PASS" : "FAIL", `page: ${describe(page)}; paid: ${paid.ok}; ledger: ${span(entry)}`);
+          // Onward fares: off to begin with; on, the next journey starts where that paid job ends.
+          const onwardSet = (body) => api("POST", "/owner/smart-journey/pricing", { owner: true, body: { onward: body } });
+          const onwardBody = { ...airportBody(day, "15:45"), dropoffAddress: NEWRY.label, dropoffLat: NEWRY.lat, dropoffLng: NEWRY.lng, dropoffPlaceId: NEWRY.placeId };
+          const offNow = await askOffer(onwardBody);
+          const on = await onwardSet({ enabled: true, discountPercent: 10 });
+          await sleep(65_000);
+          let next = await askOffer(onwardBody);
+          for (let i = 0; i < 3 && !next.offer && /diary|unverified/.test(String(next.reason)); i++) { await sleep(10_000); next = await askOffer(onwardBody); }
+          record("Onward fares: off, the next journey gets the normal quote; on, it gets a discounted onward fare", !offNow.offer && on.status === 200 && next.offer?.onward === true && next.offer.priceGbp < next.q.json.amount ? "PASS" : "FAIL", `off: ${offNow.reason}; on HTTP ${on.status}: ${next.offer ? `£${next.q.json.amount} → £${next.offer.priceGbp}` : next.reason}; lookup ${next.offerMs} ms`);
+          if (next.offer) {
+            const who = (label) => ({ quote: next.q, offerToken: next.offer.token, offerPrice: next.offer.priceGbp, places: { pickupPlaceId: AIRPORT.placeId, dropoffPlaceId: NEWRY.placeId }, labels: { pickupLabel: AIRPORT.label, dropoffLabel: NEWRY.label, isFromAirport: true, airportCode: "BFS", flightNumber: "TS1234" } });
+            const op = await openPage(day, "15:45", "ONW-1", who());
+            const rival2 = await openPage(day, "15:45", "ONW-2", who());
+            const opaid = op.ok ? await payPage(op.checkoutId, "onward-1") : { ok: false };
+            await sleep(3000);
+            const oe = opaid.ok ? (await claimsOn(day)).find((r) => r.paymentReference === opaid.paymentReference && r.stage === "confirmed") : null;
+            record("Onward fares: paid once with Stripe's test card at the onward fare, its time reserved; a second customer is refused", op.ok && op.amount < next.q.json.amount + EXTRAS && noPage(rival2) && oe ? "PASS" : "FAIL", `page: ${describe(op)}; second: ${describe(rival2)}; paid: ${opaid.ok}; ledger: ${span(oe)}`);
+          }
+          const offAgain = await onwardSet({ enabled: false });
+          record("Onward fares: switched off again", offAgain.status === 200 && offAgain.json?.onward?.enabled === false ? "PASS" : "FAIL", `HTTP ${offAgain.status}`);
           const rival = await openPage(day, "13:50", "AREA-rival", { quote: null });
           record("Whole service area: an ordinary booking cannot take that local fare's reserved time", entry ? (noPage(rival) ? "PASS" : "FAIL") : "INFO", describe(rival));
         }
@@ -2052,6 +2092,23 @@ async function main() {
         record("Pilot report: offers made, bookings, extra revenue, extra miles and empty miles carrying a passenger", r.status === 200 && rep && rep.offersGenerated >= 5 && rep.acceptedBookings >= 2 && rep.additionalRevenueGbp > 0 ? "PASS" : "FAIL", rep ? `offers ${rep.offersGenerated}, booked ${rep.acceptedBookings}, revenue £${rep.additionalRevenueGbp}, extra miles ${rep.extraMiles}, empty miles used ${rep.emptyMilesSaved}, contribution £${rep.estimatedContributionGbp}` : `HTTP ${r.status}`);
       });
 
+      await section("Payment window: ended", async () => {
+        need(windowPage && Number.isFinite(windowPage.untilMs), "no page was left open");
+        const wait = windowPage.untilMs + 20_000 - Date.now();
+        if (wait > 0) await sleep(Math.min(wait, 20 * 60_000));
+        let s2 = await sessionOf(windowPage.id);
+        let entry = null;
+        for (let i = 0; i < 12; i++) {
+          s2 = await sessionOf(windowPage.id);
+          entry = (await claimsOn(windowPage.day)).find((r) => r.checkoutId === windowPage.id) ?? null;
+          if (s2.json?.status === "expired" && (!entry || entry.stage === "released")) break;
+          await sleep(15_000);
+        }
+        const late = ((Date.now() - windowPage.untilMs) / 60_000).toFixed(1);
+        const again = await openPage(windowPage.day, "21:45", "WIN-2", { fresh: true });
+        record("Payment window: once it ends unpaid the page can no longer be paid, its time is let go, and another customer can book it", s2.json?.status === "expired" && !s2.json?.clientSecret && (!entry || entry.stage === "released") && again.ok ? "PASS" : "FAIL", `session HTTP ${s2.status} ${s2.json?.status}; hold ${entry?.stage ?? "gone"} (${late} min after the end when checked); next customer: ${describe(again)}`);
+      });
+
       // P9. Normal prices identical with the pilot on.
       const pilotOnNormal = await priceTable();
       record("Normal instant quotes are identical with the pilot on and off", JSON.stringify(pilotOnNormal) === JSON.stringify(enforcedNormal) ? "PASS" : "FAIL", `off ${JSON.stringify(enforcedNormal)} vs on ${JSON.stringify(pilotOnNormal)}`);
@@ -2059,6 +2116,7 @@ async function main() {
       // Staging clean-up: pilot off, offers off, rehearsal jobs removed (the workflow then redeploys watch-only).
       await pilotStop({ resume: true }).catch(() => undefined);
       await pilotSet({ enabled: false }).catch(() => undefined);
+      await api("POST", "/owner/smart-journey/pricing", { owner: true, body: { onward: { enabled: false } } }).catch(() => undefined);
       await api("POST", "/owner/smart-journey/offers", { owner: true, body: { enabled: false } }).catch(() => undefined);
       for (const id of jobs) await removeJob(id).catch(() => undefined);
       // Owner-approval requests this run's fictional customers created (e.g. the shared-protection check).
@@ -2106,7 +2164,7 @@ async function main() {
 
 // Whole-run limit: report and stop well before the workflow's 90-minute limit, so results are never lost.
 setTimeout(() => {
-  console.log("FAIL       Whole-run time limit (75 minutes) reached — the rehearsal stopped; staging is redeployed on watch-only by the workflow");
+  console.log("FAIL       Whole-run time limit (95 minutes) reached — the rehearsal stopped; staging is redeployed on watch-only by the workflow");
   process.exit(1);
-}, 75 * 60_000).unref();
+}, 95 * 60_000).unref();
 main();
