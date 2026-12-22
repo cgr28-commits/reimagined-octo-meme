@@ -33,6 +33,8 @@ export type SelfCheckEnv = DriverAuthEnv &
     SMART_JOURNEY_SELF_CHECK?: string;
     /** The mode the owner has approved; anything else is reported. Default "shadow" (watch-only). */
     SMART_JOURNEY_EXPECTED_MODE?: string;
+    /** "1" once the owner has approved customer fares; otherwise fares being on is reported. */
+    SMART_JOURNEY_EXPECTED_OFFERS?: string;
     BOOKING_NOTIFICATION_EMAIL?: string;
     BOOKING_TO_EMAIL?: string;
   };
@@ -88,6 +90,7 @@ async function loadInputs(env: SelfCheckEnv, nowMs: number): Promise<Omit<SelfCh
     mode: reservationsMode(env),
     expectedMode: String(env.SMART_JOURNEY_EXPECTED_MODE ?? "").trim() || "shadow",
     offers: { enabled: Boolean(switchState.enabled), allowed: offersAllowedHere(env) },
+    offersExpected: String(env.SMART_JOURNEY_EXPECTED_OFFERS ?? "").trim() === "1",
     bookings: [...withoutRecordsPaidAgain(bookings as unknown as SelfCheckBooking[], paidAgain), ...(paidJobs as SelfCheckBooking[])],
     ledger: listed.reservations as never,
     acceptedDrivers,

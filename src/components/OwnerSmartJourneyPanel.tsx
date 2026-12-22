@@ -2434,6 +2434,11 @@ export function BelfastDublinPilotControls({ ownerKey }: { ownerKey: string }) {
           <p className={s.fieldHint} style={{ marginTop: 0 }}>
             Belfast → Dublin: {report.byDirection.southbound.displayed} shown, {report.byDirection.southbound.accepted} booked · Dublin → Belfast: {report.byDirection.northbound.displayed} shown, {report.byDirection.northbound.accepted} booked · Local: {report.byDirection.local?.displayed ?? 0} shown, {report.byDirection.local?.accepted ?? 0} booked
           </p>
+          {report.testOffers?.generated ? (
+            <p className={s.fieldHint} style={{ marginTop: 0 }} data-sj="pilot-report-tests">
+              Test offers, not counted above: {report.testOffers.displayed} shown (generated: {report.testOffers.generated})
+            </p>
+          ) : null}
         </div>
       ) : null}
       {error ? <Notice kind="error">{error}</Notice> : null}

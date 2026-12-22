@@ -13,6 +13,14 @@ import {
 } from "../../shared/customer-smart-availability";
 import { bookingHelpWhatsAppUrl } from "@/lib/booking-help-whatsapp";
 
+/**
+ * Its own white card with its own dark text (22 Dec 2026). It used white text meant for a navy panel, but on a computer it
+ * sits on the pale page, where the times could not be read. Set here rather than by class so no page style changes it.
+ */
+const INK = { color: "#071C38", WebkitTextFillColor: "#071C38" } as const;
+const SOFT = { color: "#33445A", WebkitTextFillColor: "#33445A" } as const;
+const PLAIN_BUTTON = { ...INK, background: "#FFFFFF", borderColor: "#8A9BB0" } as const;
+
 export function CustomerSmartAvailabilityBlocked({
   message = CUSTOMER_SMART_AVAILABILITY_UNAVAILABLE_MESSAGE,
   requestedTripTime,
@@ -39,16 +47,18 @@ export function CustomerSmartAvailabilityBlocked({
 
   return (
     <div
-      className="space-y-3"
+      className="space-y-3 rounded-xl border p-4 text-left"
+      style={{ background: "#FFFFFF", borderColor: "#D5DEE9", ...INK }}
+      role="alert"
       data-customer-smart-availability-blocked
       data-unavailable-time-panel
     >
-      <p className="rounded-xl border border-red-400/30 bg-red-500/10 px-4 py-3 text-sm font-semibold leading-relaxed text-red-100 sm:text-base">
+      <p className="rounded-lg border px-4 py-3 text-sm font-semibold leading-relaxed sm:text-base" style={{ background: "#FDECEC", borderColor: "#E9A3A3", color: "#8A1C1C", WebkitTextFillColor: "#8A1C1C" }}>
         {message}
       </p>
       {hasAlternatives ? (
         <div className="space-y-2">
-          <p className="text-sm font-semibold text-white sm:text-base">{CUSTOMER_OTHER_TIMES_HEADING}</p>
+          <p className="text-sm font-semibold sm:text-base" style={INK}>{CUSTOMER_OTHER_TIMES_HEADING}</p>
           <div className="grid grid-cols-1 gap-2 min-[390px]:grid-cols-2">
             {orderedTimes.map((option) => {
               const label = formatCustomerClock(option.tripTime) || option.tripTime;
@@ -59,7 +69,8 @@ export function CustomerSmartAvailabilityBlocked({
                   type="button"
                   disabled={Boolean(selectingTime)}
                   onClick={() => onSelectAlternative?.(option)}
-                  className="min-h-14 w-full rounded-xl border border-emerald/40 bg-emerald/10 px-4 py-3.5 text-lg font-semibold text-white transition-colors hover:border-emerald hover:bg-emerald/20 disabled:cursor-wait disabled:opacity-70"
+                  className="min-h-14 w-full rounded-lg border-2 px-4 py-3.5 text-lg font-bold disabled:cursor-wait disabled:opacity-70"
+                  style={{ background: "#EAF8ED", borderColor: "#2FBF4A", ...INK }}
                 >
                   {busy ? "Checking…" : label}
                 </button>
@@ -72,30 +83,33 @@ export function CustomerSmartAvailabilityBlocked({
         <button
           type="button"
           onClick={onChooseAnotherTime}
-          className="btn-secondary min-h-12 w-full text-base font-semibold"
+          className="min-h-12 w-full rounded-lg border px-4 py-3 text-base font-semibold"
+          style={PLAIN_BUTTON}
         >
           {CUSTOMER_CHOOSE_ANOTHER_TIME_LABEL}
         </button>
       ) : null}
       {hasAlternatives ? (
-        <p className="text-sm leading-relaxed text-white/70">{CUSTOMER_SELECT_TIME_HINT}</p>
+        <p className="text-sm leading-relaxed" style={SOFT}>{CUSTOMER_SELECT_TIME_HINT}</p>
       ) : null}
       {!hasAlternatives && chooseAnotherDate ? (
         <button
           type="button"
           onClick={chooseAnotherDate}
-          className="btn-secondary min-h-12 w-full text-base font-semibold"
+          className="min-h-12 w-full rounded-lg border px-4 py-3 text-base font-semibold"
+          style={PLAIN_BUTTON}
         >
           {CUSTOMER_CHOOSE_ANOTHER_DATE_LABEL}
         </button>
       ) : null}
-      <p className="text-xs leading-relaxed text-white/55">
+      <p className="text-xs leading-relaxed" style={SOFT}>
         {CUSTOMER_WHATSAPP_SECONDARY_MESSAGE}{" "}
         <a
           href={bookingHelpWhatsAppUrl()}
           target="_blank"
           rel="noopener noreferrer"
-          className="underline underline-offset-2 hover:text-white/80"
+          className="font-semibold underline underline-offset-2"
+          style={INK}
         >
           WhatsApp
         </a>

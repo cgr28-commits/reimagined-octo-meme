@@ -8379,7 +8379,7 @@ function QuoteCard({
 
           {/* Smart Journey (Stage 2c): the optional fare, right where the customer decides to pay.
               The normal quote stays selected unless they choose this. */}
-          {smartJourneyAvailable && smartJourneyOffer && !isTooSoonCheckout ? (
+          {smartJourneyAvailable && smartJourneyOffer && !isTooSoonCheckout && !checkoutBlocked && !ownerClosed ? (
             <div className="mb-3">
               <SmartJourneyOfferCard
                 offer={smartJourneyOffer}
