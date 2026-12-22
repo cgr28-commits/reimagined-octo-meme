@@ -1,4 +1,4 @@
-name: Release rehearsal, #1303 with #1307 (isolated staging, never merged)
+name: Down Royal rehearsal steps, PR 1303 + 1307 (isolated staging, never merged)
 
 # Smart Journey Belfast–Dublin PILOT rehearsal. Colin asked on 17 Dec 2026 (06:03 UK) for the remaining staging
 # tests of PR #1218, and on 17 Dec (22:38 UK) for the complete rehearsal to be repeated with both fixes together.
@@ -72,8 +72,12 @@ jobs:
             if (!/^BOOKING_RESERVATIONS_MODE = "enforce"$/m.test(t)) fail("the staging config is not the one this rehearsal was written for");
             const without = (s, re) => s.split("\n").filter((line) => !re.test(line)).join("\n");
             if (!/^SMART_JOURNEY_OFFERS = "1"$/m.test(t)) fail("the staging config no longer allows offers");
+            // PR #1307: the Down Royal form and the suggested fares, on staging only for this run.
+            if (/^(EVENT_INSTANT_BOOKING|OWNER_FARE_RECOMMENDATIONS)\s*=/m.test(t)) fail("staging already sets a switch this run adds");
+            t = t.replace(/^EVENT_REQUESTS_ENABLED = "1"$/m, (m) => m + "\nEVENT_INSTANT_BOOKING = \"1\"\nOWNER_FARE_RECOMMENDATIONS = \"1\"");
+            if (!/^EVENT_INSTANT_BOOKING = "1"$/m.test(t)) fail("could not switch the Down Royal form on for staging");
             const enforce = t; // staging only: reservations enforced and customer offers allowed
-            const shadow = without(t, /^SMART_JOURNEY_OFFERS\s*=/).replace(/^BOOKING_RESERVATIONS_MODE = "enforce"$/m, "BOOKING_RESERVATIONS_MODE = \"shadow\"");
+            const shadow = without(t, /^(SMART_JOURNEY_OFFERS|EVENT_INSTANT_BOOKING|OWNER_FARE_RECOMMENDATIONS)\s*=/).replace(/^BOOKING_RESERVATIONS_MODE = "enforce"$/m, "BOOKING_RESERVATIONS_MODE = \"shadow\"");
             const configs = { enforce, shadow };
             const active = (s) => s.split("\n").filter((line) => !/^\s*#/.test(line)).join("\n");
             for (const [name, s] of Object.entries(configs)) {
