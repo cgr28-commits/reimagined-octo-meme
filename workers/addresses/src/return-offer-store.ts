@@ -1,5 +1,5 @@
 /**
- * KV persistence for Return Journey Offers (TRACKING_STORE).
+ * KV persistence for the 5% loyalty offers (TRACKING_STORE; key names predate the loyalty offer).
  * Tokens are stored by SHA-256 hash only — the raw token lives in the email URL.
  */
 
@@ -8,6 +8,7 @@ import {
   RETURN_OFFER_TTL_SECONDS,
   normalizeReturnOfferToken,
   returnOfferBookingKey,
+  returnOfferExpiresAt,
   returnOfferOpenIndexKey,
   returnOfferTokenKey,
   type ReturnOfferRecord,
@@ -45,10 +46,8 @@ export async function saveReturnOfferRecord(
   await store.put(returnOfferBookingKey(toSave.originalPaymentReference), payload, {
     expirationTtl: RETURN_OFFER_TTL_SECONDS,
   });
-  if (toSave.tokenHash) {
-    await store.put(returnOfferTokenKey(toSave.tokenHash), payload, {
-      expirationTtl: RETURN_OFFER_TTL_SECONDS,
-    });
+  for (const hash of [toSave.tokenHash, ...(toSave.extraTokenHashes ?? [])].filter(Boolean)) {
+    await store.put(returnOfferTokenKey(hash), payload, { expirationTtl: RETURN_OFFER_TTL_SECONDS });
   }
 
   const open = await readOpenIndex(store);
@@ -70,15 +69,24 @@ export async function getReturnOfferByPaymentReference(
   return record;
 }
 
+/**
+ * Any link to an offer (emailed, or copied for WhatsApp) leads to the booking's one offer record, so every
+ * link sees the same status. Links issued before the loyalty offer carry their own copy of the record.
+ */
 export async function getReturnOfferByTokenHash(
   store: KVNamespace,
   tokenHash: string,
 ): Promise<ReturnOfferRecord | null> {
   const hash = tokenHash.trim();
   if (!hash || hash.length < 32) return null;
-  const record = await store.get<ReturnOfferRecord>(returnOfferTokenKey(hash), "json");
-  if (!record?.tokenHash || record.tokenHash !== hash) return null;
-  return record;
+  const linked = await store.get<ReturnOfferRecord>(returnOfferTokenKey(hash), "json");
+  if (!linked?.tokenHash) return null;
+  const known = (r: ReturnOfferRecord | null) => Boolean(r) && (r!.tokenHash === hash || Boolean(r!.extraTokenHashes?.includes(hash)));
+  if (!known(linked)) return null;
+  const current = await getReturnOfferByPaymentReference(store, linked.originalPaymentReference);
+  if (known(current)) return current;
+  // The two copies are written one after the other: a link used seconds after it was made may be ahead.
+  return current?.status === "REDEEMED" || current?.status === "CANCELLED" ? current : linked;
 }
 
 export async function listOpenReturnOfferRefs(store: KVNamespace): Promise<string[]> {
@@ -91,10 +99,11 @@ export async function tryClaimReturnOfferSend(
 ): Promise<{ ok: true; claimId: string; record: ReturnOfferRecord } | { ok: false; reason: string }> {
   const record = await getReturnOfferByPaymentReference(store, paymentReference);
   if (!record) return { ok: false, reason: "missing" };
-  if (record.emailSentAt || record.status === "SENT" || record.status === "REDEEMED") {
+  // An offer copied for WhatsApp first is SENT without an email: it can still be emailed once.
+  if (record.emailSentAt || record.status === "REDEEMED") {
     return { ok: false, reason: "already_sent" };
   }
-  if (record.status !== "SCHEDULED" && record.status !== "ELIGIBLE") {
+  if (record.status !== "SCHEDULED" && record.status !== "ELIGIBLE" && record.status !== "SENT") {
     return { ok: false, reason: "status" };
   }
   if (record.sendClaimId && record.sendClaimedAt) {
@@ -110,7 +119,7 @@ export async function tryClaimReturnOfferSend(
     ...record,
     sendClaimId: claimId,
     sendClaimedAt: claimedAt,
-    status: "SCHEDULED",
+    status: record.status === "SENT" ? "SENT" : "SCHEDULED",
   });
 
   const verified = await getReturnOfferByPaymentReference(store, paymentReference);
@@ -135,27 +144,64 @@ export async function clearReturnOfferSendClaim(
   });
 }
 
+/** Adds a link to the offer. The first link starts the 12 months; later ones never extend them. */
+function withNewLink(record: ReturnOfferRecord, tokenHash: string, at: string): ReturnOfferRecord {
+  const issuedAt = record.issuedAt || record.emailSentAt || at;
+  return {
+    ...record,
+    ...(record.tokenHash
+      ? { extraTokenHashes: [...(record.extraTokenHashes ?? []), tokenHash].slice(-10) }
+      : { tokenHash }),
+    status: "SENT",
+    issuedAt,
+    expiresAt: returnOfferExpiresAt({ ...record, issuedAt }),
+  };
+}
+
 export async function markReturnOfferSent(
   store: KVNamespace,
   paymentReference: string,
-  input: { tokenHash: string; claimId: string; expiresAt: string },
+  input: { tokenHash: string; claimId: string },
 ): Promise<ReturnOfferRecord | null> {
   const record = await getReturnOfferByPaymentReference(store, paymentReference);
   if (!record) return null;
-  if (record.emailSentAt || record.status === "SENT" || record.status === "REDEEMED") {
-    return record;
-  }
+  if (record.emailSentAt || record.status === "REDEEMED") return record;
   if (record.sendClaimId !== input.claimId) return record;
   const sentAt = new Date().toISOString();
-  const updated: ReturnOfferRecord = {
-    ...record,
-    tokenHash: input.tokenHash,
-    status: "SENT",
-    emailSentAt: sentAt,
-    expiresAt: input.expiresAt,
-  };
+  const updated: ReturnOfferRecord = { ...withNewLink(record, input.tokenHash, sentAt), emailSentAt: sentAt };
   await saveReturnOfferRecord(store, updated);
   return updated;
+}
+
+/** The owner copied the offer for WhatsApp: one more link to the same single-use offer. */
+export async function markReturnOfferPreparedForWhatsApp(
+  store: KVNamespace,
+  record: ReturnOfferRecord,
+  tokenHash: string,
+): Promise<ReturnOfferRecord> {
+  const at = new Date().toISOString();
+  const updated: ReturnOfferRecord = { ...withNewLink(record, tokenHash, at), whatsAppPreparedAt: at };
+  await saveReturnOfferRecord(store, updated);
+  return updated;
+}
+
+const VALIDITY_UPGRADE_KEY = "return-offer:twelve-month-validity:v1";
+
+/**
+ * Once: offers already sent were stored for 120 days with a 30-day end date. Saving them again keeps
+ * them, and gives them 12 months from the day they were sent. Sends nothing.
+ */
+export async function upgradeIssuedOffersOnce(store: KVNamespace): Promise<number> {
+  if (await store.get(VALIDITY_UPGRADE_KEY)) return 0;
+  let upgraded = 0;
+  for (const ref of await readOpenIndex(store)) {
+    const record = await getReturnOfferByPaymentReference(store, ref);
+    if (record?.status !== "SENT") continue;
+    await saveReturnOfferRecord(store, { ...record, issuedAt: record.issuedAt || record.emailSentAt, expiresAt: returnOfferExpiresAt(record) });
+    upgraded++;
+  }
+  await store.put(VALIDITY_UPGRADE_KEY, new Date().toISOString());
+  return upgraded;
 }
 
 export async function markReturnOfferRedeemed(

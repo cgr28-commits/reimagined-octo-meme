@@ -683,7 +683,7 @@ async function main() {
     assert.match(src("workers/addresses/src/bespoke-payment.ts"), /reserveForCheckout\(env as never, \{ booking: reservationBooking/);
     assert.match(src("workers/addresses/src/a2a-quote-handlers.ts"), /reservationsMode\(env as never\) !== "enforce"/);
     assert.match(src("workers/addresses/src/finalize-paid-checkout.ts"), /await confirmPaid\(env as never/);
-    for (const f of ["refund-handlers", "event-journey-cancel", "golf-cancel", "booking-amendment-handlers", "amendment-topup", "paid-booking-edit-handlers"]) {
+    for (const f of ["refund-handlers", "event-journey-cancel", "golf-cancel", "booking-amendment-commit", "paid-booking-edit-handlers"]) {
       assert.match(src(`workers/addresses/src/${f}.ts`), /bookingChanged\(/, `${f} updates reservations`);
     }
     assert.match(src("workers/addresses/src/driver-assignment-handlers.ts"), /driverAssigned\(/);

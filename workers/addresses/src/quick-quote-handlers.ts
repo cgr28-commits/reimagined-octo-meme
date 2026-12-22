@@ -23,7 +23,9 @@ import {
   parseQuickQuoteManualTransferFare,
   parseQuickQuotePriceSource,
   parseQuickQuoteVehicleChoice,
+  quickQuoteAmountsEqual,
   quickQuoteCalculatedAmount,
+  quickQuoteLockedFields,
   quickQuoteMaxPassengersForVehicle,
   quickQuoteTransferFareGbp,
   resolveQuickQuoteTtlSeconds,
@@ -46,8 +48,13 @@ import {
   consumeQuickQuoteCreateQuota,
   createQuickQuoteRecord,
   getQuickQuote,
+  listRecentOwnerQuickQuotes,
+  rememberOwnerQuickQuote,
   saveQuickQuote,
 } from "./quick-quote-store";
+import { QUOTE_LOCKED_CODE, QUOTE_LOCK_MESSAGE, QUOTE_SCHEDULE_FIELDS, changesLockedSchedule, type QuoteScheduleValues } from "../shared/quote-lock";
+import { parseLondonLocalDateTime } from "../shared/uk-time";
+import { expireStripeCheckoutSession, isStripeCheckoutId, retrieveStripeCheckoutSession } from "../shared/stripe-payments";
 import { tripSurchargeRate } from "../../../src/lib/point-to-point-premium";
 import { resolveAirportTransferIntent } from "../shared/airport-transfer-intent";
 import {
@@ -575,6 +582,8 @@ export async function handleOwnerCreateQuickQuote(
     );
   }
   const { record, bookingUrl, whatsappReply, vehicleChoice, expressFields } = priced;
+  // So the owner can find it again to amend or cancel. The quote itself is already saved and valid.
+  await rememberOwnerQuickQuote(env.TRACKING_STORE, record.id).catch(() => undefined);
 
   console.log(
     JSON.stringify({
@@ -940,7 +949,14 @@ export async function handlePublicQuickQuoteReschedule(
   if (isQuickQuoteExpired(record) || record.status === "expired" || record.status === "cancelled") {
     return json({ error: "This quote link has expired. Please contact My Airport Taxi NI for a new quote." }, 410, origin);
   }
-  const next = parseQuickQuoteSchedule(body, Boolean(record.journey.returnJourney));
+  // What was agreed when the quote was sent can't be moved by the customer, however the request is made.
+  const locked = quickQuoteLockedFields(record);
+  const requested = { ...body, outboundDate: body.outboundDate ?? body.tripDate, outboundTime: body.outboundTime ?? body.tripTime } as QuoteScheduleValues;
+  if (changesLockedSchedule(record.journey, locked, requested)) {
+    return json({ error: QUOTE_LOCK_MESSAGE, code: QUOTE_LOCKED_CODE, quote: toQuickQuotePublicSummary(record) }, 409, origin);
+  }
+  const merged = { ...requested, ...Object.fromEntries(locked.map((f) => [f, record.journey[f]])) };
+  const next = parseQuickQuoteSchedule(merged, Boolean(record.journey.returnJourney));
   if ("error" in next) return json({ error: next.error }, 400, origin);
   if (!quickQuoteScheduleChanged(record.journey, next)) {
     return json({ ok: true, quote: toQuickQuotePublicSummary(record) }, 200, origin);
@@ -950,14 +966,164 @@ export async function handlePublicQuickQuoteReschedule(
   }
   const result = await rescheduleQuickQuote(record, next, { ...env, TRACKING_STORE: store });
   if (!result.ok) return json({ error: result.error }, result.status, origin);
-  await saveQuickQuote(store, result.record);
-  return json({ ok: true, quote: toQuickQuotePublicSummary(result.record) }, 200, origin);
+  const page = await closeQuickQuotePage(record);
+  if (page !== "closed") return json({ error: page === "paid" ? "This quote has already been paid." : TRY_AGAIN }, page === "paid" ? 409 : 503, origin);
+  const saved: QuickQuoteRecord = {
+    ...result.record,
+    // Only what was left blank can get here; remember it, so the customer can still correct it before paying.
+    scheduleChosenByCustomer: QUOTE_SCHEDULE_FIELDS.filter((f) => String(next[f] ?? "").trim() !== "" && !locked.includes(f)),
+  };
+  await saveQuickQuote(store, saved);
+  return json({ ok: true, quote: toQuickQuotePublicSummary(saved) }, 200, origin);
+}
+
+const TRY_AGAIN = "We couldn’t do that just now. Nothing has changed. Please try again.";
+
+/** Closes a quote's unpaid payment page, so an old price or time can never be paid. */
+export async function closeQuickQuotePage(record: QuickQuoteRecord): Promise<"closed" | "paid" | "unknown"> {
+  if (!record.checkoutId || !isStripeCheckoutId(record.checkoutId)) return "closed";
+  try {
+    const session = await retrieveStripeCheckoutSession(record.checkoutId);
+    if (session.status === "complete") return "paid";
+    if (session.status === "open") await expireStripeCheckoutSession(record.checkoutId);
+    return "closed";
+  } catch {
+    return "unknown";
+  }
+}
+
+// ── Owner: quotes already sent ───────────────────────────────────────────────────────────────────────
+
+function ownerQuoteView(record: QuickQuoteRecord, env: { SITE_ORIGIN?: string }) {
+  const bookingUrl = buildQuickQuoteCustomerUrl(record.id, siteOrigin(env));
+  const shortHold = record.expiresAt != null && Date.parse(record.expiresAt) - Date.now() <= 12 * 60 * 60 * 1000;
+  return {
+    ...toQuickQuotePublicSummary(record),
+    createdAt: record.createdAt,
+    paidAt: record.paidAt,
+    paymentReference: record.paymentReference,
+    ownerAmendments: record.ownerAmendments ?? [],
+    bookingUrl,
+    whatsappReply: buildQuickQuoteWhatsAppReply({
+      journey: record.journey,
+      amountLabel: record.quotedAmountLabel,
+      fareShare: eventFareShareLabel(record.quotedAmount, record.journey),
+      bookingUrl,
+      eventName: record.journey.eventName,
+      heldUntil: shortHold ? record.expiresAt : null,
+    }),
+  };
+}
+
+type OwnerQuoteEnv = { TRACKING_STORE?: KVNamespace; OWNER_ACCESS_KEY?: string; DRIVER_ACCESS_KEY?: string; SITE_ORIGIN?: string; GOOGLE_PLACES_API_KEY?: string } & NonNullable<MainQuoteEnv>;
+
+/** GET /owner/quick-quotes: the quotes he sent most recently, or one looked up by its link (?id=). */
+export async function handleOwnerListQuickQuotes(request: Request, env: OwnerQuoteEnv, origin: string | null): Promise<Response> {
+  if (!ownerAuthorized(request, env)) return json({ error: "Unauthorized" }, 401, origin);
+  const store = env.TRACKING_STORE;
+  if (!store) return json({ error: "Quote store is not configured" }, 503, origin);
+  const asked = new URL(request.url).searchParams.get("id") ?? "";
+  if (asked) {
+    const record = await getQuickQuote(store, normalizeQuickQuoteId(asked));
+    return record ? json({ ok: true, quotes: [ownerQuoteView(record, env)] }, 200, origin) : json({ error: "No quote found for that link." }, 404, origin);
+  }
+  const records = await listRecentOwnerQuickQuotes(store);
+  return json({ ok: true, quotes: records.map((r) => ownerQuoteView(r, env)) }, 200, origin);
+}
+
+/**
+ * POST /owner/quick-quotes/amend: the owner changes the date, time, fare or validity of a quote he has sent.
+ * The customer's link stays the same and shows the new details. `cancel: true` ends the quote instead.
+ * Any payment page already open for the old details is closed first; a paid quote can't be changed.
+ */
+export async function handleOwnerAmendQuickQuote(request: Request, env: OwnerQuoteEnv, origin: string | null): Promise<Response> {
+  if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(origin) });
+  if (request.method !== "POST") return json({ error: "Method not allowed" }, 405, origin);
+  if (!ownerAuthorized(request, env)) return json({ error: "Unauthorized" }, 401, origin);
+  const store = env.TRACKING_STORE;
+  if (!store) return json({ error: "Quote store is not configured" }, 503, origin);
+  const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+  const record = body ? await getQuickQuote(store, normalizeQuickQuoteId(String(body.id ?? ""))) : null;
+  if (!body || !record) return json({ error: "No quote found for that link." }, 404, origin);
+  if (record.status === "paid") return json({ error: "This quote has been paid. Change the booking instead." }, 409, origin);
+
+  const cancel = body.cancel === true;
+  let next: QuickQuoteRecord = { ...record, status: "cancelled" };
+  if (!cancel) {
+    const j = record.journey;
+    const wanted = { ...j, ...Object.fromEntries(QUOTE_SCHEDULE_FIELDS.filter((f) => body[f] !== undefined).map((f) => [f, body[f]])) } as Record<string, unknown>;
+    const schedule = parseQuickQuoteSchedule(wanted, Boolean(j.returnJourney));
+    if ("error" in schedule) return json({ error: schedule.error }, 400, origin);
+    const outbound = parseLondonLocalDateTime(schedule.outboundDate, schedule.outboundTime);
+    const returning = schedule.returnDate && schedule.returnTime ? parseLondonLocalDateTime(schedule.returnDate, schedule.returnTime) : null;
+    if (!outbound || outbound.getTime() <= Date.now()) return json({ error: "The pickup time must be in the future." }, 400, origin);
+    if (returning && returning.getTime() <= outbound.getTime()) return json({ error: "The return must be after the outbound journey." }, 400, origin);
+
+    // Always priced for the new time first; the owner then keeps that, keeps the old fare, or types his own.
+    const repriced = await rescheduleQuickQuote(record, schedule, { ...env, TRACKING_STORE: store });
+    if (!repriced.ok) return json({ error: repriced.error }, repriced.status, origin);
+    const fareMode = String(body.fareMode ?? "recalculate");
+    if (body.preview === true) {
+      return json({ ok: true, preview: { currentAmount: record.quotedAmount, recalculatedAmount: repriced.record.quotedAmount } }, 200, origin);
+    }
+    next = repriced.record;
+    if (fareMode === "recalculate" && body.seenAmount !== undefined && !quickQuoteAmountsEqual(Number(body.seenAmount), next.quotedAmount)) {
+      return json({ error: `The fare for that time is now ${next.quotedAmountLabel}. Please check it and try again.`, code: "fare_changed", preview: { currentAmount: record.quotedAmount, recalculatedAmount: next.quotedAmount } }, 409, origin);
+    }
+    if (fareMode !== "recalculate") {
+      const total = fareMode === "keep" ? record.quotedAmount : roundGbp(Number(body.amount));
+      const fee = Math.max(0, Number(next.journey.expressDropOffFee) || 0);
+      const manual = parseQuickQuoteManualTransferFare(roundGbp(total - fee));
+      if (!manual.ok) return json({ error: manual.message }, 400, origin);
+      // The owner's own figure: no longer a website price, a discount or a special price.
+      next = {
+        ...next,
+        pricingSource: "owner-manual",
+        quotedAmount: roundGbp(manual.amount + fee),
+        quotedAmountLabel: formatQuickQuoteAmount(roundGbp(manual.amount + fee)),
+        calculatedAmount: manual.amount,
+        calculatedAmountLabel: formatQuickQuoteAmount(manual.amount),
+        discountType: "none",
+        discountValue: 0,
+        discountAmount: 0,
+        emptyRun: undefined,
+      };
+    }
+    if (body.validityMode !== undefined) {
+      try {
+        const ttl = resolveQuickQuoteTtlSeconds({ validityMode: body.validityMode, validityDays: body.validityDays });
+        next.expiresAt = ttl == null ? null : new Date(Date.now() + ttl * 1000).toISOString();
+      } catch (error) {
+        return json({ error: error instanceof Error ? error.message : "Invalid quote validity." }, 400, origin);
+      }
+    }
+    next.status = "open";
+    if (isQuickQuoteExpired(next)) return json({ error: "This quote has run out. Choose how long the new one should last.", code: "expired" }, 409, origin);
+    next.scheduleChosenByCustomer = undefined; // everything the owner sets is agreed, so it is locked
+  }
+
+  const page = await closeQuickQuotePage(record);
+  if (page === "paid") return json({ error: "The customer has just paid this quote. Change the booking instead." }, 409, origin);
+  if (page === "unknown") return json({ error: "The customer’s payment page couldn’t be closed, so nothing was changed. Please try again." }, 503, origin);
+  const facts = (r: QuickQuoteRecord) => ({
+    ...Object.fromEntries(QUOTE_SCHEDULE_FIELDS.filter((f) => r.journey[f]).map((f) => [f, r.journey[f]])),
+    quotedAmount: r.quotedAmount,
+    expiresAt: r.expiresAt,
+  });
+  next.ownerAmendments = [
+    ...(record.ownerAmendments ?? []),
+    { at: new Date().toISOString(), action: cancel ? ("cancelled" as const) : ("amended" as const), before: facts(record), ...(cancel ? {} : { after: facts(next) }) },
+  ].slice(-20);
+  await saveQuickQuote(store, next);
+  return json({ ok: true, quote: ownerQuoteView(next, env) }, 200, origin);
 }
 
 export function isQuickQuotePath(pathname: string): boolean {
   return (
     pathname === "/quick-quotes/reschedule" ||
     pathname === "/api/quick-quotes/reschedule" ||
+    pathname === "/owner/quick-quotes/amend" ||
+    pathname === "/api/owner/quick-quotes/amend" ||
     pathname === "/owner/quick-quotes" ||
     pathname === "/api/owner/quick-quotes" ||
     pathname === "/quick-quotes/by-id" ||

@@ -81,6 +81,8 @@ export default function OwnerPersonalQuotesPanel({ ownerKey }: OwnerPersonalQuot
   const [message, setMessage] = useState("");
   const [fareHint, setFareHint] = useState("");
   const [lastCreated, setLastCreated] = useState<PersonalQuoteOwnerView | null>(null);
+  /** The quote being replaced: it stops working once its replacement exists. */
+  const [reissuing, setReissuing] = useState<string | null>(null);
 
   const [customerName, setCustomerName] = useState("");
   const [customerEmail, setCustomerEmail] = useState("");
@@ -320,6 +322,14 @@ export default function OwnerPersonalQuotesPanel({ ownerKey }: OwnerPersonalQuot
       });
       setLastCreated(quote);
       setMessage(`Personal quote created: ${quote.code} · ${quote.amountLabel}`);
+      if (reissuing) {
+        const old = reissuing;
+        setReissuing(null);
+        await deactivateOwnerPersonalQuote(ownerKey, old).then(
+          () => setMessage(`${quote.code} replaces ${old}. The old link no longer works, so send the customer the new one.`),
+          (err) => setError(`${quote.code} is ready, but ${old} could not be switched off: ${err instanceof Error ? err.message : "please deactivate it below"}`),
+        );
+      }
       setCustomerName("");
       setCustomerEmail("");
       setCustomerMobile("");
@@ -353,7 +363,8 @@ export default function OwnerPersonalQuotesPanel({ ownerKey }: OwnerPersonalQuot
   }
 
   /** "Quote again": fill the form from a past quote or booking; owner recalculates. */
-  function applyPrefill(prefill: PersonalQuotePrefill) {
+  function applyPrefill(prefill: PersonalQuotePrefill, replacing?: PersonalQuoteOwnerView) {
+    setReissuing(replacing?.code ?? null);
     setCustomerName(prefill.customerName ?? "");
     setCustomerEmail(prefill.customerEmail ?? "");
     setCustomerMobile(prefill.customerMobile ?? "");
@@ -385,7 +396,16 @@ export default function OwnerPersonalQuotesPanel({ ownerKey }: OwnerPersonalQuot
     setStandardWebsiteAmount("");
     setDiscountValue("");
     setError("");
-    setMessage(`Details filled in for ${prefill.customerName || "this customer"} — set the new date and time, then calculate.`);
+    if (replacing) {
+      setJourneyDate(journey?.tripDate ?? "");
+      if (journey?.tripTime) setJourneyTime(journey.tripTime);
+      setReturnDate(journey?.returnDate ?? "");
+      setReturnTime(journey?.returnTime ?? "");
+      if (replacing.discountType) setDiscountType(replacing.discountType);
+      setDiscountValue(replacing.discountValue ? String(replacing.discountValue) : "");
+      setNotes(replacing.notes ?? "");
+    }
+    setMessage(replacing ? `Amending ${replacing.code}. Change what you need, calculate the price, then create the new quote.` : `Details filled in for ${prefill.customerName || "this customer"} — set the new date and time, then calculate.`);
     if (typeof window !== "undefined") {
       document.getElementById("owner-pq-form")?.scrollIntoView({ behavior: "smooth", block: "start" });
     }
@@ -830,7 +850,7 @@ export default function OwnerPersonalQuotesPanel({ ownerKey }: OwnerPersonalQuot
             disabled={saving}
             className="rounded-xl bg-emerald px-4 py-2.5 text-sm font-bold text-navy disabled:opacity-60"
           >
-            {saving ? "Creating…" : "Create personal quote & link"}
+            {saving ? "Creating…" : reissuing ? `Create the new quote and replace ${reissuing}` : "Create personal quote & link"}
           </button>
         </div>
       </form>
@@ -981,6 +1001,25 @@ export default function OwnerPersonalQuotesPanel({ ownerKey }: OwnerPersonalQuot
                         </a>
                       </>
                     ) : null}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        applyPrefill(
+                          {
+                            customerName: quote.customerName,
+                            customerEmail: quote.customerEmail,
+                            customerMobile: quote.customerMobile,
+                            pickupLabel: quote.pickupLabel,
+                            dropoffLabel: quote.dropoffLabel,
+                            journey: quote.journey,
+                          },
+                          quote,
+                        )
+                      }
+                      className="rounded-md border border-emerald/30 px-2 py-1 text-xs font-medium text-emerald hover:bg-emerald/10"
+                    >
+                      Amend and reissue
+                    </button>
                     <button
                       type="button"
                       onClick={() =>

@@ -6,6 +6,7 @@ import {
   withCustomerSmartAvailabilityPreviewUrl,
 } from "@/lib/customer-smart-availability-client";
 import type {
+  QuickQuoteAmendment,
   QuickQuoteDiscountType,
   QuickQuoteJourney,
   QuickQuotePriceSource,
@@ -380,6 +381,50 @@ export async function rescheduleQuickQuote(
   }
   return payload.quote as QuickQuotePublicSummary;
 }
+
+/** A quote the owner has sent, with everything needed to show, amend or resend it. */
+export type OwnerSentQuote = QuickQuotePublicSummary & {
+  createdAt: string;
+  paidAt?: string;
+  paymentReference?: string;
+  ownerAmendments: QuickQuoteAmendment[];
+  bookingUrl: string;
+  whatsappReply: string;
+};
+export type OwnerQuoteChange = {
+  id: string;
+  cancel?: boolean;
+  preview?: boolean;
+  outboundDate?: string;
+  outboundTime?: string;
+  returnDate?: string;
+  returnTime?: string;
+  fareMode?: "recalculate" | "keep" | "custom";
+  amount?: number;
+  /** The recalculated fare the owner saw; refused if it has moved since. */
+  seenAmount?: number;
+  validityMode?: QuickQuoteValidityMode;
+};
+
+async function ownerQuoteCall<T>(ownerKey: string, path: string, body?: OwnerQuoteChange): Promise<T> {
+  const response = await fetch(`${WORKER_BASE}/owner/quick-quotes${path}`, {
+    method: body ? "POST" : "GET",
+    headers: { Accept: "application/json", "X-Owner-Key": ownerKey.trim(), ...(body ? { "Content-Type": "application/json" } : {}) },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+    cache: "no-store",
+  });
+  const payload = await parseJson(response);
+  if (!response.ok) throw new Error(String(payload.error || "That didn’t go through. Please try again."));
+  return payload as T;
+}
+
+export const ownerSentQuotes = {
+  recent: (ownerKey: string) => ownerQuoteCall<{ quotes: OwnerSentQuote[] }>(ownerKey, ""),
+  find: (ownerKey: string, id: string) => ownerQuoteCall<{ quotes: OwnerSentQuote[] }>(ownerKey, `?id=${encodeURIComponent(id)}`),
+  preview: (ownerKey: string, change: OwnerQuoteChange) =>
+    ownerQuoteCall<{ preview: { currentAmount: number; recalculatedAmount: number } }>(ownerKey, "/amend", { ...change, preview: true }),
+  save: (ownerKey: string, change: OwnerQuoteChange) => ownerQuoteCall<{ quote: OwnerSentQuote }>(ownerKey, "/amend", change),
+};
 
 /** A transient route/provider error retries once without changing fare or journey inputs. */
 export async function calculateServerQuote(

@@ -4,7 +4,7 @@
  * Design 3 hides a standard quote's price card below 1200px and shows the bottom price bar only on
  * homepage-style quotes, so phones saw no price or Book button. The page now uses the homepage-style
  * quote (inside data-hub-quote) when Design 3 is on, keeps the standard quote on desktop, and the
- * homepage form locks the reversed journey (no journey-type toggle, addresses, swap or event option).
+ * homepage form leaves the journey open but one-way (no journey-type toggle or event option).
  * Run: npx tsx scripts/check-return-offer-phone-design.ts
  */
 import assert from "node:assert/strict";
@@ -19,21 +19,15 @@ assert.match(page, /presentation=\{phoneDesign \? "homepage" : undefined\}/);
 assert.match(page, /returnOfferToken=\{token\}/);
 
 const fields = readFileSync("src/components/HomepageQuoteFields.tsx", "utf8");
-assert.match(fields, /lockedJourney = false,/, "off by default: homepage and landing pages unchanged");
-assert.match(fields, /<div hidden=\{design2 \|\| lockedJourney\}>/);
-assert.match(fields, /\{lockedJourney && lockedAddresses \? null : \(<>/);
-assert.match(fields, /lockedAddresses = false,/);
-assert.match(fields, /\{design2 && !lockedJourney \? \(\s*<div data-d2-swap-row>/);
-assert.match(fields, /\{!design2 && !lockedJourney \? \(\s*<button type="button" data-desktop-swap/);
-assert.match(fields, /quickPicks && !lockedJourney && onQuickPickAirport/);
-assert.match(fields, /\{design3 && !lockedJourney \? \(/);
-assert.match(fields, /quoteFormActive && !lockedJourney && \(passengers \?\? 0\) >= 2/);
+// Any journey (owner, 21 Dec 2026): only the journey-type toggle and event option go, as the offer is for one trip.
+assert.match(fields, /oneWayOnly = false,/, "off by default: homepage and landing pages unchanged");
+assert.match(fields, /<div hidden=\{design2 \|\| oneWayOnly\}>/);
+assert.match(fields, /\{design3 && !oneWayOnly \? \(/);
+assert.match(fields, /quoteFormActive && !oneWayOnly && \(passengers \?\? 0\) >= 2/);
+assert.doesNotMatch(fields, /lockedJourney|lockedAddresses/, "addresses, swap and quick picks are always available");
 
 const card = readFileSync("src/components/QuoteCard.tsx", "utf8");
-assert.match(card, /lockedJourney=\{Boolean\(returnOfferToken\)\}\s*lockedAddresses=\{lockReturnOfferAddresses\}/);
-// Address boxes stay when an offer arrives without confirmed or complete places (review blocker 2).
-assert.match(card, /const lockReturnOfferAddresses =\s*Boolean\(returnOfferToken\) &&\s*isQuoteReadyPlace\(pickupPlace\) &&\s*isQuoteReadyPlace\(dropoffPlace\)/);
-assert.match(card, /!isIncompletePickupAddress &&\s*!isIncompleteDropoffAddress &&\s*!pickupPlaceError &&\s*!dropoffPlaceError;/);
+assert.match(card, /oneWayOnly=\{Boolean\(returnOfferToken\)\}/);
 // Save my quote drops the offer token, so it is not offered on a return offer (review should-fix 4).
 assert.match(card, /mobileDesign3 &&\s*liveQuote &&\s*!returnOfferToken &&/);
 assert.match(card, /: returnOfferToken\s*\? "Get Your Fixed Quote"/);

@@ -1220,7 +1220,7 @@ console.log("\n=== Public booking/payment routes cannot bypass the worker gate =
       bookQuote.indexOf("Confirm your details"),
     "book-quote unavailable panel must appear before customer details",
   );
-  assert.match(bookQuote, /onSelectAlternative=\{applyAvailabilityAlternative\}/);
+  assert.match(bookQuote, /onSelectAlternative=\{anyLocked \? undefined : applyAvailabilityAlternative\}/, "other times are offered only where the customer may choose the time (quote lock, 21 Dec 2026)");
   assert.doesNotMatch(bookQuote, /window\.location\.assign\("\/"\)/);
   assert.match(quoteCard, /planJourneyDirectionDependentReset/);
   assert.match(quoteCard, /QUOTE_REQUIRED_FIELD_MESSAGES/);

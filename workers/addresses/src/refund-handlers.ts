@@ -1,3 +1,5 @@
+import { withMovedBookingWording } from "../shared/moved-booking-cancellation-email";
+import { cancellationDeadlineWasKept, cancellationStanding, cancellationStatus } from "../shared/cancellation-deadline";
 import { returnLegFieldsIfMissing, routeFieldsForUnmeasuredBooking } from "./route-remeasure";
 import { parseJourneyDurationMinutes } from "../shared/smart-conflict";
 import { noteIncidentPaidAnotherWay } from "./unsuccessful-pickups";
@@ -37,7 +39,6 @@ import {
   canMarkExternalRefund,
   EXTERNAL_REFUND_OWNER_NOTES,
   generateRefundOpId,
-  isWithin24HoursOfPickup,
   normalizeCancellationReceivedAt,
   nextBookingStatuses,
   ownerNotesRequired,
@@ -601,7 +602,7 @@ async function processMarkExternalRefund(
     ownerNotes: notes,
     ownerNotesAt: nowIso,
     initiatedBy: options.initiatedBy ?? "owner",
-    within24HoursOfPickup: isWithin24HoursOfPickup(record.tripDate, record.tripTime),
+    within24HoursOfPickup: (cancellationStatus(record) === "non_refundable"),
     requestedAt: nowIso,
     completedAt: nowIso,
     processorAcceptedAt: nowIso,
@@ -967,12 +968,25 @@ export async function processBookingRefundOrCancel(
       error: "Check the 'Cancellation received' date and time — it can't be in the future.",
     };
   }
-  const within24h = isWithin24HoursOfPickup(
-    record.tripDate,
-    record.tripTime,
-    cancellationReceivedAt ? new Date(cancellationReceivedAt) : new Date(),
-  );
+  // The deadline comes from the pickup originally booked: rescheduling never makes a booking refundable again.
+  // Moved under older terms, or its history is incomplete: neither a refund nor a refusal is automatic.
+  const standing = cancellationStatus(record, cancellationReceivedAt ? new Date(cancellationReceivedAt) : new Date());
+  const within24h = standing === "non_refundable";
+  if (within24h && requestedRefundAmount > 0 && reasonCategory === "customer_cancelled_over_24h") {
+    return {
+      ok: false,
+      paymentReference,
+      error: `This booking is non-refundable: its cancellation deadline${cancellationStanding(record).deadlineLabel ? ` was ${cancellationStanding(record).deadlineLabel}` : " has passed"}. Cancel without a refund, or choose another reason and add a note if you want to make an exception.`,
+    };
+  }
   const notes = (options.ownerNotes ?? "").trim();
+  if (standing === "review" && cancelBooking && !notes && reasonCategory !== "business_cancelled") {
+    return {
+      ok: false,
+      paymentReference,
+      error: "This booking needs your decision: it was changed before the current cancellation terms, or its history is incomplete. Check what the customer agreed to, then add a note saying why you are or aren’t refunding it.",
+    };
+  }
   if (
     ownerNotesRequired({
       reasonCategory,
@@ -1023,6 +1037,8 @@ export async function processBookingRefundOrCancel(
     customerFacingReason: options.customerFacingReason?.trim() || undefined,
     initiatedBy: options.initiatedBy ?? (record.isRefundTest ? "owner_refund_test" : "owner"),
     within24HoursOfPickup: within24h,
+    cancellationDeadline: cancellationStanding(record).deadline ?? undefined,
+    ...(standing === "review" ? { refundReviewedByOwner: true } : {}),
     ...(cancellationReceivedAt ? { cancellationReceivedAt } : {}),
     requestedAt,
     success: false,
@@ -1714,7 +1730,7 @@ async function finishUncertainRefund(
       customerFacingReason: prior.customerFacingReason ?? ctx.customerFacingReason,
       actionKind: prior.actionKind ?? ctx.actionKind,
       within24h:
-        prior.within24HoursOfPickup ?? isWithin24HoursOfPickup(record.tripDate, record.tripTime),
+        prior.within24HoursOfPickup ?? (cancellationStatus(record) === "non_refundable"),
       warnings,
       initialTripDate: ctx.initialTripDate,
       sumUpRefunded: prior.refundAmount > 0,
@@ -2121,7 +2137,7 @@ async function completeRefundSideEffects(
   const remainingAfter = remainingRefundableBalance(paidAfter, cumulative);
   const operationalAfter = resolveOperationalStatus(record);
 
-  const emailBundle = buildCustomerCancellationEmails(
+  const emailBundle = withMovedBookingWording(buildCustomerCancellationEmails(
     {
       customerName: record.customerName,
       paymentReference: record.paymentReference,
@@ -2162,7 +2178,10 @@ async function completeRefundSideEffects(
         (record.refundHistory ?? []).find((e) => e.id === input.auditId)?.initiatedBy ?? "owner",
     },
     BUSINESS_NAME,
-  );
+  ), cancellationDeadlineWasKept(record));
+  if (!emailBundle.customer && (record.refundHistory ?? []).some((e) => e.id === input.auditId && e.refundReviewedByOwner)) {
+    warnings.push("The standard emails don't cover this decision, so the customer hasn't been emailed. Please message them yourself.");
+  }
 
   let customerEmailSent = false;
   let ownerEmailSent = false;
@@ -2704,6 +2723,18 @@ export async function savePaidBookingRecordFromConfirm(input: {
   };
 
   await savePaidBookingRecord(input.env.TRACKING_STORE, record);
+  // 5% loyalty offer: spent only now, with the booking paid and saved. Read from the booking itself, so a
+  // short-notice request the owner approved later spends it too. Never blocks the confirmation.
+  if (input.booking.returnOfferOriginalPaymentReference) {
+    const { redeemLoyaltyOfferForBooking } = await import("./loyalty-offer-claims");
+    await redeemLoyaltyOfferForBooking(input.env as never, {
+      offerRef: input.booking.returnOfferOriginalPaymentReference,
+      bookingReference: input.paymentReference,
+      alertOwner: async (subject, body) => {
+        await trySendOwnerOperationalEmail(input.env, { to: (input.env as { BOOKING_TO_EMAIL?: string }).BOOKING_TO_EMAIL?.trim() || "bookings@myairporttaxini.co.uk", subject, body });
+      },
+    });
+  }
   if (readEmptyRunBookingFields(record).emptyRunSourceBookingId) {
     try {
       // Empty Run: record it against its source booking; alert the owner at once if that

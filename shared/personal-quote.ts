@@ -3,6 +3,7 @@
  * Authorised amount always lives server-side in KV; the browser never decides the price.
  */
 
+import type { QuoteScheduleValues } from "./quote-lock";
 import { composeFareWithExpressDropOff } from "./express-drop-off";
 import { getWebsiteReturnJourneyFare, returnDiscountRateForRecord } from "./return-journey-discount";
 
@@ -82,7 +83,39 @@ export type PersonalQuoteRecord = {
    * discount was retired). Missing on older records, which keep the 5% they were quoted with.
    */
   returnDiscountRate?: number;
+  /**
+   * Issued for an agreed date and time: that journey is charged at the agreed fare, whatever later happens
+   * to website prices (owner, 21 Dec 2026). Missing on older quotes, which keep being priced live.
+   */
+  fareLocked?: true;
 };
+
+/**
+ * The date and time a live-priced quote was issued for, or null when it was left open. A dated quote is for
+ * one agreed journey: its dates, times and one-way/return choice are fixed for the customer.
+ */
+export function personalQuoteLockedSchedule(
+  quote: Pick<PersonalQuoteRecord, "pricingMode" | "journey"> | null | undefined,
+): (QuoteScheduleValues & { returnJourney: boolean }) | null {
+  const j = isLiveDiscountPersonalQuote(quote) ? quote?.journey : undefined;
+  if (!j?.tripDate || !j.tripTime) return null;
+  return {
+    outboundDate: j.tripDate,
+    outboundTime: j.tripTime,
+    ...(j.returnJourney && j.returnDate ? { returnDate: j.returnDate } : {}),
+    ...(j.returnJourney && j.returnTime ? { returnTime: j.returnTime } : {}),
+    returnJourney: Boolean(j.returnJourney),
+  };
+}
+
+/** The agreed fare applies to the party it was agreed for; a different party is priced as before. */
+export function personalQuoteFareLockedFor(
+  quote: Pick<PersonalQuoteRecord, "fareLocked" | "journey">,
+  party: { passengers: number; suitcases: number; vehicle: string },
+): boolean {
+  const j = quote.journey;
+  return Boolean(quote.fareLocked && j && j.passengers === party.passengers && j.suitcases === party.suitcases && j.vehicle === party.vehicle);
+}
 
 /**
  * Customer-safe public summary (token lookup + MQ validate).
@@ -115,6 +148,7 @@ export type PersonalQuotePublicSummary = {
   fromAirport?: boolean;
   /** See PersonalQuoteRecord.returnDiscountRate (always resolved here: legacy = 0.05). */
   returnDiscountRate?: number;
+  fareLocked?: true;
 };
 
 /** Personal-quote payment links are limited to saloon/estate capacity (not minibus). */
@@ -711,6 +745,7 @@ export function toPersonalQuotePublicSummary(
           discountType: record.discountType ?? "amount",
           discountValue: Number(record.discountValue) || 0,
           ...(record.journey ? { journey: record.journey } : {}),
+          ...(record.fareLocked ? { fareLocked: true as const } : {}),
           ...(record.airportCode !== undefined ? { airportCode: record.airportCode } : {}),
           ...(typeof record.fromAirport === "boolean" ? { fromAirport: record.fromAirport } : {}),
         }

@@ -72,6 +72,11 @@ class_name = "WhatsAppReplyRunner"
 name = "SHORT_NOTICE_DECISION_COORDINATOR"
 class_name = "ShortNoticeDecisionCoordinator"
 
+# Booking change requests and loyalty offer claims (21 Dec 2026).
+[[durable_objects.bindings]]
+name = "BOOKING_CHANGES"
+class_name = "BookingChanges"
+
 [[migrations]]
 tag = "v1-refund-coordinator"
 new_sqlite_classes = ["RefundCoordinator"]
@@ -95,6 +100,10 @@ new_sqlite_classes = ["WhatsAppReplyRunner"]
 [[migrations]]
 tag = "v6-short-notice-decision-coordinator"
 new_sqlite_classes = ["ShortNoticeDecisionCoordinator"]
+
+[[migrations]]
+tag = "v7-booking-changes"
+new_sqlite_classes = ["BookingChanges"]
 
 [vars]
 DASHBOARD_STAGING = "1"

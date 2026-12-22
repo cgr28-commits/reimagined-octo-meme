@@ -37,7 +37,10 @@ import {
   formatPersonalQuoteAmount,
   isLiveDiscountPersonalQuote,
   isValidPersonalQuotePassengerCount,
+  personalQuoteFareLockedFor,
+  personalQuoteLockedSchedule,
 } from "../../../shared/personal-quote";
+import { QuoteLockNotice, QuotedDateTime } from "@/components/QuotedSchedule";
 import { calculateServerQuote } from "@/lib/quick-quote-api";
 
 /** Same passenger choices as the main quote tool, within the personal quote limit (1–4). */
@@ -261,6 +264,9 @@ function PersonalQuoteInner() {
   }, [quote, returnJourney, expressSelection, expressDropOffSelected]);
 
   const isLive = isLiveDiscountPersonalQuote(quote);
+  // Issued for an agreed date and time: shown, never editable (the server refuses anything else).
+  const agreedSchedule = personalQuoteLockedSchedule(quote);
+  const returnScheduleLocked = Boolean(agreedSchedule?.returnDate && agreedSchedule.returnTime);
   /** Live-priced quotes: the public quote tool's price for the current choices, less the discount. */
   const [livePrice, setLivePrice] = useState<{
     key: string;
@@ -285,6 +291,13 @@ function PersonalQuoteInner() {
 
   useEffect(() => {
     if (!quote || !isLive || !livePriceReady) return;
+    if (personalQuoteFareLockedFor(quote, { passengers, suitcases, vehicle })) {
+      // The fare agreed for this journey and party stands: nothing to recalculate.
+      const websiteTransferGbp = quote.standardWebsiteAmount ?? quote.agreedAmount;
+      setLivePriceError("");
+      setLivePrice({ key: livePriceKey, websiteTransferGbp, discountGbp: Math.max(0, Math.round((websiteTransferGbp - quote.agreedAmount) * 100) / 100), transferGbp: quote.agreedAmount });
+      return;
+    }
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       setLivePriceLoading(true);
@@ -545,6 +558,8 @@ function PersonalQuoteInner() {
 
   if (!quote || !paymentDisplay) return null;
 
+  // Live-priced quotes pay the figure shown above, not the one-way agreed amount.
+  const payAmountLabel = isLive && livePayment ? livePayment.label : paymentDisplay.paymentAmountLabel;
   const showSaving =
     typeof quote.standardWebsiteAmount === "number" &&
     typeof quote.discountAmount === "number" &&
@@ -634,8 +649,11 @@ function PersonalQuoteInner() {
             </p>
           ) : null}
           <p className="mt-2 text-xs text-white/55">
-            Same price as our website for your journey, with your personal discount applied. If you
-            change the date, time, passengers or luggage, the price updates automatically.
+            {quote.fareLocked
+              ? "This is the fare agreed for your journey. If you change the passengers, luggage or vehicle, the price updates automatically."
+              : agreedSchedule
+                ? "Same price as our website for your journey, with your personal discount applied. If you change the passengers, luggage or vehicle, the price updates automatically."
+                : "Same price as our website for your journey, with your personal discount applied. If you change the date, time, passengers or luggage, the price updates automatically."}
           </p>
         </div>
       ) : (
@@ -740,8 +758,8 @@ function PersonalQuoteInner() {
             message={error}
             requestedTripTime={tripTime}
             alternativeTimes={availabilityAlternatives}
-            onSelectAlternative={applyAvailabilityAlternative}
-            onChooseAnotherTime={focusPersonalQuoteTime}
+            onSelectAlternative={agreedSchedule ? undefined : applyAvailabilityAlternative}
+            onChooseAnotherTime={agreedSchedule ? undefined : focusPersonalQuoteTime}
           />
         </div>
       ) : null}
@@ -776,6 +794,13 @@ function PersonalQuoteInner() {
             className="mt-1 w-full rounded-lg border border-white/15 bg-navy/60 px-3 py-2.5 text-base text-white"
           />
         </label>
+        {agreedSchedule ? (
+          <>
+            <QuotedDateTime label="Your agreed pickup" date={tripDate} time={tripTime} />
+            {returnScheduleLocked ? <QuotedDateTime label="Your agreed return" date={returnDate} time={returnTime} /> : null}
+            <QuoteLockNotice journey={`${quote.pickupLabel ?? "my journey"} to ${quote.dropoffLabel ?? "my destination"}`} />
+          </>
+        ) : (
         <div className="grid grid-cols-2 gap-3">
           <label className="block text-sm text-white/80">
             Journey date
@@ -800,6 +825,7 @@ function PersonalQuoteInner() {
             />
           </label>
         </div>
+        )}
         <div className="grid grid-cols-2 gap-3">
           <label className="block text-sm text-white/80">
             Passengers
@@ -856,6 +882,7 @@ function PersonalQuoteInner() {
             </span>
           </label>
         ) : null}
+        {agreedSchedule ? null : (
         <label className="flex items-center gap-2 text-sm text-white/80">
           <input
             type="checkbox"
@@ -865,8 +892,11 @@ function PersonalQuoteInner() {
           />
           Return journey
         </label>
+        )}
         {returnJourney ? (
           <div className="grid grid-cols-2 gap-3">
+            {returnScheduleLocked ? null : (
+            <>
             <label className="block text-sm text-white/80">
               Return date
               <input
@@ -887,6 +917,8 @@ function PersonalQuoteInner() {
                 className="mt-1 w-full rounded-lg border border-white/15 bg-navy/60 px-3 py-2.5 text-base text-white"
               />
             </label>
+            </>
+            )}
             {airportMeta.isAirportTrip && airportMeta.isFromAirport === false ? (
               <label className="col-span-2 block text-sm text-white/80">
                 Return flight number{" "}
@@ -913,17 +945,17 @@ function PersonalQuoteInner() {
           accepted={termsAccepted}
           onAcceptedChange={setTermsAccepted}
           mode="card-payment"
-          paymentAmountLabel={paymentDisplay.paymentAmountLabel}
+          paymentAmountLabel={payAmountLabel}
         />
         <ReviewRequestNotice />
 
         {isOwnerNoAvailabilityMessage(error) ? (
           <OwnerNoAvailabilityBlocked
             message={error}
-            onChooseAnotherDate={() => {
+            onChooseAnotherDate={agreedSchedule ? undefined : () => {
               document.getElementById("personal-quote-date")?.focus();
             }}
-            onChooseAnotherTime={() => {
+            onChooseAnotherTime={agreedSchedule ? undefined : () => {
               document.getElementById("personal-quote-time")?.focus();
             }}
           />
@@ -937,7 +969,7 @@ function PersonalQuoteInner() {
             >
               {paying
                 ? "Opening secure payment…"
-                : `Pay ${paymentDisplay.paymentAmountLabel} securely by card`}
+                : `Pay ${payAmountLabel} securely by card`}
             </button>
           </>
         )}

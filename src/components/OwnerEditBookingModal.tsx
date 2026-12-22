@@ -269,6 +269,15 @@ export default function OwnerEditBookingModal({
                   className={fieldClass()}
                 />
               </label>
+              {booking.cancellation && (booking.cancellation.needsReview || booking.cancellation.deadlineLabel) ? (
+                <p className="text-sm text-white/85">
+                  {booking.cancellation.nonRefundable
+                    ? "This booking is non-refundable. Moving it won’t make it refundable again."
+                    : booking.cancellation.needsReview
+                      ? "If this customer cancels, the refund needs your decision. Moving the booking won’t change that."
+                      : `Moving this booking won’t extend its cancellation deadline (${booking.cancellation.deadlineLabel}).`}
+                </p>
+              ) : null}
               <label className="text-sm text-white/70">
                 Pickup address
                 <textarea

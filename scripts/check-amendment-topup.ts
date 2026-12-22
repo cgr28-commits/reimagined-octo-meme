@@ -95,15 +95,16 @@ function run() {
   );
 
   console.log("=== 3. Handler wiring: create top-up + finalize branch ===");
+  // Customers no longer change a booking themselves (owner, 21 Dec 2026): these rules now live with the
+  // approval workflow. scripts/check-booking-change-requests.ts runs the whole flow through the Worker.
   const amendHandlers = fs.readFileSync(
-    path.join(root, "workers/addresses/src/booking-amendment-handlers.ts"),
+    path.join(root, "workers/addresses/src/booking-change-requests.ts"),
     "utf8",
   );
   assert.match(amendHandlers, /createOrReuseAmendmentTopUpCheckout/);
   assert.match(amendHandlers, /paymentUrl/);
-  assert.match(amendHandlers, /Pay £/);
-  assert.match(amendHandlers, /Your existing booking will remain unchanged until the additional payment/);
-  assert.match(amendHandlers, /isPaidBookingAmendPayPath|handleCustomerAmendPay/);
+  assert.match(fs.readFileSync(path.join(root, "shared/booking-change.ts"), "utf8"), /stays confirmed and unchanged until the extra payment/);
+  const commit = fs.readFileSync(path.join(root, "workers/addresses/src/booking-amendment-commit.ts"), "utf8");
   assert.doesNotMatch(
     amendHandlers,
     /Please contact My Airport Taxi NI to pay the difference, or use the owner dashboard payment link when available/,
@@ -118,7 +119,8 @@ function run() {
   assert.match(topUp, /additionalPayments/);
   assert.match(topUp, /originalAmount/);
   assert.match(topUp, /finalizeAmendmentTopUpCheckout/);
-  assert.match(topUp, /sendUpdatedConfirmationForPaymentReference/);
+  assert.match(topUp, /commitBookingAmendment\(/);
+  assert.match(commit, /sendUpdatedConfirmationForPaymentReference/);
   assert.match(topUp, /alreadyPaid|alreadyFinalized/);
   assert.match(topUp, /abandonedWithoutCommit|status: "abandoned"/);
   assert.match(topUp, /validatePendingAmendmentForPayment/);
@@ -126,9 +128,11 @@ function run() {
   assert.match(topUp, /additionalEntry/);
   assert.match(topUp, /additionalPayments:\s*\[\.\.\.previousAdditional,\s*additionalEntry\]/);
   assert.match(topUp, /originalAmount/);
-  assert.match(topUp, /amount:\s*pending\.newFare/);
+  assert.match(topUp, /newFare: pending\.newFare/);
+  assert.match(commit, /amount: input\.newFare/);
   assert.match(topUp, /bookingPaymentReference: bookingRef/);
-  assert.match(topUp, /additionalPaymentReference: topUpPaymentReference/);
+  assert.match(topUp, /topUp: \{ amount: topUpAmount, paymentReference: topUpPaymentReference \}/);
+  assert.match(commit, /additionalPaymentReference: input\.topUp\.paymentReference/);
 
   const sharedAmend = fs.readFileSync(
     path.join(root, "shared/booking-amendment.ts"),
@@ -160,9 +164,10 @@ function run() {
 
   console.log("=== 4. Confirmed booking unchanged before payment (schedule path) ===");
   const higherBlock = amendHandlers.slice(
-    amendHandlers.indexOf("additional_payment"),
-    amendHandlers.indexOf("const historyEntry"),
+    amendHandlers.indexOf("async function payForChange"),
+    amendHandlers.indexOf("// ── Owner side"),
   );
+  assert.ok(higherBlock.length > 500);
   assert.match(higherBlock, /pendingAmendment/);
   assert.match(higherBlock, /\{\s*pendingAmendment:\s*pending\s*\}/);
   // Failed/cancel: no commit of schedule fields on unpaid path
@@ -175,8 +180,15 @@ function run() {
     previousFare: 70,
     newFare: 84,
     proposed: { tripDate: "2026-09-20", tripTime: "11:00" },
+    ownerApprovedAt: "2026-08-19T10:00:00.000Z",
     now: new Date("2026-08-19T10:00:00.000Z"),
   });
+  const unapproved = validatePendingAmendmentForPayment({
+    booking: baseBooking({ pendingAmendment: { ...awaiting, ownerApprovedAt: undefined } }),
+    amendmentId: awaiting.amendmentId,
+    now: new Date("2026-08-19T12:00:00.000Z"),
+  });
+  assert.equal(unapproved.ok === false && unapproved.reason, "approval_required", "no payment page before the owner approves");
   const ok = validatePendingAmendmentForPayment({
     booking: baseBooking({ pendingAmendment: awaiting }),
     amendmentId: awaiting.amendmentId,
@@ -214,8 +226,9 @@ function run() {
     amendmentId: awaiting.amendmentId,
     now: new Date("2026-08-19T12:00:00.000Z"),
   });
-  assert.equal(within24h.ok, false);
-  if (!within24h.ok) assert.equal(within24h.reason, "within_24_hours");
+  // Inside 24 hours a customer still can't ask online; a change the owner has approved himself can be paid
+  // until its own time limit (owner, 21 Dec 2026).
+  assert.equal(within24h.ok, true);
 
   const cancelled = validatePendingAmendmentForPayment({
     booking: baseBooking({
@@ -239,7 +252,8 @@ function run() {
   assert.match(topUp, /pendingCheckout\.finalizedAt/);
   // Confirmation only after commit path (after updatePaidBookingFields commit)
   const commitIdx = topUp.indexOf("amendmentCommitted: true");
-  const emailIdx = topUp.indexOf("sendUpdatedConfirmationForPaymentReference");
+  const emailIdx = commit.indexOf("sendUpdatedConfirmationForPaymentReference({");
+  assert.ok(emailIdx > commit.indexOf("if (!updated) return"), "the confirmation follows the saved change");
   assert.ok(emailIdx > 0 && commitIdx > 0);
 
   console.log("=== 7. Customer self-service field scope ===");
@@ -253,12 +267,12 @@ function run() {
     path.join(root, "src/app/manage-booking/ManageBookingClient.tsx"),
     "utf8",
   );
-  assert.match(manageUi, /Review Changes/);
-  assert.match(manageUi, /Continue to Secure Payment|Confirm Changes/);
-  assert.match(manageUi, /AddressInput/);
-  assert.match(manageUi, /Additional payment required|No additional payment required/);
-  assert.match(manageUi, /remain unchanged until the additional payment/i);
-  assert.match(manageUi, /manage-pickup|Pickup address/);
+  assert.match(manageUi, /Request a Booking Change/);
+  assert.match(manageUi, /Send request for approval/);
+  assert.match(manageUi, /Extra to pay/);
+  const fields = fs.readFileSync(path.join(root, "src/components/BookingChangeFieldsEditor.tsx"), "utf8");
+  assert.match(fields, /AddressInput/);
+  assert.match(fields, /Pickup address/);
   assert.match(manageUi, /token/);
 
   console.log("=== 8. Owner material change uses server-calculated fare ===");
@@ -289,14 +303,15 @@ function run() {
     fs.readFileSync(path.join(root, "workers/addresses/src/saved-quote-handlers.ts"), "utf8"),
     /export async function buildAuthoritativeSavedQuotePricing[\s\S]*?calculateAuthoritativeWebsiteQuote\(/,
   );
-  assert.match(amendHandlers, /Client amount \/ authoritativeFare \/ newFare are ignored/);
+  // parseBookingChange keeps only listed journey fields: a fare, status or payment sent by a browser is dropped.
+  assert.doesNotMatch(fs.readFileSync(path.join(root, "shared/booking-change.ts"), "utf8"), /input\.(amount|fare|newFare|status)/);
   assert.doesNotMatch(amendHandlers, /newFare\s*=\s*(Number\()?body\.(amount|newFare|authoritativeFare)/);
   assert.doesNotMatch(amendHandlers, /amount:\s*body\.amount/);
 
   console.log("=== 10. Index routes wired ===");
   const index = fs.readFileSync(path.join(root, "workers/addresses/src/index.ts"), "utf8");
   assert.match(index, /isPaidBookingAmendPayPath/);
-  assert.match(index, /handleCustomerAmendPay/);
+  assert.match(index, /isPaidBookingAmendPayPath\(url\.pathname\)[^}]*handleCustomerAmendRetired\(origin\)/);
   assert.match(index, /isPaidBookingAmendAbandonPath/);
   assert.match(index, /handleCustomerAmendAbandon/);
 
@@ -310,8 +325,8 @@ function run() {
 
   console.log("=== 12. Scope documentation ===");
   console.log(
-    "Customer self-service: date/time, pickup, destination, passengers, luggage, " +
-      "child seats, flight, mobile. Higher fare → SumUp difference. Lower fare → contact us.",
+    "Customers ask for a change; the owner approves it. Higher fare → secure payment of the difference " +
+      "after approval. Lower fare → refund only if the owner authorises it.",
   );
 
   console.log("check-amendment-topup: all assertions passed");

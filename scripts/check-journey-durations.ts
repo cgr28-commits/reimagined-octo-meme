@@ -330,7 +330,7 @@ async function main() {
     if (!hasMain()) sh("git fetch --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main");
     assert.ok(hasMain(), "main must be available to compare the protected checkout file against");
     assert.equal(sh("git diff --stat origin/main -- workers/addresses/src/finalize-paid-checkout.ts"), "", "the protected checkout file is untouched");
-    for (const f of ["paid-booking-edit-handlers.ts", "booking-amendment-handlers.ts", "amendment-topup.ts"])
+    for (const f of ["paid-booking-edit-handlers.ts", "booking-amendment-commit.ts", "booking-change-requests.ts"])
       assert.match(readFileSync(`workers/addresses/src/${f}`, "utf8"), /routeFieldsAfterAddressChange\(/, `${f} re-measures after an address change`);
     assert.ok(!/fallbackJourneyMinutes/.test(readFileSync("shared/booking-occupancy.ts", "utf8")), "the flat 60-minute default is gone");
     ok("wiring: payment, owner edits and both customer-amendment paths; the old 60-minute default removed");

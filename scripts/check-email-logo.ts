@@ -371,19 +371,17 @@ assertSharedLogo(
   /£39\.00/,
 );
 
-for (const direction of ["local_to_airport", "airport_to_local"] as const) {
+{
   const ctaUrl = "https://www.myairporttaxini.co.uk/book/?returnOffer=example&source=email";
   const offer = buildReturnOfferEmail({
-    direction,
     customerName: "Alex Example",
-    airportName: "Belfast International Airport",
     ctaUrl,
+    expiresAt: "2027-12-21T12:00:00.000Z",
   });
   assert.equal(offer.html.split("/email/header-navy.png").length, 2);
   assert.ok(offer.html.includes('href="' + ctaUrl.replace("&", "&amp;") + '"'));
   assert.ok(offer.text.includes(ctaUrl));
-  assert.match(offer.html, /Belfast International Airport/);
-  assert.match(offer.text, /5% return saving will be applied automatically/);
+  assert.match(offer.text, /5%[^.]*applied automatically/i);
   assert.doesNotMatch(offer.html, /matni-light/);
 }
 

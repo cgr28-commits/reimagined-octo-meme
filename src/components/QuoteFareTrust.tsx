@@ -140,7 +140,7 @@ export function PromotionalSavingsSummary({
       ) : null}
       {breakdown.returnOfferSavingGbp > 0 ? (
         <p className="text-xs font-semibold uppercase tracking-wide text-emerald">
-          ✓ RETURN JOURNEY SAVING — YOU SAVE{" "}
+          ✓ LOYALTY OFFER — YOU SAVE{" "}
           {formatGbpFare(breakdown.returnOfferSavingGbp)}
         </p>
       ) : null}
@@ -248,7 +248,7 @@ export function PromotionalPriceBreakdown({
         {breakdown.returnOfferSavingGbp > 0 ? (
           <div className="flex justify-between gap-3">
             {/* No percentage here: the saving applies to the base fare, not the whole line above. */}
-            <dt>Return journey saving</dt>
+            <dt>Loyalty offer saving</dt>
             <dd className="shrink-0 text-emerald/90">
               −{formatGbpFare(breakdown.returnOfferSavingGbp)}
             </dd>

@@ -15,6 +15,10 @@ class_name = "RefundCoordinator"
 name = "BESPOKE_QUOTE_COORDINATOR"
 class_name = "BespokeQuoteCoordinator"
 
+[[durable_objects.bindings]]
+name = "BOOKING_CHANGES"
+class_name = "BookingChanges"
+
 [[migrations]]
 tag = "v1-refund-coordinator"
 new_sqlite_classes = ["RefundCoordinator"]
@@ -22,6 +26,10 @@ new_sqlite_classes = ["RefundCoordinator"]
 [[migrations]]
 tag = "v2-bespoke-quote-coordinator"
 new_sqlite_classes = ["BespokeQuoteCoordinator"]
+
+[[migrations]]
+tag = "v3-booking-changes"
+new_sqlite_classes = ["BookingChanges"]
 
 [vars]
 DRIVER_ACCESS_KEY = "demo-driver-key"

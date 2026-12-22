@@ -28,6 +28,7 @@ export type OwnerDashboardToolTab =
   | "empty-legs"
   | "smart-journey"
   | "social-media"
+  | "booking-changes"
   | "name-board"
   | "tap-scan";
 
@@ -52,6 +53,11 @@ export const OWNER_MORE_DESTINATIONS: {
     id: "name-board",
     label: "Name Board",
     hint: "Full-screen passenger name sign for airport arrivals — stays on this phone only",
+  },
+  {
+    id: "booking-changes",
+    label: "Booking Change Requests",
+    hint: "Approve, reject or answer changes customers have asked for. Nothing changes until you decide",
   },
   { id: "inbox", label: "Inbox", hint: "Emails to bookings@ — read and reply with your logo signature" },
   { id: "admin", label: "Job admin", hint: "Awaiting payment, future jobs, refunds, and checkout recovery" },
@@ -115,7 +121,7 @@ export const OWNER_MORE_DESTINATIONS: {
     hint: "Artist and tour SEO landing pages: group dates, edit content, upload a hero, preview, publish. Separate from event listing approval",
   },
   { id: "a2a-quotes", label: "A2A Quotes", hint: "Address-to-address quote queue" },
-  { id: "personal-quotes", label: "Personal Quotes", hint: "Personal quote codes" },
+  { id: "personal-quotes", label: "Personal & Sent Quotes", hint: "Create personal quotes; amend, reissue or cancel quotes you have sent" },
   { id: "same-fare", label: "Same Fare Test", hint: "Same-fare amendment test" },
 ];
 

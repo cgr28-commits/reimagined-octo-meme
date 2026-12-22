@@ -1,11 +1,13 @@
 /**
- * Return Journey Offer — 5% off a separate one-way return after a paid
- * one-way airport transfer. Not the existing same-order return-journey 5%.
+ * Customer Loyalty Discount — the personalised 5% offer sent after a paid booking, for any ONE future
+ * airport transfer (owner, 21 Dec 2026; see shared/loyalty-offer.ts). It began as a "return journey
+ * offer", hence the names, which are kept so links and records already issued still work.
+ * Not the existing same-order return-journey 5%.
  */
 
 import rawConfig from "./return-offer-config.json";
+import { loyaltyOfferExpiry } from "./loyalty-offer";
 import {
-  getServedAirport,
   matchServedAirportCode,
   type ServedAirportCode,
 } from "./served-airports";
@@ -35,7 +37,6 @@ export type ReturnOfferConfig = {
   localToAirportMinLeadHours: number;
   airportToLocalOfferDelayHoursAfterCompletion: number;
   assumedAirportToLocalDurationMinutes: number;
-  offerExpiryDays: number;
 };
 
 function asPositiveNumber(value: unknown, fallback: number): number {
@@ -59,7 +60,6 @@ export const RETURN_OFFER_CONFIG: ReturnOfferConfig = {
     raw.assumedAirportToLocalDurationMinutes,
     120,
   ),
-  offerExpiryDays: asPositiveNumber(raw.offerExpiryDays, 30),
 };
 
 export function resolveReturnOfferConfig(
@@ -111,38 +111,27 @@ export type ReturnOfferBookingSnapshot = {
   bookingType?: "bespoke";
 };
 
-export type ReturnOfferPlaceSnapshot = {
-  placeId: string;
-  formattedAddress: string;
-  displayAddress?: string;
-  placeName?: string | null;
-  lat: number;
-  lng: number;
-  postalCode?: string | null;
-  countryCode?: string | null;
-  streetNumber?: string | null;
-  route?: string | null;
-  locality?: string | null;
-  administrativeArea?: string | null;
-};
-
 export type ReturnOfferRecord = {
   id: string;
   originalPaymentReference: string;
   customerEmail: string;
   customerName: string;
-  direction: ReturnOfferDirection;
-  airportCode: ServedAirportCode;
-  airportName: string;
+  /** The original journey, for the owner's record only. Never limits what the customer can book. */
+  direction?: ReturnOfferDirection;
+  airportCode?: ServedAirportCode;
+  airportName?: string;
   originalPickupLabel: string;
   originalDropoffLabel: string;
-  reversedPickupLabel: string;
-  reversedDropoffLabel: string;
-  /** Quote-ready reversed pickup when the original booking had validated place data. */
-  reversedPickupPlace?: ReturnOfferPlaceSnapshot;
-  /** Quote-ready reversed drop-off when the original booking had validated place data. */
-  reversedDropoffPlace?: ReturnOfferPlaceSnapshot;
   tokenHash: string;
+  /**
+   * Hashes of further links to this same offer (the owner can copy it for WhatsApp as well as email).
+   * Every link opens one offer, so it can still only be used once.
+   */
+  extraTokenHashes?: string[];
+  /** When the offer was first issued, by email or WhatsApp. Older records: emailSentAt. */
+  issuedAt?: string;
+  /** When the owner last copied the offer for WhatsApp. */
+  whatsAppPreparedAt?: string;
   status: ReturnOfferStatus;
   ineligibleReason?: string;
   scheduledAt?: string;
@@ -156,16 +145,10 @@ export type ReturnOfferRecord = {
   updatedAt: string;
 };
 
+/** What the offer page is told. No address or contact detail: the customer enters their own journey. */
 export type ReturnOfferPublicSnapshot = {
-  direction: ReturnOfferDirection;
-  airportCode: ServedAirportCode;
-  airportName: string;
-  pickupLabel: string;
-  dropoffLabel: string;
-  localAddressLabel: string;
   discountPercentLabel: string;
-  pickupPlace?: ReturnOfferPlaceSnapshot;
-  dropoffPlace?: ReturnOfferPlaceSnapshot;
+  expiresAt?: string;
 };
 
 export type ReturnOfferEligibilityResult = {
@@ -481,134 +464,11 @@ export function returnOfferOpenIndexKey(): string {
   return "return-offer:open-index";
 }
 
-export function isConfirmedReturnOfferPlace(
-  place?: ReturnOfferPlaceSnapshot | null,
-): place is ReturnOfferPlaceSnapshot {
-  return Boolean(
-    place?.placeId?.trim() &&
-      place.formattedAddress?.trim() &&
-      typeof place.lat === "number" &&
-      typeof place.lng === "number" &&
-      Number.isFinite(place.lat) &&
-      Number.isFinite(place.lng),
-  );
-}
-
-export function normalizeReturnOfferPlace(
-  place?: Partial<ReturnOfferPlaceSnapshot> | null,
-): ReturnOfferPlaceSnapshot | undefined {
-  if (!place) return undefined;
-  const next: ReturnOfferPlaceSnapshot = {
-    placeId: String(place.placeId ?? "").trim(),
-    formattedAddress: String(place.formattedAddress ?? "").trim(),
-    displayAddress: String(place.displayAddress ?? place.formattedAddress ?? "").trim() || undefined,
-    placeName: place.placeName ?? null,
-    lat: Number(place.lat),
-    lng: Number(place.lng),
-    postalCode: place.postalCode ?? null,
-    countryCode: place.countryCode ?? null,
-    streetNumber: place.streetNumber ?? null,
-    route: place.route ?? null,
-    locality: place.locality ?? null,
-    administrativeArea: place.administrativeArea ?? null,
-  };
-  return isConfirmedReturnOfferPlace(next) ? next : undefined;
-}
-
-export function returnOfferPlaceFromServedAirport(
-  airportCode: ServedAirportCode,
-): ReturnOfferPlaceSnapshot | undefined {
-  const airport = getServedAirport(airportCode);
-  if (!airport) return undefined;
-  return normalizeReturnOfferPlace({
-    placeId: airport.placeId,
-    formattedAddress: airport.formattedAddress,
-    displayAddress: airport.formattedAddress,
-    placeName: airport.name,
-    lat: airport.lat,
-    lng: airport.lng,
-    postalCode: airport.postalCode,
-    countryCode: airport.countryCode,
-  });
-}
-
-/**
- * Confirmed pickup/drop-off for the reversed return journey.
- * Airport side always comes from the served-airport catalogue.
- * Local side is confirmed only when original-booking place metadata is present.
- */
-export function buildReturnOfferConfirmedPlaces(input: {
-  direction: ReturnOfferDirection;
-  airportCode: ServedAirportCode;
-  localPlace?: ReturnOfferPlaceSnapshot | null;
-  localAddressLabel?: string;
-}): {
-  pickupPlace?: ReturnOfferPlaceSnapshot;
-  dropoffPlace?: ReturnOfferPlaceSnapshot;
-} {
-  const airport = returnOfferPlaceFromServedAirport(input.airportCode);
-  const local = normalizeReturnOfferPlace(input.localPlace);
-  const labelledLocal =
-    local && input.localAddressLabel?.trim()
-      ? {
-          ...local,
-          displayAddress: input.localAddressLabel.trim(),
-          formattedAddress: local.formattedAddress || input.localAddressLabel.trim(),
-        }
-      : local;
-
-  if (input.direction === "local_to_airport") {
-    return { pickupPlace: airport, dropoffPlace: labelledLocal };
-  }
-  return { pickupPlace: labelledLocal, dropoffPlace: airport };
-}
-
-export function returnOfferPlacesReadyForQuote(snapshot: {
-  pickupPlace?: ReturnOfferPlaceSnapshot | null;
-  dropoffPlace?: ReturnOfferPlaceSnapshot | null;
-}): boolean {
-  return (
-    isConfirmedReturnOfferPlace(snapshot.pickupPlace) &&
-    isConfirmedReturnOfferPlace(snapshot.dropoffPlace)
-  );
-}
-
 export function buildReturnOfferPublicSnapshot(
-  record: Pick<
-    ReturnOfferRecord,
-    | "direction"
-    | "airportCode"
-    | "airportName"
-    | "reversedPickupLabel"
-    | "reversedDropoffLabel"
-    | "reversedPickupPlace"
-    | "reversedDropoffPlace"
-  >,
+  record: Pick<ReturnOfferRecord, "expiresAt" | "issuedAt" | "emailSentAt">,
 ): ReturnOfferPublicSnapshot {
-  const localAddressLabel =
-    record.direction === "local_to_airport"
-      ? record.reversedDropoffLabel
-      : record.reversedPickupLabel;
-  const storedLocal =
-    record.direction === "local_to_airport"
-      ? record.reversedDropoffPlace
-      : record.reversedPickupPlace;
-  const places = buildReturnOfferConfirmedPlaces({
-    direction: record.direction,
-    airportCode: record.airportCode,
-    localPlace: storedLocal,
-    localAddressLabel,
-  });
-  return {
-    direction: record.direction,
-    airportCode: record.airportCode,
-    airportName: record.airportName,
-    pickupLabel: record.reversedPickupLabel,
-    dropoffLabel: record.reversedDropoffLabel,
-    localAddressLabel,
-    discountPercentLabel: formatReturnOfferPercent(),
-    ...places,
-  };
+  const expiresAt = returnOfferExpiresAt(record);
+  return { discountPercentLabel: formatReturnOfferPercent(), ...(expiresAt ? { expiresAt } : {}) };
 }
 
 export function buildReturnOfferCustomerUrl(
@@ -630,7 +490,8 @@ export function isReturnOfferAirportJourney(pickupLabel: string, dropoffLabel: s
   );
 }
 
-export const RETURN_OFFER_TTL_SECONDS = 60 * 60 * 24 * 120;
+/** Longer than the 12-month validity, so an unused offer can never vanish before it expires. */
+export const RETURN_OFFER_TTL_SECONDS = 60 * 60 * 24 * 400;
 export const RETURN_OFFER_CLAIM_MS = 30 * 60 * 1000;
 
 export function generateReturnOfferId(): string {
@@ -690,13 +551,13 @@ export function paidBookingToReturnOfferSnapshot(booking: {
 export function returnOfferIneligibleReasonLabel(reason: string): string {
   switch (reason) {
     case "return_already_included":
-      return "Return already included in original booking";
+      return "Automatic offer skipped: return already included";
     case "corresponding_return_booked":
-      return "Customer booked the return separately";
+      return "Automatic offer skipped: return booked separately";
     case "cancelled_or_refunded":
       return "Booking cancelled or refunded";
     case "unsuccessful_pickup":
-      return "Unsuccessful pickup: no return offer is sent";
+      return "Unsuccessful pickup: no offer is sent";
     case "missing_email":
       return "No valid customer email";
     case "not_airport_transfer":
@@ -728,18 +589,28 @@ export function returnOfferIneligibleReasonLabel(reason: string): string {
   }
 }
 
-export function returnOfferDirectionLabel(direction?: ReturnOfferDirection): string {
-  return direction === "airport_to_local" ? "Airport → Local" : "Local → Airport";
+/**
+ * When an issued offer ends: 12 months from issue. Offers sent before 21 Dec 2026 were stored with a
+ * 30-day end date; they get the same 12 months from the day they were sent.
+ */
+export function returnOfferExpiresAt(
+  record: Pick<ReturnOfferRecord, "expiresAt" | "issuedAt" | "emailSentAt">,
+): string | undefined {
+  const issued = record.issuedAt?.trim() || record.emailSentAt?.trim();
+  const twelveMonths = issued && !Number.isNaN(Date.parse(issued)) ? loyaltyOfferExpiry(issued) : undefined;
+  const stored = record.expiresAt?.trim();
+  if (!stored || Number.isNaN(Date.parse(stored))) return twelveMonths;
+  if (!twelveMonths) return stored;
+  return Date.parse(stored) >= Date.parse(twelveMonths) ? stored : twelveMonths;
 }
 
 export function isReturnOfferExpired(
-  record: Pick<ReturnOfferRecord, "status" | "expiresAt">,
+  record: Pick<ReturnOfferRecord, "status" | "expiresAt" | "issuedAt" | "emailSentAt">,
   now = new Date(),
 ): boolean {
   if (record.status === "EXPIRED") return true;
-  if (!record.expiresAt?.trim()) return false;
-  const expires = new Date(record.expiresAt);
-  return !Number.isNaN(expires.getTime()) && expires.getTime() <= now.getTime();
+  const expires = returnOfferExpiresAt(record);
+  return Boolean(expires) && Date.parse(expires!) <= now.getTime();
 }
 
 export function evaluateReturnOfferAccess(
@@ -887,97 +758,82 @@ export function pickManualJourneyCompletedAt(input: {
 }
 
 /**
- * Owner “Send now” planner. Reuses the same eligibility/security as automatic
- * offers (airport transfer, email, not cancelled, no existing return) and the
- * same send pipeline — but:
- * - skips the automatic waiting delay
- * - requires an actual journeyCompletedAt for every direction
- * - does not use estimated pickup+duration as a stand-in for completion
+ * Who the owner can thank with an offer (21 Dec 2026): any paid customer whose journey is completed,
+ * including those who booked a return or a journey without an airport. The NEW journey is what must be
+ * an airport transfer. Email needs an email address; WhatsApp does not.
+ */
+export function isEligibleForLoyaltyOffer(
+  booking: ReturnOfferBookingSnapshot,
+  channel: LoyaltyOfferChannel = "email",
+): ReturnOfferEligibilityResult {
+  if (booking.bookingType === "bespoke") return { eligible: false, reason: "bespoke_quotation" };
+  if (booking.isRefundTest || booking.isAmendmentTestFixture) return { eligible: false, reason: "operational_test" };
+  if (booking.operationalStatus === "unsuccessful_pickup") return { eligible: false, reason: "unsuccessful_pickup" };
+  if (
+    isInvalidatingMoneyStatus(booking.status) ||
+    booking.operationalStatus === "cancelled" ||
+    booking.paymentStatus === "fully_refunded"
+  ) {
+    return { eligible: false, reason: "cancelled_or_refunded" };
+  }
+  const email = String(booking.customerEmail ?? "").trim();
+  if (channel === "email" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return { eligible: false, reason: "missing_email" };
+  }
+  const airportCode = detectReturnOfferAirport(booking) ?? undefined;
+  const direction = airportCode
+    ? resolveReturnOfferDirection({ ...booking, airportCode }) ?? undefined
+    : undefined;
+  return { eligible: true, reason: "eligible", direction, airportCode };
+}
+
+export type LoyaltyOfferChannel = "email" | "whatsapp";
+
+/**
+ * Owner "send the 5% offer" planner. Same safety as automatic offers (paid, not cancelled, not a test),
+ * but only after a journey is actually completed, and with no waiting time. One booking gives one offer:
+ * once issued, a second email is refused; WhatsApp can always copy another link to the SAME offer.
  */
 export function planManualReturnOfferSend(input: {
   booking: ReturnOfferBookingSnapshot;
   existing?: Pick<ReturnOfferRecord, "status" | "emailSentAt"> | null;
-  correspondingReturnBooked: boolean;
+  /** No longer blocks the owner's offer: it is for any future transfer, not the journey back. */
+  correspondingReturnBooked?: boolean;
   journeyCompletedAt?: string | null;
   now?: Date;
   config?: ReturnOfferConfig;
+  channel?: LoyaltyOfferChannel;
 }): ReturnOfferProcessPlan {
   const now = input.now ?? new Date();
-  const alreadySent =
-    input.existing?.status === "SENT" ||
-    input.existing?.status === "REDEEMED" ||
-    Boolean(input.existing?.emailSentAt);
-
+  const channel = input.channel ?? "email";
   if (input.existing?.status === "REDEEMED") {
-    return {
-      eligible: false,
-      reason: "offer_already_redeemed",
-      status: "REDEEMED",
-      shouldSend: false,
-    };
+    return { eligible: false, reason: "offer_already_redeemed", status: "REDEEMED", shouldSend: false };
   }
-
-  if (alreadySent) {
-    return {
-      eligible: false,
-      reason: "offer_already_sent",
-      status: "SENT",
-      shouldSend: false,
-    };
+  const emailed = Boolean(input.existing?.emailSentAt);
+  const issued = emailed || input.existing?.status === "SENT";
+  if (channel === "email" && emailed) {
+    return { eligible: false, reason: "offer_already_sent", status: "SENT", shouldSend: false };
   }
-
   const paidStatus = String(input.booking.paymentStatus ?? "").toLowerCase();
   if (paidStatus && paidStatus !== "paid" && paidStatus !== "partially_refunded") {
-    return {
-      eligible: false,
-      reason: "not_paid",
-      status: "NOT_ELIGIBLE",
-      shouldSend: false,
-    };
+    return { eligible: false, reason: "not_paid", status: "NOT_ELIGIBLE", shouldSend: false };
   }
-
-  const eligibility = isEligibleForReturnOffer(input.booking, {
-    offerAlreadySent: false,
-    correspondingReturnBooked: input.correspondingReturnBooked,
-    now,
-  });
-
+  const eligibility = isEligibleForLoyaltyOffer(input.booking, channel);
+  const base = { direction: eligibility.direction, airportCode: eligibility.airportCode };
   if (!eligibility.eligible) {
-    const status: ReturnOfferStatus =
-      eligibility.reason === "cancelled_or_refunded" ||
-      eligibility.reason === "corresponding_return_booked"
-        ? "CANCELLED"
-        : "NOT_ELIGIBLE";
     return {
+      ...base,
       eligible: false,
       reason: eligibility.reason,
-      direction: eligibility.direction,
-      airportCode: eligibility.airportCode,
-      status,
+      status: issued ? "SENT" : eligibility.reason === "cancelled_or_refunded" ? "CANCELLED" : "NOT_ELIGIBLE",
       shouldSend: false,
     };
   }
-
-  if (!hasActualJourneyCompletion(input.journeyCompletedAt, now)) {
-    return {
-      eligible: true,
-      reason: "awaiting_completion",
-      direction: eligibility.direction,
-      airportCode: eligibility.airportCode,
-      status: "ELIGIBLE",
-      shouldSend: false,
-    };
+  // An offer already issued (automatically, before the journey) can be copied for WhatsApp at any time.
+  if (!issued && !hasActualJourneyCompletion(input.journeyCompletedAt, now)) {
+    return { ...base, eligible: true, reason: "awaiting_completion", status: "ELIGIBLE", shouldSend: false };
   }
-
-  void input.config;
-  return {
-    eligible: true,
-    reason: "manual_send",
-    direction: eligibility.direction,
-    airportCode: eligibility.airportCode,
-    status: "ELIGIBLE",
-    shouldSend: true,
-  };
+  return { ...base, eligible: true, reason: "manual_send", status: issued ? "SENT" : "ELIGIBLE", shouldSend: true };
 }
 
 export type OwnerManualReturnOfferUi = {
@@ -986,14 +842,14 @@ export type OwnerManualReturnOfferUi = {
   missingEmail: boolean;
   enabled: boolean;
   label: string;
+  /** The offer message can be prepared for WhatsApp. */
+  whatsAppEnabled: boolean;
   explanation?: string;
 };
 
 /**
- * Owner-dashboard visibility for the manual 5% return-offer action.
- * Shown on a completed displayed leg regardless of automatic canSendNow /
- * direction. Sending still uses planManualReturnOfferSend + the existing
- * email pipeline.
+ * Owner-dashboard buttons for the 5% loyalty offer, shown on a completed journey. The email goes once per
+ * booking; the WhatsApp message can be copied again until the offer is used.
  */
 export function ownerManualReturnOfferUi(input: {
   displayedLegCompleted: boolean;
@@ -1001,89 +857,29 @@ export function ownerManualReturnOfferUi(input: {
   customerEmail?: string | null;
   offerStatus?: string | null;
   offerSentAt?: string | null;
-  returnAlreadyIncluded?: boolean;
-  correspondingReturnBooked?: boolean;
 }): OwnerManualReturnOfferUi {
-  const alreadySent =
-    String(input.offerStatus || "").toUpperCase() === "SENT" ||
-    String(input.offerStatus || "").toUpperCase() === "REDEEMED" ||
-    Boolean(input.offerSentAt?.trim());
+  const status = String(input.offerStatus || "").toUpperCase();
+  const alreadySent = status === "SENT" || status === "REDEEMED" || Boolean(input.offerSentAt?.trim());
   const email = String(input.customerEmail ?? "").trim();
   const missingEmail = !email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
   const showAction = Boolean(input.displayedLegCompleted) && !input.cancelledOrRefunded;
-
-  if (!showAction) {
-    return {
-      showAction: false,
-      alreadySent,
-      missingEmail,
-      enabled: false,
-      label: "Send 5% Return Offer Now",
-    };
+  const ui = (enabled: boolean, label: string, whatsAppEnabled: boolean, explanation?: string): OwnerManualReturnOfferUi => ({
+    showAction,
+    alreadySent,
+    missingEmail,
+    enabled,
+    label,
+    whatsAppEnabled,
+    ...(explanation ? { explanation } : {}),
+  });
+  const emailLabel = "Email 5% loyalty offer";
+  if (!showAction) return ui(false, emailLabel, false);
+  if (status === "REDEEMED") return ui(false, "5% loyalty offer used", false, "This offer has been used. Their next completed booking can earn another.");
+  if (input.offerSentAt?.trim()) {
+    return ui(false, "5% loyalty offer emailed", true, "Already emailed. You can still copy the same offer for WhatsApp; it can only be used once.");
   }
-
-  if (missingEmail) {
-    return {
-      showAction: true,
-      alreadySent,
-      missingEmail: true,
-      enabled: false,
-      label: "Send 5% Return Offer Now",
-      explanation: "No customer email on this booking — cannot send the return offer.",
-    };
-  }
-
-  if (input.returnAlreadyIncluded) {
-    return {
-      showAction: true,
-      alreadySent,
-      missingEmail: false,
-      enabled: false,
-      label: "Send 5% Return Offer Now",
-      explanation: "This booking already includes a return journey, so a separate 5% return offer cannot be sent.",
-    };
-  }
-
-  if (input.correspondingReturnBooked) {
-    return {
-      showAction: true,
-      alreadySent,
-      missingEmail: false,
-      enabled: false,
-      label: "Send 5% Return Offer Now",
-      explanation: "A corresponding return booking already exists for this customer.",
-    };
-  }
-
-  if (String(input.offerStatus || "").toUpperCase() === "REDEEMED") {
-    return {
-      showAction: true,
-      alreadySent: true,
-      missingEmail: false,
-      enabled: false,
-      label: "5% Return Offer redeemed",
-      explanation: "This return offer has already been used.",
-    };
-  }
-
-  if (alreadySent) {
-    return {
-      showAction: true,
-      alreadySent: true,
-      missingEmail: false,
-      enabled: true,
-      label: "Send 5% Return Offer again",
-      explanation: "5% Return Offer already sent. A second offer will not be created silently.",
-    };
-  }
-
-  return {
-    showAction: true,
-    alreadySent: false,
-    missingEmail: false,
-    enabled: true,
-    label: "Send 5% Return Offer Now",
-  };
+  if (missingEmail) return ui(false, emailLabel, true, "No email address on this booking. Use WhatsApp instead.");
+  return ui(true, emailLabel, true);
 }
 
 export function buildReturnOfferAdminSummary(input: {
@@ -1095,10 +891,11 @@ export function buildReturnOfferAdminSummary(input: {
 }): {
   eligible: boolean;
   reason: string;
-  type?: string;
   status: ReturnOfferStatus;
   scheduledAt?: string;
   sentAt?: string;
+  expiresAt?: string;
+  whatsAppPreparedAt?: string;
   redeemed: boolean;
   returnBookingPaymentReference?: string;
   canSendNow?: boolean;
@@ -1116,10 +913,11 @@ export function buildReturnOfferAdminSummary(input: {
     return {
       eligible: record.status !== "NOT_ELIGIBLE" && record.status !== "CANCELLED",
       reason: returnOfferIneligibleReasonLabel(record.ineligibleReason || ""),
-      type: returnOfferDirectionLabel(record.direction),
       status: record.status,
       scheduledAt: record.scheduledAt,
       sentAt: record.emailSentAt,
+      expiresAt: record.status === "SENT" ? returnOfferExpiresAt(record) : undefined,
+      whatsAppPreparedAt: record.whatsAppPreparedAt,
       redeemed: record.status === "REDEEMED",
       returnBookingPaymentReference: record.returnBookingPaymentReference,
       canSendNow: manual.shouldSend,
@@ -1136,7 +934,6 @@ export function buildReturnOfferAdminSummary(input: {
   return {
     eligible: plan.eligible,
     reason: returnOfferIneligibleReasonLabel(plan.reason),
-    type: plan.direction ? returnOfferDirectionLabel(plan.direction) : undefined,
     status: plan.status,
     scheduledAt: plan.scheduledAt,
     redeemed: false,

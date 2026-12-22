@@ -1,6 +1,7 @@
 import { TOURS_LIVE } from "./private-tours-mode";
 import {
   CANCELLATION_POLICY_PAGE_INTRO,
+  CHANGED_BOOKING_CANCELLATION_POLICY,
   COMPANY_CANCEL_REFUND,
   DEPOSIT_CASH_POLICY_PARAGRAPHS,
   DEPOSIT_CASH_POLICY_TITLE,
@@ -12,7 +13,7 @@ import {
   STATUTORY_RIGHTS_NOTE,
 } from "../../shared/cancellation-policy";
 
-export const TERMS_LAST_UPDATED = "September 2026 v2";
+export const TERMS_LAST_UPDATED = "December 2026";
 
 const BASE_TERMS_SECTIONS = [
   {
@@ -119,18 +120,29 @@ const BASE_TERMS_SECTIONS = [
       "Codes cannot be combined with any other offer, special price or discount on the same booking, cannot be exchanged for cash, and cannot be added to a booking after payment.",
       "If a booking made with a code is cancelled in time for a full refund, the code can be used again until its original expiry date. We may withdraw a code that is being misused.",
     ],
+    subsections: [
+      {
+        // Owner's wording, 22 Dec 2026. Change it only with his approval.
+        subtitle: "Customer Loyalty Discount",
+        content: [
+          "Personalised 5% loyalty offers are valid for 12 months from issuance and may be redeemed against one eligible future airport transfer. Customers are free to select their preferred journey, subject to our service area and availability.",
+          "Loyalty offers cannot be combined with other discounts, exchanged for cash or redeemed more than once.",
+        ],
+      },
+    ],
   },
   {
     title: "Booking & Payment",
     content: [
       "For Saloon, Estate or similar larger vehicle, and Business Class transfers where an instant fare is shown, you may pay online by card at the end of the website quote. Your booking is confirmed once payment is completed.",
-      "Deposit + Cash: if you select Deposit + Cash, the amount charged online is a deposit towards the total fare. Your booking is confirmed once the deposit has been successfully paid. The remaining balance shown at checkout must be paid in cash to your driver on the day of travel. Card payment is not available for the remaining balance, so you must ensure that you have sufficient cash available at the time of pickup. Deposit + Cash is not available on Personal Quotes, Quick Quotes, saved quote links, short-notice payment links, Request Only payment links, or airport-to-airport specialist payment links.",
-      "Card deposit (journeys at least 30 days ahead): this is a separate option from Deposit + Cash. You pay a 20% deposit by card to confirm your booking, and the remaining balance is also paid by card. Seven days before your pickup we email you a secure payment link for the balance, followed by reminders. If the balance has not been paid three days before your pickup, the booking is cancelled automatically and your deposit is refunded in full. If you cancel 24 hours or more before pickup, everything you have paid is refunded in line with our cancellation policy.",
+      "New online bookings are paid in full when you book, unless a deposit option is shown at checkout and you choose it. The deposit terms below apply only to bookings made with a deposit, and they continue to apply to those bookings if we later stop offering deposits.",
+      "Deposit + Cash: if this option is shown and you select it, the amount charged online is a deposit towards the total fare. Your booking is confirmed once the deposit has been successfully paid. The remaining balance shown at checkout must be paid in cash to your driver on the day of travel. Card payment is not available for the remaining balance, so you must ensure that you have sufficient cash available at the time of pickup. Deposit + Cash is not available on Personal Quotes, Quick Quotes, saved quote links, short-notice payment links, Request Only payment links, or airport-to-airport specialist payment links.",
+      "Card deposit (where shown at checkout, for journeys at least 30 days ahead): this is a separate option from Deposit + Cash. You pay a 20% deposit by card to confirm your booking, and the remaining balance is also paid by card. Seven days before your pickup we email you a secure payment link for the balance, followed by reminders. If the balance has not been paid three days before your pickup, the booking is cancelled automatically and your deposit is refunded in full. If you cancel more than 24 hours before pickup, everything you have paid is refunded in line with our cancellation policy.",
       "For out-of-area pickup requests, and Republic of Ireland city destinations that require a fixed quote, the process is: request a quote or booking, wait for us to confirm the fare and job, then pay via the secure payment link we email. Your booking is confirmed after payment is received.",
       "Payment may be made:",
     ],
     list: [
-      "By card on the website (Saloon, Estate or similar larger vehicle, or Business Class with an instant fare), the full fare, a Deposit + Cash deposit where offered and selected, or a 20% card deposit with the balance paid by card later (journeys at least 30 days ahead)",
+      "By card on the website (Saloon, Estate or similar larger vehicle, or Business Class with an instant fare), the full fare, or a deposit where that option is offered at checkout and selected",
       "By cash to the driver for the remaining balance on a Deposit + Cash booking",
       "By card via the secure payment link we email after confirming your booking",
       "By cash to the driver (where otherwise agreed)",
@@ -174,12 +186,16 @@ const BASE_TERMS_SECTIONS = [
     content: [CANCELLATION_POLICY_PAGE_INTRO],
     subsections: [
       {
-        subtitle: "At least 24 hours before pickup",
+        subtitle: "More than 24 hours before pickup",
         content: [MORE_THAN_24H_REFUND],
       },
       {
-        subtitle: "Less than 24 hours before pickup",
+        subtitle: "24 hours or less before pickup",
         content: [LESS_THAN_24H_NON_REFUNDABLE],
+      },
+      {
+        subtitle: "If your booking has been changed",
+        content: [CHANGED_BOOKING_CANCELLATION_POLICY],
       },
       {
         subtitle: DEPOSIT_CASH_POLICY_TITLE,
@@ -198,21 +214,37 @@ const BASE_TERMS_SECTIONS = [
   },
   {
     title: "Changes to Your Booking",
-    content: [
-      "You may request one online change to your booking when more than 24 hours’ notice is provided, subject to availability.",
-      "Requests made within 24 hours of the scheduled pickup cannot be amended automatically and must be agreed directly with My Airport Taxi NI.",
-      "We will always try to accommodate reasonable changes, but availability cannot be guaranteed.",
-      "Changing a booking does not provide a way to avoid the applicable cancellation policy.",
-      "Online amendments are always recalculated using current authoritative pricing. Changing the journey details (for example addresses, passengers, luggage, vehicle, or return) may change the fare. If the new fare is higher, the additional amount must be paid before the change is confirmed. If the new fare is lower, any refund due is processed by My Airport Taxi NI.",
-      "Where a change materially alters the journey, including pickup, destination, passengers or luggage, the fare is recalculated the same way.",
-      "A saved quote is not a booking. When a saved quote includes a pickup date and time, you can book at the price shown until the hold time stated in the quote: up to seven days, two hours for journeys less than 24 hours away, and never past the pickup time. If you change the date, time or other journey details before paying, the fare is recalculated using current pricing and the held price no longer applies.",
+    subsections: [
+      {
+        // Owner's policy, 22 Dec 2026. Change it only with his approval.
+        subtitle: "Booking Amendments",
+        content: [
+          "Customers may request amendments to their confirmed booking through the Manage Booking facility more than 24 hours before their original scheduled pickup.",
+          "All amendment requests are subject to availability, applicable pricing and approval by My Airport Taxi NI.",
+          "Submitting an amendment request does not guarantee acceptance. The original booking remains confirmed and unchanged until written confirmation of the amendment has been issued and any additional payment has been received.",
+          "From 24 hours before the original scheduled pickup until the scheduled pickup time, only minor operational amendments may be requested online: flight numbers, flight delays, passenger numbers, luggage requirements, contact details and pickup instructions. These also require our approval.",
+          "The travel date, airport, pickup address and destination cannot be changed online during that period. Customers requiring significant changes must contact us directly via WhatsApp. We may agree to exceptional changes at our discretion.",
+          "Changing the journey details (for example addresses, passengers, luggage, vehicle, or return) may change the fare. If the new fare is higher, the additional amount must be paid before the change is confirmed. If the new fare is lower, any refund due is processed by My Airport Taxi NI.",
+          `${CHANGED_BOOKING_CANCELLATION_POLICY} This applies to every later change to the same booking, and does not affect your right to a full refund if we cancel.`,
+          "An amendment request that has not been approved expires at the confirmed pickup time. A request for additional payment expires after 24 hours, or at the confirmed pickup time if that is sooner. An expired request leaves the original booking confirmed and unchanged.",
+          "Submitting an amendment request never cancels a booking or triggers a refund. Any refund arising from an amendment requires our approval. All times are Northern Ireland local time.",
+        ],
+      },
+      {
+        // Owner's wording, 22 Dec 2026 (first paragraph). Change it only with his approval.
+        subtitle: "Issued Quotes",
+        content: [
+          "Personalised journey quotes are based on the specified journey details, including the travel date and time. Customers wishing to amend these details must contact us for a revised quotation.",
+          "A quote you save yourself on our website is not a booking. When a saved quote includes a pickup date and time, you can book at the price shown until the hold time stated in the quote: up to seven days, two hours for journeys less than 24 hours away, and never past the pickup time. If you change the date, time or other journey details before paying, the fare is recalculated using current pricing and the held price no longer applies.",
+        ],
+      },
     ],
   },
   {
     title: "No-Shows",
     content: ["A booking may be treated as a no-show where:"],
     list: [
-      "The passenger has not attended the agreed pickup point by the end of the applicable complimentary waiting period described in Section 9; and",
+      "The passenger has not attended the agreed pickup point by the end of the applicable complimentary waiting period described in Section 10; and",
       "We have made reasonable attempts to contact the passenger without success.",
     ],
     contentAfterList: [

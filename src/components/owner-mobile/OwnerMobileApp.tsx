@@ -71,6 +71,7 @@ import OwnerIncidentsScreen, { IncidentsBanner } from "./OwnerIncidentsScreen";
 import OwnerNotificationsScreen from "./OwnerNotificationsScreen";
 import OwnerReviewsScreen from "./OwnerReviewsScreen";
 import OwnerReviewHistory from "./OwnerReviewHistory";
+import { BookingChangesCard } from "@/components/OwnerBookingChangesPanel";
 import { ownerDrivers, type DriversSummary } from "@/lib/driver-accounts-api";
 import { ownerJobs, type DispatchSummary } from "@/lib/driver-jobs-api";
 import { ownerIncidents } from "@/lib/unsuccessful-pickups-api";
@@ -221,6 +222,7 @@ export default function OwnerMobileApp({
         setTab(target);
         setView({ kind: "tab" });
       }
+      if (target === "changes") window.location.hash = "changes";
       if (target === "incidents") setView({ kind: "incidents", start: { kind: "list" } });
       // Driver job alerts (staging only) open Drivers → Jobs.
       if (target === "drivers") setView({ kind: "drivers", jobs: true });
@@ -530,6 +532,7 @@ export default function OwnerMobileApp({
         offerSample={previewHost && !sample && loaded && bookings.length === 0 && threads.length === 0 && chats.length === 0}
         driverAlert={
           <>
+            {sample ? null : <BookingChangesCard ownerKey={ownerKey} onOpen={() => onOpenTool("booking-changes", { returnTab: "home" })} />}
             <IncidentsBanner count={incidentsWaiting ?? 0} onOpen={() => setView({ kind: "incidents", start: { kind: "list" } })} />
             <DriverJobsBanner summary={jobsSummary} onOpen={() => setView({ kind: "drivers", jobs: true })} />
             <DriverAlertBanner summary={driversSummary} onOpen={() => setView({ kind: "drivers" })} />

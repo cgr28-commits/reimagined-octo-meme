@@ -501,7 +501,7 @@ export const FAQS = [
   {
     question: "How do I pay?",
     answer:
-      "Get your fixed price online. Eligible Saloon and Estate bookings can be confirmed securely by card. On some website instant quotes you may also be offered Deposit + Cash: pay a card deposit to confirm, then pay the remaining balance in cash to your driver on the day. With Deposit + Cash, card payment is not available for the remaining balance. For journeys at least 30 days ahead you can instead pay a 20% card deposit and the balance by card later: we email a payment link 7 days before, and if it isn't paid 3 days before pickup the booking is cancelled and your deposit refunded in full. Short-notice pickups may need Owner availability confirmation before payment. Bank transfer can be arranged where agreed.",
+      "Get your fixed price online. Eligible Saloon and Estate bookings can be confirmed securely by card. You pay in full when you book, unless a deposit option is shown at checkout. If you book with a deposit, the checkout shows what you pay today, and when and how to pay the rest. Short-notice pickups may need Owner availability confirmation before payment. Bank transfer can be arranged where agreed.",
   },
   {
     question: "Can I cancel my booking?",
@@ -511,7 +511,7 @@ export const FAQS = [
   {
     question: "Can I change the date or time of my booking?",
     answer:
-      "More than 24 hours before pickup you can request one free date/time change (same pickup and destination), subject to availability, via Manage Your Booking. Within 24 hours, changes cannot be made automatically — contact us on WhatsApp and we’ll do our best to help. Changing a booking does not avoid the cancellation policy. Saved quotes are not bookings: changing the date on a saved quote recalculates the fare.",
+      "You can request any change through Manage Your Booking more than 24 hours before your original pickup. From 24 hours before, until your pickup time, you can only ask online about minor details: flight numbers, flight delays, passengers, luggage and pickup instructions. For a new date, airport, pickup address or destination in that time, please message us on WhatsApp. Every request needs our approval and depends on availability and price. Your original booking stays confirmed and unchanged until we confirm the change in writing and receive any extra payment. A request we haven’t approved expires at your pickup time, and an extra payment must be made within 24 hours, or by your pickup time if sooner. Changing a booking never extends its cancellation deadline, and a non-refundable booking stays non-refundable. If we have sent you a personalised quote, contact us to change its date or time; if you saved a quote yourself on our website, changing the date recalculates the fare.",
   },
   {
     question: "What is included in the price?",

@@ -20,6 +20,7 @@
  * and the owner gets an email.
  */
 
+import { paymentOptionsAssistantNote } from "../shared/deposit-cash";
 import { sendWhatsAppQuoteCard, whatsAppQuoteCardEnabledFor } from "../shared/whatsapp-quote-card-send";
 import type { QuoteCardMessageInput } from "../shared/whatsapp-quote-card";
 import { recordWhatsAppOptOutMessage } from "./tap-wifi-invite";
@@ -1939,6 +1940,11 @@ async function whatsAppBelfastTerminalAccessIncluded(store: KVNamespace): Promis
   }
 }
 
+/** How new customers can pay, from the owner's switches as they are now. */
+async function whatsAppPaymentOptionsNote(store: KVNamespace): Promise<string> {
+  return paymentOptionsAssistantNote(await getBookingSettings(store).catch(() => null));
+}
+
 /** The earliest bookable pickup right now, for Claude (undefined if settings can't be read). */
 async function whatsAppEarliestPickupLabel(store: KVNamespace, now = new Date()): Promise<string | undefined> {
   try {
@@ -1987,6 +1993,7 @@ async function decideWithClaude(
       scheduleUpFront,
       earliestPickupLabel: await whatsAppEarliestPickupLabel(store),
       belfastTerminalAccessIncluded: await whatsAppBelfastTerminalAccessIncluded(store),
+      paymentOptionsNote: await whatsAppPaymentOptionsNote(store),
     });
     const turn = await claudeLedClient.turn(env, context);
     if (!turn) return null;
@@ -2020,6 +2027,7 @@ async function answerCustomerQuestion(
       recentChat,
       booking,
       belfastTerminalAccessIncluded: await whatsAppBelfastTerminalAccessIncluded(store),
+      paymentOptionsNote: await whatsAppPaymentOptionsNote(store),
       cancellationNote: freeCancellationClosedAssistantNote(draft),
       journey: collected
         ? {

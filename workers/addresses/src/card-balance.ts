@@ -1,3 +1,4 @@
+import { cancellationStatus } from "../shared/cancellation-deadline";
 import { cardPaymentsConfigured, createHostedCheckout, providerKeyFor } from "./payment-provider";
 /**
  * Card balance for "Pay a deposit" bookings (paymentMethod DEPOSIT_CARD_BALANCE).
@@ -246,7 +247,7 @@ export function buildCardBalanceCustomerEmail(input: {
 
   const subject =
     input.kind === "final"
-      ? `Final reminder: pay ${balance} by ${deadline} or your booking is cancelled (${ref})`
+      ? `Final reminder: pay ${balance} by ${deadline}${schedule && cancellationStatus(r, schedule.cancelAt) !== "refundable" ? "" : " or your booking is cancelled"} (${ref})`
       : input.kind === "reminder"
         ? `Reminder: your balance of ${balance} is due (${ref})`
         : `Your balance of ${balance} is now due (${ref})`;
@@ -256,7 +257,12 @@ export function buildCardBalanceCustomerEmail(input: {
       : input.kind === "reminder"
         ? `Just a reminder that the remaining balance of ${balance} for your transfer is still due.`
         : `Your journey is a week away, so the remaining balance of ${balance} for your transfer is now due.`;
-  const warning = `Please pay by ${deadline}. If it isn't paid by then, the booking will be cancelled automatically and your deposit refunded in full.`;
+  const atDueDate = schedule ? cancellationStatus(r, schedule.cancelAt) : "refundable";
+  const warning = atDueDate === "review"
+    ? `Please pay by ${deadline}. If you can't, please contact us before then so we can help.`
+    : atDueDate === "non_refundable"
+    ? `Please pay by ${deadline}. If it isn't paid by then, we may cancel the booking. Its cancellation deadline has passed, so your deposit is non-refundable.`
+    : `Please pay by ${deadline}. If it isn't paid by then, the booking will be cancelled automatically and your deposit refunded in full.`;
   const text = [
     `Hi ${first},`,
     "",
@@ -693,6 +699,23 @@ export async function processCardBalanceQueue(
         changed = true;
         continue;
       }
+      if (t >= cancelAt && cancellationStatus(record, now) !== "refundable") {
+        // Moved past its deadline, or moved under older terms: neither refunded nor refused automatically.
+        // The owner decides instead; the payment link stays open.
+        if (!record.cardBalance?.ownerDecisionAskedAt) {
+          actions++;
+          await sendOwner(fullEnv, `ACTION NEEDED — balance unpaid, refund needs your decision — ${record.customerName}`, [
+            `The card balance of ${formatGbpAmountExact(balance)} hasn't been paid. This booking has been moved, and ${cancellationStatus(record, now) === "non_refundable" ? "its cancellation deadline has passed" : "it isn't clear which cancellation terms apply"}, so it has NOT been cancelled and the deposit has NOT been refunded.`,
+            "Please contact the customer, then decide in the owner dashboard. They can still pay with the link we sent.",
+            "",
+            ...ownerSummary(record, balance),
+          ]);
+          await saveState(store, record, { ownerDecisionAskedAt: now.toISOString() });
+          changed = true;
+        }
+        keep.push(entry);
+        continue;
+      }
       if (t >= cancelAt) {
         actions++;
         const cancelled = await cancelUnpaid({
@@ -748,8 +771,8 @@ export async function processCardBalanceQueue(
           await saveState(store, record, { finalWarningSentAt: now.toISOString() });
           if (sent === true) result.reminders++;
           else result.queued = (result.queued ?? 0) + 1;
-          await sendOwner(fullEnv, `Heads-up: balance still unpaid — cancels ${formatUkInstant(schedule.cancelAt)} — ${record.customerName}`, [
-            `The customer hasn't paid the card balance yet. They've had a final reminder. If it's still unpaid at ${formatUkInstant(schedule.cancelAt)} the booking is cancelled automatically and the deposit refunded.`,
+          await sendOwner(fullEnv, `Heads-up: balance still unpaid — ${cancellationStatus(record, schedule.cancelAt) !== "refundable" ? "due" : "cancels"} ${formatUkInstant(schedule.cancelAt)} — ${record.customerName}`, [
+            `The customer hasn't paid the card balance yet. They've had a final reminder. If it's still unpaid at ${formatUkInstant(schedule.cancelAt)} ${cancellationStatus(record, schedule.cancelAt) !== "refundable" ? "you will be asked what to do: this booking was moved, so nothing is cancelled or refunded automatically" : "the booking is cancelled automatically and the deposit refunded"}.`,
             "You may want to give them a call.",
             "",
             ...ownerSummary(record, balance),

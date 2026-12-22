@@ -17,6 +17,8 @@ import {
   normalizePersonalQuoteCode,
   normalizePersonalQuoteCustomerToken,
   personalQuoteCustomerError,
+  personalQuoteFareLockedFor,
+  personalQuoteLockedSchedule,
   personalQuoteTokenCustomerError,
   resolvePersonalQuoteCheckoutAmount,
   toPersonalQuotePublicSummary,
@@ -28,6 +30,8 @@ import {
   toExpressDropOffPersistedFields,
 } from "../shared/express-drop-off";
 import { resolveAirportTransferIntent } from "../shared/airport-transfer-intent";
+import { QUOTE_LOCKED_CODE, QUOTE_LOCK_MESSAGE, changesLockedSchedule, lockedScheduleFields } from "../shared/quote-lock";
+import { expireStripeCheckoutSession, isStripeCheckoutId, retrieveStripeCheckoutSession } from "../shared/stripe-payments";
 import { ownerAuthorized, type DriverAuthEnv } from "./driver-auth";
 import { mainQuoteRequestBody, priceWithMainQuoteTool, type MainQuoteEnv } from "./main-quote-pricing";
 import { normalizeEmptyRunPriceSnapshot, type EmptyRunPriceSnapshot } from "../shared/empty-run-record";
@@ -37,6 +41,7 @@ import {
   ensurePersonalQuoteCustomerToken,
   getPersonalQuoteByCode,
   getPersonalQuoteByCustomerToken,
+  getPersonalQuoteReservation,
   listOpenPersonalQuotes,
   listRecentPersonalQuoteCustomers,
   type PersonalQuoteRecentCustomer,
@@ -220,6 +225,7 @@ export async function handleOwnerCreatePersonalQuote(
           agreedAmount: number;
           standardWebsiteAmount: number;
           discountAmount: number;
+          fareLocked?: true;
         }
       | null = null;
     if (body.pricingMode === "live-discount") {
@@ -263,6 +269,13 @@ export async function handleOwnerCreatePersonalQuote(
         agreedAmount: applied.transferGbp,
         standardWebsiteAmount: applied.websiteTransferGbp,
         discountAmount: applied.discountGbp,
+        // A dated journey keeps the fare agreed here. An Empty Run special price is the exception: it
+        // stands only while the empty journey behind it does, so it is checked again at payment.
+        ...(journey.journey.tripDate && journey.journey.tripTime &&
+        (!journey.journey.returnJourney || (journey.journey.returnDate && journey.journey.returnTime)) &&
+        !normalizeEmptyRunPriceSnapshot(priced.payload.emptyRunSnapshot)
+          ? { fareLocked: true as const }
+          : {}),
       };
     }
 
@@ -298,6 +311,7 @@ export async function handleOwnerCreatePersonalQuote(
             discountType: livePricing.discountType,
             discountValue: livePricing.discountValue,
             journey: livePricing.journey,
+            ...(livePricing.fareLocked ? { fareLocked: true as const } : {}),
           }
         : {}),
     });
@@ -324,6 +338,17 @@ export async function handleOwnerDeactivatePersonalQuote(
   const code = normalizePersonalQuoteCode(String(body.code ?? ""));
   if (!code) {
     return { error: "Quote code is required", status: 400 };
+  }
+  // A payment page already open for this quote is closed first, so the old details can't be paid.
+  const checkoutId = (await getPersonalQuoteReservation(env.TRACKING_STORE, code))?.checkoutId;
+  if (isStripeCheckoutId(checkoutId)) {
+    try {
+      const session = await retrieveStripeCheckoutSession(checkoutId!);
+      if (session.status === "complete") return { error: "The customer has just paid this quote. Change the booking instead.", status: 409 };
+      if (session.status === "open") await expireStripeCheckoutSession(checkoutId!);
+    } catch {
+      return { error: "The customer’s payment page couldn’t be closed, so the quote is still active. Please try again.", status: 503 };
+    }
   }
   const quote = await deactivatePersonalQuote(env.TRACKING_STORE, code);
   if (!quote) {
@@ -448,7 +473,7 @@ export async function resolvePersonalQuoteForPayment(
       expressDropOffFee: number;
       expressDropOffAirport: "BFS" | "BHD" | null;
     }
-  | { ok: false; error: string; status: number }
+  | { ok: false; error: string; status: number; code?: string }
 > {
   const normalized = normalizePersonalQuoteCode(code);
   if (!normalized) {
@@ -509,8 +534,33 @@ export async function resolvePersonalQuoteForPayment(
         status: 409,
       };
     }
+    // The agreed date, time and one-way/return choice can't be moved, however the request is made.
+    const agreed = personalQuoteLockedSchedule(stored);
+    if (agreed) {
+      const requested = { outboundDate: live.tripDate, outboundTime: live.tripTime, returnDate: live.returnDate, returnTime: live.returnTime };
+      const locked = lockedScheduleFields(agreed, agreed.returnJourney);
+      const complete = locked.every((f) => String(requested[f] ?? "").trim() !== "");
+      if (!complete || Boolean(options?.returnJourney) !== agreed.returnJourney || changesLockedSchedule(agreed, locked, requested)) {
+        return { ok: false, error: QUOTE_LOCK_MESSAGE, code: QUOTE_LOCKED_CODE, status: 409 };
+      }
+    }
     if (!isValidPersonalQuotePassengerCount(live.passengers)) {
       return { ok: false, error: PERSONAL_QUOTE_PASSENGER_LIMIT_ERROR, status: 400 };
+    }
+    if (agreed && personalQuoteFareLockedFor(stored, live)) {
+      const transferGbp = Math.round(stored.agreedAmount * 100) / 100;
+      const total = composeFareWithExpressDropOff({ transferFareGbp: transferGbp, expressDropOffFeeGbp: expressFields.expressDropOffFee }).totalGbp;
+      return {
+        ok: true,
+        record: stored,
+        amount: total,
+        oneWayAgreedAmount: transferGbp,
+        websiteTransferGbp: stored.standardWebsiteAmount ?? transferGbp,
+        discountGbp: stored.discountAmount ?? 0,
+        expressDropOffSelected: expressFields.expressDropOffSelected,
+        expressDropOffFee: expressFields.expressDropOffFee,
+        expressDropOffAirport: expressFields.expressDropOffAirport,
+      };
     }
     const priced = await priceWithMainQuoteTool(
       mainQuoteRequestBody({

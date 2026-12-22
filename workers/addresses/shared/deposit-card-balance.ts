@@ -49,6 +49,8 @@ export type CardBalanceState = {
   linkSentAt?: string;
   reminderSentAt?: string;
   finalWarningSentAt?: string;
+  /** Owner told the balance is unpaid on a non-refundable (moved) booking: nothing is cancelled or refunded for him. */
+  ownerDecisionAskedAt?: string;
   paidAt?: string;
   paidAmountGbp?: number;
   transactionId?: string;
@@ -179,7 +181,7 @@ export function cardBalanceExplainer(balanceGbp: number, dueDateLabel: string): 
   return (
     `We'll email you a secure card payment link for the remaining ${formatGbpAmountExact(balanceGbp)} on ${dueDateLabel} ` +
     `(${CARD_BALANCE_DUE_DAYS_BEFORE} days before your journey). If it isn't paid ${CARD_BALANCE_CANCEL_DAYS_BEFORE} days before pickup, ` +
-    `the booking is cancelled and your deposit refunded in full. Cancel 24 hours or more before pickup for a full refund.`
+    `the booking is cancelled and your deposit refunded in full. Cancel more than 24 hours before pickup for a full refund.`
   );
 }
 
@@ -230,6 +232,30 @@ export function remainingCardBalanceGbp(record: {
   const extra = (record.additionalPayments ?? []).reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
   const collected = (Number.isFinite(deposit) ? deposit : 0) + extra;
   return Math.max(0, roundGbp(fare - collected));
+}
+
+/** Still to be paid on a deposit booking, by card link or in cash to the driver. 0 for bookings paid in full. */
+export function outstandingBalanceGbp(
+  record: Parameters<typeof remainingCardBalanceGbp>[0] & { cashBalanceDue?: number | null; cashCollected?: boolean | null },
+): number {
+  if (record.paymentMethod === "DEPOSIT_CASH") {
+    return record.cashCollected ? 0 : Math.max(0, roundGbp(Number(record.cashBalanceDue) || 0));
+  }
+  return remainingCardBalanceGbp(record);
+}
+
+/**
+ * A lower fare comes off what the customer still owes first; only money they have really paid is refunded.
+ * Depends on the booking alone, never on whether deposits are offered to new customers today.
+ */
+export function settleLowerFare(
+  record: Parameters<typeof outstandingBalanceGbp>[0],
+  previousFare: number,
+  newFare: number,
+): { refund: number; balanceReduction: number } {
+  const drop = Math.max(0, roundGbp(previousFare - newFare));
+  const balanceReduction = Math.min(drop, outstandingBalanceGbp(record));
+  return { refund: roundGbp(drop - balanceReduction), balanceReduction };
 }
 
 export function cardBalanceOwnerStatusLine(record: {

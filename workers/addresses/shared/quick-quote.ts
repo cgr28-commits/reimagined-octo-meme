@@ -7,6 +7,7 @@
  * - Optional discretionary discount AFTER the canonical fare is calculated
  */
 
+import { lockedScheduleFields, type QuoteScheduleField, type QuoteScheduleValues } from "./quote-lock";
 import {
   INSTANT_QUOTE_MAX_PASSENGERS,
   OWNER_QUICK_QUOTE_MAX_PASSENGERS,
@@ -169,7 +170,23 @@ export type QuickQuoteRecord = {
    * page shows the change, and payment is refused while their page still shows the old price.
    */
   specialPriceEnded?: QuickQuoteSpecialPriceEnded;
+  /** Dates or times the quote was issued without, since filled in by the customer. Never locked. */
+  scheduleChosenByCustomer?: QuoteScheduleField[];
+  /** What the owner changed after sending the quote, and when. Never sent to the browser. */
+  ownerAmendments?: QuickQuoteAmendment[];
 };
+
+export type QuickQuoteAmendment = {
+  at: string;
+  action: "amended" | "cancelled";
+  before?: QuoteScheduleValues & { quotedAmount: number; expiresAt: string | null };
+  after?: QuoteScheduleValues & { quotedAmount: number; expiresAt: string | null };
+};
+
+/** The dates and times the customer may not change (owner brief, 21 Dec 2026). */
+export function quickQuoteLockedFields(record: Pick<QuickQuoteRecord, "journey" | "scheduleChosenByCustomer">): QuoteScheduleField[] {
+  return lockedScheduleFields(record.journey, Boolean(record.journey.returnJourney), record.scheduleChosenByCustomer);
+}
 
 export type QuickQuoteSpecialPriceEnded = {
   at: string;
@@ -188,6 +205,8 @@ export type QuickQuotePublicSummary = {
   pricingSource?: QuickQuotePriceSource;
   /** The price is no longer the one first quoted, and why. Shown to the customer before they pay. */
   priceChange?: { reason: "special_price_ended"; previousAmountLabel: string };
+  /** Dates and times agreed when the quote was issued: shown, never editable. */
+  lockedFields?: QuoteScheduleField[];
 };
 
 export function quickQuoteKey(id: string): string {
@@ -301,6 +320,7 @@ export function toQuickQuotePublicSummary(record: QuickQuoteRecord): QuickQuoteP
     quotedAmountLabel: record.quotedAmountLabel,
     journey: record.journey,
     pricingSource: record.pricingSource,
+    lockedFields: quickQuoteLockedFields(record),
     ...(record.specialPriceEnded?.previousAmountLabel
       ? {
           priceChange: {

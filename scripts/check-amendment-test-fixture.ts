@@ -30,8 +30,8 @@ assert.match(read("workers/addresses/src/amendment-test-handlers.ts"), /isAmendm
 assert.match(read("shared/paid-booking-record.ts"), /isAmendmentTestFixture\?:/);
 assert.match(read("workers/addresses/src/paid-booking-store.ts"), /isAmendmentTestFixture/);
 assert.match(
-  read("workers/addresses/src/booking-amendment-handlers.ts"),
-  /amendment_test_fixture_no_sumup/,
+  read("workers/addresses/src/booking-change-requests.ts"),
+  /if \(booking\.isAmendmentTestFixture\) return json\(\{ error: "Test bookings can’t open a real payment page\."/,
 );
 assert.match(read("workers/addresses/src/refund-handlers.ts"), /AMENDMENT TEST fixture/);
 assert.ok(fs.existsSync(path.join(root, "src/app/owner/amendment-test/page.tsx")));

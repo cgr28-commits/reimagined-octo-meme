@@ -313,7 +313,7 @@ async function main() {
   const logFn = indexSrc.slice(indexSrc.indexOf("async function logPaidBookingCalendar("), indexSrc.indexOf("function parsePaidBookingDetails("));
   assert.ok(!/bespoke/i.test(logFn), "airport logPaidBookingCalendar unchanged");
   const returnOffer = read("shared/return-offer.ts");
-  assert.equal((returnOffer.match(/bookingType === "bespoke"/g) ?? []).length, 2, "return-offer: one eligibility check + snapshot copy");
+  assert.equal((returnOffer.match(/bookingType === "bespoke"/g) ?? []).length, 3, "return-offer: the automatic and the loyalty (owner-sent) eligibility checks + snapshot copy");
   const reminder = read("shared/airport-pickup-reminder.ts");
   assert.equal((reminder.match(/bookingType === "bespoke"/g) ?? []).length, 1);
   assert.ok(!/notes|vehicle/.test(returnOffer.slice(returnOffer.indexOf("export function isEligibleForReturnOffer"), returnOffer.indexOf("export function isEligibleForReturnOffer") + 600)), "decision never uses notes or vehicle text");

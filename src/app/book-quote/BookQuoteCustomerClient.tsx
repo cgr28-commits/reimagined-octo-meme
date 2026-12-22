@@ -34,6 +34,8 @@ import { TERMS_LAST_UPDATED } from "@/lib/terms";
 import { CANCELLATION_POLICY_VERSION } from "../../../shared/refund-ops";
 import { getPaymentBookingBlockers } from "../../../shared/paid-booking-gate";
 import ExpressDropOffChoice from "@/components/ExpressDropOffChoice";
+import { QuoteLockNotice, QuotedDateTime } from "@/components/QuotedSchedule";
+import type { QuoteScheduleField } from "../../../shared/quote-lock";
 import { formatQuickQuoteAmount, quickQuoteTripLabel } from "../../../shared/quick-quote";
 import { eventFareShareLabel } from "../../../shared/event-fare-share";
 import {
@@ -66,7 +68,7 @@ import {
   isBelowMinimumShortNoticeLead,
 } from "../../../shared/booking-notice";
 import { useMinimumBookingNoticeHours } from "@/lib/use-minimum-booking-notice-hours";
-import { useCardBalanceDepositEnabled } from "@/lib/use-card-balance-deposit-enabled";
+import { cardBalanceDepositRefused, useCardBalanceDepositEnabled } from "@/lib/use-card-balance-deposit-enabled";
 
 const fieldClass =
   "quote-text-input min-h-12 rounded-xl border border-white/15 bg-navy px-3 text-base text-white placeholder:text-white/35";
@@ -175,6 +177,11 @@ function BookQuoteInner() {
   }, [id]);
 
   const journey = quote?.journey;
+  // Agreed when the quote was sent: shown, never editable. Blank ones are the customer's to choose.
+  const isLocked = (field: QuoteScheduleField) => Boolean(quote?.lockedFields?.includes(field));
+  const outboundLocked = isLocked("outboundDate") && isLocked("outboundTime");
+  const returnLocked = isLocked("returnDate") && isLocked("returnTime");
+  const anyLocked = Boolean(quote?.lockedFields?.length);
 
   // Changing the pickup date/time re-prices the quote (night, evening, weekend and
   // Christmas surcharges) before payment.
@@ -518,6 +525,11 @@ function BookQuoteInner() {
       );
       window.location.assign(checkout.paymentUrl);
     } catch (err) {
+      if ((err as { code?: unknown })?.code === "card_balance_unavailable") {
+        cardBalanceDepositRefused();
+        setPayDeposit(false);
+        setCardBalanceAgreed(false);
+      }
       setError(err instanceof Error ? err.message : "Could not start payment");
       setPaying(false);
       // The stored price may have changed (for example a special price that has ended).
@@ -668,13 +680,15 @@ function BookQuoteInner() {
         <p className="break-words">
           <span className="text-white/50">Drop-off:</span> {journey.dropoffAddress}
         </p>
+        {outboundLocked ? null : (
         <p className="break-words">
           <span className="text-white/50">When:</span>{" "}
           {tripDate.trim() && tripTime.trim()
             ? formatUkDateTime(tripDate, tripTime) || `${tripDate} ${tripTime}`
             : "Not set"}
         </p>
-        {journey.returnJourney ? (
+        )}
+        {journey.returnJourney ? returnLocked ? null : (
           <p className="break-words">
             <span className="text-white/50">Return:</span>{" "}
             {returnDate.trim() && returnTime.trim()
@@ -686,53 +700,68 @@ function BookQuoteInner() {
             <span className="text-white/50">Type:</span> One-way
           </p>
         )}
+        {outboundLocked ? (
+          <QuotedDateTime label="Your agreed pickup" date={tripDate} time={tripTime} />
+        ) : (
         <div className="grid grid-cols-2 gap-3 pt-2">
           <div className="min-w-0">
-            <label className="mb-1 block text-xs text-white/45">Pickup date</label>
+            <label htmlFor="book-quote-date" className="mb-1 block text-xs text-white/45">Pickup date</label>
             <input
               id="book-quote-date"
               type="date"
               value={tripDate}
+              disabled={isLocked("outboundDate")}
               onChange={(e) => setTripDate(e.target.value)}
               className={`${fieldClass} block w-full min-w-0 max-w-full appearance-none`}
             />
           </div>
           <div className="min-w-0">
-            <label className="mb-1 block text-xs text-white/45">Pickup time</label>
+            <label htmlFor="book-quote-time" className="mb-1 block text-xs text-white/45">Pickup time</label>
             <input
               id="book-quote-time"
               type="time"
               value={tripTime}
+              disabled={isLocked("outboundTime")}
               onChange={(e) => setTripTime(e.target.value)}
               className={`${fieldClass} block w-full min-w-0 max-w-full appearance-none`}
             />
           </div>
         </div>
-        {journey.returnJourney ? (
+        )}
+        {journey.returnJourney && returnLocked ? (
+          <QuotedDateTime label="Your agreed return" date={returnDate} time={returnTime} />
+        ) : journey.returnJourney ? (
           <div className="grid grid-cols-2 gap-3">
             <div className="min-w-0">
-              <label className="mb-1 block text-xs text-white/45">Return date</label>
+              <label htmlFor="book-quote-return-date" className="mb-1 block text-xs text-white/45">Return date</label>
               <input
+                id="book-quote-return-date"
                 type="date"
                 value={returnDate}
+                disabled={isLocked("returnDate")}
                 onChange={(e) => setReturnDate(e.target.value)}
                 className={`${fieldClass} block w-full min-w-0 max-w-full appearance-none`}
               />
             </div>
             <div className="min-w-0">
-              <label className="mb-1 block text-xs text-white/45">Return time</label>
+              <label htmlFor="book-quote-return-time" className="mb-1 block text-xs text-white/45">Return time</label>
               <input
+                id="book-quote-return-time"
                 type="time"
                 value={returnTime}
+                disabled={isLocked("returnTime")}
                 onChange={(e) => setReturnTime(e.target.value)}
                 className={`${fieldClass} block w-full min-w-0 max-w-full appearance-none`}
               />
             </div>
           </div>
         ) : null}
-        <p className="text-xs text-white/45">
-          Date and time are required before secure payment. Empty fields show as Not set.
-        </p>
+        {anyLocked ? <QuoteLockNotice journey={`${journey.pickupAddress} to ${journey.dropoffAddress}`} /> : null}
+        {!outboundLocked || (journey.returnJourney && !returnLocked) ? (
+          <p className="text-xs text-white/45">
+            Date and time are required before secure payment. Empty fields show as Not set.
+          </p>
+        ) : null}
         <p>
           <span className="text-white/50">Passengers / bags:</span> {journey.passengers} /{" "}
           {journey.suitcases}
@@ -745,8 +774,8 @@ function BookQuoteInner() {
             message={error}
             requestedTripTime={tripTime}
             alternativeTimes={availabilityAlternatives}
-            onSelectAlternative={applyAvailabilityAlternative}
-            onChooseAnotherTime={focusBookQuoteTime}
+            onSelectAlternative={anyLocked ? undefined : applyAvailabilityAlternative}
+            onChooseAnotherTime={outboundLocked ? undefined : focusBookQuoteTime}
           />
         </div>
       ) : null}
@@ -842,7 +871,7 @@ function BookQuoteInner() {
         {isTooSoonPickup && !isOwnerNoAvailabilityMessage(error) ? (
           <TooSoonCheckoutNotice
             leadHours={minimumShortNoticeLeadHours}
-            onChooseAnotherTime={focusBookQuoteTime}
+            onChooseAnotherTime={outboundLocked ? undefined : focusBookQuoteTime}
             overnight={isOvernightTooSoon}
           />
         ) : null}
@@ -871,10 +900,10 @@ function BookQuoteInner() {
       {isOwnerNoAvailabilityMessage(error) ? (
         <OwnerNoAvailabilityBlocked
           message={error}
-          onChooseAnotherDate={() => {
+          onChooseAnotherDate={outboundLocked ? undefined : () => {
             document.getElementById("book-quote-date")?.focus();
           }}
-          onChooseAnotherTime={focusBookQuoteTime}
+          onChooseAnotherTime={outboundLocked ? undefined : focusBookQuoteTime}
         />
       ) : isTooSoonPickup ? null : isCustomerSmartAvailabilityBlockMessage(error) && !isMinimumNoticeRequest ? null : (
         <div className="space-y-2 sm:space-y-3">

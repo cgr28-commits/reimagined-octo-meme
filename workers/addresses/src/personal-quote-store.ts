@@ -217,6 +217,7 @@ export async function createPersonalQuote(
     discountType?: PersonalQuoteDiscountType;
     discountValue?: number;
     journey?: PersonalQuoteJourney;
+    fareLocked?: true;
   },
 ): Promise<PersonalQuoteRecord> {
   const pricing = resolvePersonalQuotePricing({
@@ -283,6 +284,7 @@ export async function createPersonalQuote(
           discountType: input.discountType ?? "amount",
           discountValue: Math.max(0, Number(input.discountValue) || 0),
           ...(input.journey ? { journey: input.journey } : {}),
+          ...(input.fareLocked ? { fareLocked: true as const } : {}),
         }
       : {}),
     ...(input.airportCode !== undefined ? { airportCode: input.airportCode } : {}),

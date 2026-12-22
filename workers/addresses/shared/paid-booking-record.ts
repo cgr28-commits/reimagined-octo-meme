@@ -55,6 +55,13 @@ export type PendingBookingAmendment = {
   /** ISO expiry — unpaid proposals must not be payable after this. */
   expiresAt: string;
   createdBy: "Owner" | "Customer";
+  /**
+   * When the owner approved this change. Required before a payment page can be made (21 Dec 2026).
+   * Only an amendment started before that rule can be without it.
+   */
+  ownerApprovedAt?: string;
+  /** The customer agreed, when asking for the change, that moving the booking keeps its deadline. */
+  acceptsCancellationTerms?: boolean;
   proposed: Record<string, string | number | boolean | null | undefined>;
   previousFare: number;
   newFare: number;
@@ -196,6 +203,12 @@ export type PaidBookingRecord = {
   /** Snapshot of the original booked schedule (set on first date/time amendment). */
   originalTripDate?: string;
   originalTripTime?: string;
+  /** Cancellation deadline already passed when the booking was next moved (shared/cancellation-deadline.ts). */
+  nonRefundableSince?: string;
+  /** The pickup whose deadline still applies, and whether the customer agreed to that rule. Same file. */
+  deadlineTripDate?: string;
+  deadlineTripTime?: string;
+  deadlineRuleAgreed?: "booking" | "change";
   /** Count of customer self-service material amendments (quota). */
   dateTimeAmendmentCount?: number;
   /** Append-only date/time amendment history (customer + operator). */

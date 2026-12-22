@@ -86,9 +86,11 @@ console.log("\n=== Server validation wired ===");
   assert.match(quoteService, /publicPassengerLimitMessage/);
   assert.match(quoteService, /publicMaxSuitcases/);
   assert.doesNotMatch(quoteService, /speak to Colin for larger parties/);
-  const amendment = read("workers/addresses/src/booking-amendment-handlers.ts");
-  assert.match(amendment, /isValidPassengerCount/);
-  assert.match(amendment, /PASSENGER_LIMIT_ERROR/);
+  // A change request may ask for a bigger party (the owner decides); the booked vehicle's limit still applies
+  // when it is priced, so it is never confirmed automatically. check-booking-change-requests.ts runs it.
+  const amendment = read("workers/addresses/src/booking-change-requests.ts") + read("shared/booking-change.ts");
+  assert.match(amendment, /BOOKING_CHANGE_MAX_PASSENGERS/);
+  assert.match(amendment, /price_needed/);
   assert.doesNotMatch(amendment, /contact us for larger groups/i);
 }
 console.log("OK  payment/booking/worker/quote-service reject >4 on public path");

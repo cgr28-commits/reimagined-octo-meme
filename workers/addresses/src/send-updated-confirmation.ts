@@ -3,6 +3,7 @@
  * Never reads pending-checkout.booking for journey content.
  */
 
+import { cancellationDeadlineNote } from "../shared/cancellation-deadline";
 import {
   buildUpdatedBookingConfirmationEmail,
 } from "../shared/booking-notifications";
@@ -83,6 +84,8 @@ export async function sendUpdatedConfirmationFromCanonicalRecord(input: {
   persistStatus?: boolean;
 }): Promise<SendUpdatedConfirmationResult> {
   const receipt = paidBookingRecordToReceipt(input.record);
+  // A moved booking keeps its cancellation deadline, so the customer is always told what it is.
+  const fareNote = [input.fareNote, cancellationDeadlineNote(input.record)].filter(Boolean).join(" ") || undefined;
   const trackUrl = await resolveTrackUrl(input.env.TRACKING_STORE, input.record);
   let manageUrl: string | undefined;
   if (input.env.TRACKING_STORE && input.record.manageBookingToken) {
@@ -103,7 +106,7 @@ export async function sendUpdatedConfirmationFromCanonicalRecord(input: {
     trackUrl,
     manageUrl,
     whatChanged: input.whatChanged,
-    fareNote: input.fareNote,
+    fareNote,
   });
 
   // Duplicate finalize/webhook must not re-send the same amendment confirmation.
@@ -135,7 +138,7 @@ export async function sendUpdatedConfirmationFromCanonicalRecord(input: {
         to: input.record.customerEmail,
         toName: input.record.customerName,
         ref: input.record.customerReference || input.record.paymentReference,
-        email: buildUpdatedConfirmationBrandedEmail(receipt, BUSINESS_NAME, { trackUrl, manageUrl, whatChanged: input.whatChanged, fareNote: input.fareNote }),
+        email: buildUpdatedConfirmationBrandedEmail(receipt, BUSINESS_NAME, { trackUrl, manageUrl, whatChanged: input.whatChanged, fareNote }),
         relevance: { kind: UPDATED_CONFIRMATION_RELEVANCE, ref: `${input.record.paymentReference}|${input.amendmentId ?? ""}` },
       })
     : await trySendBrandedCustomerEmail(input.env, {

@@ -510,12 +510,12 @@ console.log("\n=== Manual 5% return offer + deep link (A–H) ===");
     offerSentAt: "2026-09-04T12:00:00.000Z",
   });
   assert.equal(sentUi.alreadySent, true);
-  assert.match(sentUi.label, /again/i);
+  assert.match(sentUi.label, /emailed/i, "says it has gone, and the email button is off");
+  assert.equal(sentUi.enabled, false);
   console.log("OK  D: already sent is not a silent duplicate");
 
   const panel = read("src/components/OwnerPaidBookingsPanel.tsx");
-  assert.match(panel, /ownerManualReturnOfferUi/);
-  assert.match(panel, /data-owner-manual-return-offer/);
+  assert.match(panel, /<OwnerLoyaltyOffer/);
   assert.match(panel, /More options/);
   assert.match(panel, /Today’s Completed Jobs/);
   assert.match(panel, /data-today-completed-toggle/);
@@ -559,16 +559,15 @@ console.log("\n=== Manual 5% return offer + deep link (A–H) ===");
     displayedLegCompleted: Boolean(legs[0]?.completed),
     cancelledOrRefunded: false,
     customerEmail: "g@example.com",
-    returnAlreadyIncluded: Boolean(returnBooking.returnJourney),
   });
   const returnUi = ownerManualReturnOfferUi({
     displayedLegCompleted: Boolean(legs[1]?.completed),
     cancelledOrRefunded: false,
     customerEmail: "g@example.com",
-    returnAlreadyIncluded: Boolean(returnBooking.returnJourney),
   });
   assert.equal(outboundUi.showAction, true);
-  assert.equal(outboundUi.enabled, false);
+  // Any completed journey can earn the 5% loyalty offer, including a booking that had a return (21 Dec 2026).
+  assert.equal(outboundUi.enabled, true);
   assert.equal(returnUi.showAction, false);
   assert.equal(
     pickManualJourneyCompletedAt({

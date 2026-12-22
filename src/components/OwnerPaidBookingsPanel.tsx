@@ -67,7 +67,6 @@ import {
   markPaidBookingCashCollected,
   resendPaidBookingConfirmation,
   sendMeetGreetEmailNow,
-  sendManualReturnOfferNow,
   reopenOwnerJob,
   sendOwnerReviewRequest,
   sendUpdatedBookingConfirmation,
@@ -96,7 +95,7 @@ import {
   remainingRefundableBalance,
   roundGbp,
 } from "../../shared/refund-ops";
-import { ownerManualReturnOfferUi } from "../../shared/return-offer";
+import OwnerLoyaltyOffer from "@/components/OwnerLoyaltyOffer";
 import {
   ownerCustomerBookingMessage,
   ownerCustomerContactActions,
@@ -828,54 +827,6 @@ export default function OwnerPaidBookingsPanel({
     }
   }
 
-  async function handleSendReturnOfferNow(booking: OwnerPaidBookingSummary) {
-    const email = booking.customerEmail?.trim() || "the customer";
-    const alreadySent = Boolean(
-      booking.returnOffer?.sentAt ||
-        String(booking.returnOffer?.status || "").toUpperCase() === "SENT" ||
-        booking.returnOffer?.redeemed,
-    );
-    const confirmText = alreadySent
-      ? `A 5% Return Journey Offer was already sent${
-          booking.returnOffer?.sentAt ? ` (${formatUkInstant(booking.returnOffer.sentAt)})` : ""
-        } to ${email}.\n\nThe system will not silently create a second offer. Continue only to re-check the existing send?`
-      : `Send the 5% Return Journey Offer email to ${email} now?\n\nThis uses the same secure return-booking link as the automatic offer. It will not send a second copy later.`;
-    if (!window.confirm(confirmText)) {
-      return;
-    }
-    setBusyRef(booking.paymentReference);
-    setError("");
-    setMessage("");
-    try {
-      const result = await sendManualReturnOfferNow(ownerKey, booking.paymentReference);
-      if (result.returnOffer) {
-        setBookings((current) =>
-          current.map((entry) =>
-            entry.paymentReference === booking.paymentReference
-              ? { ...entry, returnOffer: result.returnOffer }
-              : entry,
-          ),
-        );
-      }
-      if (!result.ok) {
-        if (result.reason === "offer_already_sent") {
-          setMessage("5% Return Journey Offer was already sent. A second offer was not created.");
-          return;
-        }
-        throw new Error(result.error || "Return offer could not be sent");
-      }
-      setMessage(
-        result.customerEmail
-          ? `5% Return Journey Offer sent to ${result.customerEmail}.`
-          : "5% Return Journey Offer sent.",
-      );
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not send return offer");
-    } finally {
-      setBusyRef("");
-    }
-  }
-
   async function handleSendUpdatedConfirmation(booking: OwnerPaidBookingSummary) {
     setBusyRef(booking.paymentReference);
     setError("");
@@ -1543,16 +1494,20 @@ export default function OwnerPaidBookingsPanel({
       paymentStatusKey === "refunded" ||
       paymentStatusKey === "refunded_active" ||
       booking.paymentStatus === "fully_refunded";
-    const returnOfferUi = ownerManualReturnOfferUi({
-      displayedLegCompleted: thisLegCompleted,
-      cancelledOrRefunded,
-      customerEmail: booking.customerEmail,
-      offerStatus: booking.returnOffer?.status,
-      offerSentAt: booking.returnOffer?.sentAt,
-      returnAlreadyIncluded: Boolean(booking.returnJourney),
-      correspondingReturnBooked:
-        booking.returnOffer?.reason === "Customer booked the return separately",
-    });
+    const loyaltyOffer = (showStatus: boolean) => (
+      <OwnerLoyaltyOffer
+        ownerKey={ownerKey}
+        booking={booking}
+        journeyCompleted={thisLegCompleted}
+        cancelledOrRefunded={cancelledOrRefunded}
+        showStatus={showStatus}
+        onOfferChange={(returnOffer) =>
+          setBookings((current) =>
+            current.map((entry) => (entry.paymentReference === booking.paymentReference ? { ...entry, returnOffer } : entry)),
+          )
+        }
+      />
+    );
     const canEdit = !isClosed && !isCompleted;
     const canAdminConfirm = !isClosed && !isCompleted;
     const showOfferUpdated =
@@ -1802,21 +1757,7 @@ export default function OwnerPaidBookingsPanel({
                 Edit Booking
               </button>
             ) : null}
-            {returnOfferUi.showAction ? (
-              <div data-owner-manual-return-offer>
-                <button
-                  type="button"
-                  disabled={busyRef === booking.paymentReference || !returnOfferUi.enabled}
-                  onClick={() => void handleSendReturnOfferNow(booking)}
-                  className="min-h-11 w-full rounded-xl border border-emerald/50 bg-emerald/20 px-4 py-2.5 text-sm font-bold text-emerald disabled:opacity-60"
-                >
-                  {busyRef === booking.paymentReference ? "Sending…" : returnOfferUi.label}
-                </button>
-                {returnOfferUi.explanation ? (
-                  <p className="mt-1 text-xs text-amber-100/90">{returnOfferUi.explanation}</p>
-                ) : null}
-              </div>
-            ) : null}
+            {loyaltyOffer(false)}
             {canAdminConfirm ? (
               <button
                 type="button"
@@ -2112,54 +2053,10 @@ export default function OwnerPaidBookingsPanel({
                 </dd>
               </div>
             ) : null}
-            {booking.returnOffer || returnOfferUi.showAction ? (
+            {booking.returnOffer || thisLegCompleted ? (
               <div className="col-span-2">
-                <dt className="text-white/35">Return Offer</dt>
-                <dd className="space-y-1.5 text-white/70">
-                  {booking.returnOffer ? (
-                    <>
-                      <p>
-                        Eligible: {booking.returnOffer.eligible ? "Yes" : "No"}
-                        {booking.returnOffer.reason ? ` · ${booking.returnOffer.reason}` : ""}
-                      </p>
-                      {booking.returnOffer.type ? <p>Type: {booking.returnOffer.type}</p> : null}
-                      {booking.returnOffer.status ? <p>Status: {booking.returnOffer.status}</p> : null}
-                      {booking.returnOffer.scheduledAt ? (
-                        <p>Scheduled: {formatUkInstant(booking.returnOffer.scheduledAt)}</p>
-                      ) : null}
-                      {booking.returnOffer.sentAt ? (
-                        <p>Sent: {formatUkInstant(booking.returnOffer.sentAt)}</p>
-                      ) : null}
-                      <p>
-                        Redeemed: {booking.returnOffer.redeemed ? "Yes" : "No"}
-                        {booking.returnOffer.returnBookingPaymentReference
-                          ? ` · ${booking.returnOffer.returnBookingPaymentReference}`
-                          : " · Return booking: —"}
-                      </p>
-                    </>
-                  ) : (
-                    <p>Manual 5% return offer available after this completed journey.</p>
-                  )}
-                  {returnOfferUi.showAction ? (
-                    <div data-owner-manual-return-offer>
-                      <button
-                        type="button"
-                        disabled={busyRef === booking.paymentReference || !returnOfferUi.enabled}
-                        onClick={() => void handleSendReturnOfferNow(booking)}
-                        className="mt-1 min-h-11 w-full rounded-xl border border-emerald/50 bg-emerald/20 px-4 py-2.5 text-sm font-bold text-emerald disabled:opacity-60"
-                      >
-                        {busyRef === booking.paymentReference ? "Sending…" : returnOfferUi.label}
-                      </button>
-                      {returnOfferUi.explanation ? (
-                        <p className="mt-1 text-xs text-amber-100/90">{returnOfferUi.explanation}</p>
-                      ) : null}
-                    </div>
-                  ) : booking.returnOffer?.sendBlockedReason ? (
-                    <p className="text-xs text-amber-100/90">
-                      Automatic offer: {booking.returnOffer.sendBlockedReason}
-                    </p>
-                  ) : null}
-                </dd>
+                <dt className="text-white/35">5% loyalty offer</dt>
+                <dd className="mt-1">{loyaltyOffer(true)}</dd>
               </div>
             ) : null}
           </dl>

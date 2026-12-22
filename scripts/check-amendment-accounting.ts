@@ -97,15 +97,17 @@ function run() {
   assert.equal(journeyFareOf(afterTopUp), 84);
   assert.equal(netAmountRetainedOf(afterTopUp), 84);
 
-  console.log("=== 4. Handler wiring: lower-fare requires contact (no auto-refund) ===");
+  console.log("=== 4. Handler wiring: a lower fare is never refunded without the owner's authorisation ===");
+  // Customers no longer change a booking themselves (owner, 21 Dec 2026): these rules now live with the
+  // approval workflow. scripts/check-booking-change-requests.ts runs the whole flow through the Worker.
   const amendHandlers = fs.readFileSync(
-    path.join(root, "workers/addresses/src/booking-amendment-handlers.ts"),
+    path.join(root, "workers/addresses/src/booking-change-requests.ts"),
     "utf8",
   );
-  assert.match(amendHandlers, /lower_fare_contact_required/);
-  assert.match(amendHandlers, /LOWER_FARE_CONTACT_BODY/);
-  assert.match(amendHandlers, /do not auto-refund|contact us/i);
-  assert.doesNotMatch(amendHandlers, /buildLowerFareAmendmentFareNote/);
+  assert.match(amendHandlers, /refund_not_authorised/);
+  assert.match(amendHandlers, /body\.authoriseRefund === true/, "only an explicit tick authorises a refund");
+  assert.match(amendHandlers, /refundDueToAlignWithJourneyFare\(booking, offer\.newFare\)/, "never more than was kept");
+  assert.doesNotMatch(amendHandlers, /refundStripePayment|refundSumUp/, "approving never sends a refund");
   // Customer path must not rewrite amountPaidLabel to the lower fare.
   assert.doesNotMatch(amendHandlers, /amountPaidLabel:\s*`£\$\{newFare/);
 

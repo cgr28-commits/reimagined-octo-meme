@@ -1,15 +1,15 @@
 /**
- * Return Journey Offer: hourly processor + public token lookup.
+ * 5% loyalty offer (once the "return journey offer"): hourly processor, owner send, public link lookup.
  */
 
 import { getBookingSettings } from "./booking-settings-store";
-import { corsHeaders, resolvePlaceFromAddressLabel } from "../shared/google-places";
+import { corsHeaders } from "../shared/google-places";
 import { BUSINESS_WEBSITE } from "../shared/business-email";
+import { buildLoyaltyOfferWhatsAppMessage, loyaltyOfferProblemMessage } from "../shared/loyalty-offer";
 import {
   RETURN_OFFER_CONFIG,
   airportDisplayName,
   buildReturnOfferAdminSummary,
-  buildReturnOfferConfirmedPlaces,
   buildReturnOfferCustomerUrl,
   buildReturnOfferPublicSnapshot,
   evaluateReturnOfferAccess,
@@ -17,18 +17,15 @@ import {
   generateReturnOfferToken,
   hasCorrespondingReturnBooking,
   hashReturnOfferToken,
-  isConfirmedReturnOfferPlace,
-  normalizeReturnOfferPlace,
+  isReturnOfferAirportJourney,
   normalizeReturnOfferToken,
-  returnOfferPlaceFromServedAirport,
   paidBookingToReturnOfferSnapshot,
   pickManualJourneyCompletedAt,
   planManualReturnOfferSend,
   planReturnOfferProcessing,
   resolveReturnOfferConfig,
-  shouldApplyReturnOfferDiscount,
-  type ReturnOfferPlaceSnapshot,
-  type ReturnOfferPublicSnapshot,
+  returnOfferExpiresAt,
+  type LoyaltyOfferChannel,
   type ReturnOfferRecord,
 } from "../shared/return-offer";
 import { buildReturnOfferEmail } from "../shared/return-offer-emails";
@@ -40,18 +37,23 @@ import {
   getReturnOfferByPaymentReference,
   getReturnOfferByTokenHash,
   listOpenReturnOfferRefs,
+  markReturnOfferPreparedForWhatsApp,
   markReturnOfferSent,
   saveReturnOfferRecord,
   tryClaimReturnOfferSend,
+  upgradeIssuedOffersOnce,
 } from "./return-offer-store";
 import { trySendBrandedCustomerEmail, type WorkerEmailEnv } from "./worker-email";
 import { ownerAuthorized, type DriverAuthEnv } from "./driver-auth";
+import { loyaltyOfferState } from "./loyalty-offer-claims";
+import { whatsAppRecipient } from "./whatsapp-templates";
 
 export type ReturnOfferEnv = WorkerEmailEnv &
   DriverAuthEnv & {
     TRACKING_STORE: KVNamespace;
     SITE_ORIGIN?: string;
-    GOOGLE_PLACES_API_KEY?: string;
+    /** Which booking is using, or has used, each offer. The final word on single use. */
+    BOOKING_CHANGES?: DurableObjectNamespace;
     RETURN_OFFER_LOCAL_TO_AIRPORT_DELAY_HOURS?: string;
     RETURN_OFFER_LAST_MINUTE_LOCAL_DELAY_HOURS?: string;
     RETURN_OFFER_AIRPORT_TO_LOCAL_DELAY_HOURS?: string;
@@ -112,20 +114,20 @@ async function upsertFromPlan(
 ): Promise<ReturnOfferRecord> {
   const nowIso = new Date().toISOString();
   const airportCode = plan.airportCode || existing?.airportCode;
-  const direction = plan.direction || existing?.direction || "local_to_airport";
+  const direction = plan.direction || existing?.direction;
   const record: ReturnOfferRecord = {
     id: existing?.id || generateReturnOfferId(),
     originalPaymentReference: booking.paymentReference,
     customerEmail: String(booking.customerEmail ?? "").trim().toLowerCase(),
     customerName: String(booking.customerName ?? "").trim(),
-    direction,
-    airportCode: airportCode || "BFS",
-    airportName: airportCode ? airportDisplayName(airportCode) : existing?.airportName || "",
+    ...(direction ? { direction } : {}),
+    ...(airportCode ? { airportCode, airportName: airportDisplayName(airportCode) } : {}),
     originalPickupLabel: booking.pickupLabel,
     originalDropoffLabel: booking.dropoffLabel,
-    reversedPickupLabel: booking.dropoffLabel,
-    reversedDropoffLabel: booking.pickupLabel,
     tokenHash: existing?.tokenHash || "",
+    extraTokenHashes: existing?.extraTokenHashes,
+    issuedAt: existing?.issuedAt,
+    whatsAppPreparedAt: existing?.whatsAppPreparedAt,
     status: plan.status,
     ineligibleReason: plan.eligible ? undefined : plan.reason,
     scheduledAt: plan.scheduledAt,
@@ -135,8 +137,6 @@ async function upsertFromPlan(
     redeemedAt: existing?.redeemedAt,
     returnBookingPaymentReference: existing?.returnBookingPaymentReference,
     expiresAt: existing?.expiresAt,
-    reversedPickupPlace: existing?.reversedPickupPlace,
-    reversedDropoffPlace: existing?.reversedDropoffPlace,
     createdAt: existing?.createdAt || nowIso,
     updatedAt: nowIso,
   };
@@ -194,10 +194,9 @@ async function deliverClaimedReturnOfferEmail(input: {
   const tokenHash = await hashReturnOfferToken(rawToken);
   const ctaUrl = buildReturnOfferCustomerUrl(siteOrigin(input.env), rawToken);
   const email = buildReturnOfferEmail({
-    direction: input.record.direction,
     customerName: input.record.customerName,
-    airportName: input.record.airportName,
     ctaUrl,
+    expiresAt: returnOfferExpiresAt({ ...claim.record, issuedAt: claim.record.issuedAt || input.now.toISOString() }),
   });
   const send = await trySendBrandedCustomerEmail(input.env, {
     to: input.record.customerEmail,
@@ -211,13 +210,9 @@ async function deliverClaimedReturnOfferEmail(input: {
     return "error";
   }
 
-  const expires = new Date(
-    input.now.getTime() + input.config.offerExpiryDays * 24 * 60 * 60 * 1000,
-  ).toISOString();
   await markReturnOfferSent(store, input.booking.paymentReference, {
     tokenHash,
     claimId: claim.claimId,
-    expiresAt: expires,
   });
   return "sent";
 }
@@ -229,6 +224,10 @@ export async function processDueReturnOffers(
   const store = env.TRACKING_STORE;
   const config = resolveReturnOfferConfig(env);
   const now = new Date();
+
+  await upgradeIssuedOffersOnce(store).catch((error) =>
+    console.error("[loyalty-offer] validity upgrade failed", error instanceof Error ? error.message : ""),
+  );
 
   const { returnOffersEnabledSince: since } = await getBookingSettings(store);
   if (!since) return result;
@@ -301,10 +300,14 @@ export async function processDueReturnOffers(
   return result;
 }
 
+/**
+ * Whether this link earns 5% off this journey. The browser only names the link: the status, the expiry,
+ * the journey rule and the rate are all decided here. Single use is then enforced by claimLoyaltyOffer.
+ */
 export async function resolveReturnOfferForPayment(
   store: KVNamespace,
   token: string,
-  journey: { pickupLabel: string; dropoffLabel: string; returnJourney?: boolean },
+  journey: { pickupLabel: string; dropoffLabel: string; returnJourney?: boolean; isAirportTransfer?: boolean },
 ): Promise<
   | { ok: true; record: ReturnOfferRecord; discountRate: number }
   | { ok: false; reason: string }
@@ -313,100 +316,16 @@ export async function resolveReturnOfferForPayment(
   if (!normalized || normalized.length < 32) {
     return { ok: false, reason: "invalid_token" };
   }
-  const tokenHash = await hashReturnOfferToken(normalized);
-  const record = await getReturnOfferByTokenHash(store, tokenHash);
+  const record = await getReturnOfferByTokenHash(store, await hashReturnOfferToken(normalized));
   const access = evaluateReturnOfferAccess(record);
   if (!access.ok || !record) {
     return { ok: false, reason: access.reason };
   }
-  if (
-    !shouldApplyReturnOfferDiscount({
-      tokenValid: true,
-      pickupLabel: journey.pickupLabel,
-      dropoffLabel: journey.dropoffLabel,
-      returnJourney: journey.returnJourney,
-    })
-  ) {
+  if (journey.returnJourney) return { ok: false, reason: "return_booking" };
+  if (journey.isAirportTransfer === false || !isReturnOfferAirportJourney(journey.pickupLabel, journey.dropoffLabel)) {
     return { ok: false, reason: "not_airport_transfer" };
   }
   return { ok: true, record, discountRate: RETURN_OFFER_CONFIG.discountRate };
-}
-
-function placeFromResolvedLabel(
-  resolved: {
-    placeId: string;
-    formattedAddress: string;
-    displayAddress: string;
-    placeName: string | null;
-    lat: number | null;
-    lng: number | null;
-    postalCode: string | null;
-    countryCode: string | null;
-    streetNumber: string | null;
-    route: string | null;
-    locality: string | null;
-    administrativeArea: string | null;
-  },
-  originalLabel: string,
-): ReturnOfferPlaceSnapshot | undefined {
-  const label = originalLabel.trim();
-  return normalizeReturnOfferPlace({
-    placeId: resolved.placeId,
-    formattedAddress: resolved.formattedAddress || label,
-    displayAddress: label || resolved.displayAddress,
-    placeName: resolved.placeName,
-    lat: resolved.lat ?? undefined,
-    lng: resolved.lng ?? undefined,
-    postalCode: resolved.postalCode,
-    countryCode: resolved.countryCode,
-    streetNumber: resolved.streetNumber,
-    route: resolved.route,
-    locality: resolved.locality,
-    administrativeArea: resolved.administrativeArea,
-  });
-}
-
-async function enrichReturnOfferSnapshotPlaces(
-  env: ReturnOfferEnv,
-  record: ReturnOfferRecord,
-): Promise<ReturnOfferPublicSnapshot> {
-  const snapshot = buildReturnOfferPublicSnapshot(record);
-  if (
-    isConfirmedReturnOfferPlace(snapshot.pickupPlace) &&
-    isConfirmedReturnOfferPlace(snapshot.dropoffPlace)
-  ) {
-    return snapshot;
-  }
-
-  const localLabel = snapshot.localAddressLabel.trim();
-  const apiKey = env.GOOGLE_PLACES_API_KEY?.trim() || "";
-  if (!apiKey || !localLabel) {
-    return snapshot;
-  }
-
-  const resolved = await resolvePlaceFromAddressLabel(apiKey, localLabel);
-  if (!resolved) {
-    return snapshot;
-  }
-  const localPlace = placeFromResolvedLabel(resolved, snapshot.localAddressLabel);
-  if (!localPlace) {
-    return snapshot;
-  }
-
-  const places = buildReturnOfferConfirmedPlaces({
-    direction: record.direction,
-    airportCode: record.airportCode,
-    localPlace,
-    localAddressLabel: snapshot.localAddressLabel,
-  });
-  const enriched: ReturnOfferRecord = {
-    ...record,
-    reversedPickupPlace: places.pickupPlace,
-    reversedDropoffPlace: places.dropoffPlace,
-    updatedAt: new Date().toISOString(),
-  };
-  await saveReturnOfferRecord(env.TRACKING_STORE, enriched);
-  return buildReturnOfferPublicSnapshot(enriched);
 }
 
 export async function handleGetReturnOffer(
@@ -419,27 +338,25 @@ export async function handleGetReturnOffer(
     url.searchParams.get("t") || url.searchParams.get("returnOffer") || "",
   );
   if (!token) {
-    return jsonResponse({ ok: false, error: "This return offer link is invalid." }, 404, origin);
+    return jsonResponse({ ok: false, error: loyaltyOfferProblemMessage("invalid_token"), reason: "invalid_token" }, 404, origin);
   }
   const tokenHash = await hashReturnOfferToken(token);
   const record = await getReturnOfferByTokenHash(env.TRACKING_STORE, tokenHash);
   const access = evaluateReturnOfferAccess(record);
+  // The booking store can be a minute behind; the claim store is not.
+  if (access.ok && record && env.BOOKING_CHANGES) {
+    const state = await loyaltyOfferState(env, record.originalPaymentReference).catch(() => null);
+    if (state?.redeemedBy) Object.assign(access, { ok: false, reason: "redeemed" });
+  }
   if (!access.ok || !record) {
     return jsonResponse(
-      {
-        ok: false,
-        error:
-          access.reason === "redeemed"
-            ? "This return offer has already been used."
-            : "This return offer link is invalid or no longer available.",
-        reason: access.reason,
-      },
-      access.reason === "redeemed" ? 409 : 404,
+      { ok: false, error: loyaltyOfferProblemMessage(access.reason), reason: access.reason },
+      access.reason === "redeemed" ? 409 : access.reason === "expired" ? 410 : 404,
       origin,
     );
   }
 
-  const quote: ReturnOfferPublicSnapshot = await enrichReturnOfferSnapshotPlaces(env, record);
+  const quote = buildReturnOfferPublicSnapshot(record);
   // Only include a short given name after validating the private offer link.
   const name = record.customerName?.trim().split(/\s+/)[0] ?? "";
   const firstName = /^[\p{L}\p{M}’'-]{1,40}$/u.test(name) ? name : undefined;
@@ -461,7 +378,7 @@ export async function handleManualReturnOfferSend(
 ): Promise<Response> {
   if (!ownerAuthorized(request, env)) {
     return jsonResponse(
-      { error: "Unauthorized — use OWNER_ACCESS_KEY to send a return offer." },
+      { error: "Unauthorized — use OWNER_ACCESS_KEY to send an offer." },
       401,
       origin,
     );
@@ -471,8 +388,9 @@ export async function handleManualReturnOfferSend(
   }
 
   const body = (await request.json().catch(() => null)) as
-    | { paymentReference?: string }
+    | { paymentReference?: string; channel?: string }
     | null;
+  const channel: LoyaltyOfferChannel = body?.channel === "whatsapp" ? "whatsapp" : "email";
   const paymentReference = String(body?.paymentReference ?? "").trim();
   if (!paymentReference) {
     return jsonResponse({ error: "Missing paymentReference" }, 400, origin);
@@ -500,6 +418,7 @@ export async function handleManualReturnOfferSend(
   const now = new Date();
   const config = resolveReturnOfferConfig(env);
   const plan = planManualReturnOfferSend({
+    channel,
     booking,
     existing,
     correspondingReturnBooked,
@@ -527,16 +446,14 @@ export async function handleManualReturnOfferSend(
         ok: false,
         error:
           plan.reason === "offer_already_sent"
-            ? "Return offer already sent."
+            ? "This offer has already been emailed. You can still copy it for WhatsApp."
             : plan.reason === "offer_already_redeemed"
-              ? "Return offer already redeemed."
-              : plan.reason === "corresponding_return_booked"
-                ? "A corresponding return booking already exists."
-                : plan.reason === "awaiting_completion"
-                  ? "This journey is not marked completed yet."
-                  : plan.reason === "missing_email"
-                    ? "No valid customer email on this booking."
-                    : "This booking is not eligible for a return offer.",
+              ? "This offer has already been used."
+              : plan.reason === "awaiting_completion"
+                ? "This journey is not marked completed yet."
+                : plan.reason === "missing_email"
+                  ? "No valid customer email on this booking. Use WhatsApp instead."
+                  : "This booking is not eligible for the 5% offer.",
         reason: plan.reason,
         returnOffer: summary(),
       },
@@ -547,8 +464,29 @@ export async function handleManualReturnOfferSend(
 
   const record = await upsertFromPlan(store, existing, booking, {
     ...plan,
-    status: "ELIGIBLE",
+    status: existing?.status === "SENT" ? "SENT" : "ELIGIBLE",
   });
+  if (channel === "whatsapp") {
+    // Nothing is sent from here: the owner sends the message himself from his own WhatsApp.
+    const token = generateReturnOfferToken();
+    const saved = await markReturnOfferPreparedForWhatsApp(store, record, await hashReturnOfferToken(token));
+    const message = buildLoyaltyOfferWhatsAppMessage(buildReturnOfferCustomerUrl(siteOrigin(env), token));
+    const recipient = whatsAppRecipient(paid.mobileNumber);
+    return jsonResponse(
+      {
+        ok: true,
+        paymentReference,
+        channel,
+        message,
+        whatsAppUrl: recipient ? `https://wa.me/${recipient}?text=${encodeURIComponent(message)}` : null,
+        expiresAt: saved.expiresAt,
+        returnOffer: buildReturnOfferAdminSummary({ booking, record: saved, correspondingReturnBooked, journeyCompletedAt, now }),
+      },
+      200,
+      origin,
+    );
+  }
+
   const delivered = await deliverClaimedReturnOfferEmail({
     env,
     booking,
@@ -575,8 +513,8 @@ export async function handleManualReturnOfferSend(
         ok: false,
         error:
           delivered === "error"
-            ? "Return offer email could not be sent. Try again."
-            : "Return offer was not sent.",
+            ? "The offer email could not be sent. Try again."
+            : "The offer was not sent.",
         reason: delivered,
         returnOffer,
       },

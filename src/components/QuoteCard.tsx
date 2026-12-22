@@ -289,7 +289,7 @@ import { PREVIEW_NOTIFICATIONS_DISABLED_MESSAGE, previewNotificationsDisabled } 
 import EventDemandNotice from "@/components/EventDemandNotice";
 import SeasonalBookingMessage from "@/components/SeasonalBookingMessage";
 import DriverUpdatesBenefits from "@/components/DriverUpdatesBenefits";
-import { useCardBalanceDepositEnabled } from "@/lib/use-card-balance-deposit-enabled";
+import { cardBalanceDepositRefused, useCardBalanceDepositEnabled } from "@/lib/use-card-balance-deposit-enabled";
 import ShortNoticeCheckoutNotice, {
   MinibusNoticeCheckoutNotice,
   ShortNoticePaymentFollowUp,
@@ -797,10 +797,13 @@ type QuoteCardProps = {
   pageType?: AdsQuotePageType;
   /** Cap passenger selector (EMERGE online capacity is 4). */
   maxPassengers?: number;
-  /** Secure follow-up return-offer token — server applies the 5% saving. */
+  /**
+   * Personal 5% loyalty offer link. The customer enters any journey; the Worker decides whether the 5%
+   * applies (one airport transfer, one journey, used once).
+   */
   returnOfferToken?: string;
   /**
-   * Quote-ready pickup from a validated Return Offer token only.
+   * Quote-ready pickup supplied by the page itself.
    * Never pass URL/query-string address text here.
    */
   initialPickupPlace?: SelectedPlace | null;
@@ -811,7 +814,7 @@ type QuoteCardProps = {
    */
   initialGuidePickup?: TownGuidePickup | null;
   /**
-   * Quote-ready drop-off from a validated Return Offer token only.
+   * Quote-ready drop-off supplied by the page itself.
    * Never pass URL/query-string address text here.
    */
   initialDropoffPlace?: SelectedPlace | null;
@@ -1846,10 +1849,8 @@ function QuoteCard({
       if (draft.customerMobile) setCustomerMobile(draft.customerMobile);
       if (draft.goingFlightNumber) setGoingFlightNumber(draft.goingFlightNumber);
       if (draft.collectionFlightNumber) setCollectionFlightNumber(draft.collectionFlightNumber);
-      if (!returnOfferToken) {
-        if (draft.journeyIntent) setJourneyIntent(draft.journeyIntent);
-        if (draft.intentAirportCode) setIntentAirportCode(draft.intentAirportCode);
-      }
+      if (draft.journeyIntent) setJourneyIntent(draft.journeyIntent);
+      if (draft.intentAirportCode) setIntentAirportCode(draft.intentAirportCode);
       if (typeof draft.termsAccepted === "boolean") setTermsAccepted(draft.termsAccepted);
       if (typeof draft.marketingOptIn === "boolean") setMarketingOptIn(draft.marketingOptIn);
       if (
@@ -1914,7 +1915,6 @@ function QuoteCard({
     const draft = readBookingFormDraft();
     // Back from our own payment page in this tab: restore the journey the customer was paying for.
     const returningFromPayment =
-      !returnOfferToken &&
       !restoredQuote &&
       consumePaymentHandoff() &&
       Boolean(draft?.pickupAddress?.trim() && draft?.dropoffAddress?.trim() && draft?.pickupPlace && draft?.dropoffPlace);
@@ -2467,21 +2467,9 @@ function QuoteCard({
 
   const tripDetailsReady = hasQuoteRoute && isScheduleComplete;
 
-  /**
-   * 5% return offer on the homepage-style quote (phones/tablets): hide the address boxes only when both
-   * places are confirmed and complete. An offer can arrive without confirmed places (address lookup
-   * unavailable) or without a house number; then the boxes stay so the customer can fix them and see why.
-   */
-  const lockReturnOfferAddresses =
-    Boolean(returnOfferToken) &&
-    isQuoteReadyPlace(pickupPlace) &&
-    isQuoteReadyPlace(dropoffPlace) &&
-    addressTextMatchesPlace(pickupAddress, pickupPlace) &&
-    addressTextMatchesPlace(dropoffAddress, dropoffPlace) &&
-    !isIncompletePickupAddress &&
-    !isIncompleteDropoffAddress &&
-    !pickupPlaceError &&
-    !dropoffPlaceError;
+  /** Loyalty offer: both ends chosen and neither is an airport, so the 5% can't apply. Say so before the price. */
+  const loyaltyOfferNeedsAirport =
+    Boolean(returnOfferToken) && hasQuoteRoute && !isReturnOfferAirportJourney(pickupAddress, dropoffAddress);
 
   function syncScheduleFieldsFromInputs() {
     const nextDate = tripDateInputRef.current?.value?.trim() || "";
@@ -3573,9 +3561,11 @@ function QuoteCard({
     if (!useOpenWebsitePromoPricing || journeyFareParts.journeyFareGbp == null) {
       return null;
     }
+    // Never on top of a special (Empty Run) price: discounts don't stack.
     const applyReturnOffer =
       Boolean(returnOfferToken) &&
       !returnJourney &&
+      !(Number(currentServerFareParts?.emptyRunSavingGbp) > 0) &&
       isReturnOfferAirportJourney(pickupAddress, dropoffAddress);
     const businessClass = isExecutiveVehicle(quoteVehicle);
     return buildOpenWebsiteFareBreakdown({
@@ -4019,7 +4009,6 @@ function QuoteCard({
    * airport as an already-picked place, exactly as if chosen from the suggestions.
    */
   function applyHomepageQuickPick(code: QuickSelectAirportCode) {
-    if (returnOfferToken) return;
     const place = quickSelectToPlace(code);
     if (!place) return;
     setHomepagePriceRequested(false);
@@ -4121,9 +4110,6 @@ function QuoteCard({
   }
 
   function applyJourneyIntent(intent: QuoteJourneyIntent) {
-    if (returnOfferToken) {
-      return;
-    }
     // Mobile Step 1: blur before the next fields render so the browser cannot
     // jump to keep the tapped journey-type button in view.
     if (
@@ -4211,9 +4197,6 @@ function QuoteCard({
   }
 
   function applyIntentAirport(code: CustomerAirportCode) {
-    if (returnOfferToken) {
-      return;
-    }
     const place = quickSelectToPlace(code);
     if (!place) {
       return;
@@ -5095,7 +5078,7 @@ function QuoteCard({
   function promoUnavailableReason(): string | null {
     if (!openWebsiteFareBreakdown) return null;
     if (openWebsiteFareBreakdown.returnOfferSavingGbp > 0) {
-      return "Promo codes can't be combined with your return journey offer.";
+      return "Promo codes can't be combined with your 5% loyalty offer.";
     }
     if (Number(currentServerFareParts?.emptyRunSavingGbp) > 0) {
       return "Your special price already includes a saving, so a promo code can't be added to this booking.";
@@ -5583,9 +5566,7 @@ function QuoteCard({
               ...(currentServerFareParts?.quoteReceipt
                 ? { quoteReceipt: currentServerFareParts.quoteReceipt }
                 : {}),
-              ...(returnOfferToken &&
-              !returnJourney &&
-              isReturnOfferAirportJourney(pickupAddress, dropoffAddress)
+              ...(returnOfferToken && (openWebsiteFareBreakdown?.returnOfferSavingGbp ?? 0) > 0
                 ? { returnOfferToken }
                 : {}),
             }
@@ -5727,6 +5708,16 @@ function QuoteCard({
       }
       if (isPaymentVehicleUnavailableError(error)) {
         setPaymentError(error.message || PUBLIC_MINIBUS_UNAVAILABLE_MESSAGE);
+        setPaymentLoading(false);
+        return;
+      }
+      if ((error as { code?: unknown })?.code === "card_balance_unavailable") {
+        // Deposits were switched off (or the date is now too close): the full fare is shown, nothing was charged.
+        cardBalanceDepositRefused();
+        setPaymentMethod(PAYMENT_METHOD_FULL_ONLINE);
+        setTermsAccepted(false);
+        setTermsError("The amount to pay today has changed. Please review it and accept the terms again.");
+        setPaymentError((error as Error).message);
         setPaymentLoading(false);
         return;
       }
@@ -9230,7 +9221,7 @@ function QuoteCard({
       [fare.returnJourney ? `${vehicleName} fare, both journeys` : `${vehicleName} fare`, formatQuote(vehicleFare)],
       ...(specialSaving > 0 ? [["Special price saving", `−${formatQuote(specialSaving)}`] as [string, string]] : []),
       ...(returnSaving > 0 ? [["Return discount", `−${formatQuote(returnSaving)}`] as [string, string]] : []),
-      ...(offerSaving > 0 ? [["Return journey saving", `−${formatQuote(offerSaving)}`] as [string, string]] : []),
+      ...(offerSaving > 0 ? [["Loyalty offer saving", `−${formatQuote(offerSaving)}`] as [string, string]] : []),
       ...(promoSaving > 0 && fare.promoCode ? [[`Promo code (${fare.promoCode})`, `−${formatQuote(promoSaving)}`] as [string, string]] : []),
       ...(fixed > 0 ? [["Airport charges", `+${formatQuote(fixed)}`] as [string, string]] : []),
       ...(access > 0 ? [["Airport access", `+${formatQuote(access)}`] as [string, string]] : []),
@@ -10265,14 +10256,15 @@ function QuoteCard({
         </h2>
         {returnOfferToken ? (
           <div className="mt-3 rounded-xl border border-emerald/30 bg-emerald/[0.08] px-3.5 py-3">
-            <p className="text-sm font-semibold text-emerald">Your 5% Return Journey Offer</p>
+            <p className="text-sm font-semibold text-emerald">Your exclusive 5% discount</p>
             <p className="mt-1 text-sm font-semibold text-white">
-              Your 5% saving has been applied automatically.
+              Applied automatically to any one airport transfer.
             </p>
-            <p className="mt-1 text-xs leading-snug text-white/70">
-              You are booking one return journey from your original trip. There is no extra
-              discount option to choose.
-            </p>
+            {loyaltyOfferNeedsAirport ? (
+              <p className="mt-2 rounded-lg bg-amber-500/15 px-2.5 py-2 text-xs font-semibold leading-snug text-amber-200" role="status" data-loyalty-needs-airport>
+                Your 5% is for airport transfers. Choose an airport as your pickup or destination to use it.
+              </p>
+            ) : null}
           </div>
         ) : null}
         <div
@@ -10581,8 +10573,7 @@ function QuoteCard({
                 onQuickPickAirport={applyHomepageQuickPick}
                 formResetKey={formResetKey}
                 journeyMode={journeyMode === "return" ? "return" : "one-way"}
-                lockedJourney={Boolean(returnOfferToken)}
-                lockedAddresses={lockReturnOfferAddresses}
+                oneWayOnly={Boolean(returnOfferToken)}
                 onJourneyModeChange={(value) => {
                   if (returnOfferToken) return;
                   markQuoteFunnelStarted();
@@ -10672,7 +10663,6 @@ function QuoteCard({
                 setJourneyMode(value);
                 if (value === "one-way") setReturnDateError("");
               }}
-              lockReturnOfferJourney={Boolean(returnOfferToken)}
               passengers={passengers}
               onPassengersChange={(value) => {
                 markQuoteFunnelStarted();

@@ -67,7 +67,13 @@ const PROTECTED: Array<[string, string]> = [
   // Owner approval 21 Dec 2026 (#1290, private transfer wording C1): the instant price label becomes
   // PRIVATE_TRANSFER_PRICE_LABEL and one privateTransferNote prop is passed to QuoteResultShowcase (one import).
   // Wording only. No tracking, attribution, conversion, pricing, payment or golf changes.
-  ["src/components/QuoteCard.tsx", "4624932a37d3758daa420b65aa345d45eff423550a35e83c326a216b0a2171a9"],
+  // Owner brief 21 Dec 2026 (loyalty offer, go-live needs Colin's approval): on a /book/?returnOffer= link the
+  // journey is open instead of locked, with new wording. Without that link nothing changes, and no Ads, golf
+  // or tracking code changed; scripts/check-loyalty-offer.ts and check-return-offer-journey-ux.ts assert it.
+  // Owner request 22 Dec 2026 (20% deposit switch, go-live needs Colin's approval): if the server refuses a deposit
+  // because it is switched off, the form goes back to the full fare and asks for the terms again. No Ads, golf or
+  // tracking code changed; scripts/check-deposit-switch.ts asserts it.
+  ["src/components/QuoteCard.tsx", "3bd8575d7ae3383ede87058b2ecb5d5c9dcfaf01564b0f46f55e74023ed70e40"],
   // Email migration stage 3 (owner order, 8 Dec 2026: branded paid confirmations): one routing hook
   // around the existing customer confirmation send, plus two imports. No tracking, pricing,
   // payment or Ads code changed; scripts/check-paid-confirmation.ts asserts the hook.
@@ -131,7 +137,9 @@ const PROTECTED: Array<[string, string]> = [
   // No fare calculation, payment or Ads code changed; scripts/check-no-surcharge-in-confirmation.ts asserts the rows.
   // Owner request 19 Dec 2026 (return-offer price breakdown; go-live needs Colin's approval): the invoice row label
   // "Return journey saving 5%" becomes "Return journey saving". Label text only: amounts and fare calculation unchanged.
-  ["shared/website-promo-pricing.ts", "1f31fdaf973db464a853e8caeed3cffcf15c015b91208261f911dc0a3550d9d3"],
+  // Owner brief 21 Dec 2026 (loyalty offer, go-live needs Colin's approval): the same invoice row now reads
+  // "Loyalty offer saving", as the 5% is no longer only for the way back. Label text only.
+  ["shared/website-promo-pricing.ts", "7368100fff4b8445facb6b22bae8bb9b5fb6463d339610d06f56a1fa64c1f258"],
   // Owner-approved 14 Dec 2026 (Smart Journey Stage 2c, staging only until activated): QuoteCard shows an
   // optional Smart Journey fare beside the normal quote (off unless the server allows offers); finalisation
   // confirms the shared reservation once per payment; Stripe sessions can be given a 30-minute life when

@@ -250,7 +250,43 @@ async function main() {
   });
   const mainChanged = await priceWithMainQuoteTool(changedBody, env);
   assert.ok(mainChanged.ok);
-  const changed = await resolvePersonalQuoteForPayment(store, pq.code, {
+  // A quote issued for an agreed date is for that journey only (owner, 21 Dec 2026)…
+  const lockedOut = await resolvePersonalQuoteForPayment(store, pq.code, {
+    returnJourney: true,
+    expressDropOffSelected: false,
+    liveBooking: {
+      pickupLabel: journeyBase.pickupAddress,
+      dropoffLabel: journeyBase.dropoffAddress,
+      passengers: 2,
+      suitcases: 1,
+      vehicle: "Standard Saloon (1–4 passengers)",
+      tripDate: "2026-11-14",
+      tripTime: "23:30",
+      returnDate: "2026-11-21",
+      returnTime: "14:00",
+    },
+    pricingEnv: env,
+  });
+  assert.equal(lockedOut.ok === false && lockedOut.code, "quote_schedule_locked");
+  // …and one issued without a date still follows the customer's own choices.
+  const openQuote = await handleOwnerCreatePersonalQuote(ownerRequest(), env, {
+    customerName: "Test Customer",
+    customerEmail: "test@example.com",
+    customerMobile: "07700900123",
+    pickupLabel: journeyBase.pickupAddress,
+    dropoffLabel: journeyBase.dropoffAddress,
+    expiresOn: "2099-12-31",
+    singleUse: true,
+    agreedAmount: 1,
+    pricingMode: "live-discount",
+    discountType: "percent",
+    discountValue: 10,
+    expressDropOffSelected: false,
+    journey: { passengers: 3, suitcases: 3, vehicle: PARTY_VEHICLE, returnJourney: false },
+  });
+  assert.ok("ok" in openQuote && openQuote.ok, JSON.stringify(openQuote));
+  if (!("ok" in openQuote)) return;
+  const changed = await resolvePersonalQuoteForPayment(store, openQuote.quote.code, {
     returnJourney: true,
     expressDropOffSelected: false,
     liveBooking: {
