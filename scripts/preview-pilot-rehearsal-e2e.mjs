@@ -918,20 +918,35 @@ async function main() {
     // Housekeeping (staging only): fictional bookings left by earlier rehearsal runs are cancelled, so their
     // days are free again. Only bookings whose customer name starts with a test prefix are touched.
     {
-      const listed = await api("GET", "/paid-bookings?mode=upcoming&pastDays=0&futureDays=180&limit=250", { owner: true });
+      // The "upcoming" list reads every booking staging has ever held in one request, and is capped at 180 days and 250
+      // bookings whatever is asked for. From a far Cloudflare location it now takes over 120 s (22 Dec, runs 51092460624,
+      // 51117249111, 51117272525). The calendar view of the same endpoint is read in six-week blocks instead: every day to
+      // the end of the period, each request still held to the same 120 s, and any block that fails or is full stops the run.
+      const listDays = async (days) => {
+        const started = Date.now();
+        const byRef = new Map();
+        for (let k = 0; k <= days; k += 42) {
+          const r = await api("GET", `/paid-bookings?mode=range&from=${isoDate(k)}&to=${isoDate(Math.min(k + 41, days))}&limit=400`, { owner: true });
+          need(r.status === 200 && Array.isArray(r.json?.bookings), `staging bookings from day ${k}: HTTP ${r.status}`);
+          need(r.json.bookings.length < 400, `staging bookings from day ${k}: the list is full, so some would be missed`);
+          for (const b of r.json.bookings) byRef.set(String(b.paymentReference), b);
+        }
+        return { status: 200, seconds: Math.round((Date.now() - started) / 1000), json: { bookings: [...byRef.values()] } };
+      };
+      const listed = await listDays(180);
       const old = (listed.json?.bookings ?? []).filter((b) => /^(Pilot Test|Enforce Test|Watch-only Test|Watch-only Baseline)\b/.test(String(b.customerName ?? "")) && b.status !== "refunded" && b.operationalStatus !== "cancelled" && b.status !== "cancelled");
       let cancelled = 0;
       for (const b of old.slice(0, 120)) {
         const r = await cancelBooking(b.paymentReference);
         if (r.status === 200) cancelled++;
       }
-      record("Housekeeping: earlier runs' fictional staging bookings cancelled", "INFO", `${cancelled} of ${old.length} (listing HTTP ${listed.status})`);
+      record("Housekeeping: earlier runs' fictional staging bookings cancelled", "INFO", `${cancelled} of ${old.length} (${listed.json.bookings.length} bookings listed in ${listed.seconds} s)`);
       // Does a cancellation really let go of the time? Every fictional test booking now cancelled, against the live
       // entries in the ledger over the next year (reference tails only; fictional data). Checked again at the end of the
       // run, after the hourly repair (:30) has run on staging.
       stuckCancelledCheck = async (label, final) => {
         await sleep(5000);
-        const again = await api("GET", "/paid-bookings?mode=upcoming&pastDays=0&futureDays=330&limit=250", { owner: true });
+        const again = await listDays(330);
         const isTestB = (b) => /^(Pilot Test|Enforce Test|Watch-only Test|Watch-only Baseline)\b/.test(String(b.customerName ?? ""));
         const gone = new Set((again.json?.bookings ?? []).filter((b) => isTestB(b) && (b.operationalStatus === "cancelled" || b.status === "cancelled")).map((b) => String(b.paymentReference)));
         const live = [];
