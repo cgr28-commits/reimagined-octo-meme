@@ -707,6 +707,17 @@ async function main() {
     let step = "opening the website";
     const { context, seen } = await newContext(br ?? browser, server, device ?? phoneModel, slowMs);
     const page = await context.newPage();
+    // What this customer's own page was quoted and offered: the fare they pay must be exactly that one.
+    const shown = { normal: null, offer: null };
+    page.on("response", async (r) => {
+      try {
+        if (r.request().method() !== "POST") return;
+        if (/\/quote\/calculate(?:\?|$)/.test(r.url())) shown.normal = Number((await r.json()).amount) || shown.normal;
+        if (/\/quote\/smart-journey(?:\?|$)/.test(r.url())) shown.offer = (await r.json()).offer?.priceGbp ?? shown.offer;
+      } catch {
+        /* a page that moved on */
+      }
+    });
     page.setDefaultTimeout(slowMs ? 60_000 : 30_000);
     try {
       await page.goto(`${LIVE_SITE}/`, { waitUntil: "load", timeout: 120_000 });
@@ -783,14 +794,14 @@ async function main() {
         const pay = page.getByRole("button", { name: /^Pay\b/ });
         await pay.waitFor({ state: "visible", timeout: 90_000 });
         const cardLabel = (await pay.innerText()).trim();
-        return { ok: true, cardPageOnly: true, offerCards, offerShownMs, chosenLabel, focusedContact, sent, checkoutId, label: cardLabel, paymentReference: "", email, amount: sent?.acceptedFinalAmountGbp ?? null };
+        return { ok: true, cardPageOnly: true, offerCards, offerShownMs, chosenLabel, shown, focusedContact, sent, checkoutId, label: cardLabel, paymentReference: "", email, amount: sent?.acceptedFinalAmountGbp ?? null };
       }
       const label = await payOnCardPage(page);
       await page.waitForURL(/booking-confirmed/, { timeout: 90_000 });
       await page.getByRole("heading", { name: /Thank You for Your Booking/i }).waitFor({ timeout: 60_000 });
       for (let i = 0; i < 20 && !seen.confirms.some((c) => c.json?.paymentReference); i++) await sleep(500);
       const confirm = seen.confirms.find((c) => c.json?.paymentReference)?.json ?? null;
-      return { ok: true, offerCards, offerShownMs, chosenLabel, focusedContact, sent, checkoutId, label, paymentReference: String(confirm?.paymentReference ?? ""), email, amount: sent?.acceptedFinalAmountGbp ?? null };
+      return { ok: true, offerCards, offerShownMs, chosenLabel, shown, focusedContact, sent, checkoutId, label, paymentReference: String(confirm?.paymentReference ?? ""), email, amount: sent?.acceptedFinalAmountGbp ?? null };
     } catch (error) {
       await page.screenshot({ path: `${SHOTS}/${tag}-failed.png`, fullPage: true }).catch(() => undefined);
       const alert = await page.locator('[role="alert"]').first().innerText().catch(() => "");
@@ -812,7 +823,26 @@ async function main() {
   // A focused run (scripts/rehearsal-focus.txt, one section name a line) checks a script fix quickly. It never counts as a full pass.
   const FOCUS = readFileSync("scripts/rehearsal-focus.txt", "utf8").split("\n").map((x) => x.trim()).filter(Boolean);
   if (FOCUS.length) record("FOCUSED RUN, not a full rehearsal", "INFO", FOCUS.join("; "));
+  // The Worker's log feed can drop part-way through a long run (22 Dec: three checks then had no reasons to read). Before a
+  // part that reads it, it is opened again and proved to be listening by a request that must show up in it.
+  let logRestarts = 0;
+  const NEEDS_LOG = new Set(["Paying a pilot fare", "Emergency stop", "Mobile customer journeys", "Whole service area"]);
+  const freshLog = async () => {
+    for (let i = 0; i < 4; i++) {
+      stopTail(tail);
+      tail = startTail("enforce");
+      logRestarts++;
+      for (let k = 0; k < 10; k++) {
+        await sleep(3000);
+        await api("GET", "/owner/smart-journey/pilot", { owner: true, fresh: true });
+        if (tail.text.includes("/owner/smart-journey/pilot")) return true;
+      }
+    }
+    record("Test setup: the Worker's log feed could not be opened", "INFO", "checks that read the Worker's reasons will say so");
+    return false;
+  };
   const section = async (name, fn) => {
+    if (NEEDS_LOG.has(name) && tail && (!FOCUS.length || FOCUS.includes(name))) await freshLog();
     if (FOCUS.length && !FOCUS.includes(name)) return;
     try {
       await fn();
@@ -1058,6 +1088,8 @@ async function main() {
     // The owner's journeys need days inside their 60-day protection window; the owner-issued quotation takes the
     // farthest of those; everything else (reservation length, emergency stop) takes what is left.
     const pool = [...nonD];
+    // The whole-area part (and the onward fares in it) has a day to itself: taken out before any other part is given one.
+    const AREA_DAY = pool.pop();
     const spare0 = pool.length >= 6 ? pool : [...pool].reverse();
     // The reservation-length checks use spare[0] and spare[1]: the days set aside inside the audit window come first.
     const spare = [...lenDays.filter((d) => !D.includes(d)), ...spare0.filter((d) => !lenDays.includes(d))];
@@ -1871,7 +1903,7 @@ async function main() {
         const isSat = (d) => new Date(`${d}T12:00:00Z`).getUTCDay() === 6;
         const notSeason = (d) => { const md = d.slice(5); return !(md >= "12-14" || md <= "01-03"); };
         // Clean Saturdays first (earlier runs' practice bookings sit on the first few Saturdays of the year).
-        const cleanSats = free.filter((d) => isSat(d) && notSeason(d) && !D.includes(d));
+        const cleanSats = free.filter((d) => isSat(d) && notSeason(d) && !D.includes(d) && d !== AREA_DAY);
         const satDays = [...cleanSats, ...Array.from({ length: 170 }, (_, i) => isoDate(14 + i)).filter((d) => isSat(d) && notSeason(d) && !cleanSats.includes(d))].slice(0, 6);
         let sat = null;
         const tried = [];
@@ -1899,7 +1931,7 @@ async function main() {
         // Its own clean day: D[7] is also a candidate for the emergency-stop bookings, which then hold the afternoon.
         // A day with nothing held on it at this moment (another part of the run may have used the old pick).
         let dayTU = null;
-        for (const x of [...free].reverse().filter((x) => !D.includes(x) && new Date(`${x}T12:00:00Z`).getUTCDay() !== 6)) {
+        for (const x of [...free].reverse().filter((x) => !D.includes(x) && x !== AREA_DAY && new Date(`${x}T12:00:00Z`).getUTCDay() !== 6)) {
           if ((await claimsOn(x)).every((r) => r.stage === "released" || r.stage === "invalidated")) { dayTU = x; break; }
         }
         dayTU = dayTU ?? D[7];
@@ -1924,7 +1956,7 @@ async function main() {
       await section("Mobile customer journeys", async () => {
         const used = [];
         const fitDay = async () => {
-          for (const d of [...D.slice(8), ...free.filter((x) => !D.includes(x)).slice(0, 15)]) {
+          for (const d of [...D.slice(8), ...free.filter((x) => !D.includes(x) && x !== AREA_DAY).slice(0, 15)]) {
             if (used.includes(d)) continue;
             const id = await addJob(d, "07:00");
             const f = await askOffer(pilotQuoteBody(d, "11:00"));
@@ -1964,8 +1996,8 @@ async function main() {
             const entry = j.ok ? (await claimsOn(fit.d)).find((x) => x.paymentReference === j.paymentReference && x.stage === "confirmed") : null;
             record(
               `Mobile, ${label}, slow connection (+600 ms per request): normal price shown first; the pilot fare appears on the booking step; chosen, paid with the test card, confirmed and reserved`,
-              j.ok && j.offerCards === 1 && entry && new RegExp(`£${Math.round(fit.f.offer.priceGbp)}`).test(j.chosenLabel) ? "PASS" : "FAIL",
-              (retryNotes.length ? `${retryNotes.join("; ")}. ` : "") + (j.ok ? "" : why.length ? `the Worker's reasons: ${tally(why)}; ` : "") + (j.ok ? `pilot card on screen ${j.offerShownMs} ms after the booking step opened; pay button "${j.chosenLabel}" (pilot £${fit.f.offer.priceGbp}, normal £${fit.f.q.json.amount}); ledger ${span(entry)}` : j.error),
+              j.ok && j.offerCards === 1 && entry && j.shown.offer && j.chosenLabel.includes(`£${j.shown.offer} `) && round2(Number(j.amount)) === round2(j.shown.offer + (j.extras ?? 0)) && j.shown.offer <= j.shown.normal * 0.83 && Math.abs(j.shown.offer - fit.f.offer.priceGbp) <= 2 ? "PASS" : "FAIL",
+              (retryNotes.length ? `${retryNotes.join("; ")}. ` : "") + (j.ok ? "" : why.length ? `the Worker's reasons: ${tally(why)}; ` : "") + (j.ok ? `pilot card on screen ${j.offerShownMs} ms after the booking step opened; pay button "${j.chosenLabel}" ; this customer's own page: normal £${j.shown.normal}, fare £${j.shown.offer}, charged £${j.amount} (a separate quote just before: £${fit.f.q.json.amount} → £${fit.f.offer.priceGbp}); ledger ${span(entry)}` : j.error),
             );
           }
           // The first test day: an ordinary booking there was already accepted straight to payment in this run.
@@ -1997,7 +2029,7 @@ async function main() {
         const onQ = await quoteTimes(5);
         const notEl = await askOffer(quoteBody(D[6], "14:00"));
         // A day that has a fit (found above), so the eligible timings include a real offer.
-        const dayE = satFit?.d ?? free.filter((x) => !D.includes(x)).slice(-1)[0] ?? isoDate(160);
+        const dayE = satFit?.d ?? free.filter((x) => !D.includes(x) && x !== AREA_DAY).slice(-1)[0] ?? isoDate(160);
         if (!satFit) await addJob(dayE, "07:00");
         const e1 = await askOffer(pilotQuoteBody(dayE, "11:00"));
         const e2 = await askOffer(pilotQuoteBody(dayE, "11:00"));
@@ -2025,7 +2057,7 @@ async function main() {
 
       // #1299 (21 Dec 2026): Smart Journey across the owner's whole service area, local airport runs included.
       await section("Whole service area", async () => {
-        const day = spare[spare.length - 1];
+        const day = AREA_DAY;
         need(day, "no spare day for the whole-area steps");
         const set = await pilotSet({ enabled: true, area: "service" });
         need(set.status === 200 && set.json?.settings?.area === "service", `area: HTTP ${set.status} ${JSON.stringify(set.json?.settings ?? {}).slice(0, 120)}`);
@@ -2172,6 +2204,7 @@ async function main() {
     const refusals = (logs.match(/\[reservations\] enforce [^\n"\\]{0,200}/g) ?? []).length;
     record("Test setup: staging address-detail 404s answered with fixed test coordinates in the browser tests", "INFO", String(placeFallbacksUsed));
     record("Test setup: pilot pages asked again as another fictional customer because an earlier run's payment answered first", "INFO", String(typeof guardRetries === "number" ? guardRetries : "n/a"));
+    record("Test setup: times the Worker's log feed was opened again", "INFO", String(logRestarts));
     record("Test setup: requests made again as another fictional customer because an earlier run's payment answered first", "INFO", String(customerRetries));
     record("Worker log: enforcement refusals logged", "INFO", String(refusals));
     if (SERVER_ERRORS.length) record("Diagnosis: 5xx answers from the staging Worker", "INFO", `${SERVER_ERRORS.length}: ${SERVER_ERRORS.slice(0, 6).join(" | ")}`);
