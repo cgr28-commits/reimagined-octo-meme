@@ -1,0 +1,148 @@
+name: Down Royal rehearsal steps, PR 1303 + 1307 (isolated staging, never merged)
+
+# Smart Journey Belfast–Dublin PILOT rehearsal. Colin asked on 17 Dec 2026 (06:03 UK) for the remaining staging
+# tests of PR #1218, and on 17 Dec (22:38 UK) for the complete rehearsal to be repeated with both fixes together.
+# ISOLATED staging Worker only, fictional bookings and Stripe TEST payments. Code under test: PR #1218's head with
+# #1226 (reservation length) and #1227 (emergency stop kept in the reservation ledger) merged in. Configs: enforce WITH customer offers allowed (staging only) and plain watch-only without offers.
+# Staging is always left on plain watch-only, offers unset, at the end. The live Worker, the live site and live
+# bookings are never touched. This branch is never merged.
+on:
+  push:
+    branches: [claude/event-discount-rehearsal]
+
+permissions:
+  contents: read
+
+jobs:
+  staging:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 130
+    concurrency:
+      group: bespoke-preview
+      cancel-in-progress: false
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.STAGING_CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ecad568dc411e28a3e435ef40b36c2b5
+      WRANGLER_CONFIG: wrangler.bespoke-preview.generated.toml
+      EN_CONFIG_ENFORCE: wrangler.en-enforce.generated.toml
+      EN_CONFIG_SHADOW: wrangler.en-shadow.generated.toml
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: git fetch --no-tags origin main:refs/remotes/origin/main
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci && npm --prefix workers/addresses ci
+      - name: The code under test passes its own checks (journey durations, reservations, self-check)
+        run: |
+          node scripts/sync-worker-shared.mjs
+          npx tsx scripts/check-journey-durations.ts
+          npx tsx scripts/check-booking-reservations.ts
+          npx tsx scripts/check-smart-journey-self-check.ts
+          npx tsx scripts/check-smart-journey-stage2c.ts
+          npx tsx scripts/check-enforcement-fixes.ts
+          npx tsx scripts/check-smart-journey-pilot.ts
+          npx tsx scripts/check-booking-reservations-do.ts
+          npx tsx scripts/check-reservation-length.ts
+          npx tsx scripts/check-pilot-emergency-stop.ts
+          npx tsx scripts/check-manual-journeys-ledger.ts
+      - name: Staging configs (enforce with offers allowed, watch-only without offers)
+        env:
+          BESPOKE_PREVIEW_TESTER_EMAIL: ${{ secrets.BESPOKE_PREVIEW_TESTER_EMAIL }}
+        run: |
+          set -euo pipefail
+          for address in $(printf '%s' "${BESPOKE_PREVIEW_TESTER_EMAIL:-}" | tr ',' ' '); do
+            echo "::add-mask::$address"
+            for i in $(seq 1 80); do echo "::add-mask::${address%@*}+wo${i}@${address#*@}"; done
+          done
+          node scripts/bespoke-preview-prepare.mjs > /dev/null
+          node -e '
+            const fs = require("fs");
+            const dir = "workers/addresses/";
+            const fail = (m) => { console.error("::error::" + m); process.exit(1); };
+            let t = fs.readFileSync(dir + process.env.WRANGLER_CONFIG, "utf8");
+            t = t.replace(/^(STRIPE_TEST_EMAILS|PREVIEW_EMAIL_ALLOWLIST) = "([^"]*)"$/gm, (m, k, v) => {
+              const base = v.split(",").map((e) => e.trim()).filter(Boolean);
+              const extra = base.flatMap((e) => { const [u, d] = e.split("@"); return d ? Array.from({ length: 80 }, (_, i) => `${u}+wo${i + 1}@${d}`) : []; });
+              return `${k} = "${[...base, ...extra].join(",")}"`;
+            });
+            if (!/^BOOKING_RESERVATIONS_MODE = "enforce"$/m.test(t)) fail("the staging config is not the one this rehearsal was written for");
+            const without = (s, re) => s.split("\n").filter((line) => !re.test(line)).join("\n");
+            if (!/^SMART_JOURNEY_OFFERS = "1"$/m.test(t)) fail("the staging config no longer allows offers");
+            // PR #1307: the Down Royal form and the suggested fares, on staging only for this run.
+            if (/^(EVENT_INSTANT_BOOKING|OWNER_FARE_RECOMMENDATIONS)\s*=/m.test(t)) fail("staging already sets a switch this run adds");
+            t = t.replace(/^EVENT_REQUESTS_ENABLED = "1"$/m, (m) => m + "\nEVENT_INSTANT_BOOKING = \"1\"\nOWNER_FARE_RECOMMENDATIONS = \"1\"");
+            if (!/^EVENT_INSTANT_BOOKING = "1"$/m.test(t)) fail("could not switch the Down Royal form on for staging");
+            const enforce = t; // staging only: reservations enforced and customer offers allowed
+            const shadow = without(t, /^(SMART_JOURNEY_OFFERS|EVENT_INSTANT_BOOKING|OWNER_FARE_RECOMMENDATIONS)\s*=/).replace(/^BOOKING_RESERVATIONS_MODE = "enforce"$/m, "BOOKING_RESERVATIONS_MODE = \"shadow\"");
+            const configs = { enforce, shadow };
+            const active = (s) => s.split("\n").filter((line) => !/^\s*#/.test(line)).join("\n");
+            for (const [name, s] of Object.entries(configs)) {
+              const a = active(s);
+              if (!/^account_id = "ecad568dc411e28a3e435ef40b36c2b5"$/m.test(a)) fail(name + ": not the staging account");
+              if (!/^name = "reimagined-octo-meme-bespoke-preview"$/m.test(a)) fail(name + ": not the staging Worker");
+              if (name === "shadow" && /SMART_JOURNEY_OFFERS/.test(a)) fail("watch-only: customer offers must be unset");
+              if (/SUMUP/i.test(a)) fail(name + ": no SumUp settings");
+              const modes = [...a.matchAll(/^BOOKING_RESERVATIONS_MODE = (.*)$/gm)].map((m) => m[1]);
+              if (JSON.stringify(modes) !== JSON.stringify([name === "shadow" ? "\"shadow\"" : "\"enforce\""])) fail(name + ": unexpected reservations mode " + JSON.stringify(modes));
+              if (!/name = "BOOKING_RESERVATIONS"\nclass_name = "BookingReservations"/.test(s)) fail(name + ": lost the real ledger");
+            }
+            fs.writeFileSync(dir + process.env.EN_CONFIG_ENFORCE, configs.enforce);
+            fs.writeFileSync(dir + process.env.EN_CONFIG_SHADOW, configs.shadow);
+            console.log("two staging configs written: enforce with offers (staging only), watch-only without offers");'
+      - name: Deploy to the staging Worker, watch-only first (staging account only)
+        id: deploy
+        env:
+          # Staging only ever gets the separate capped staging key (never the live key; see #1245).
+          GOOGLE_PLACES_API_KEY: ${{ secrets.GOOGLE_PLACES_API_KEY_STAGING }}
+        run: |
+          set -uo pipefail
+          (cd workers/addresses && npx wrangler deploy -c "$EN_CONFIG_SHADOW" > /tmp/deploy.out 2>&1) || { echo "::error::staging deploy failed"; grep -i -E "error|✘" /tmp/deploy.out | grep -v -i "email" | head -5; exit 1; }
+          URL=$(grep -Eo "https://reimagined-octo-meme-bespoke-preview\.[a-z0-9-]+\.workers\.dev" /tmp/deploy.out | head -1)
+          test -n "$URL" || { echo "::error::no staging Worker URL"; exit 1; }
+          echo "url=$URL" >> "$GITHUB_OUTPUT"
+          SECRET="$(openssl rand -hex 32)"; echo "::add-mask::$SECRET"
+          printf '%s' "$SECRET" | (cd workers/addresses && npx wrangler secret put QUOTE_RECEIPT_SECRET -c "$EN_CONFIG_SHADOW" >/dev/null) && echo "staging receipt secret set"
+          if [ -n "${GOOGLE_PLACES_API_KEY:-}" ]; then printf '%s' "$GOOGLE_PLACES_API_KEY" | (cd workers/addresses && npx wrangler secret put GOOGLE_PLACES_API_KEY -c "$EN_CONFIG_SHADOW" >/dev/null) && echo "staging address key set"; fi
+          sleep 20
+      - name: Build the website against the staging Worker (stays on this runner)
+        env:
+          PREVIEW_WORKER_ORIGIN: ${{ steps.deploy.outputs.url }}
+          NEXT_PUBLIC_GOOGLE_ADS_ID: ""
+          NEXT_PUBLIC_WEB3FORMS_ACCESS_KEY: ""
+        run: |
+          for attempt in 1 2 3; do node scripts/build-bespoke-preview-site.mjs && break; [ "$attempt" = 3 ] && exit 1; sleep 15; done
+      - run: npm install --no-save --package-lock=false playwright@1.58.2 && npx playwright install --with-deps chromium webkit
+      - name: Pilot rehearsal end to end (Stripe TEST mode, fictional customers)
+        env:
+          PREVIEW_WORKER_URL: ${{ steps.deploy.outputs.url }}
+          PREVIEW_OWNER_KEY: ${{ secrets.BESPOKE_PREVIEW_OWNER_KEY }}
+          PREVIEW_TESTER_EMAIL: ${{ secrets.BESPOKE_PREVIEW_TESTER_EMAIL }}
+          # The emergency-stop burst needs more fictional customers than the 40 allowed before (+wo1..+wo80).
+          PREVIEW_TEST_ADDRESSES: "80"
+          SJ_SHOTS: shots/pilot
+        run: |
+          for address in $(printf '%s' "${PREVIEW_TESTER_EMAIL:-}" | tr ',' ' '); do
+            echo "::add-mask::$address"
+            for i in $(seq 1 80); do echo "::add-mask::${address%@*}+wo${i}@${address#*@}"; done
+          done
+          node scripts/preview-pilot-rehearsal-e2e.mjs
+      - name: Screenshots (fictional customers only)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pilot-rehearsal-shots
+          path: shots/pilot
+          if-no-files-found: ignore
+          retention-days: 3
+      - name: Leave the staging Worker on plain watch-only (also after a failed run)
+        if: always()
+        env:
+          STAGING_URL: ${{ steps.deploy.outputs.url }}
+        run: |
+          if [ -f "workers/addresses/$EN_CONFIG_SHADOW" ]; then
+            (cd workers/addresses && npx wrangler deploy -c "$EN_CONFIG_SHADOW" >/dev/null 2>&1) && echo "staging Worker: watch-only config deployed" || { echo "::error::could not redeploy the watch-only config"; exit 1; }
+          fi
