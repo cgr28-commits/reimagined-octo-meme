@@ -918,7 +918,19 @@ async function main() {
     // Housekeeping (staging only): fictional bookings left by earlier rehearsal runs are cancelled, so their
     // days are free again. Only bookings whose customer name starts with a test prefix are touched.
     {
-      const listed = await api("GET", "/paid-bookings?mode=upcoming&pastDays=0&futureDays=180&limit=250", { owner: true });
+      // Staging keeps every fictional booking, and one read of 330 days had grown to about 120 s (runs 51092460624,
+      // 51117249111 and 51117272525 timed out on it). The same days are read 40 at a time; every read must succeed.
+      const bookingsOver = async (days) => {
+        const byRef = new Map();
+        for (let k = 0; k <= days; k += 40) {
+          const r = await api("GET", `/paid-bookings?mode=range&from=${isoDate(k)}&to=${isoDate(Math.min(k + 39, days))}&limit=400`, { owner: true });
+          const rows = r.json?.bookings;
+          need(r.status === 200 && Array.isArray(rows) && rows.length < 400, `booking list from day ${k}: HTTP ${r.status}, ${rows?.length ?? "no"} rows`);
+          for (const b of rows) byRef.set(String(b.paymentReference), b);
+        }
+        return { status: 200, json: { bookings: [...byRef.values()] } };
+      };
+      const listed = await bookingsOver(180);
       const old = (listed.json?.bookings ?? []).filter((b) => /^(Pilot Test|Enforce Test|Watch-only Test|Watch-only Baseline)\b/.test(String(b.customerName ?? "")) && b.status !== "refunded" && b.operationalStatus !== "cancelled" && b.status !== "cancelled");
       let cancelled = 0;
       for (const b of old.slice(0, 120)) {
@@ -931,7 +943,7 @@ async function main() {
       // run, after the hourly repair (:30) has run on staging.
       stuckCancelledCheck = async (label, final) => {
         await sleep(5000);
-        const again = await api("GET", "/paid-bookings?mode=upcoming&pastDays=0&futureDays=330&limit=250", { owner: true });
+        const again = await bookingsOver(330);
         const isTestB = (b) => /^(Pilot Test|Enforce Test|Watch-only Test|Watch-only Baseline)\b/.test(String(b.customerName ?? ""));
         const gone = new Set((again.json?.bookings ?? []).filter((b) => isTestB(b) && (b.operationalStatus === "cancelled" || b.status === "cancelled")).map((b) => String(b.paymentReference)));
         const live = [];
@@ -939,7 +951,7 @@ async function main() {
         const stuck = live.filter((r) => r.stage !== "released" && r.stage !== "invalidated" && r.endMs > Date.now() && gone.has(String(r.paymentReference)));
         record(
           label,
-          stuck.length === 0 ? "PASS" : final ? "FAIL" : "INFO",
+          stuck.length === 0 && gone.size > 0 ? "PASS" : final ? "FAIL" : "INFO",
           `cancelled test bookings: ${gone.size}; live ledger entries still under one of them: ${stuck.length}${stuck.length ? " — " + stuck.slice(0, 8).map((r) => {
             const bk = (again.json?.bookings ?? []).find((b) => String(b.paymentReference) === String(r.paymentReference)) ?? {};
             const iso = (v) => (v ? String(typeof v === "number" ? new Date(v).toISOString() : v).slice(0, 16) : "?");
