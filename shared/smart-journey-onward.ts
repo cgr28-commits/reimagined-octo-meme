@@ -50,10 +50,13 @@ const hhmm = (ms: number) => new Intl.DateTimeFormat("en-GB", { timeZone: "Europ
 /**
  * The owner has set his own plan (go home, stay, reposition) for the gap after this job. Any plan for that job counts,
  * whatever came next when he set it: the dashboard's week shows a later next job than one day's quote does, and a new
- * booking can change what comes next (independent review, 22 Dec 2026).
+ * booking can change what comes next (independent review, 22 Dec 2026). His latest choice for that job is the one that stands.
  */
-export function ownerPlanAfter(choices: Record<string, { choice: SjMovementChoice["choice"] }> | undefined, afterId: string): boolean {
-  return Object.entries(choices ?? {}).some(([key, c]) => key.startsWith(`${afterId}>`) && c?.choice !== undefined && c.choice !== "direct");
+export function ownerPlanAfter(choices: Record<string, { choice: SjMovementChoice["choice"]; setAt?: string }> | undefined, afterId: string): boolean {
+  const set = Object.entries(choices ?? {}).filter(([key, c]) => key.startsWith(`${afterId}>`) && c?.choice !== undefined).map(([, c]) => c);
+  if (!set.length) return false;
+  const latest = set.reduce((t, c) => (String(c.setAt ?? "") > t ? String(c.setAt) : t), "");
+  return set.some((c) => String(c.setAt ?? "") === latest && c.choice !== "direct");
 }
 
 export async function matchOnwardJourney(input: {
@@ -62,7 +65,7 @@ export async function matchOnwardJourney(input: {
   settings: SmartJourneySettings;
   routes: SjRouteProvider;
   blocked?: SjBlockedPeriod[];
-  choices?: Record<string, SjMovementChoice>;
+  choices?: Record<string, SjMovementChoice & { setAt?: string }>;
   /** Longest wait between the job ending and the onward pickup. */
   maxWaitMinutes: number;
 }): Promise<SjOnwardResult> {

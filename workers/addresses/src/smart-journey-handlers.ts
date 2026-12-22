@@ -660,8 +660,9 @@ export async function handleOwnerSmartJourney(request: Request, env: SmartJourne
       if (body.settings && typeof body.settings === "object") {
         doc.items.settings = normalizeSjPricingSettings({ ...doc.items.settings, ...(body.settings as object) });
       }
-      if (body.onward && typeof body.onward === "object") {
-        doc.items.onward = normalizeSjOnwardSettings({ ...doc.items.onward, ...(body.onward as object) }, doc.items.settings.maxDiscountPercent);
+      // Also after a change to the maximum discount alone: no onward percentage stays above it.
+      if ((body.onward && typeof body.onward === "object") || body.settings) {
+        doc.items.onward = normalizeSjOnwardSettings({ ...doc.items.onward, ...((body.onward as object | undefined) ?? {}) }, doc.items.settings.maxDiscountPercent);
       }
       if (body.override && typeof body.override === "object") {
         const r = normalizeSjPricingOverride(body.override, now);
