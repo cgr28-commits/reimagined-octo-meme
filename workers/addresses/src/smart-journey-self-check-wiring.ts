@@ -114,6 +114,9 @@ function withoutRecordsPaidAgain(records: SelfCheckBooking[], paidAgain: Set<str
   return records.filter((r) => !(r?.paymentReference && paidAgain.has(r.paymentReference) && bookingInactive(r)));
 }
 
+/** What the check reads, exactly as the hourly run loads it (tests only). */
+export const selfCheckInputsForTests = loadInputs;
+
 /** Called from the Worker's scheduled handler on the hourly trigger. Never throws. */
 export async function scheduledSmartJourneySelfCheck(env: SelfCheckEnv, now: Date): Promise<void> {
   if (!selfCheckEnabled(env)) return;
