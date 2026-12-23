@@ -62,7 +62,7 @@ assert.doesNotMatch(
 // The owner-approved homepage intro (PR #1294, 21 Dec 2026) on phones and desktop.
 assert.match(
   hero,
-  /Professional, pre-booked private airport transfers across Northern Ireland and Ireland\./,
+  /Pre\-booked private transfers to Belfast International, George Best Belfast City and Dublin Airport, across Northern Ireland and Ireland\./,
   "homepage supporting copy must keep the approved private-transfer intro",
 );
 // Since PR #1218 the homepage photo is the default when a page passes no heroBackground.

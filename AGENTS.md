@@ -87,6 +87,9 @@ for every other proposal.
 - S5 `/events/` intro (`EVENTS_HUB_INTRO` and `EVENTS_HUB_INSTANT_INTRO`): the vehicle is reserved for the group.
 Exact before/after wording and the live date are recorded in the pull request, so the change can be measured in
 Search Console. Quote-result wording C1/C2 (PR #1290) is a separate conversion change, not part of this exception.
+- **S1 update (owner go-live, 23 Dec 2026, PR #1309):** the homepage intro on phones, tablets and desktop now reads
+  "Pre-booked private transfers to Belfast International, George Best Belfast City and Dublin Airport, across Northern
+  Ireland and Ireland." Only that line changed. Homepage Search Console comparisons start from its live date.
 
 **Concerts & Events (owner, 7–8 Dec 2026):** the freeze is lifted only for (1) the artist / tour landing
 pages the owner publishes himself from Owner Dashboard → Tour pages, and (2) the `/events/` meta description
