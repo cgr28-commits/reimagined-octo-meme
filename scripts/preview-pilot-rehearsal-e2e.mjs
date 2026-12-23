@@ -1605,6 +1605,9 @@ async function main() {
     const jobWaits = [];
     let jobsNeverSeen = 0;
     let satFit = null;
+    // The practice job drops off at Dublin Airport about 11:20. With the 15-minute same-airport gap (owner, 23 Dec 2026) the
+    // passenger is met from 11:35: a landing at 11:10 keeps that inside the 30-minute limit for a changed time; 11:00 did not
+    // (run 51410550009, rightly no offer).
     const addJob = async (day, time) => {
       const r = await api("POST", "/owner/smart-journey/journeys", { owner: true, body: { kind: "external_booking", label: "Pilot rehearsal OTS job", externalSource: "ots", date: day, time, from: at(GLEN), to: at(DUB), confirmed: true } });
       need(r.status === 201 && r.json?.journey?.id, `owner journey: HTTP ${r.status} ${JSON.stringify(r.json ?? {}).slice(0, 160)}`);
@@ -1635,10 +1638,10 @@ async function main() {
     // Only then is the same request made again as another fictional customer (21 Dec); every retry is counted.
     let guardRetries = 0;
     const pilotPage = async (day, label, found, extra = {}) => {
-      let r = await openPage(day, "11:00", label, { quote: found.q, offerToken: found.offer?.token, offerPrice: found.offer?.priceGbp, ...pilotPlaces, ...extra });
+      let r = await openPage(day, "11:10", label, { quote: found.q, offerToken: found.offer?.token, offerPrice: found.offer?.priceGbp, ...pilotPlaces, ...extra });
       for (let i = 2; i <= 4 && !r.ok && r.status === 409 && r.code === "payment_in_progress"; i++) {
         guardRetries++;
-        r = await openPage(day, "11:00", `${label}-r${i}`, { quote: found.q, offerToken: found.offer?.token, offerPrice: found.offer?.priceGbp, ...pilotPlaces, ...extra, fresh: true });
+        r = await openPage(day, "11:10", `${label}-r${i}`, { quote: found.q, offerToken: found.offer?.token, offerPrice: found.offer?.priceGbp, ...pilotPlaces, ...extra, fresh: true });
       }
       return r;
     };
@@ -1665,7 +1668,7 @@ async function main() {
      * just lapsed), the customer asks for the fare again, as the website does. Anything else is returned as it is.
      */
     const payablePage = async (day, label, first = null) => {
-      let found = first ?? (await askOffer(pilotQuoteBody(day, "11:00")));
+      let found = first ?? (await askOffer(pilotQuoteBody(day, "11:10")));
       let page = null;
       let why = [];
       for (let i = 0; i < 3; i++) {
@@ -1676,7 +1679,7 @@ async function main() {
         await sleep(6000);
         why = refusalReasons(tail, from);
         if (!why.some((w) => /diary changed/i.test(w))) break;
-        found = await askOffer(pilotQuoteBody(day, "11:00"));
+        found = await askOffer(pilotQuoteBody(day, "11:10"));
       }
       return { page, found, why };
     };
@@ -1716,7 +1719,7 @@ async function main() {
 
       // P1. Pilot off: no offers anywhere.
       await addJob(D[1], "07:00");
-      const off = await askOffer(pilotQuoteBody(D[1], "11:00"));
+      const off = await askOffer(pilotQuoteBody(D[1], "11:10"));
       record("Pilot off: a Dublin Airport → Belfast quote that fits an empty drive gets the normal quote only", !off.offer && off.reason === "pilot_off" ? "PASS" : "FAIL", `offer: ${off.offer ? "yes" : "no"}; reason: ${off.reason}`);
 
       // P2. Pilot on: offered on the corridor; Lisburn → Newry is not.
@@ -1727,9 +1730,9 @@ async function main() {
       record("Test setup: the pilot switch (an ordinary setting) reached every Cloudflare location that answers here", "INFO", `${onEverywhereMs} ms after it was switched on`);
       const cov = (await api("GET", "/owner/smart-journey/pilot", { owner: true })).json?.coverage;
       record("Dashboard data: Belfast side, Dublin side and exclusions are listed in plain words", cov && cov.belfastSide.includes("Lisburn") && cov.dublinSide.length === 2 && cov.notIncluded.includes("Newry") === false && cov.notIncluded.includes("Banbridge") ? "PASS" : "FAIL", cov ? `Belfast side: ${cov.belfastSide.length} places; not included: ${cov.notIncluded.join(", ")}` : "no coverage");
-      const P2 = await askOffer(pilotQuoteBody(D[1], "11:00"));
+      const P2 = await askOffer(pilotQuoteBody(D[1], "11:10"));
       const why = async (day) => {
-        const c = await api("POST", "/owner/smart-journey/check", { owner: true, body: { enquiry: { from: { ...at(DUB), airportCode: "DUB" }, to: at(CH), date: day, time: "11:00", type: "airport_collection" } } });
+        const c = await api("POST", "/owner/smart-journey/check", { owner: true, body: { enquiry: { from: { ...at(DUB), airportCode: "DUB" }, to: at(CH), date: day, time: "11:10", type: "airport_collection" } } });
         const m = (c.json?.result?.matches ?? []).map((x) => `${x.movementKind}:${x.rating}:${(x.reasons ?? []).join("/").slice(0, 160)}:routes=${Object.values(x.routes ?? {}).map((r) => r?.source).join(",")}`);
         const dia = await api("GET", `/owner/smart-journey/diary?from=${day}&to=${day}`, { owner: true });
         const commits = (dia.json?.segments ?? []).filter((x) => x.type === "commitment").map((x) => `${x.commitment?.kind}@${x.commitment?.date} ${x.commitment?.time} ${String(x.commitment?.label ?? "").replace(/\S+@\S+/g, "[email]").slice(0, 40)}`);
@@ -1737,7 +1740,7 @@ async function main() {
       };
       if (!P2.offer) record("Diagnosis: why no offer on the first test day", "INFO", `${P2.reason}; timing ${JSON.stringify(P2.timing)}; ${await why(D[1])}`);
       record("Pilot on: a Dublin Airport → Belfast City Hall passenger on the empty drive home gets a pilot fare below the normal price", P2.offer && P2.offer.priceGbp < P2.q.json.amount ? "PASS" : "FAIL", P2.offer ? `normal £${P2.q.json.amount} → pilot £${P2.offer.priceGbp}; pickup ${P2.offer.pickupTime}` : `reason: ${P2.reason}`);
-      const newry = await askOffer(quoteBody(D[1], "11:00"));
+      const newry = await askOffer(quoteBody(D[1], "11:10"));
       record("Pilot on: a Lisburn → Newry quote (outside the corridor) gets the normal quote only", !newry.offer && /^outside_(pilot|area)/.test(newry.reason) ? "PASS" : "FAIL", `reason: ${newry.reason}`);
 
       // P3. Paying a pilot fare with Stripe's test card.
@@ -1806,7 +1809,7 @@ async function main() {
         let diagnosed = 0;
         for (const d of [D[2], D[8], D[9], D[10], D[11]]) {
           const id = await addJob(d, "07:00");
-          const g = await askOffer(pilotQuoteBody(d, "11:00"));
+          const g = await askOffer(pilotQuoteBody(d, "11:10"));
           tried.push(`${d}: ${g.reason}`);
           if (g.offer) { job = id; f = g; dayX = d; break; }
           // Diagnosis (17 Dec evening run: every later day answered no_fit): what the engine saw, and whether a
@@ -1816,7 +1819,7 @@ async function main() {
             const led = (await claimsOn(d)).filter((x) => x.stage !== "released" && x.stage !== "invalidated").map((x) => `${String(x.paymentReference ?? "").startsWith("manual:") ? "manual" : "booking"}:${x.stage}:${londonDay(x.startMs).slice(5)} ${londonTime(x.startMs)}-${londonTime(x.endMs)}`);
             const seen = await why(d);
             await sleep(8000);
-            const again = await askOffer(pilotQuoteBody(d, "11:00"));
+            const again = await askOffer(pilotQuoteBody(d, "11:10"));
             record(`Diagnosis: no fit on ${d} straight after adding the job`, "INFO", `first: ${g.reason}; timing ${JSON.stringify(g.timing)}; ledger that day: ${led.join(", ") || "none"}; ${seen}; 8 s later: ${again.reason}${again.offer ? ` £${again.offer.priceGbp}` : ""}; timing ${JSON.stringify(again.timing)}`);
             if (again.offer) { job = id; f = again; dayX = d; break; }
           }
@@ -1849,7 +1852,7 @@ async function main() {
           if (fitDays.length === 4) break;
           if (fitDays.some((x) => x.day === d)) continue;
           const id = await addJob(d, "07:00");
-          const f = await askOffer(pilotQuoteBody(d, "11:00"));
+          const f = await askOffer(pilotQuoteBody(d, "11:10"));
           tried.push(`${d}: ${f.reason}`);
           if (f.offer) fitDays.push({ day: d });
           else await removeJob(id);
@@ -1857,7 +1860,7 @@ async function main() {
         need(fitDays.length === 4, `no four days with a fit: ${tried.join("; ")}`);
         const [inflight, control, after, raced] = fitDays;
         const freshOffer = async (x, what) => {
-          const f = await askOffer(pilotQuoteBody(x.day, "11:00"));
+          const f = await askOffer(pilotQuoteBody(x.day, "11:10"));
           need(f.offer, `${what}: no fare on ${x.day} (${f.reason})`);
           return f;
         };
@@ -1879,14 +1882,14 @@ async function main() {
           const tl = Date.now();
           let f = null;
           while (Date.now() - tl < 100_000) {
-            f = await askOffer(pilotQuoteBody(x.day, "11:00"));
+            f = await askOffer(pilotQuoteBody(x.day, "11:10"));
             if (f.offer) break;
             await sleep(4000);
           }
           const backMs = Date.now() - tl;
           await settleAll("the lift", liveEverywhere);
           const everywhereMs = Date.now() - tl;
-          return { f: await askOffer(pilotQuoteBody(x.day, "11:00")), backMs, everywhereMs };
+          return { f: await askOffer(pilotQuoteBody(x.day, "11:10")), backMs, everywhereMs };
         };
 
         // The pilot is live at every location before anything is tried from several of them.
@@ -1961,7 +1964,7 @@ async function main() {
         );
 
         // No new fare is offered, and the old link cannot start a payment.
-        const fresh = await askOffer(pilotQuoteBody(after.day, "11:00"));
+        const fresh = await askOffer(pilotQuoteBody(after.day, "11:10"));
         const old = await pilotPage(after.day, "PILOT-3", afterOffer);
         record("While stopped: no new pilot fare is offered and an existing offer link cannot start a payment", !fresh.offer && fresh.reason === "pilot_stopped" && noPage(old) ? "PASS" : "FAIL", `new offer: ${fresh.offer ? "yes" : "no"} (${fresh.reason}); old link: ${describe(old)}`);
 
@@ -2003,7 +2006,7 @@ async function main() {
         for (; tries < 3 && again?.offer; tries++) {
           if (tries) {
             await sleep(10_000);
-            again = await askOffer(pilotQuoteBody(after.day, "11:00"));
+            again = await askOffer(pilotQuoteBody(after.day, "11:10"));
             if (!again.offer) break;
           }
           back = await pilotPage(after.day, `PILOT-5${tries ? `-${tries + 1}` : ""}`, again);
@@ -2048,7 +2051,7 @@ async function main() {
         const day = Array.from({ length: 170 }, (_, i) => isoDate(3 + i)).find(inRange);
         if (!day) return record("Premium dates", "INFO", "staging has no all-journeys surcharge date in the next 170 days to test against");
         await addJob(day, "07:00");
-        const f = await askOffer(pilotQuoteBody(day, "11:00"));
+        const f = await askOffer(pilotQuoteBody(day, "11:10"));
         // Colin, 18 Dec 20:47 UK (#1244): Smart Journey fares apply in every surcharge period, worked out from the
         // normal fare with the surcharge included; every floor still applies.
         record(`Premium date (${day}): a pilot fare is offered, worked out from the surcharged normal fare`, f.offer && f.offer.priceGbp < f.q.json.amount ? "PASS" : "FAIL", f.offer ? `normal £${f.q.json.amount} (surcharge included) → pilot £${f.offer.priceGbp}` : `reason: ${f.reason}`);
@@ -2069,7 +2072,7 @@ async function main() {
         const tried = [];
         for (const d of satDays) {
           const id = await addJob(d, "07:00");
-          const f = await askOffer(pilotQuoteBody(d, "11:00"));
+          const f = await askOffer(pilotQuoteBody(d, "11:10"));
           tried.push(`${d}: ${f.reason}`);
           if (f.offer) { sat = { d, f }; break; }
           await removeJob(id);
@@ -2081,7 +2084,7 @@ async function main() {
         const xDay = Array.from({ length: 30 }, (_, i) => isoDate(2 + i)).find((d) => inX(d) && !/-(12-3[01]|01-01)$/.test(d));
         if (!xDay) return record("Christmas period", "INFO", `staging Christmas setting: ${JSON.stringify(xmas)} — no date in range`);
         await addJob(xDay, "07:00");
-        const fx = await askOffer(pilotQuoteBody(xDay, "11:00"));
+        const fx = await askOffer(pilotQuoteBody(xDay, "11:10"));
         record(`Christmas surcharge period (${xDay}, staging setting ${Math.round(Number(xmas.surchargeRate) * 100)}% ${xmas.startMonthDay}–${xmas.endMonthDay}): a pilot fare is offered, worked out from the surcharged normal fare`, fx.offer && sur(fx) > 0 && fx.offer.priceGbp < fx.q.json.amount ? "PASS" : "FAIL", fx.offer ? `normal £${fx.q.json.amount} incl. surcharge £${sur(fx)} → pilot £${fx.offer.priceGbp}` : `normal £${fx.q.json.amount} incl. surcharge £${sur(fx)}; reason: ${fx.reason}`);
       });
 
@@ -2119,7 +2122,7 @@ async function main() {
           for (const d of [...D.slice(8), ...free.filter((x) => !D.includes(x) && x !== AREA_DAY).slice(0, 15)]) {
             if (used.includes(d)) continue;
             const id = await addJob(d, "07:00");
-            const f = await askOffer(pilotQuoteBody(d, "11:00"));
+            const f = await askOffer(pilotQuoteBody(d, "11:10"));
             if (f.offer) return { d, f };
             await removeJob(id);
           }
@@ -2139,7 +2142,7 @@ async function main() {
             used.push(fit.d);
             const isWebKit = br !== browser;
             const from = tail ? tail.text.length : 0;
-            j = await websiteJourney({ day: fit.d, time: "11:00", name: `Pilot Test M${used.length}`, email: nextEmail(), tag: `m${used.length}`, br, device: dev, slowMs: 600, from: ["Dublin Airport", /Dublin Airport/i], to: ["Belfast City Hall", /City Hall/i], pilot: true, stopAtCardPage: isWebKit });
+            j = await websiteJourney({ day: fit.d, time: "11:10", name: `Pilot Test M${used.length}`, email: nextEmail(), tag: `m${used.length}`, br, device: dev, slowMs: 600, from: ["Dublin Airport", /Dublin Airport/i], to: ["Belfast City Hall", /City Hall/i], pilot: true, stopAtCardPage: isWebKit });
             if (j.ok && j.cardPageOnly) {
               // Stripe's card fields can't be reached by the test harness inside WebKit: the same payment page is
               // completed with Stripe's test card from Chrome (the booking, price and page are the WebKit customer's).
@@ -2184,15 +2187,15 @@ async function main() {
         const quoteTimes = async (n) => { const out = []; for (let i = 0; i < n; i++) { const t = Date.now(); const q = await api("POST", "/quote/calculate", { body: quoteBody(D[6], "14:00") }); need(q.status === 200, `quote HTTP ${q.status}`); out.push(Date.now() - t); } return out; };
         await pilotSet({ enabled: false });
         const offQ = await quoteTimes(5);
-        const offOffer = await askOffer(pilotQuoteBody(D[1], "11:00"));
+        const offOffer = await askOffer(pilotQuoteBody(D[1], "11:10"));
         await pilotSet({ enabled: true });
         const onQ = await quoteTimes(5);
         const notEl = await askOffer(quoteBody(D[6], "14:00"));
         // A day that has a fit (found above), so the eligible timings include a real offer.
         const dayE = satFit?.d ?? free.filter((x) => !D.includes(x) && x !== AREA_DAY).slice(-1)[0] ?? isoDate(160);
         if (!satFit) await addJob(dayE, "07:00");
-        const e1 = await askOffer(pilotQuoteBody(dayE, "11:00"));
-        const e2 = await askOffer(pilotQuoteBody(dayE, "11:00"));
+        const e1 = await askOffer(pilotQuoteBody(dayE, "11:10"));
+        const e2 = await askOffer(pilotQuoteBody(dayE, "11:10"));
         if (!e1.offer) record("Diagnosis: why no offer on the timing day", "INFO", `${e1.reason}; ${await why(dayE)}`);
         const fmtT = (x) => `${x.offerMs} ms (${x.offer ? `offer £${x.offer.priceGbp}` : `no offer: ${x.reason}`}; server ${x.timing?.totalMs ?? "?"} ms${x.timing?.routes ? `, routes ${JSON.stringify(x.timing.routes)}` : ""})`;
         record("Ordinary instant quotes take the same time with the pilot off and on (the quote never waits for Smart Journey)", Math.abs(median(onQ) - median(offQ)) < 400 ? "PASS" : "FAIL", `median off ${median(offQ)} ms ${JSON.stringify(offQ)}; on ${median(onQ)} ms ${JSON.stringify(onQ)}`);
