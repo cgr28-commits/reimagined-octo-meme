@@ -2262,7 +2262,11 @@ async function main() {
           // Onward fares: off to begin with; on, the next journey starts where that paid job ends.
           const onwardSet = (body) => api("POST", "/owner/smart-journey/pricing", { owner: true, body: { onward: body } });
           const onwardAt = (time) => ({ ...airportBody(day, time), dropoffAddress: NEWRY.label, dropoffLat: NEWRY.lat, dropoffLng: NEWRY.lng, dropoffPlaceId: NEWRY.placeId });
-          let onwardTime = "15:45";
+          // The 15-minute same-airport gap (owner, 23 Dec 2026): from the paid job's latest drop-off, kept in its reservation.
+          const dropMs = entry?.handover?.to === "BFS" ? entry.handover.endsByMs : null;
+          const hm = (ms) => new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", hour: "2-digit", minute: "2-digit" }).format(new Date(ms));
+          record("Same-airport gap: the paid job's drop-off at the airport is recorded with its reservation", dropMs ? "PASS" : "FAIL", JSON.stringify(entry?.handover ?? null));
+          let onwardTime = dropMs ? hm(Math.ceil(dropMs / 60_000) * 60_000 + 15 * 60_000) : "15:45";
           let onwardBody = onwardAt(onwardTime);
           const offNow = await askOffer(onwardBody);
           const on = await onwardSet({ enabled: true, discountPercent: 10 });
@@ -2281,6 +2285,11 @@ async function main() {
             }
             const led = (await claimsOn(day)).filter((x) => !["released", "invalidated"].includes(x.stage)).map((x) => `${x.stage} ${span(x)}`);
             record("Diagnosis: onward fare, time by time", "INFO", `${seen.join(" || ")} || ledger: ${led.join(", ")}; labels ${AIRPORT.label} / ${NEWRY.label}`);
+          }
+          if (dropMs) {
+            const tooSoon = hm(Math.floor(dropMs / 60_000) * 60_000 + 14 * 60_000);
+            const early = await askOffer(onwardAt(tooSoon));
+            record(`Same-airport gap: an onward fare for a landing 15 minutes after the drop-off (${onwardTime}), none at 14 (${tooSoon})`, next.offer?.onward === true && !early.offer ? "PASS" : "FAIL", `at 15: ${next.offer ? `£${next.offer.priceGbp}` : next.reason}; at 14: ${early.offer ? "offered" : early.reason}`);
           }
           record("Onward fares: off, the next journey gets the normal quote; on, it gets a discounted onward fare", !offNow.offer && on.status === 200 && next.offer?.onward === true && next.offer.priceGbp < next.q.json.amount ? "PASS" : "FAIL", `off: ${offNow.reason}; on HTTP ${on.status}: ${next.offer ? `£${next.q.json.amount} → £${next.offer.priceGbp}` : next.reason}; lookup ${next.offerMs} ms`);
           if (next.offer) {

@@ -11,7 +11,7 @@ name: "Full rehearsal: live main with #1304 and #1308 (isolated staging, never m
 # Journey steps (chosen on the quote screen) differ.
 on:
   push:
-    branches: [claude/release-rehearsal-1308]
+    branches: [claude/pilot-rehearsal]
 
 permissions:
   contents: read
