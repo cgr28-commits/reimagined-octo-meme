@@ -33,6 +33,7 @@
 import { spawn, execFileSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 const args = process.argv.slice(2);
 const opt = (name, fallback) => {
@@ -180,11 +181,23 @@ for (const raw of knownLines) {
 const RECORD = has("--record-known");
 if (RECORD) list = list.filter((f) => known.has(f));
 
+/** Every check runs behind the test safety guard: no outside connections, no production credentials. */
+function testEnv() {
+  const guard = `--require=${fileURLToPath(new URL("./test-safety/guard.cjs", import.meta.url))}`;
+  const options = process.env.NODE_OPTIONS ?? "";
+  return {
+    ...process.env,
+    CI: "1",
+    NODE_OPTIONS: options.includes(guard) ? options : `${guard} ${options}`.trim(),
+    TEST_SAFETY_LIVE_READ: LIVE_REPORT ? "1" : "",
+  };
+}
+
 function runOne(file) {
   const command = /\.(mjs|cjs)$/.test(file) ? ["node", [file]] : ["npx", ["tsx", file]];
   return new Promise((resolve) => {
     const started = Date.now();
-    const child = spawn(command[0], command[1], { cwd: ROOT, env: { ...process.env, CI: "1" }, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(command[0], command[1], { cwd: ROOT, env: testEnv(), stdio: ["ignore", "pipe", "pipe"] });
     let out = "";
     child.stdout.on("data", (d) => (out += d));
     child.stderr.on("data", (d) => (out += d));

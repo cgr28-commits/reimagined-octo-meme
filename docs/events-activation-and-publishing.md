@@ -189,3 +189,41 @@ real booking instead; the dashboard and the Retry calendar button make a miss vi
 
 **After go-live:** watch the first three real requests the same way (alert received, emails sent,
 jobs and calendar present).
+
+## 9. Down Royal Boxing Day 2026: price and payment on the form
+
+Owner approval 22 Dec 2026, for this one event (`INSTANT_EVENTS` in `shared/event-instant-booking.ts`). Every other event
+stays a personalised quotation.
+
+**Switches (both on since the owner's go-live, 22 Dec 2026).** `EVENT_INSTANT_BOOKING` in `workers/addresses/wrangler.toml` (`"1"` = on) and
+`NEXT_PUBLIC_EVENT_INSTANT_BOOKING="1"` in the site build (`.github/workflows/deploy-pages.yml`). With either off the
+form takes a personalised request, as before. Turning the Worker switch off stops new prices and payments at once;
+bookings already paid are not affected.
+
+**Price.** The website's calculator, one way for each journey, in each car, with the owner's live settings and festive
+pricing. Booking both ways takes the website's return discount (5%) off the two vehicle fares together, whether or not the
+addresses match, never off tolls (owner, 22 Dec 2026). No Smart Journey fare, Empty Run fare or promo code. The server works the price out again when the customer
+presses "Book and pay" and refuses if it differs from the one shown.
+
+**Availability.** One driver: his Saloon, Estate and Business Class bookings, his own journeys (OTS, phone, personal) and
+payment pages other customers have open are one diary, with driving time between jobs, 20 minutes of race traffic and 10
+minutes of waiting on each racecourse journey, and the reservation ledger's margins. Checked for the price, before payment and again once the time is
+held. A taken time offers up to four others at the full fare.
+
+**Sent as a personalised request instead:** airport journeys, 5 to 7 passengers, times inside the notice period or set to
+"request only", addresses or roads that can't be measured, a job in the diary that can't be placed on the map, unreadable
+prices or diary.
+
+**7-Seater full on 26 December.** Owner Dashboard → availability → block the 7-Seater only, "No availability", 26 Dec 2026
+00:00 to 27 Dec 2026 00:00. Do this only after this change is live: before it, that block also stops Smart Journey fares
+for the owner's own car.
+
+**Waiting (owner approval 22 Dec 2026).** A strict maximum of 10 minutes from the agreed pickup time, or from the driver's
+arrival if later (`shared/race-day-waiting.ts`: one wording for the form, quotation page, emails, Terms and Cancellation
+Policy). The form sends the version it showed and the server keeps it on the booking (`waitingPolicy`). A booking without it
+was made earlier and keeps the standard terms: never add it afterwards. 10 minutes is also held at each pickup, on top of
+the race traffic, and allowed at his other address pickups that day when these journeys are checked. Airport collections
+keep the airport rules. Other times offered are at most 2 hours later than asked for the journey there, 3 hours for the
+journey home.
+
+**Test:** `npm run check:event-instant-booking`.

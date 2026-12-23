@@ -65,7 +65,7 @@ export type PilotOfferEvent = {
   offerId: string;
   at: string;
   pickupDate: string;
-  direction: "southbound" | "northbound";
+  direction: "southbound" | "northbound" | "local";
   fromArea: string;
   toArea: string;
   movementKind: string;
@@ -76,7 +76,19 @@ export type PilotOfferEvent = {
   /** Miles of the empty drive the passenger's ride uses (what would otherwise be driven empty). */
   emptyMilesCovered: number;
   contributionGbp: number;
+  /** Asked for with the owner key while testing: kept, but reported apart from customers' offers. */
+  test?: true;
 };
+
+/**
+ * The live checks made while Smart Journey was switched on (22 Dec 2026, 07:32 to 07:36 UTC): 27 offers, all made by
+ * those checks (counted one by one against the checks run). They carry no test mark, so they are known by when they were made.
+ */
+const LIVE_CHECKS = { fromMs: Date.parse("2026-12-22T07:32:00Z"), toMs: Date.parse("2026-12-22T07:36:14Z") };
+export function isTestOffer(e: Pick<PilotOfferEvent, "at" | "test">): boolean {
+  const at = Date.parse(e.at);
+  return e.test === true || (at >= LIVE_CHECKS.fromMs && at <= LIVE_CHECKS.toMs);
+}
 
 /**
  * Stores one pilot offer for the report. Returns true only if it was stored. (17 Dec 2026: the offer is shown to
@@ -114,6 +126,17 @@ export async function recordPilotOfferShown(store: KVNamespace | undefined, pick
   }
 }
 
+/** Reads run this many at a time: one after another, a long history took the owner's report past two minutes. */
+const REPORT_READS_AT_ONCE = 6;
+
+async function inGroups<T, R>(items: T[], read: (item: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = [];
+  for (let i = 0; i < items.length; i += REPORT_READS_AT_ONCE) {
+    out.push(...(await Promise.all(items.slice(i, i + REPORT_READS_AT_ONCE).map(read))));
+  }
+  return out;
+}
+
 async function keysFor(store: KVNamespace, prefix: string, from: string, to: string): Promise<string[]> {
   const out: string[] = [];
   let cursor: string | undefined;
@@ -147,7 +170,9 @@ export type PilotReport = {
   emptyMilesSaved: number;
   /** After the extra running costs, airport charges and card fees (an estimate; never called guaranteed). */
   estimatedContributionGbp: number;
-  byDirection: Record<"southbound" | "northbound", { offers: number; displayed: number; accepted: number }>;
+  byDirection: Record<"southbound" | "northbound" | "local", { offers: number; displayed: number; accepted: number }>;
+  /** Development tests, left out of every figure above. An offer that was booked always counts as a customer's. */
+  testOffers: { generated: number; displayed: number };
 };
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -157,12 +182,12 @@ export async function pilotReport(store: KVNamespace, from: string, to: string):
   let cursor: string | undefined;
   do {
     const page = await store.list({ prefix: EVENTS_PREFIX, cursor, limit: 1000 });
-    for (const k of page.keys) {
+    const inRange = page.keys.filter((k) => {
       const day = k.name.slice(EVENTS_PREFIX.length, EVENTS_PREFIX.length + 10);
-      if (day < from || day > to) continue;
-      const e = (await store.get(k.name, "json").catch(() => null)) as PilotOfferEvent | null;
-      if (e?.offerId) events.push(e);
-    }
+      return day >= from && day <= to;
+    });
+    const read = await inGroups(inRange, async (k) => (await store.get(k.name, "json").catch(() => null)) as PilotOfferEvent | null);
+    for (const e of read) if (e?.offerId) events.push(e);
     cursor = page.list_complete ? undefined : page.cursor;
   } while (cursor);
   // Offers generated but not returned (their record was too slow and may have landed later) are never counted.
@@ -171,24 +196,27 @@ export async function pilotReport(store: KVNamespace, from: string, to: string):
   events.length = 0;
   events.push(...counted);
   const shown = new Set(await keysFor(store, SHOWN_PREFIX, from, to));
-  const displayed = events.filter((e) => shown.has(e.offerId));
   const byOffer = new Map(events.map((e) => [e.offerId, e]));
   // Bookings on the offers' own trip dates (not a capped "upcoming" list, which a busy store can cut short).
-  const bookings = [];
-  for (const day of [...new Set(events.map((e) => e.pickupDate))].sort()) {
-    bookings.push(...(await listPaidBookingsForTripRange(store, day, day, { limit: 400 }).catch(() => [])));
-  }
+  const tripDays = [...new Set(events.map((e) => e.pickupDate))].sort();
+  const bookings = (await inGroups(tripDays, (day) => listPaidBookingsForTripRange(store, day, day, { limit: 400 }).catch(() => []))).flat();
   const accepted = bookings.filter((b) => {
     const sj = (b as { smartJourney?: { offerId?: string } }).smartJourney;
     const cancelled = b.status === "cancelled" || b.operationalStatus === "cancelled" || b.status === "refunded";
     return sj?.offerId && byOffer.has(sj.offerId) && !cancelled;
   });
+  // Test offers are left out of the customer figures, never deleted. One that a customer booked is not a test.
+  const bookedIds = new Set(bookings.map((b) => (b as { smartJourney?: { offerId?: string } }).smartJourney?.offerId).filter(Boolean));
+  const tests = events.filter((e) => isTestOffer(e) && !bookedIds.has(e.offerId));
+  const testIds = new Set(tests.map((e) => e.offerId));
+  const customers = events.filter((e) => !testIds.has(e.offerId));
+  const displayed = customers.filter((e) => shown.has(e.offerId));
   const acc = accepted.map((b) => byOffer.get((b as { smartJourney: { offerId: string } }).smartJourney.offerId)!);
-  const dir = (d: "southbound" | "northbound") => ({ offers: events.filter((e) => e.direction === d).length, displayed: displayed.filter((e) => e.direction === d).length, accepted: acc.filter((e) => e.direction === d).length });
+  const dir = (d: "southbound" | "northbound" | "local") => ({ offers: customers.filter((e) => e.direction === d).length, displayed: displayed.filter((e) => e.direction === d).length, accepted: acc.filter((e) => e.direction === d).length });
   return {
     from,
     to,
-    offersGenerated: events.length,
+    offersGenerated: customers.length,
     offersDisplayed: displayed.length,
     acceptedBookings: acc.length,
     acceptanceRatePercent: displayed.length ? Math.round((acc.length / displayed.length) * 100) : null,
@@ -197,7 +225,8 @@ export async function pilotReport(store: KVNamespace, from: string, to: string):
     extraMiles: Math.round(acc.reduce((s, e) => s + e.extraMiles, 0) * 10) / 10,
     emptyMilesSaved: Math.round(acc.reduce((s, e) => s + e.emptyMilesCovered, 0) * 10) / 10,
     estimatedContributionGbp: r2(acc.reduce((s, e) => s + e.contributionGbp, 0)),
-    byDirection: { southbound: dir("southbound"), northbound: dir("northbound") },
+    byDirection: { southbound: dir("southbound"), northbound: dir("northbound"), local: dir("local") },
+    testOffers: { generated: tests.length, displayed: tests.filter((e) => shown.has(e.offerId)).length },
   };
 }
 
@@ -307,6 +336,7 @@ export async function handleOwnerCorridorPilot(
   const merged: CorridorPilotSettings = {
     ...current,
     ...(typeof body.enabled === "boolean" ? { enabled: body.enabled } : {}),
+    ...(body.area === "service" || body.area === "belfast_dublin" ? { area: body.area } : {}),
     ...(Array.isArray(body.towns)
       ? { towns: current.towns.map((t) => { const b = (body.towns as Array<{ id?: string; enabled?: boolean; radiusKm?: number }>).find((x) => x?.id === t.id); return b ? { ...t, enabled: b.enabled === true, ...(typeof b.radiusKm === "number" ? { radiusKm: b.radiusKm } : {}) } : t; }) }
       : {}),

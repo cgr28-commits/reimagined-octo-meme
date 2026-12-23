@@ -20,6 +20,7 @@
  * will call through applyBespokeSystemAction.
  */
 
+import { waitingPolicyFor } from "../shared/event-instant-booking";
 import type { BespokePaymentEntry } from "../shared/bespoke-quote";
 import { buildGolfCancellationBrandedEmail, GOLF_CANCELLATION_EMAIL_TYPE } from "../shared/cancellation-emails-branded";
 import { buildBookingConfirmationBrandedEmail, BUSINESS_CLASS_BOOKING_CONFIRMATION_EMAIL_TYPE, GOLF_BOOKING_CONFIRMATION_EMAIL_TYPE } from "../shared/quotation-emails-branded";
@@ -255,7 +256,7 @@ export async function callCoordinator<T>(ns: DurableObjectNamespace, name: strin
   return (await response.json()) as T;
 }
 
-async function rateAllowed(ns: DurableObjectNamespace, key: string, limit: number, windowSeconds: number): Promise<boolean> {
+export async function rateAllowed(ns: DurableObjectNamespace, key: string, limit: number, windowSeconds: number): Promise<boolean> {
   const name = `rate:${await sha256Hex(key)}`;
   const result = await callCoordinator<{ allowed?: boolean }>(ns, name, "rate", { limit, windowSeconds });
   return result.allowed === true;
@@ -749,7 +750,8 @@ export async function applyAction(
   // Transition hooks.
   const last = result.record.history[result.record.history.length - 1];
   // Expired either directly or after an abandoned checkout was released.
-  if (last && (last.fromStatus === "QUOTED" || last.fromStatus === "PAYMENT_STARTED") && last.toStatus === "EXPIRED") {
+  // A customer who left the payment page of an online event booking asked for no quotation, so gets no expiry email.
+  if (last && !result.record.instant && (last.fromStatus === "QUOTED" || last.fromStatus === "PAYMENT_STARTED") && last.toStatus === "EXPIRED") {
     await sendOnce(env, deps, reference, quoteEmailKey(result.record, ":expired"), "quotation_expired", "customer", () => ({
       ...buildBespokeQuotationExpiredEmail(result.record),
       to: result.record.customer.email,
@@ -948,6 +950,10 @@ export async function handleBespokeQuoteRoute(
   if (!env.BESPOKE_QUOTE_COORDINATOR) return respond({ error: "This service is temporarily unavailable." }, 503, origin);
   const publicEnv: ReadyEnv = { ...env, BESPOKE_QUOTE_COORDINATOR: env.BESPOKE_QUOTE_COORDINATOR };
   if (request.method !== "POST") return respond({ error: "Method not allowed" }, 405, origin);
+  if (sub === "instant-quote" || sub === "instant-book") {
+    const m = await import("./event-instant-booking");
+    return (sub === "instant-quote" ? m.handleInstantQuote : m.handleInstantBook)(request, publicEnv, origin, deps);
+  }
   if (sub === "request") return publicRequest(request, publicEnv, origin, deps);
   if (sub === "view") return publicView(request, publicEnv, origin, deps);
   if (sub === "decline") return publicDecline(request, publicEnv, origin, deps);
@@ -1015,6 +1021,15 @@ async function publicRequest(
   });
   if (!validated.ok) return respond({ error: "Please check the highlighted fields.", errors: validated.errors }, 400, origin);
 
+  // A group that needs the 7-Seater on a day the owner has blocked it (Dashboard → Pricing → Block 7-Seater only) can't be
+  // carried, so the request is refused with the reason instead of being sent (owner request, 22 Dec 2026).
+  const j = validated.value.journey;
+  if (body.category === "event" && j.passengers >= 5) {
+    const { sevenSeaterFull } = await import("./event-instant-booking");
+    const full = (await sevenSeaterFull(env.TRACKING_STORE, j.date, [j.time])) ?? (j.returnJourney && j.returnDate ? await sevenSeaterFull(env.TRACKING_STORE, j.returnDate, [j.returnTime ?? ""]) : null);
+    if (full) return respond({ error: `${full}.`, code: "seven_seater_full", errors: { passengers: `${full}.` } }, 409, origin);
+  }
+
   // A request for a LISTED event takes the event details from the approved listing
   // (never from the browser), and is refused while the event is postponed/cancelled.
   // An unknown id is dropped: the customer's typed event details are kept.
@@ -1058,7 +1073,8 @@ async function publicRequest(
     return respond({ error: "This service is temporarily unavailable." }, 503, origin);
   }
 
-  const record = createBespokeQuoteRecord({ reference, request: validated.value, fingerprint });
+  const policy = waitingPolicyFor(validated.value.event, body.waitingPolicyVersion);
+  const record = { ...createBespokeQuoteRecord({ reference, request: validated.value, fingerprint }), ...(policy ? { waitingPolicy: policy } : {}) };
   const created = await callCoordinator<{ created?: boolean; record?: BespokeQuoteRecord }>(
     ns,
     `quote:${reference}`,
@@ -1229,14 +1245,27 @@ async function publicPaymentStatus(request: Request, env: ReadyEnv, origin: stri
   if (record) {
     const fresh = (await getBespokeQuoteState(env.BESPOKE_QUOTE_COORDINATOR, record.reference)).record ?? record;
     const conversion = await claimGolfBookingConversion(env, deps, fresh);
+    const paidBooking = instantPaidBooking(env, fresh);
     return respond(
-      { ok: true, quote: toBespokeQuotePublicView(fresh, new Date()), paymentAvailable: false, ...(conversion ? { conversion } : {}) },
+      { ok: true, quote: toBespokeQuotePublicView(fresh, new Date()), paymentAvailable: false, ...(conversion ? { conversion } : {}), ...(paidBooking ? { paidBooking } : {}) },
       200,
       origin,
     );
   }
   if (isBespokeCheckout) return respond({ ok: true, status: "received" }, 200, origin);
   return respond({ error: LINK_INVALID }, 404, origin);
+}
+
+/**
+ * An event booked and paid online: what the website's existing "Paid Booking" conversion reports (owner approval, 22 Dec
+ * 2026). The Stripe-verified amount and the booking's MAT reference, only once the booking exists. The reference is the
+ * transaction id, so refreshes and other tabs count once. Stripe test mode and previews never report.
+ */
+function instantPaidBooking(env: ReadyEnv, record: BespokeQuoteRecord): { transactionId: string; valueGbp: number; currency: "GBP" } | undefined {
+  if (!record.instant || record.status !== "CONFIRMED" || !record.bookingReference || env.PREVIEW_ENVIRONMENT) return undefined;
+  const payment = [...record.payments].reverse().find((p) => p.outcome === "accepted" && !p.refundedManuallyAt);
+  if (!payment || /^cs_test_/.test(payment.checkoutId ?? "")) return undefined;
+  return { transactionId: record.bookingReference, valueGbp: payment.amountGbp, currency: "GBP" };
 }
 
 /**

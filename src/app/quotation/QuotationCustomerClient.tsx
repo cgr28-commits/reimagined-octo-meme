@@ -9,6 +9,8 @@ import {
   fetchBespokeQuotation,
   startBespokeQuotationCheckout,
 } from "@/lib/bespoke-quote-api";
+import RaceDayWaitingPolicy from "@/components/RaceDayWaitingPolicy";
+import GoogleAdsConversion from "@/components/GoogleAdsConversion";
 import { whatsAppChatUrl } from "@/lib/contact-card";
 import { reportGolfBookingPaid } from "@/lib/golf-tracking";
 import { golfJourneyLine, golfPartyLine } from "../../../shared/golf-enquiry";
@@ -63,6 +65,7 @@ export default function QuotationCustomerClient() {
   const [paymentAvailable, setPaymentAvailable] = useState(false);
   const [paying, setPaying] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  const [paidBooking, setPaidBooking] = useState<{ transactionId: string; valueGbp: number } | null>(null);
 
   useEffect(() => {
     const t = takeToken();
@@ -83,11 +86,12 @@ export default function QuotationCustomerClient() {
           const data = await fetchBespokePaymentStatus(t, returnedCheckout);
           // Golf only: the Worker returns this once per master booking, after Stripe verification.
           if (data.conversion) reportGolfBookingPaid(data.conversion);
+          if (data.paidBooking) setPaidBooking(data.paidBooking);
           if (data.quote) {
             setQuote(data.quote);
             setState("ready");
             // Golf: keep checking until the booking is CONFIRMED (every journey's job exists).
-            const golfWaiting = Boolean(data.quote.golf) && data.quote.status === "PAID";
+            const golfWaiting = Boolean(data.quote.golf || data.quote.instant) && data.quote.status === "PAID";
             if ((SETTLED.has(data.quote.status) && !golfWaiting) || tries >= 8) {
               setConfirming(false);
               return;
@@ -170,10 +174,11 @@ export default function QuotationCustomerClient() {
   const j = quote.journey;
   return (
     <div className="mx-auto max-w-lg space-y-4 text-white">
+      {paidBooking ? <GoogleAdsConversion fire value={paidBooking.valueGbp} transactionId={paidBooking.transactionId} bookingReference={paidBooking.transactionId} /> : null}
       <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-5">
         <p className="text-xs font-semibold uppercase tracking-wider text-emerald">{quote.categoryLabel}</p>
         <h1 className="mt-1 text-2xl font-bold">
-          {SETTLED.has(quote.status) ? `Thank you, ${quote.customerFirstName}` : `Hi ${quote.customerFirstName}, here is your quotation`}
+          {SETTLED.has(quote.status) ? `Thank you, ${quote.customerFirstName}` : `Hi ${quote.customerFirstName}, here is your ${quote.instant ? "booking" : "quotation"}`}
         </h1>
         <p className="mt-1 text-sm text-white/70">{quote.statusLabel}</p>
         {quote.quote ? (
@@ -234,6 +239,7 @@ export default function QuotationCustomerClient() {
           Thank you — your payment has been received. We are confirming your booking and will be in touch shortly. Please don&apos;t pay again.
         </p>
       ) : null}
+      {quote.waitingPolicy ? <RaceDayWaitingPolicy /> : null}
       {quote.quote?.payable || (paymentAvailable && quote.status === "PAYMENT_STARTED") ? (
         <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-5 text-sm">
           {paymentAvailable ? (

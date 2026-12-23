@@ -11,7 +11,7 @@
  * reservation ledger against the diary version the offer was made from, and the price is the
  * offer's, never the browser's.
  *
- * Off unless all of these hold: SMART_JOURNEY_OFFERS=1 on this Worker (production: unset), shared
+ * Off unless all of these hold: SMART_JOURNEY_OFFERS=1 on this Worker (production: only once Colin approves), shared
  * reservations enforced, Smart Journey switched on, and the owner's emergency switch on.
  * The emergency switch stops new offers and new Smart Journey payments only; confirmed bookings and
  * payments already in progress are untouched.
@@ -31,6 +31,7 @@
  * settings, per-drive prices and the pilot's extra costs) are as they were when it was made (round 3).
  */
 
+import { isInstantEventJourney } from "../shared/event-instant-booking";
 import { matchServedAirportCode } from "../shared/served-airports";
 import { parseLondonLocalDateTime } from "../shared/uk-time";
 import { ukOnIreland } from "../shared/smart-journey-core";
@@ -39,7 +40,7 @@ import { enquiryTypeOf, matchSmartJourneyEnquiry, type SjEnquiryType } from "../
 import { bestSmartJourneyOffer, driveKeyOf, priceSmartJourneyLeg, vehicleClassOf, type SjPricedOffer } from "../shared/smart-journey-pricing";
 import { bytesToBase64Url, base64UrlToBytes, hmacSha256, timingSafeEqual, verifyQuoteReceipt, type QuoteReceiptClaims } from "./quote-receipt";
 import { resolveProtectedQuoteRoute } from "./quote-handlers";
-import { corridorEligibility, corridorPilotLive } from "../shared/smart-journey-corridor";
+import { corridorEligibility, corridorPilotLive, offerAreaEligibility } from "../shared/smart-journey-corridor";
 import { readCorridorPilot, recordPilotOffer, recordPilotOfferShown, recordPilotOfferWithdrawn, type PilotOfferEvent } from "./smart-journey-pilot";
 import { buildOwnerDiary, readPricing, routesFor, smartJourneyActivated, type SmartJourneyDeps, type SmartJourneyEnv } from "./smart-journey-handlers";
 import { budgetedRoutes, within, type RouteBudgetStats } from "./smart-journey-route-budget";
@@ -52,6 +53,7 @@ import { isMonthDayInRange } from "../shared/owner-pricing-config";
 import { loadOwnerPricingOrDefault } from "./owner-pricing-handlers";
 import { tripSurchargeRate, type OwnerPricingEngineInput } from "../../../src/lib/point-to-point-premium";
 import { resolveDublinTollAllowance } from "../shared/dublin-tolls";
+import type { CustomerBookingAvailabilityInput } from "../shared/customer-smart-availability";
 
 export const SJ_OFFERS_KEY = "smart-journey:offers:v1";
 export const SJ_OFFER_TTL_MS = 20 * 60_000;
@@ -65,11 +67,12 @@ export type SjOffersEnv = SmartJourneyEnv &
   ReservationsEnv & {
     SMART_JOURNEY_OFFERS?: string;
     QUOTE_RECEIPT_SECRET?: string;
+    CUSTOMER_SMART_AVAILABILITY_PREVIEW_ENFORCE?: string;
     GOOGLE_PLACES_API_KEY?: string;
     GETADDRESS_API_KEY?: string;
   };
 
-/** This Worker may make offers at all (production leaves SMART_JOURNEY_OFFERS unset). */
+/** This Worker may make offers at all (SMART_JOURNEY_OFFERS=1; production only once Colin approves). */
 export function offersAllowedHere(env: SjOffersEnv): boolean {
   return String(env.SMART_JOURNEY_OFFERS ?? "").trim() === "1" && reservationsMode(env) === "enforce";
 }
@@ -142,7 +145,8 @@ export type SjOfferClaims = {
   commitStartMs?: number;
   commitEndMs?: number;
   /** Made by the Belfast–Dublin pilot: payable only while the pilot is live (no emergency stop). */
-  corridor?: "belfast-dublin";
+  /** Where the offer was made: the Belfast–Dublin corridor or the whole service area (21 Dec 2026). */
+  corridor?: "belfast-dublin" | "service-area";
 };
 
 const journeyOf = (c: QuoteReceiptClaims): SjOfferJourney => ({
@@ -201,12 +205,14 @@ export type OfferDeps = SmartJourneyDeps & {
   /** Tests: server-side address location (defaults to the quote tool's own route resolver). */
   locate?: (j: SjOfferJourney) => Promise<{ pickup: { lat: number; lng: number }; dropoff: { lat: number; lng: number } } | null>;
   newOfferId?: () => string;
-  /** Tests only: the corridor rule (production always uses corridorEligibility). */
-  corridorEligibility?: typeof corridorEligibility;
+  /** Tests only: the area rule (production always uses offerAreaEligibility). */
+  corridorEligibility?: typeof offerAreaEligibility;
   /** Tests only: where pilot report records are stored (production: the main store). */
   reportStore?: KVNamespace;
   /** Tests only: the road service behind the speed budget (production: the routing services). */
   innerRoutes?: SjRouteProvider;
+  /** Tests only: whether customers can book this time (production: the owner's availability check). */
+  timeBookable?: (booking: CustomerBookingAvailabilityInput) => Promise<boolean>;
 };
 
 /**
@@ -303,7 +309,14 @@ export function movedPickupKeepsFare(input: {
 }
 
 /** What the website sends with the quote receipt when it asks for a Smart Journey fare. */
-export type SjOfferRequest = { returnOfferToken?: unknown };
+export type SjOfferRequest = {
+  returnOfferToken?: unknown;
+  /** The website the request came from: the availability check applies as it will at payment. */
+  origin?: string | null;
+  availabilityPreview?: boolean;
+  /** Asked with the owner key (testing): the offer is recorded as a test and never counted as a customer's. */
+  ownerTest?: boolean;
+};
 
 /**
  * Offer speed budget (17 Dec 2026). The normal quote is shown before this runs and never waits for it; these
@@ -312,6 +325,58 @@ export type SjOfferRequest = { returnOfferToken?: unknown };
 export const SJ_OFFER_BUDGET = { locateMs: 2500, routesDeadlineMs: 3500, routeCallMs: 2500, totalMs: 6000, recordMs: 1000 } as const;
 type InnerResult = { offer: SjCustomerOffer | null; reason: string; event?: PilotOfferEvent };
 export type SjOfferTiming = { totalMs: number; phase?: string; marks?: Record<string, number>; locateMs?: number; diaryMs?: number; matchMs?: number; routes?: RouteBudgetStats };
+
+/**
+ * The same store, but each value and list is read once (one offer checks several times against the same settings and
+ * bookings), and nothing is written: some lookups repair an index as they go, and a repair made from remembered values could
+ * save it with a journey missing (independent review of #1302). A price lookup has no business writing; the next ordinary
+ * lookup makes the repair.
+ */
+function readOnce(store: KVNamespace | undefined): KVNamespace | undefined {
+  if (!store) return undefined;
+  const seen = new Map<string, Promise<unknown>>();
+  const once = (key: string, read: () => Promise<unknown>) => {
+    let p = seen.get(key);
+    if (!p) seen.set(key, (p = read()));
+    return p;
+  };
+  return new Proxy(store, {
+    get(target, prop) {
+      if (prop === "get") return (...a: unknown[]) => once(`get:${JSON.stringify(a)}`, () => (target.get as (...x: unknown[]) => Promise<unknown>)(...a));
+      if (prop === "list") return (...a: unknown[]) => once(`list:${JSON.stringify(a)}`, () => (target.list as (...x: unknown[]) => Promise<unknown>)(...a));
+      if (prop === "put" || prop === "delete") return async () => undefined;
+      const v = Reflect.get(target, prop) as unknown;
+      return typeof v === "function" ? v.bind(target) : v;
+    },
+  });
+}
+
+/**
+ * Whether a customer could pay for this time straight away, by the checkout's own rules (/payments, in the same order):
+ * not a time the owner has closed, not refused by the availability check, and not a time taken as a request the owner
+ * confirms first (a request-only period, or a clash when the owner's setting is "request").
+ */
+async function customerTimeBookable(env: SjOffersEnv, store: KVNamespace | undefined, booking: CustomerBookingAvailabilityInput, request: SjOfferRequest, now: Date): Promise<boolean> {
+  if (!store) return false;
+  const [{ enforceCustomerSmartAvailabilityGate }, { evaluateOwnerNoAvailabilityFromStore, shouldForceShortNotice }] = await Promise.all([
+    import("./smart-ops-handlers"),
+    import("./short-notice-handlers"),
+  ]);
+  const [closed, gate, held] = await Promise.all([
+    evaluateOwnerNoAvailabilityFromStore(store, booking as never),
+    enforceCustomerSmartAvailabilityGate({
+      store,
+      booking,
+      origin: request.origin ?? null,
+      previewRequested: request.availabilityPreview === true,
+      previewWorkerEnforce: env.CUSTOMER_SMART_AVAILABILITY_PREVIEW_ENFORCE === "1",
+      now,
+    }),
+    shouldForceShortNotice(store, booking as never, now),
+  ]);
+  // A clash taken as a request is in "held", which leaves out jobs another driver has accepted, as the checkout does.
+  return !closed.blocked && !gate.blocked && !held.shortNotice && !held.noAvailability;
+}
 
 export async function findSmartJourneyOffer(env: SjOffersEnv, quoteReceipt: unknown, deps: OfferDeps = {}, request: SjOfferRequest = {}): Promise<{ offer: SjCustomerOffer | null; reason: string; timing?: SjOfferTiming }> {
   const t0 = Date.now();
@@ -358,6 +423,8 @@ async function findSmartJourneyOfferInner(env: SjOffersEnv, quoteReceipt: unknow
     if (r.returnJourney) return { offer: null, reason: "return_journey" };
     // An Empty Run special price is already a discount: never a Smart Journey fare on top (the checkout refuses it too).
     if (r.emptyRun) return { offer: null, reason: "special_price" };
+    // No discounts on Down Royal Boxing Day journeys, wherever they are quoted (owner, 22 Dec 2026).
+    if (isInstantEventJourney(r.pickupAddress, r.dropoffAddress, r.outboundDate)) return { offer: null, reason: "event_no_discount" };
     const vehicle = vehicleClassOf(r.vehicleType);
     if (vehicle !== "standard" && vehicle !== "estate") return { offer: null, reason: "vehicle" };
     const requestedMs = parseLondonLocalDateTime(r.outboundDate, r.outboundTime)?.getTime();
@@ -387,8 +454,9 @@ async function findSmartJourneyOfferInner(env: SjOffersEnv, quoteReceipt: unknow
     mark("pilot");
     const pilot = await readCorridorPilot(env.TRACKING_STORE);
     if (!corridorPilotLive(pilot)) return { offer: null, reason: pilot.emergencyStop ? "pilot_stopped" : "pilot_off" };
-    const corridor = (deps.corridorEligibility ?? corridorEligibility)(located.pickup, located.dropoff, pilot);
-    if (!corridor.eligible) return { offer: null, reason: `outside_pilot:${corridor.reason}` };
+    // The owner's chosen area (21 Dec 2026): his whole service area, or the Belfast–Dublin corridor only.
+    const corridor = (deps.corridorEligibility ?? offerAreaEligibility)(located.pickup, located.dropoff, pilot, { from: r.pickupAddress, to: r.dropoffAddress });
+    if (!corridor.eligible) return { offer: null, reason: `outside_area:${corridor.reason}` };
     // Surcharge periods (owner decision, 18 Dec 2026, 20:47): Smart Journey fares apply all year, Christmas, New Year,
     // St Patrick's Day, bank holidays and event dates included. The fare is worked out from the normal fare the
     // customer is shown, surcharge included (shownTransferGbp below), and every safeguard still applies to it:
@@ -415,10 +483,30 @@ async function findSmartJourneyOfferInner(env: SjOffersEnv, quoteReceipt: unknow
     // The diary for the requested day (a shifted pickup never leaves the day's drives).
     // Road routes for customer offers: remembered between requests and time-boxed (see smart-journey-route-budget).
     const routes = deps.routes ?? budgetedRoutes(deps.innerRoutes ?? routesFor({}), { store: env.TRACKING_STORE, deadlineAtMs: t0 + SJ_OFFER_BUDGET.routesDeadlineMs, perCallMs: SJ_OFFER_BUDGET.routeCallMs });
+    // The website and the checkout refuse a time the owner's availability check says is taken (/quote/availability and
+    // /payments). A Smart Journey fare is only ever shown for a time that check allows too (owner request, 22 Dec 2026).
+    const availabilityStore = readOnce(env.TRACKING_STORE);
+    const bookable = (tripDate: string, tripTime: string) =>
+      (deps.timeBookable ?? ((b) => customerTimeBookable(env, availabilityStore, b, request, now)))({
+        pickupLabel: r.pickupAddress,
+        dropoffLabel: r.dropoffAddress,
+        tripDate,
+        tripTime,
+        returnJourney: false,
+        vehicle: r.vehicleType,
+        airportCode: fromAirport ?? toAirport ?? null,
+        isFromAirport: Boolean(fromAirport),
+        routeDurationMinutes: r.durationMinutes,
+        pickupLat: located.pickup.lat,
+        pickupLng: located.pickup.lng,
+        dropoffLat: located.dropoff.lat,
+        dropoffLng: located.dropoff.lng,
+      });
     mark("diary");
     const tDiary = Date.now();
-    const [built, pricing, fares] = await Promise.all([
-      buildOwnerDiary(env, r.outboundDate, r.outboundDate, { ...deps, routes, onTiming: (step, ms) => { timing.marks![`diary.${step}_ms`] = ms; } }),
+    const [askedTimeBookable, built, pricing, fares] = await Promise.all([
+      bookable(r.outboundDate, r.outboundTime),
+      buildOwnerDiary(env, r.outboundDate, r.outboundDate, { ...deps, routes, cachedPlacesOnly: true, onTiming: (step, ms) => { timing.marks![`diary.${step}_ms`] = ms; } }),
       readPricing(env.TRACKING_STORE),
       // The owner's fares, read the way the quote tool reads them, and only for a journey that could get an offer.
       loadOwnerPricingOrDefault(env as Parameters<typeof loadOwnerPricingOrDefault>[0]).catch(() => null),
@@ -431,7 +519,12 @@ async function findSmartJourneyOfferInner(env: SjOffersEnv, quoteReceipt: unknow
     // (every save raises the version). "pricing_unreadable" is only for the loader itself failing unexpectedly.
     // The owner's journeys must come from the reservation ledger: on the copy (ledger slow) a discounted offer could
     // be made over a journey whose last change the copy doesn't have yet (independent review, 20 Dec 2026).
+    if (!askedTimeBookable) return { offer: null, reason: "time_unavailable" };
     if (!built.journeysFromLedger) return { offer: null, reason: "diary_unverified" };
+    // A booking the diary could not place on the map is still a real job: no fare is offered around it, because the
+    // drive to and from it can't be checked (independent review of #1299, finding 2). The owner's diary places such
+    // bookings from their addresses, after which fares can be offered again.
+    if (built.diary.skipped.some((x) => /no map position/.test(x.reason))) return { offer: null, reason: "unplaced_booking" };
     if (!fares) return { offer: null, reason: "pricing_unreadable" };
     if (fares.version !== r.pricingVersion) return { offer: null, reason: "pricing_version" };
     mark("match");
@@ -509,7 +602,23 @@ async function findSmartJourneyOfferInner(env: SjOffersEnv, quoteReceipt: unknow
         return { m, commitment, movement, driveKey, shiftMinutes: m.shiftMinutes, offer: priceSmartJourneyLeg({ settings: pricing.items.settings, match: m, fare, override }) };
       })
       .filter((c) => c.driveKey && c.movement);
-    const best = bestSmartJourneyOffer(candidates);
+    // The best fare whose own pickup time the availability check allows. A match that keeps the time asked for was
+    // checked above; one that moves the pickup is checked at its moved time.
+    let choices = candidates;
+    let best = bestSmartJourneyOffer(choices);
+    let movedTimeRefused = false;
+    for (let tries = 0; best && type !== "airport_collection"; tries++) {
+      const day = ymd(best.m.pickupMs!);
+      const time = hhmm(best.m.pickupMs!);
+      if (day === r.outboundDate && time === r.outboundTime) break;
+      if (tries < 3 && (await bookable(day, time))) break;
+      movedTimeRefused = true;
+      const refusedMs = best.m.pickupMs;
+      // After a few refusals, only a fare at the time asked for (already checked) is still considered.
+      choices = choices.filter((c) => (tries < 3 ? c.m.pickupMs !== refusedMs : ymd(c.m.pickupMs!) === r.outboundDate && hhmm(c.m.pickupMs!) === r.outboundTime));
+      best = bestSmartJourneyOffer(choices);
+    }
+    if (!best && movedTimeRefused) return { offer: null, reason: "time_unavailable" };
     if (!best) return { offer: null, reason: timed.length > 0 && sameFare.length === 0 ? "moved_pickup_fare" : "no_fit" };
     const priced = best.offer as SjPricedOffer;
     const m = best.m;
@@ -544,7 +653,7 @@ async function findSmartJourneyOfferInner(env: SjOffersEnv, quoteReceipt: unknow
       rideEndMs,
       commitStartMs,
       commitEndMs,
-      corridor: "belfast-dublin",
+      corridor: corridor.scope,
     };
     // Pilot reporting: journey areas, prices and mileage only (no customer details).
     const passengerMiles = m.routes?.passenger.miles ?? 0;
@@ -564,6 +673,7 @@ async function findSmartJourneyOfferInner(env: SjOffersEnv, quoteReceipt: unknow
       extraMiles: m.extraMiles ?? 0,
       emptyMilesCovered: Math.round(Math.min(passengerMiles, emptyMiles) * 10) / 10,
       contributionGbp: priced.contributionGbp,
+      ...(request.ownerTest ? { test: true as const } : {}),
     };
     return {
       reason: "offer",
@@ -595,7 +705,7 @@ export async function markSmartJourneyOfferShown(env: SjOffersEnv, token: unknow
   const secret = env.QUOTE_RECEIPT_SECRET?.trim() ?? "";
   if (!secret) return { counted: false };
   const v = await verifyOffer(token, secret, (deps.now ?? (() => new Date()))().getTime()).catch(() => null);
-  if (!v || !v.ok || v.claims.corridor !== "belfast-dublin") return { counted: false };
+  if (!v || !v.ok || (v.claims.corridor !== "belfast-dublin" && v.claims.corridor !== "service-area")) return { counted: false };
   const counted = await within(recordPilotOfferShown(deps.reportStore ?? env.TRACKING_STORE, v.claims.pickupDate, v.claims.id), SJ_OFFER_BUDGET.recordMs, false);
   return { counted };
 }
@@ -640,15 +750,17 @@ export async function decideSmartJourneyCheckout(env: SjOffersEnv, input: { toke
   const c = v.claims;
   // Pilot emergency stop (or the pilot switched off): unpaid pilot offers cannot be paid, at once.
   const pilot = await readCorridorPilot(env.TRACKING_STORE);
-  if (c.corridor === "belfast-dublin" && !corridorPilotLive(pilot)) return gone("pilot_stopped");
+  if (!corridorPilotLive(pilot)) return gone("pilot_stopped");
   // The stop as the reservation ledger holds it: one place, the same everywhere at once (the setting above is a KV
   // value and can lag at other locations). If it cannot be read, the fare is refused: a discounted checkout never
   // starts on a stop that could not be verified. The claim itself checks again, in the same step that takes the time.
   const central = await readDiscountStop(env);
   if (!central) return gone("stop_unverified");
   if (central.stopped) return gone("pilot_stopped");
-  // Until the wider rollout, only pilot offers can be paid.
-  if (c.corridor !== "belfast-dublin") return gone("not_pilot");
+  // Only offers made under the current area rules can be paid (21 Dec 2026): a corridor offer while the whole area is
+  // chosen is still inside it, but a whole-area offer is refused once the owner narrows the area to Belfast–Dublin.
+  if (c.corridor !== "belfast-dublin" && c.corridor !== "service-area") return gone("not_pilot");
+  if (c.corridor === "service-area" && pilot.area !== "service") return gone("outside_area");
   const expected = journeyOf(input.receipt);
   if (JSON.stringify(c.journey) !== JSON.stringify(expected)) return gone("journey_mismatch");
   // The offer is paid only with the receipt fare it was worked out from (independent review of #1244, round 2): the

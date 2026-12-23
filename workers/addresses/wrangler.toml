@@ -195,6 +195,11 @@ BESPOKE_QUOTES_ENABLED = "1"
 # activates Events by setting this to "1" together with NEXT_PUBLIC_EVENTS_REQUEST_PAGES=1 in the
 # website build (deploy-pages.yml). Neither is set to on without his explicit approval.
 EVENT_REQUESTS_ENABLED = "1"
+# Instant Saloon / Estate price and Stripe payment on the Down Royal Boxing Day form (events listed in
+# shared/event-instant-booking.ts). ON since the owner's go-live, 22 Dec 2026; the website build needs
+# NEXT_PUBLIC_EVENT_INSTANT_BOOKING=1 as well. "0" = the form sends a personalised quotation request, as before.
+# Rollback: "0". Bookings already paid carry on unchanged.
+EVENT_INSTANT_BOOKING = "1"
 # Smart Quote & Approval Centre, Stage 2: private recommended fares on the owner's enquiry cards.
 # OFF until the owner approves switching it on. "0" = the routes answer 404 and the cards show nothing new.
 # It never contacts a customer and never changes a price, quotation, booking, payment or setting.
@@ -304,6 +309,13 @@ BOOKING_RESERVATIONS_MODE = "enforce"
 SMART_JOURNEY_SELF_CHECK = "1"
 # The mode the owner has approved (the self-check reports any other). Change together with BOOKING_RESERVATIONS_MODE.
 SMART_JOURNEY_EXPECTED_MODE = "enforce"
+# Customer fares approved and switched on by Colin, 22 Dec 2026: the self-check treats them as normal.
+SMART_JOURNEY_EXPECTED_OFFERS = "1"
+# Smart Journey customer fares allowed on this server (whole service area, or Belfast–Dublin only, as the owner chooses
+# in the dashboard). Approved by Colin, 22 Dec 2026. Fares still need, in the Owner Dashboard, Smart Journey
+# on, the customer fares switch on and "Smart Journey fares" on; the emergency stop and the customer fares switch turn
+# them off at once without a deploy. To withdraw the permission: delete this line (or revert the PR).
+SMART_JOURNEY_OFFERS = "1"
 # Google review sequence, booking-form line ("After your journey we may email or WhatsApp you to ask
 # for a Google review." with a "No thanks" box). Owner approval 19 Dec 2026: the line and its
 # privacy-policy paragraph are built into the website (NEXT_PUBLIC_REVIEW_NOTICE=1 in deploy-pages.yml).
@@ -348,6 +360,8 @@ crons = ["*/5 * * * *", "30 * * * *"]
 # jobs are visible. No cron, no production traffic, no production flag changes.
 [env.preview]
 name = "reimagined-octo-meme-sa-preview"
+# Reads the live booking store but can never change it, charge, email or message (owner, 22 Dec 2026).
+main = "src/site-preview-entry.ts"
 workers_dev = true
 preview_urls = true
 # No schedules, ever: without this line the preview inherits the live [triggers] and runs the live

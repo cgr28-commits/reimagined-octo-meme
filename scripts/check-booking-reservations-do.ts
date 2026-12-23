@@ -55,6 +55,7 @@ async function main() {
 
   const mf = new Miniflare({
     modules: true,
+    cf: false, // no lookup of Cloudflare's own details over the internet
     script: bundled.outputFiles[0].text,
     compatibilityDate: "2024-09-23",
     durableObjects: { BOOKING_RESERVATIONS: { className: "BookingReservations", useSQLite: true } },

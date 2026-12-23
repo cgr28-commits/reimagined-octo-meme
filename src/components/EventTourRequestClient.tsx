@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import EventRequestForm from "@/components/EventRequestForm";
+import { isInstantEventId } from "@/lib/event-instant-api";
 import { isRaceDayTour } from "@/lib/event-tour-style";
 import { tourPerformanceAsEvent, tourVenueGroups, type EventTourPublic } from "../../shared/event-tours";
 
@@ -63,7 +64,7 @@ export default function EventTourRequestClient({ tour }: { tour: EventTourPublic
         </p>
       </fieldset>
       <div className="mt-8">
-        <h2 className="mb-4 text-sm font-semibold uppercase tracking-widest text-emerald">2. Request a personalised quote</h2>
+        <h2 className="mb-4 text-sm font-semibold uppercase tracking-widest text-emerald">{isInstantEventId(event.id) ? "2. Your journey and price" : "2. Request a personalised quote"}</h2>
         <EventRequestForm key={event.id} event={event} />
       </div>
     </div>

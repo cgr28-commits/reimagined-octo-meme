@@ -13,6 +13,7 @@
  * The branded template supplies the approved header and footer (website and WhatsApp
  * @belfasttaxi, no telephone numbers). Golf and Business Class never use these builders.
  */
+import { RACE_DAY_WAITING_PARAGRAPHS, RACE_DAY_WAITING_TITLE } from "./race-day-waiting";
 import { renderBrandedEmail, type BrandedEmailJourney, type RenderedBrandedEmail } from "./branded-email-template";
 import type { BespokeQuoteRecord } from "./bespoke-quote";
 import { eventJourneyAfterMidnightNote, eventJourneyWhen, eventJourneysOf } from "./event-journeys";
@@ -56,6 +57,10 @@ function sharedRows(record: BespokeQuoteRecord): Array<[string, string]> {
   return rows;
 }
 
+/** Only for a booking whose customer was shown the policy before paying (shared/race-day-waiting.ts). */
+const waitingSection = (record: BespokeQuoteRecord) =>
+  record.waitingPolicy ? { sections: [{ title: RACE_DAY_WAITING_TITLE, paragraphs: [...RACE_DAY_WAITING_PARAGRAPHS] }] } : {};
+
 export function buildEventQuotationBrandedEmail(record: BespokeQuoteRecord, quoteUrl: string): RenderedBrandedEmail {
   if (!isEventEmailRecord(record)) throw new Error("Not a Concerts & Events quotation");
   if (!record.quote) throw new Error("No quotation on record");
@@ -80,6 +85,7 @@ export function buildEventQuotationBrandedEmail(record: BespokeQuoteRecord, quot
     ],
     journeys: { title: both ? "Your journeys" : "Your journey", items: journeys },
     summary: { title: "Your request", rows: [...sharedRows(record), ["Quoted price", both ? `${amount} for both journeys` : amount], ["Reference", record.reference]] },
+    ...waitingSection(record),
     note: `Your booking is only confirmed once payment has been completed and we have confirmed it.${
       record.journey.groupVehicleRequested ? " Group and 7-seater vehicles remain subject to availability until confirmed." : ""
     }`,
@@ -112,6 +118,7 @@ export function buildEventBookingConfirmationBrandedEmail(
       rows: [["Booking reference", details.bookingReference], ...sharedRows(record), ["Quotation reference", record.reference]],
     },
     payment: { title: "Payment", rows: [["Amount paid", both ? `${amount} — paid in full for both journeys` : `${amount} — paid in full`]] },
+    ...waitingSection(record),
     closingParagraphs: ["Need to change something? Reply to this email and quote your booking reference."],
   });
 }

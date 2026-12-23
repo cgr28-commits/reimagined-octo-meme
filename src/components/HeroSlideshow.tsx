@@ -116,7 +116,7 @@ function HomepageMoreJourneys() {
 }
 
 const HOMEPAGE_INTRO =
-  "Professional, pre-booked private transfers across Northern Ireland and beyond. Whether you’re travelling to the airport, attending an event or planning a longer journey, you get your own vehicle and driver at a fixed price.";
+  "Pre-booked private transfers to Belfast International, George Best Belfast City and Dublin Airport, across Northern Ireland and Ireland. Whether you’re travelling to the airport, attending an event or planning a longer journey, you get your own vehicle and driver at a fixed price.";
 
 /**
  * Server component: static H1/copy stay outside the QuoteCard client boundary.
@@ -212,7 +212,7 @@ export default function HeroSlideshow({ heading, headingSubject, intro, introFro
             {/* Desktop homepage (owner, 17 Nov 2026): the shorter wording; shown by desktop-home-premium.css from 1200px. */}
             {introSplit ? (
               <span data-intro-desktop hidden>
-                Professional, pre-booked private airport transfers across Northern Ireland and Ireland.
+                Pre-booked private transfers to Belfast International, George Best Belfast City and Dublin Airport, across Northern Ireland and Ireland.
               </span>
             ) : null}
           </p>
@@ -229,7 +229,7 @@ export default function HeroSlideshow({ heading, headingSubject, intro, introFro
                 Tablet and desktop keep the wording above. */}
             {introSplit ? (
               <span data-d3-intro-phone hidden>
-                Professional, pre-booked private airport transfers across Northern Ireland and Ireland.
+                Pre-booked private transfers to Belfast International, George Best Belfast City and Dublin Airport, across Northern Ireland and Ireland.
               </span>
             ) : null}
           </p>
