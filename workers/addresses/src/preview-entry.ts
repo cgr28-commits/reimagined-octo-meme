@@ -16,6 +16,7 @@
  *  - Durable Object stub calls do not use global fetch and are unaffected.
  */
 
+import { rememberedGoogle } from "./preview-google-memory";
 import worker from "./index";
 import { handlePreviewEmailProof } from "./preview-email-proof";
 import { EmailIndex } from "./email-index-do";
@@ -151,6 +152,7 @@ export function installPreviewOutboundGuard(env: PreviewEnv): void {
         return block(host, `recipient not in PREVIEW_EMAIL_ALLOWLIST (${recipients.join(", ") || "none"})`);
       }
     }
+    if (host === "places.googleapis.com") return rememberedGoogle((env as { TRACKING_STORE?: KVNamespace }).TRACKING_STORE, request, original);
     return original(request);
   }) as typeof fetch;
   installedFor = signature;
