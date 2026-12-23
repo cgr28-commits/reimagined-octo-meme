@@ -43,6 +43,8 @@ const LANDING_IDENTITY: Record<string, LandingIdentity> = {
   },
   "dublin-airport-to-belfast": {
     heroBackground: { baseName: "belfast-city", widths: [960, 1920] },
+    // Titanic Belfast, edited to a dusk scene (credited on /photo-credits/) (owner, 23 Dec 2026).
+    design3HeroImageUrl: "/images/hero/optimized/titanic-belfast-dusk-960.webp",
     showRotatingCards: false,
     headingHighlight: { toAirport: "Belfast", fromAirport: "Belfast" },
     keyFacts: [

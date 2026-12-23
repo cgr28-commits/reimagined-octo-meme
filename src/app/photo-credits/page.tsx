@@ -59,7 +59,7 @@ const CREDITS: Credit[] = [
       "https://commons.wikimedia.org/wiki/File:Building_of_Titanic_Belfast_-_Belfast_-_Northern_Ireland_-_UK_(43588878982).jpg",
     licence: "CC BY 2.0",
     licenceUrl: "https://creativecommons.org/licenses/by/2.0/",
-    changes: "Cropped, resized, colour-graded and re-encoded.",
+    changes: "Cropped, resized, colour-graded and re-encoded. The dusk version is a composite: new sky, surroundings and lighting, and two foreground posts removed.",
   },
 ];
 
