@@ -490,8 +490,10 @@ async function main() {
 
   // ── Isolation: Smart Journey cannot touch prices, quotes, bookings, payments or messages ──
   {
-    const files = ["shared/smart-journey-core.ts", "shared/smart-journey-diary.ts", "shared/smart-journey-match.ts", "shared/smart-journey-records.ts"];
-    const allowed = new Set(["./served-airports", "./uk-time", "./smart-journey-core", "./smart-journey-diary", "./smart-journey-match"]);
+    const files = ["shared/smart-journey-core.ts", "shared/smart-journey-diary.ts", "shared/smart-journey-match.ts", "shared/smart-journey-records.ts", "shared/same-airport-handover.ts"];
+    const allowed = new Set(["./served-airports", "./uk-time", "./smart-journey-core", "./smart-journey-diary", "./smart-journey-match",
+      // The same-airport gap (23 Dec 2026): a pure rule, no storage or network (checked below with the others).
+      "./same-airport-handover"]);
     for (const f of files) {
       const src = readFileSync(f, "utf8");
       for (const m of src.matchAll(/from\s+"([^"]+)"/g)) assert.ok(allowed.has(m[1]), `${f} imports ${m[1]}`);

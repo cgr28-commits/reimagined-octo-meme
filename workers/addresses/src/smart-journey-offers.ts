@@ -34,6 +34,8 @@
 import { isInstantEventJourney } from "../shared/event-instant-booking";
 import { matchServedAirportCode } from "../shared/served-airports";
 import { parseLondonLocalDateTime } from "../shared/uk-time";
+import { HANDOVER_COLLECTION_WAIT_MINUTES, handoverAirport, normalizeHandover, type Handover } from "../shared/same-airport-handover";
+import { handsOverAtSameAirport } from "../shared/booking-reservations";
 import { ukOnIreland } from "../shared/smart-journey-core";
 import { roundCustomerPayableGbp } from "../shared/gbp";
 import { enquiryTypeOf, matchSmartJourneyEnquiry, type SjEnquiryType, type SjMatch } from "../shared/smart-journey-match";
@@ -145,6 +147,8 @@ export type SjOfferClaims = {
   /** The whole driver commitment reserved for this fare: travel to the passenger, the ride, onward travel, margins. */
   commitStartMs?: number;
   commitEndMs?: number;
+  /** The ride itself, for the same-airport rule. Missing: neither end is an airport. */
+  handover?: Handover;
   /** Made by the Belfast–Dublin pilot: payable only while the pilot is live (no emergency stop). */
   /** Where the offer was made: the Belfast–Dublin corridor or the whole service area (21 Dec 2026). */
   corridor?: "belfast-dublin" | "service-area";
@@ -532,7 +536,7 @@ async function findSmartJourneyOfferInner(env: SjOffersEnv, quoteReceipt: unknow
     if (fares.version !== r.pricingVersion) return { offer: null, reason: "pricing_version" };
     mark("match");
     const tMatch = Date.now();
-    const result = await matchSmartJourneyEnquiry({ diary: built.diary, enquiry, settings: built.settings, routes: built.routes, blocked: built.blocked });
+    const result = await matchSmartJourneyEnquiry({ diary: built.diary, enquiry, settings: built.settings, routes: built.routes, blocked: built.blocked, sameAirportGapMinutes: built.sameAirportGapMinutes });
     timing.matchMs = Date.now() - tMatch;
     if ("stats" in routes) timing.routes = (routes as { stats: RouteBudgetStats }).stats;
     if (result.enquiryBlockedReason) return { offer: null, reason: "blocked" };
@@ -545,7 +549,7 @@ async function findSmartJourneyOfferInner(env: SjOffersEnv, quoteReceipt: unknow
     // off, nothing here runs and every answer is as before.
     const onwardSettings = pricing.items.onward;
     const onwardMatch = onwardSettings.enabled
-      ? (await matchOnwardJourney({ diary: built.diary, enquiry, settings: built.settings, routes: built.routes, blocked: built.blocked, choices: built.choices, maxWaitMinutes: onwardSettings.maxWaitMinutes })).match
+      ? (await matchOnwardJourney({ diary: built.diary, enquiry, settings: built.settings, routes: built.routes, blocked: built.blocked, sameAirportGapMinutes: built.sameAirportGapMinutes, choices: built.choices, maxWaitMinutes: onwardSettings.maxWaitMinutes })).match
       : null;
     const matches: (SjMatch | SjOnwardMatch)[] = onwardMatch ? [...result.matches, onwardMatch] : result.matches;
 
@@ -592,8 +596,13 @@ async function findSmartJourneyOfferInner(env: SjOffersEnv, quoteReceipt: unknow
       }
       if (live.some((x) => { const p = physical(x); return p.startMs < travelEndMs && p.endMs > travelStartMs; })) return null;
       // Meet neighbouring reservations without a gap (their buffers already cover that time).
-      const prevEndMs = Math.max(-Infinity, ...live.filter((x) => x.startMs < travelStartMs).map((x) => x.endMs));
-      const nextStartMs = Math.min(Infinity, ...live.filter((x) => x.endMs > travelEndMs).map((x) => x.startMs));
+      // Next to a job that ends (or starts) at this same airport, the margins may be shared: only its journey counts, and
+      // the owner's gap between them is checked here and again by the ledger (same-airport rule, 23 Dec 2026).
+      const handover = normalizeHandover({ from: handoverAirport(r.pickupAddress), to: handoverAirport(r.dropoffAddress), pickupMs: rideStartMs, endsByMs: rideStartMs + (Math.max(m.extraWaitingMinutes ?? 0, handoverAirport(r.pickupAddress) ? HANDOVER_COLLECTION_WAIT_MINUTES : 0) + m.routes.passenger.minutes) * 60_000 });
+      const ride = { driver: OWNER_DRIVER, vehicle: OWNER_CAR, startMs: rideStartMs, endMs: rideEndMs, handover, sameAirportGapMinutes: built.sameAirportGapMinutes };
+      const besides = (x: (typeof live)[number]) => Boolean(x.handover) && handsOverAtSameAirport({ ...x, createdAtMs: 0 }, ride);
+      const prevEndMs = Math.max(-Infinity, ...live.filter((x) => x.startMs < travelStartMs).map((x) => (besides(x) && x.handover!.pickupMs < rideStartMs ? x.handover!.endsByMs : x.endMs)));
+      const nextStartMs = Math.min(Infinity, ...live.filter((x) => x.endMs > travelEndMs).map((x) => (besides(x) && x.handover!.pickupMs > rideStartMs ? x.handover!.pickupMs : x.startMs)));
       const commitStartMs = Math.min(travelStartMs, Math.max(travelStartMs - SJ_COMMIT_MARGIN_MS, prevEndMs));
       // An onward fare with room for another job after it reserves the ride alone, as an ordinary booking does: the owner
       // is not assumed to be driving home. With a commitment close behind it, the drive on to that is reserved too.
@@ -603,7 +612,7 @@ async function findSmartJourneyOfferInner(env: SjOffersEnv, quoteReceipt: unknow
       const startMs = Math.max(commitStartMs, prevEndMs);
       const endMs = Math.min(commitEndMs, nextStartMs);
       if (startMs > rideStartMs || endMs < rideEndMs) return null;
-      return { rideStartMs, rideEndMs, commitStartMs: startMs, commitEndMs: endMs };
+      return { rideStartMs, rideEndMs, commitStartMs: startMs, commitEndMs: endMs, handover };
     };
     const timed = matches
       .map((m) => ({ m, commitment: commitmentFor(m) }))
@@ -684,6 +693,7 @@ async function findSmartJourneyOfferInner(env: SjOffersEnv, quoteReceipt: unknow
       rideEndMs,
       commitStartMs,
       commitEndMs,
+      ...(best.commitment.handover ? { handover: best.commitment.handover } : {}),
       corridor: corridor.scope,
     };
     // Pilot reporting: journey areas, prices and mileage only (no customer details).
@@ -756,7 +766,7 @@ export type SjCheckoutDecision =
       tripTime: string;
       fields: SmartJourneyBookingFields;
       claim: SmartJourneyClaim;
-      interval: { startMs: number; endMs: number };
+      interval: { startMs: number; endMs: number; handover?: Handover | null };
     }
   | { ok: false; message: string; reason: string };
 
@@ -833,6 +843,6 @@ export async function decideSmartJourneyCheckout(env: SjOffersEnv, input: { toke
       driveKey: c.driveKey,
     },
     claim: { opportunityId: c.opportunityId, sourceRefs: c.sourceRefs, ifDriverVersion: c.driverVersion },
-    interval: { startMs: c.commitStartMs ?? c.rideStartMs, endMs: c.commitEndMs ?? c.rideEndMs },
+    interval: { startMs: c.commitStartMs ?? c.rideStartMs, endMs: c.commitEndMs ?? c.rideEndMs, handover: normalizeHandover(c.handover) },
   };
 }

@@ -19,7 +19,7 @@
 import { parseLondonLocalDateTime } from "./uk-time";
 import { areaOfPlace, lowerBoundMinutes, round1, ukOnIreland, wholelyWithinRoi, type SjPlace, type SjRoute, type SjRouteProvider, type SmartJourneySettings } from "./smart-journey-core";
 import type { SjDiary, SjMovementChoice } from "./smart-journey-diary";
-import { duration, type SjBlockedPeriod, type SjEnquiry, type SjMatch } from "./smart-journey-match";
+import { duration, sameAirport, type SjBlockedPeriod, type SjEnquiry, type SjMatch } from "./smart-journey-match";
 
 export type SjOnwardMatch = Omit<SjMatch, "movementKind"> & {
   movementKind: "onward";
@@ -68,6 +68,8 @@ export async function matchOnwardJourney(input: {
   choices?: Record<string, SjMovementChoice & { setAt?: string }>;
   /** Longest wait between the job ending and the onward pickup. */
   maxWaitMinutes: number;
+  /** The owner's same-airport gap. Left out: the usual margins everywhere. */
+  sameAirportGapMinutes?: number | null;
 }): Promise<SjOnwardResult> {
   const { diary, enquiry, settings: s, routes } = input;
   const none = (reason: string): SjOnwardResult => ({ match: null, reason });
@@ -125,15 +127,22 @@ export async function matchOnwardJourney(input: {
   ]);
   if ([toPickup, passenger, toHome, ...(toNext ? [toNext] : [])].some((r) => r.source !== "road")) return none("route not verified by road");
   if (toPickup.miles > s.goodMaxExtraMiles || toPickup.minutes > s.goodMaxExtraMinutes) return none("too far from where the job before it ends");
-  const readyMs = after.endMs + (toPickup.minutes + s.safetyMarginMinutes) * MIN;
+  const gap = typeof input.sameAirportGapMinutes === "number" ? input.sameAirportGapMinutes : null;
+  // Already at that airport: the owner's single gap from the drop-off to the landing (23 Dec 2026).
+  const collectedThere = gap !== null && sameAirport(after.to, enquiry.from);
+  const readyMs = after.endMs + (collectedThere ? gap! : toPickup.minutes + s.safetyMarginMinutes) * MIN;
   if (pickupMs < readyMs) return none(`the car can't be sure to be there before ${hhmm(readyMs)}`);
 
   const rideEndMs = pickupMs + (waitMin + passenger.minutes) * MIN;
   let spareMinutes: number | null = null;
+  let bufferBefore = 0;
   if (next) {
     if (!toNext) return none("the next commitment has no map position");
-    spareMinutes = Math.floor((next.startMs - rideEndMs) / MIN) - toNext.minutes - next.bufferMin;
-    if (spareMinutes < s.goodMinSpareMinutes) return none("not enough time to reach the next commitment safely");
+    // Dropped off at the airport the next job starts from: the same single gap, unless he set a longer one on that job.
+    const handsOver = gap !== null && next.job && sameAirport(enquiry.to, next.from) && next.bufferMin <= s.safetyMarginMinutes;
+    bufferBefore = handsOver ? gap! : next.bufferMin;
+    spareMinutes = Math.floor((next.startMs - rideEndMs) / MIN) - (handsOver ? 0 : toNext.minutes) - bufferBefore;
+    if (spareMinutes < (handsOver ? 0 : s.goodMinSpareMinutes)) return none("not enough time to reach the next commitment safely");
   }
   // The drive afterwards: on to the next commitment, or home when nothing is booked. Never through time he has closed.
   const onwardRoute = toNext ?? toHome;
@@ -144,7 +153,7 @@ export async function matchOnwardJourney(input: {
   const lastMiles = Math.max(toHome.miles, toNext?.miles ?? 0);
   const reasons = [
     `follows your job ending by ${hhmm(after.endMs)}, ${toPickup.miles} miles away${roiReturn ? ", on the way back to Northern Ireland" : ""}`,
-    spareMinutes === null ? "nothing booked after it" : `${duration(spareMinutes)} to spare before the next commitment, after the ${next!.bufferMin}-min buffer`,
+    spareMinutes === null ? "nothing booked after it" : `${duration(spareMinutes)} to spare before the next commitment, after the ${bufferBefore}-min buffer`,
   ];
   return {
     reason: "fits",

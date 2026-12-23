@@ -14,7 +14,7 @@ import { CustomerSmartAvailabilityBlocked } from "@/components/CustomerSmartAvai
 import { OwnerNoAvailabilityBlocked } from "@/components/OwnerNoAvailabilityBlocked";
 import { isCustomerSmartAvailabilityBlockMessage } from "@/lib/customer-smart-availability-client";
 import { isOwnerNoAvailabilityMessage } from "../../../shared/booking-notice";
-import { useCustomerSmartAvailabilityPreflight } from "@/lib/use-customer-smart-availability-preflight";
+import { NO_BLOCK_DETAIL, useCustomerSmartAvailabilityPreflight, type AvailabilityBlockDetail } from "@/lib/use-customer-smart-availability-preflight";
 import type { CustomerPublicAlternativeTime } from "../../../shared/customer-smart-availability";
 import {
   buildPaymentRedirectUrl,
@@ -97,6 +97,7 @@ function PersonalQuoteInner() {
   const [token, setToken] = useState(() => searchParams.get("t")?.trim() ?? "");
   const [quote, setQuote] = useState<PersonalQuotePublicSummary | null>(null);
   const [error, setError] = useState("");
+  const [blockDetail, setBlockDetail] = useState<AvailabilityBlockDetail>(NO_BLOCK_DETAIL);
   const [availabilityAlternatives, setAvailabilityAlternatives] = useState<
     CustomerPublicAlternativeTime[]
   >([]);
@@ -350,12 +351,18 @@ function PersonalQuoteInner() {
   }, [currentLivePrice, expressSelection, expressDropOffSelected]);
 
   const handleAvailabilityBlocked = useCallback(
-    (message: string, alternativeTimes: CustomerPublicAlternativeTime[]) => {
+    (message: string, alternativeTimes: CustomerPublicAlternativeTime[], detail: AvailabilityBlockDetail) => {
       setError(message);
       setAvailabilityAlternatives(alternativeTimes);
+      setBlockDetail(detail);
     },
     [],
   );
+  const handleAvailabilityFree = useCallback((shownMessage: string) => {
+    setError((prev) => (isCustomerSmartAvailabilityBlockMessage(prev) || (shownMessage && prev === shownMessage) ? "" : prev));
+    setAvailabilityAlternatives([]);
+    setBlockDetail(NO_BLOCK_DETAIL);
+  }, []);
 
   useCustomerSmartAvailabilityPreflight(
     quote
@@ -373,10 +380,11 @@ function PersonalQuoteInner() {
         }
       : null,
     handleAvailabilityBlocked,
+    handleAvailabilityFree,
   );
 
   function focusPersonalQuoteTime() {
-    document.getElementById("personal-quote-time")?.focus();
+    document.getElementById(blockDetail.blockedLeg === "return" ? "personal-quote-return-time" : "personal-quote-time")?.focus();
   }
 
   function applyAvailabilityAlternative(option: CustomerPublicAlternativeTime) {
@@ -738,10 +746,15 @@ function PersonalQuoteInner() {
         <div id="customer-smart-availability-blocked" className="mt-5">
           <CustomerSmartAvailabilityBlocked
             message={error}
-            requestedTripTime={tripTime}
+            requestedTripTime={blockDetail.blockedLeg === "return" ? returnTime : tripTime}
+            nextAvailableTime={blockDetail.nextAvailableTime}
+            nextTimeIsLanding={Boolean(blockDetail.blockedLeg === "return" ? (quote?.expressDropOffAirport ?? airportMeta.airportCode) && !airportMeta.isFromAirport : airportMeta.isFromAirport)}
+            blockedLeg={blockDetail.blockedLeg}
+            dayFull={blockDetail.dayFull}
             alternativeTimes={availabilityAlternatives}
             onSelectAlternative={applyAvailabilityAlternative}
             onChooseAnotherTime={focusPersonalQuoteTime}
+            onChooseAnotherDate={() => document.getElementById(blockDetail.blockedLeg === "return" ? "personal-quote-return-date" : "personal-quote-date")?.focus()}
           />
         </div>
       ) : null}
@@ -870,6 +883,7 @@ function PersonalQuoteInner() {
             <label className="block text-sm text-white/80">
               Return date
               <input
+                id="personal-quote-return-date"
                 required
                 type="date"
                 value={returnDate}
@@ -880,6 +894,7 @@ function PersonalQuoteInner() {
             <label className="block text-sm text-white/80">
               Return time
               <input
+                id="personal-quote-return-time"
                 required
                 type="time"
                 value={returnTime}

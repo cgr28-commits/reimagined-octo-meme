@@ -5,6 +5,7 @@ import {
   CUSTOMER_CHOOSE_ANOTHER_TIME_LABEL,
   CUSTOMER_OTHER_TIMES_HEADING,
   CUSTOMER_SELECT_TIME_HINT,
+  CUSTOMER_SMART_AVAILABILITY_NO_TIMES_LEFT_MESSAGE,
   CUSTOMER_SMART_AVAILABILITY_UNAVAILABLE_MESSAGE,
   CUSTOMER_WHATSAPP_SECONDARY_MESSAGE,
   formatCustomerClock,
@@ -25,6 +26,11 @@ export function CustomerSmartAvailabilityBlocked({
   message = CUSTOMER_SMART_AVAILABILITY_UNAVAILABLE_MESSAGE,
   requestedTripTime,
   alternativeTimes = [],
+  nextAvailableTime = null,
+  nextTimeIsLanding = false,
+  blockedLeg = "outbound",
+  dayFull: dayFullSaid = false,
+  anotherTimeLabel = CUSTOMER_CHOOSE_ANOTHER_TIME_LABEL,
   onSelectAlternative,
   onChooseAnotherTime,
   onChooseAnotherDate,
@@ -33,6 +39,15 @@ export function CustomerSmartAvailabilityBlocked({
   message?: string;
   requestedTripTime?: string;
   alternativeTimes?: CustomerPublicAlternativeTime[];
+  /** The first free time later that day. Words only: on an airport collection, tapping it would replace the flight's time. */
+  nextAvailableTime?: CustomerPublicAlternativeTime | null;
+  /** An airport collection: its time is when the flight lands, not when the driver meets the customer. */
+  nextTimeIsLanding?: boolean;
+  /** Which journey can't be done. `requestedTripTime` is that journey's time. */
+  blockedLeg?: "outbound" | "return";
+  /** Nothing is left that day (some vehicles have their own wording, so it is not read from the message alone). */
+  dayFull?: boolean;
+  anotherTimeLabel?: string;
   onSelectAlternative?: (option: CustomerPublicAlternativeTime) => void;
   onChooseAnotherTime?: () => void;
   onChooseAnotherDate?: () => void;
@@ -43,7 +58,11 @@ export function CustomerSmartAvailabilityBlocked({
     alternativeTimes,
   );
   const hasAlternatives = orderedTimes.length > 0 && Boolean(onSelectAlternative);
-  const chooseAnotherDate = onChooseAnotherDate ?? (!hasAlternatives ? onChooseAnotherTime : undefined);
+  // Only this time is taken, so the customer is given a time, never sent to another date (owner, 23 Dec 2026). Another
+  // date is offered only when the day has nothing left.
+  const dayFull = dayFullSaid || message === CUSTOMER_SMART_AVAILABILITY_NO_TIMES_LEFT_MESSAGE;
+  const offerAnotherTime = Boolean(onChooseAnotherTime) && (hasAlternatives || !dayFull);
+  const chooseAnotherDate = dayFull ? (onChooseAnotherDate ?? onChooseAnotherTime) : undefined;
 
   return (
     <div
@@ -56,6 +75,9 @@ export function CustomerSmartAvailabilityBlocked({
       <p className="rounded-lg border px-4 py-3 text-sm font-semibold leading-relaxed sm:text-base" style={{ background: "#FDECEC", borderColor: "#E9A3A3", color: "#8A1C1C", WebkitTextFillColor: "#8A1C1C" }}>
         {message}
       </p>
+      {blockedLeg === "return" ? (
+        <p className="text-sm font-semibold sm:text-base" style={INK} data-blocked-leg="return">This is your return journey.</p>
+      ) : null}
       {hasAlternatives ? (
         <div className="space-y-2">
           <p className="text-sm font-semibold sm:text-base" style={INK}>{CUSTOMER_OTHER_TIMES_HEADING}</p>
@@ -79,18 +101,30 @@ export function CustomerSmartAvailabilityBlocked({
           </div>
         </div>
       ) : null}
-      {hasAlternatives && onChooseAnotherTime ? (
+      {hasAlternatives ? (
+        <p className="text-sm leading-relaxed" style={SOFT}>{CUSTOMER_SELECT_TIME_HINT}</p>
+      ) : null}
+      {!hasAlternatives && !dayFull && nextAvailableTime && formatCustomerClock(nextAvailableTime.tripTime) > formatCustomerClock(requestedTripTime || "") ? (
+        <div>
+          <p className="text-base font-semibold" style={INK} data-next-available-time>
+            Next available collection time: {formatCustomerClock(nextAvailableTime.tripTime)}
+          </p>
+          {nextTimeIsLanding ? (
+            <p className="mt-1 text-sm leading-relaxed" style={SOFT} data-next-time-is-landing>
+              For a flight landing at {formatCustomerClock(nextAvailableTime.tripTime)} or later. Enter the time your flight lands.
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+      {offerAnotherTime ? (
         <button
           type="button"
           onClick={onChooseAnotherTime}
           className="min-h-12 w-full rounded-lg border px-4 py-3 text-base font-semibold"
           style={PLAIN_BUTTON}
         >
-          {CUSTOMER_CHOOSE_ANOTHER_TIME_LABEL}
+          {anotherTimeLabel}
         </button>
-      ) : null}
-      {hasAlternatives ? (
-        <p className="text-sm leading-relaxed" style={SOFT}>{CUSTOMER_SELECT_TIME_HINT}</p>
       ) : null}
       {!hasAlternatives && chooseAnotherDate ? (
         <button
