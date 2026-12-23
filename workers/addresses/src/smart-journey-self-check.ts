@@ -25,7 +25,7 @@
  * Reports name bookings by the last 8 characters of the payment reference and the pickup time only:
  * no names, emails, phone numbers or addresses.
  */
-import { occupancyClaimsForBooking, ledgerKey, OWNER_DRIVER, type OccupancyClaim } from "../shared/booking-occupancy";
+import { occupancyClaimsForBooking, ledgerKey, OCCUPANCY_DEFAULTS, OWNER_DRIVER, type OccupancyClaim } from "../shared/booking-occupancy";
 import type { Reservation } from "../shared/booking-reservations";
 import { resolveOperationalStatus } from "../shared/refund-ops";
 
@@ -126,6 +126,16 @@ export function bookingInactive(b: SelfCheckBooking): boolean {
 }
 
 const overlaps = (a: { startMs: number; endMs: number }, b: { startMs: number; endMs: number }) => a.startMs < b.endMs && b.startMs < a.endMs;
+/**
+ * A paid Smart Journey booking holds its time as one entry of its own kind: the commitment its fare was offered on (from
+ * where the car sets off, sometimes on to the next job), not the ordinary window of its journey. So its start and end are
+ * not compared with that window. What matters is that it holds the customer's whole ride, from pickup to the end of the
+ * journey, any airport waiting included. One that holds less is reported (owner decision, 23 Dec 2026).
+ */
+const isSmartJourney = (e: SelfCheckLedgerEntry) => e.kind === "smart_journey";
+const MARGIN_MS = OCCUPANCY_DEFAULTS.safetyMarginMinutes * 60_000;
+const rideOf = (c: OccupancyClaim) => ({ startMs: c.startMs + MARGIN_MS, endMs: c.endMs - MARGIN_MS });
+const holdsRide = (e: SelfCheckLedgerEntry, c: OccupancyClaim) => e.startMs <= rideOf(c).startMs && e.endMs >= rideOf(c).endMs;
 const isOpen = (r: SelfCheckLedgerEntry) => r.stage !== "released" && r.stage !== "invalidated";
 
 /** Pure comparison of bookings against the ledger. Never throws on odd data. */
@@ -157,7 +167,8 @@ export function compareBookingsWithLedger(input: SelfCheckInputs): SelfCheckRepo
     });
 
   const open = input.ledger.filter(isOpen);
-  const bookingEntries = open.filter((r) => r.kind === "booking");
+  // Every entry that can belong to a paid booking: ordinary ones and Smart Journey ones.
+  const bookingEntries = open.filter((r) => r.kind === "booking" || isSmartJourney(r));
   const byPayment = new Map<string, SelfCheckLedgerEntry[]>();
   for (const r of bookingEntries) {
     if (!r.paymentReference) continue;
@@ -197,7 +208,13 @@ export function compareBookingsWithLedger(input: SelfCheckInputs): SelfCheckRepo
       const flagEstimate = (actualEntry: SelfCheckLedgerEntry | null) => {
         if (c.durationSource === "stored") return;
         const extras = Math.round((c.endMs - c.startMs) / 60_000) - c.journeyMinutes; // margins + airport waiting
-        const actual = actualEntry ? Math.round((actualEntry.endMs - actualEntry.startMs) / 60_000) - extras : null;
+        // A Smart Journey entry also holds other driving, which is not this ride: only what it holds of the ride counts.
+        const held = actualEntry
+          ? isSmartJourney(actualEntry)
+            ? Math.max(0, Math.min(actualEntry.endMs, rideOf(c).endMs) - Math.max(actualEntry.startMs, rideOf(c).startMs)) + 2 * MARGIN_MS
+            : actualEntry.endMs - actualEntry.startMs
+          : null;
+        const actual = held === null ? null : Math.round(held / 60_000) - extras;
         const kind = c.durationSource === "estimated" ? `estimated road time is ${c.journeyMinutes} min` : `route could not be placed; the safe allowance is ${c.journeyMinutes} min`;
         const cover = actual === null
           ? "no reservation holds it"
@@ -228,7 +245,7 @@ export function compareBookingsWithLedger(input: SelfCheckInputs): SelfCheckRepo
         );
         if (elsewhere.length) {
           for (const e of elsewhere) accounted.add(e.id);
-          add({ type: "stale_time", key: `stale_time:${short(b.paymentReference)}:${c.leg}:${c.startMs}`, ref: short(b.paymentReference), leg: c.leg, when, detail: `Reserved for ${fmt(elsewhere[0].startMs + 30 * 60_000)} instead of the booked time.` });
+          add({ type: "stale_time", key: `stale_time:${short(b.paymentReference)}:${c.leg}:${c.startMs}`, ref: short(b.paymentReference), leg: c.leg, when, detail: isSmartJourney(elsewhere[0]) ? `Smart Journey reservation is for ${fmt(elsewhere[0].startMs)}–${fmt(elsewhere[0].endMs)}, not the booked time.` : `Reserved for ${fmt(elsewhere[0].startMs + 30 * 60_000)} instead of the booked time.` });
         } else {
           add({ type: "missing", key: `missing:${short(b.paymentReference)}:${c.leg}:${c.startMs}`, ref: short(b.paymentReference), leg: c.leg, when, detail: "No reservation recorded for this journey." });
         }
@@ -239,7 +256,11 @@ export function compareBookingsWithLedger(input: SelfCheckInputs): SelfCheckRepo
         add({ type: "duplicate", key: `duplicate:${short(b.paymentReference)}:${c.leg}:${c.startMs}`, ref: short(b.paymentReference), leg: c.leg, when, detail: `${confirmed.length} reservations for one journey.` });
       const e = confirmed[0];
       flagEstimate(e);
-      if (e.startMs !== c.startMs || e.endMs !== c.endMs)
+      if (isSmartJourney(e)) {
+        const ride = rideOf(c);
+        if (!holdsRide(e, c))
+          add({ type: "stale_time", key: `stale_time:${e.id}:${c.startMs}:${c.endMs}`, ref: short(b.paymentReference), leg: c.leg, when, detail: `Smart Journey reservation holds ${fmt(e.startMs)}–${fmt(e.endMs)}, but the ride is ${fmt(ride.startMs)}–${fmt(ride.endMs)}: part of it is not protected.` });
+      } else if (e.startMs !== c.startMs || e.endMs !== c.endMs)
         add({ type: "stale_time", key: `stale_time:${e.id}:${c.startMs}`, ref: short(b.paymentReference), leg: c.leg, when, detail: `Reserved ${fmt(e.startMs)}–${fmt(e.endMs)}, booking needs ${fmt(c.startMs)}–${fmt(c.endMs)}.` });
       const accepted = input.acceptedDrivers.get(`${b.paymentReference}:${c.leg}`);
       const expected = ledgerKey(accepted || OWNER_DRIVER, OWNER_DRIVER);

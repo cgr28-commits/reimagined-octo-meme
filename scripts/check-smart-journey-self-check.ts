@@ -108,6 +108,48 @@ const types = (r: ReturnType<typeof compareBookingsWithLedger>) => r.issues.map(
   assert.deepEqual(types(compareBookingsWithLedger(base({ bookings: [d] as never, ledger: [entryFor(d), entryFor(d)] }))), ["duplicate"]);
   ok("duplicate reservation");
 
+  // Smart Journey: one entry of its own kind holds the ride and the driving around it (owner decision, 23 Dec 2026).
+  {
+    const b = booking("PAY-SJRN-0001", "10:00");
+    const std = entryFor(b); // 09:30 to 11:00 around a 10:00 to 10:30 ride
+    const min = 60_000;
+    const sj = (over: Partial<SelfCheckLedgerEntry> = {}) => ({ ...std, id: `sj${++n}`, kind: "smart_journey" as const, opportunityId: "drive@day", sourceRefs: ["PAY-SRC"], idempotencyKey: "chk:sj", ...over });
+    const run = (ledger: SelfCheckLedgerEntry[], bookings: unknown[] = [b], over: Partial<SelfCheckInputs> = {}) => compareBookingsWithLedger(base({ bookings: bookings as never, ledger, ...over }));
+    assert.equal(run([sj()]).ok, true);
+    assert.equal(run([sj({ startMs: std.startMs - 40 * min, endMs: std.endMs + 90 * min })]).ok, true, "longer: the drive there and on to the next job");
+    assert.equal(run([sj({ startMs: std.startMs + 25 * min, endMs: std.endMs - 30 * min })]).ok, true, "tighter margins, whole ride held");
+    assert.deepEqual(types(run([sj({ startMs: std.startMs + 31 * min })])), ["stale_time"], "starts a minute after the pickup");
+    const short = run([sj({ endMs: std.endMs - 31 * min })]);
+    assert.deepEqual(types(short), ["stale_time"], "ends a minute before the ride does");
+    assert.match(short.issues[0].detail, /part of it is not protected/);
+    for (const stage of ["held", "processing", "released", "invalidated"] as const)
+      assert.ok(types(run([sj({ stage, expiresAtMs: NOW + 60 * min })])).includes("missing"), `${stage}: not a confirmed reservation`);
+    assert.deepEqual(types(run([sj({ paymentReference: "PAY-ELSE-0001" })])), ["missing", "unknown"], "another payment's entry never counts");
+    assert.deepEqual(types(run([sj({ paymentReference: null })])), ["missing"]);
+    const far = run([sj({ startMs: std.startMs + 6 * 60 * min, endMs: std.endMs + 6 * 60 * min })]);
+    assert.deepEqual(types(far), ["stale_time"], "held for another time");
+    assert.deepEqual(types(run([sj(), std])), ["duplicate"]);
+    assert.deepEqual(types(run([sj({ driver: "gary" })])), ["wrong_driver"]);
+    assert.deepEqual(types(run([sj()], [booking("PAY-SJRN-0001", "10:00", { status: "refunded" })])), ["cancelled"]);
+    const flagged = sj({ conflict: { reason: "overlaps", withIds: ["x"] } as never });
+    assert.deepEqual(types(run([flagged, { ...std, id: "x", paymentReference: "PAY-OTHR-0001" }], [b, booking("PAY-OTHR-0001", "10:00")])), ["real_clash"]);
+    assert.deepEqual(types(run([sj()], [b], { mode: "off" })), ["settings"]);
+    // An airport collection: the hour's waiting is part of what must be held.
+    const air = booking("PAY-SJRN-0002", "10:00", { pickupLabel: "Belfast International Airport", airportCode: "BFS", isFromAirport: true });
+    const airStd = entryFor(air);
+    assert.equal(run([{ ...airStd, kind: "smart_journey" }], [air]).ok, true);
+    assert.deepEqual(types(run([{ ...airStd, kind: "smart_journey", endMs: airStd.endMs - 45 * min }], [air])), ["stale_time"]);
+    // No stored road time: still flagged as an estimate, and other driving the entry holds never hides a short ride.
+    const est = booking("PAY-SJRN-0003", "10:00", { routeDurationMinutes: null });
+    const estStd = entryFor(est);
+    const whole = run([{ ...estStd, kind: "smart_journey", startMs: estStd.startMs - 60 * min, endMs: estStd.endMs + 60 * min }], [est]);
+    assert.deepEqual(types(whole), ["estimated_duration"]);
+    assert.equal(whole.issues[0].actualMinutes, whole.issues[0].proposedMinutes);
+    const cut = run([{ ...estStd, kind: "smart_journey", startMs: estStd.startMs - 60 * min, endMs: estStd.endMs - 40 * min }], [est]);
+    assert.equal(cut.issues.find((x) => x.type === "estimated_duration")!.shortfallMinutes, 10);
+    ok("paid Smart Journey reservation recognised when it holds the whole ride; missing, short, moved, duplicate, wrong driver, cancelled, clash and settings all still reported");
+  }
+
   const moved = booking("PAY-MOVE-0001", "16:00");
   const old = entryFor(booking("PAY-MOVE-0001", "10:00"));
   assert.deepEqual(types(compareBookingsWithLedger(base({ bookings: [moved] as never, ledger: [old] }))), ["stale_time"]);
