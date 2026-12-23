@@ -166,6 +166,7 @@ const types = (r: ReturnType<typeof compareBookingsWithLedger>) => r.issues.map(
     assert.equal(run([jobEntry], [], { manual: [job] }).ok, true, "his own journey, exactly protected: no 'unknown payment'");
     assert.deepEqual(types(run([jobEntry], [], { manual: [] })), ["unknown"], "a journey he no longer has");
     assert.deepEqual(types(run([jobEntry], [], { manual: [{ ...job, fromMs: job.fromMs + min }] })), ["unknown"], "held at an old time");
+    assert.deepEqual(types(run([jobEntry], [], { manual: [{ ...job, kind: "planned_empty" }] })), ["unknown"], "now a planned empty drive, which protects no time");
     // No stored road time: still flagged as an estimate, and other driving the entry holds never hides a short ride.
     const est = booking("PAY-SJRN-0003", "10:00", { routeDurationMinutes: null });
     const estStd = entryFor(est);

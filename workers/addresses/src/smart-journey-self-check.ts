@@ -324,8 +324,8 @@ export function compareBookingsWithLedger(input: SelfCheckInputs): SelfCheckRepo
   for (const e of bookingEntries) {
     if (accounted.has(e.id) || e.endMs <= nowMs) continue;
     // An owner-entered journey is protected under its own "manual:" key, not a payment. It is right only while it is exactly
-    // the time that journey should hold; otherwise it is reported like any other.
-    if (String(e.idempotencyKey ?? "").startsWith("manual:") && (input.manual ?? []).some((m) => e.idempotencyKey!.startsWith(`manual:${m.id}:`) && m.fromMs === e.startMs && m.endMs === e.endMs)) continue;
+    // the time that journey should hold (a planned empty drive holds none); otherwise it is reported like any other.
+    if (String(e.idempotencyKey ?? "").startsWith("manual:") && (input.manual ?? []).some((m) => m.kind !== "planned_empty" && e.idempotencyKey!.startsWith(`manual:${m.id}:`) && m.fromMs === e.startMs && m.endMs === e.endMs)) continue;
     if ((e.stage === "confirmed" || e.stage === "processing") && e.paymentReference && !known.has(e.paymentReference))
       add({ type: "unknown", key: `unknown:${e.id}`, ref: short(e.paymentReference), when: fmt(e.startMs), detail: "Reserved time for a payment that is not among the upcoming bookings." });
   }
