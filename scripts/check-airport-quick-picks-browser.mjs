@@ -180,7 +180,15 @@ function watchErrors(page, errors) {
 
 /** Opens a page and waits until the quote form is interactive (React has attached its handlers). */
 async function open(page, pagePath) {
-  await page.goto(base + pagePath, { waitUntil: 'load' });
+  // The pointer stays where it last tapped: move it away, or the button under it shows its hover colours.
+  await page.mouse.move(0, 0);
+  const go = () => page.goto(base + pagePath, { waitUntil: 'load' });
+  // WebKit's own test browser sometimes fails a navigation made while the last page is still loading: try once more.
+  await go().catch((error) => {
+    if (!/WebKit encountered an internal error/.test(error.message)) throw error;
+    console.warn(`WARN ${engine} ${pagePath}: the test browser failed to open the page, trying once more`);
+    return page.waitForTimeout(500).then(go);
+  });
   await page.locator('#quote-section-passengers').first().waitFor();
   await page.waitForFunction(() => {
     const button = document.querySelector('#quote [data-get-fixed-price]');
