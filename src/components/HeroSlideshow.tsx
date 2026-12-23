@@ -116,7 +116,7 @@ function HomepageMoreJourneys() {
 }
 
 const HOMEPAGE_INTRO =
-  "Professional, pre-booked private transfers across Northern Ireland and beyond. Whether you’re travelling to the airport, attending an event or planning a longer journey, you get your own vehicle and driver at a fixed price.";
+  "Pre-booked private transfers to Belfast International, George Best Belfast City and Dublin Airport, across Northern Ireland and Ireland. Whether you’re travelling to the airport, attending an event or planning a longer journey, you get your own vehicle and driver at a fixed price.";
 
 /**
  * Server component: static H1/copy stay outside the QuoteCard client boundary.
