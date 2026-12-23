@@ -208,8 +208,8 @@ async function main() {
     assert.equal(r.offer.timeChanged, false);
     // The customer is told what is true: the driver will be nearby, not that he is going their way anyway.
     const card = renderToStaticMarkup(createElement(SmartJourneyOfferCard, { offer: r.offer as never, chosen: false, onChoose: () => undefined, onUseNormal: () => undefined }));
-    assert.match(card, /your driver has another job ending near your pickup/);
-    assert.doesNotMatch(card, /already heading this way/);
+    assert.match(card, /Your driver has another job ending near your pickup\./);
+    assert.doesNotMatch(card, /heading this way/i);
     const c = await w.claims(r.offer.token);
     assert.ok(c.driveKey.startsWith("onward>") && c.sourceRefs.some((x) => x.includes(ref)), JSON.stringify(c.sourceRefs));
     // The ride and its margins are reserved; the drive home is not.

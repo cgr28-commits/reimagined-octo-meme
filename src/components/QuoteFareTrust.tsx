@@ -322,7 +322,12 @@ export function PromotionalPriceBreakdown({
         {extraLines.map((line) => (
           <div key={line.label} className="flex justify-between gap-3" data-breakdown-extra-line>
             <dt>{line.label}</dt>
-            <dd className="shrink-0 tabular-nums text-white/80">+{formatGbpFare(line.gbp)}</dd>
+            {/* A negative line is a saving (Smart Journey fare): shown as −£X, like the other savings. */}
+            {line.gbp < 0 ? (
+              <dd className="shrink-0 tabular-nums text-emerald/90">−{formatGbpFare(-line.gbp)}</dd>
+            ) : (
+              <dd className="shrink-0 tabular-nums text-white/80">+{formatGbpFare(line.gbp)}</dd>
+            )}
           </div>
         ))}
         <div data-breakdown-amount-payable className="flex justify-between gap-3 border-t border-white/10 pt-1 font-semibold text-white">

@@ -84,9 +84,14 @@ assert.equal(
 );
 assert.equal(openCheckoutForJourney(null, key), null);
 
-// The quote card only reads the saved link through the journey check.
+// The quote card only reads the saved link through the journey check: this journey at this price, or (a page made at
+// a Smart Journey fare, which keeps that fare for its payment window: owner, 22 Dec 2026) this same journey at its
+// normal price, and only while the page can still be paid.
 const quoteCard = readFileSync(join(process.cwd(), "src/components/QuoteCard.tsx"), "utf8");
-assert.match(quoteCard, /const activeOpenCheckout = openCheckoutForJourney\(openCheckout, openCheckoutJourneyKey\)/);
+assert.match(quoteCard, /const page = openCheckoutForJourney\(openCheckout, openCheckoutJourneyKey\);/);
+assert.match(quoteCard, /const activeOpenCheckout = matchedOpenCheckout \?\? smartJourneyOpenPage;/);
+assert.match(quoteCard, /openSmartJourneyPage\.smartJourney!\.normalKey === openCheckoutJourneyKeyAt\(standardPaymentAmount\)/);
+assert.match(quoteCard, /const smartJourneyOpenPage =\s+openSmartJourneyPage != null &&\s+openSmartJourneyPagePayable &&\s+openSmartJourneyPageForJourney &&/);
 assert.match(quoteCard, /journeyKey: openCheckoutJourneyKey,/);
 assert.match(quoteCard, /bookingDetails: \{[\s\S]*customerEmail[\s\S]*passengers[\s\S]*|bookingDetails: \{[\s\S]*passengers[\s\S]*customerEmail/);
 assert.doesNotMatch(quoteCard, /Your booking details are saved for \{openCheckout\.amountLabel\}/);
