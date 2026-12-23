@@ -26,7 +26,7 @@ import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import http from "node:http";
 import https from "node:https";
-import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, existsSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 
@@ -923,20 +923,45 @@ async function main() {
     // Housekeeping (staging only): fictional bookings left by earlier rehearsal runs are cancelled, so their
     // days are free again. Only bookings whose customer name starts with a test prefix are touched.
     {
-      const listed = await api("GET", "/paid-bookings?mode=upcoming&pastDays=0&futureDays=180&limit=250", { owner: true });
+      // The "upcoming" list reads every booking staging has ever held in one request, and is capped at 180 days and 250
+      // bookings whatever is asked for. From a far Cloudflare location it now takes over 120 s (22 Dec, runs 51092460624,
+      // 51117249111, 51117272525). The calendar view of the same endpoint is read in two-week blocks instead: every day to
+      // the end of the period, each request still held to the same 120 s, and a full block is split until nothing is cut off, and a failed one stops the run.
+      const listDays = async (days) => {
+        const started = Date.now();
+        const byRef = new Map();
+        const read = async (a, b) => {
+          const r = await api("GET", `/paid-bookings?mode=range&from=${isoDate(a)}&to=${isoDate(b)}&limit=400`, { owner: true });
+          need(r.status === 200 && Array.isArray(r.json?.bookings), `staging bookings, days ${a} to ${b}: HTTP ${r.status}`);
+          if (r.json.bookings.length >= 400) {
+            // Full: some could be missing. Read each half on its own until nothing is cut off.
+            need(b > a, `staging bookings on day ${a}: 400 or more on one day, so some would be missed`);
+            const mid = Math.floor((a + b) / 2);
+            await read(a, mid);
+            return read(mid + 1, b);
+          }
+          for (const x of r.json.bookings) byRef.set(String(x.paymentReference), x);
+        };
+        for (let k = 0; k <= days; k += 14) await read(k, Math.min(k + 13, days));
+        return { status: 200, seconds: Math.round((Date.now() - started) / 1000), json: { bookings: [...byRef.values()] } };
+      };
+      const listed = await listDays(180);
       const old = (listed.json?.bookings ?? []).filter((b) => /^(Pilot Test|Enforce Test|Watch-only Test|Watch-only Baseline)\b/.test(String(b.customerName ?? "")) && b.status !== "refunded" && b.operationalStatus !== "cancelled" && b.status !== "cancelled");
       let cancelled = 0;
+      const refusals = [];
       for (const b of old.slice(0, 120)) {
         const r = await cancelBooking(b.paymentReference);
         if (r.status === 200) cancelled++;
+        else refusals.push(`${b.tripDate} HTTP ${r.status} ${String(r.json?.code ?? r.json?.error ?? "").slice(0, 80)}`);
       }
-      record("Housekeeping: earlier runs' fictional staging bookings cancelled", "INFO", `${cancelled} of ${old.length} (listing HTTP ${listed.status})`);
+      if (refusals.length) record("Housekeeping: not cancelled", "INFO", refusals.slice(0, 12).join(" | "));
+      record("Housekeeping: earlier runs' fictional staging bookings cancelled", "INFO", `${cancelled} of ${old.length} (${listed.json.bookings.length} bookings listed in ${listed.seconds} s)`);
       // Does a cancellation really let go of the time? Every fictional test booking now cancelled, against the live
       // entries in the ledger over the next year (reference tails only; fictional data). Checked again at the end of the
       // run, after the hourly repair (:30) has run on staging.
       stuckCancelledCheck = async (label, final) => {
         await sleep(5000);
-        const again = await api("GET", "/paid-bookings?mode=upcoming&pastDays=0&futureDays=330&limit=250", { owner: true });
+        const again = await listDays(330);
         const isTestB = (b) => /^(Pilot Test|Enforce Test|Watch-only Test|Watch-only Baseline)\b/.test(String(b.customerName ?? ""));
         const gone = new Set((again.json?.bookings ?? []).filter((b) => isTestB(b) && (b.operationalStatus === "cancelled" || b.status === "cancelled")).map((b) => String(b.paymentReference)));
         const live = [];
@@ -1420,6 +1445,118 @@ async function main() {
         same && held.every((h) => mins(h) !== 180) ? "PASS" : "FAIL",
         `held at checkout: ${held.map((h) => `${mins(h)} min`).join(", ") || "none"}; quotation ${status || "?"}; confirmed after payment: ${confirmed.map((c) => `${mins(c)} min`).join(", ") || "none"} (the old allowance would have held 180 min each)`,
       );
+    });
+
+    // PR #1307: the 5% return discount on the Down Royal form and on suggested event quotations.
+    await section("Down Royal and event return discount", async () => {
+      const EVENT = { eventId: "tour-down-royal-boxing-day-races-2026-rehearsal", day: "2026-12-26", venue: "Down Royal Racecourse, Maze, Lisburn BT27 5RW" };
+      const HALL = "Belfast City Hall, Donegall Square, Belfast BT1 5GS";
+      const MARKET = "Market Square, Lisburn BT28 1AG";
+      const leg = (address, time) => ({ address, placeId: "", date: EVENT.day, time });
+      const ask = async (legs) => {
+        const r = await api("POST", "/bespoke-quotes/instant-quote", { body: { eventId: EVENT.eventId, passengers: 2, legs } });
+        need(r.status === 200 && r.json?.enabled === true && r.json?.quote, `instant quote HTTP ${r.status} enabled ${r.json?.enabled}`);
+        return r.json.quote;
+      };
+      // A free pair of times on staging's Boxing Day: earlier runs' paid test bookings stay there and are rightly protected.
+      let quote = null;
+      let times = null;
+      const answers = [];
+      for (const pair of [["11:00", "16:30"], ["09:00", "19:00"], ["07:00", "21:30"], ["13:00", "18:00"], ["10:00", "17:30"], ["12:00", "20:00"], ["08:00", "15:00"]]) {
+        quote = await ask({ to_event: leg(HALL, pair[0]), from_event: leg(HALL, pair[1]) });
+        answers.push(`${pair.join("/")} ${quote.mode}`);
+        if (quote.mode === "book") { times = pair; break; }
+      }
+      if (!times) {
+        // "unavailable" is a full diary. "request" is a journey that could not be measured or priced: another cause entirely.
+        const road = await api("POST", "/quote/calculate", { body: { pickupAddress: HALL, dropoffAddress: EVENT.venue, returnJourney: false, journeyMode: "one-way", outboundDate: EVENT.day, outboundTime: "11:00", returnDate: "", returnTime: "", passengers: 2, suitcases: 0, vehicleType: "Standard Saloon (1–4 passengers)", quoteProtocol: "optional-terminal-access-v4" } });
+        const held = (await claimsOn(EVENT.day)).filter((r) => !["released", "invalidated"].includes(r.stage)).map((r) => span(r));
+        need(false, `no pair of times could be booked on staging for 26 December: ${answers.join(", ")}; the same journey on the homepage: HTTP ${road.status} ${road.json?.reason ?? ""}; time already held that day: ${held.join(", ") || "none"}`);
+      }
+      const apart = (f) => f.legs.reduce((s, l) => s + l.fareGbp, 0);
+      // Exact, no allowance: each journey is the homepage's own single fare for the same trip, car and time (whole pounds shown),
+      // and the total is 5% off those two fares to the penny, rounded once.
+      const CAR = { saloon: "Standard Saloon (1–4 passengers)", estate: "Estate Car (1–4 passengers)" };
+      const single = async (from, to, time, v) => {
+        const r = await api("POST", "/quote/calculate", { body: { pickupAddress: from, dropoffAddress: to, returnJourney: false, journeyMode: "one-way", outboundDate: EVENT.day, outboundTime: time, returnDate: "", returnTime: "", passengers: 2, suitcases: 0, vehicleType: CAR[v], quoteProtocol: "optional-terminal-access-v4" } });
+        need(r.status === 200 && r.json?.amount > 0, `homepage single fare: HTTP ${r.status}`);
+        return { gbp: r.json.amount, drive: Number(r.json.diagnostics?.routeDurationMinutes ?? NaN) };
+      };
+      const exact = async (q, home) => {
+        const seen = [];
+        let good = true;
+        for (const v of ["saloon", "estate"]) {
+          const a = await single(HALL, EVENT.venue, times[0], v), b = await single(EVENT.venue, home, times[1], v);
+          const f = q.fares[v], total = Math.round(round2((a.gbp + b.gbp) * 0.95));
+          good = good && f.legs[0].fareGbp === Math.round(a.gbp) && f.legs[1].fareGbp === Math.round(b.gbp) && f.totalGbp === total && f.returnDiscount?.percent === 5 && round2(f.returnDiscount.savingGbp) === round2(apart(f) - f.totalGbp);
+          seen.push(`${v}: homepage singles £${a.gbp} + £${b.gbp}, less 5% = £${total}; form £${f.totalGbp}`);
+        }
+        return { good, seen: seen.join("; ") };
+      };
+      const text = (q) => ["saloon", "estate"].map((v) => `${v} £${q.fares[v].legs.map((l) => l.fareGbp).join(" + £")} = £${q.fares[v].totalGbp}`).join("; ");
+      const sameHome = await exact(quote, HALL);
+      record("Down Royal return, same address: 5% off both vehicle fares together, Saloon and Estate", sameHome.good ? "PASS" : "FAIL", `${times.join(" / ")}: ${text(quote)} | ${sameHome.seen}`);
+      const home = await api("POST", "/quote/calculate", { body: { pickupAddress: HALL, dropoffAddress: EVENT.venue, returnJourney: true, journeyMode: "return", outboundDate: EVENT.day, outboundTime: times[0], returnDate: EVENT.day, returnTime: times[1], passengers: 2, suitcases: 0, vehicleType: "Standard Saloon (1–4 passengers)", quoteProtocol: "optional-terminal-access-v4" } });
+      record("Down Royal return: the same price as the homepage calculator's return", home.status === 200 && Math.abs(Math.round(home.json.amount) - quote.fares.saloon.totalGbp) < 0.01 ? "PASS" : "FAIL", `homepage £${home.json?.amount}; form £${quote.fares.saloon.totalGbp}`);
+      const out = await ask({ to_event: leg(HALL, times[0]) });
+      const back = await ask({ from_event: leg(HALL, times[1]) });
+      const isSingle = (q, i, v) => q.mode === "book" && q.fares[v].totalGbp === quote.fares[v].legs[i].fareGbp && !q.fares[v].returnDiscount;
+      record("Down Royal one way: the full single fare, no discount", ["saloon", "estate"].every((v) => isSingle(out, 0, v) && isSingle(back, 1, v)) ? "PASS" : "FAIL", `there ${text(out)} | home ${text(back)}`);
+
+      const legs = { to_event: leg(HALL, times[0]), from_event: leg(MARKET, times[1]) };
+      const mixed = await ask(legs);
+      need(mixed.mode === "book", `different addresses: ${JSON.stringify(mixed).slice(0, 200)}`);
+      const otherHome = await exact(mixed, MARKET);
+      record("Down Royal return, different drop-off address: still 5% off both fares together", otherHome.good ? "PASS" : "FAIL", `${text(mixed)} | ${otherHome.seen}`);
+      const fare = mixed.fares.estate;
+      const book = (vehicle, expected, waiting = "down-royal-2026-12-22") => api("POST", "/bespoke-quotes/instant-book", { body: {
+        category: "event", customerName: "Pilot Test Down Royal", customerEmail: nextEmail(), customerPhone: "07700 900461", passengers: 2, eventId: EVENT.eventId,
+        eventTitle: "Down Royal Boxing Day Races 2026", eventVenue: "Down Royal Racecourse", eventDate: EVENT.day, legs, vehicle, expectedTotalGbp: expected, attemptKey: crypto.randomUUID(),
+        termsAccepted: true, privacyAcknowledged: true, termsVersion: "2026-10", turnstileToken: "XXXX.DUMMY.TOKEN.XXXX", waitingPolicyVersion: waiting } });
+      const full = await book("estate", apart(fare));
+      const noPolicy = await book("estate", fare.totalGbp, null);
+      record("Down Royal: the undiscounted total is refused before payment, and so is a page that never showed the 10-minute policy", full.status === 409 && full.json?.code === "price_changed" && noPolicy.json?.code === "page_outdated" ? "PASS" : "FAIL", `HTTP ${full.status} ${full.json?.code}; HTTP ${noPolicy.status} ${noPolicy.json?.code}`);
+      const booked = await book("estate", fare.totalGbp);
+      const id = String(booked.json?.checkoutId ?? "");
+      need(booked.status === 201 && /^cs_test_/.test(id), `book HTTP ${booked.status} ${booked.json?.code ?? ""} ${String(booked.json?.error ?? "").slice(0, 120)}`);
+      const held = (await claimsOn(EVENT.day)).filter((r) => r.checkoutId === id && r.stage === "held").sort((a, b) => a.startMs - b.startMs);
+      const paid = await payPage(id, "down-royal", undefined, { bespoke: true });
+      need(paid.ok, `payment: ${paid.error}`);
+      const token = booked.json.token;
+      let status = null;
+      for (let i = 0; i < 20; i++) {
+        status = (await api("POST", "/bespoke-quotes/payment-status", { body: { token, checkoutId: id } })).json;
+        if (status?.quote?.status === "CONFIRMED" && status.paidBooking) break;
+        await sleep(3000);
+      }
+      const label = Number(String(paid.label).replace(/[^\d.]/g, ""));
+      // The amount Google Ads is given on the live site is the accepted payment on the record. Test-card payments are never
+      // reported to Google Ads, by design, so here there must be no value at all.
+      const saved = (await api("GET", `/owner/bespoke-quotes/detail?reference=${encodeURIComponent(booked.json.reference)}`, { owner: true })).json?.request;
+      const accepted = (saved?.payments ?? []).filter((p) => p.outcome === "accepted");
+      record("Down Royal, different addresses, Estate: paid on Stripe's test page for exactly the discounted price, and saved as exactly that", label === fare.totalGbp && status?.quote?.status === "CONFIRMED" && accepted.length === 1 && accepted[0].amountGbp === fare.totalGbp ? "PASS" : "FAIL", `form £${fare.totalGbp}; Stripe button "${paid.label}"; booking ${status?.quote?.status}; saved payment £${accepted.map((p) => p.amountGbp).join(", £")}`);
+      record("Down Royal: a test-card payment is never reported to Google Ads", status?.quote?.status === "CONFIRMED" && status.paidBooking === undefined ? "PASS" : "FAIL", `Google Ads value: ${status?.paidBooking ? `£${status.paidBooking.valueGbp}` : "none"}`);
+      const kept = (await claimsOn(EVENT.day)).filter((r) => r.stage === "confirmed" && held.some((h) => h.startMs === r.startMs && h.endMs === r.endMs));
+      const drives = [(await single(HALL, EVENT.venue, times[0], "estate")).drive, (await single(EVENT.venue, MARKET, times[1], "estate")).drive];
+      const mins = held.map((h) => Math.round((h.endMs - h.startMs) / 60_000));
+      record("Down Royal: both journeys reserved on the one driver, each with its drive, 20 minutes' traffic, 10 minutes' waiting and the margins", held.length === 2 && kept.length === 2 && mins.every((m, i) => { const leg = saved?.instant?.legs?.[i]?.minutes; const drive = leg - 20 - 10; return m === 60 + leg && drive >= drives[i] - 0.05 && drive < drives[i] + 1.05; }) && saved?.instant?.trafficMinutes === 20 && saved.instant.waitingMinutes === 10 && held.every((h) => h.driver === "owner") ? "PASS" : "FAIL", `measured drives ${drives.join(" and ")} min; held ${held.map((h) => span(h)).join(", ")}; confirmed ${kept.length} of 2 (margins 60, traffic and waiting 30, the rest is the drive)`);
+      const clash = await ask({ to_event: leg(HALL, times[0]) });
+      const other = clash.mode === "unavailable" ? clash.legs[0].alternatives : [];
+      const again = other.length ? await ask({ to_event: leg(HALL, other[0]) }) : null;
+      record("Down Royal: the next customer is refused that time and offered others at the full fare", clash.mode === "unavailable" && (!again || (again.mode === "book" && again.fares.saloon.totalGbp === out.fares.saloon.totalGbp)) ? "PASS" : "FAIL", `${clash.mode}; other times ${other.join(", ") || "none that day"}; first at £${again?.fares?.saloon?.totalGbp ?? "-"}`);
+
+      // A concert quotation, home to a different address: the fare suggested to the owner has the 5% in it.
+      const day = isoDate(47);
+      const asked = await api("POST", "/bespoke-quotes/request", { body: {
+        category: "event", customerName: "Pilot Test Concert", customerEmail: nextEmail(), customerPhone: "07700 900462", pickupAddress: HALL, destinationAddress: "The SSE Arena, 2 Queens Quay, Belfast BT3 9QQ", date: day, time: "18:30", passengers: 2,
+        eventTitle: `Pilot rehearsal concert ${Date.now()}`, eventDate: day, eventVenue: "The SSE Arena, Belfast", serviceLegs: ["to_event", "from_event"], returnJourney: true, returnDate: day, returnTime: "22:45",
+        returnPickupAddress: "The SSE Arena, 2 Queens Quay, Belfast BT3 9QQ", returnDestinationAddress: MARKET, termsAccepted: true, privacyAcknowledged: true, termsVersion: "2026-10", turnstileToken: "XXXX.DUMMY.TOKEN.XXXX" } });
+      need([200, 201].includes(asked.status) && asked.json?.reference, `concert request HTTP ${asked.status} ${String(asked.json?.error ?? "").slice(0, 100)}`);
+      for (const vehicle of ["saloon", "estate"]) {
+        const r = (await api("POST", "/owner/fare-recommendation", { owner: true, body: { source: "bespoke", reference: asked.json.reference, overrides: { vehicle, suitcases: 0 } } })).json?.recommendation;
+        const sum = (r?.journeys ?? []).reduce((s, j) => s + j.fareGbp, 0);
+        record(`Concert quotation, different address home, ${vehicle}: the suggested fare has 5% off both journeys together`, r?.status === "ready" && r.journeys.length === 2 && r.returnDiscount?.percent === 5 && Math.abs(r.recommendedFareGbp - sum * 0.95) <= 1.05 ? "PASS" : "FAIL", r ? `${r.status}: £${(r.journeys ?? []).map((j) => j.fareGbp).join(" + £")} → £${r.recommendedFareGbp} ${(r.missing ?? []).map((m) => m.code).join(",")}` : "no recommendation");
+      }
     });
 
     // ══ BELFAST–DUBLIN PILOT ══════════════════════════════════════════════════════════════════
@@ -2101,6 +2238,7 @@ async function main() {
           const paid = page.ok ? await payPage(page.checkoutId, "area-1") : { ok: false };
           const entry = paid.ok ? (await claimsOn(day)).find((r) => r.paymentReference === paid.paymentReference && r.stage === "confirmed") : null;
           record("Whole service area: the local fare is paid with Stripe's test card at the fare and confirmed; its driver time is reserved", page.ok && paid.ok && entry ? "PASS" : "FAIL", `page: ${describe(page)}; paid: ${paid.ok}; ledger: ${span(entry)}`);
+          if (existsSync("shared/smart-journey-onward.ts")) {
           // Onward fares: off to begin with; on, the next journey starts where that paid job ends.
           const onwardSet = (body) => api("POST", "/owner/smart-journey/pricing", { owner: true, body: { onward: body } });
           const onwardAt = (time) => ({ ...airportBody(day, time), dropoffAddress: NEWRY.label, dropoffLat: NEWRY.lat, dropoffLng: NEWRY.lng, dropoffPlaceId: NEWRY.placeId });
@@ -2136,6 +2274,7 @@ async function main() {
           }
           const offAgain = await onwardSet({ enabled: false });
           record("Onward fares: switched off again", offAgain.status === 200 && offAgain.json?.onward?.enabled === false ? "PASS" : "FAIL", `HTTP ${offAgain.status}`);
+          } else record("Onward fares (#1304)", "INFO", "not in the code under test, so not run");
           const rival = await openPage(day, "13:50", "AREA-rival", { quote: null });
           record("Whole service area: an ordinary booking cannot take that local fare's reserved time", entry ? (noPage(rival) ? "PASS" : "FAIL") : "INFO", describe(rival));
         }
