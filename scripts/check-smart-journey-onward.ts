@@ -458,6 +458,60 @@ async function main() {
     assert.equal(await w.free(P.city, P.bangor, "21:00"), true);
     ok("the drive home is not reserved, yet a Belfast pickup is still refused until the car could be back from Dublin");
   }
+  // 11. The 15-minute same-airport gap, from offer to payment (owner, 23 Dec 2026). Both protections on throughout.
+  {
+    const lateTo = (hm: string, minutes: number) => new Date(at(hm) + minutes * 60_000);
+    const clock = (d: Date) => new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", hour: "2-digit", minute: "2-digit" }).format(d);
+    const pay = async (w: Awaited<ReturnType<typeof setup>>, from: Pt, to: Pt, time: string, fare: number, reference: string) => {
+      const o = await w.ask(from, to, time, fare);
+      assert.ok(o.offer, `${time}: ${o.reason}`);
+      const d = await w.checkout(o.offer.token, from, to, time, fare);
+      assert.ok(d.ok, JSON.stringify(d));
+      const booking = { tripDate: DAY, tripTime: time, pickupLabel: from.label, dropoffLabel: to.label, vehicle: SALOON, routeDurationMinutes: (await roads(from, to)).minutes, airportCode: from === P.bfs || to === P.bfs ? "BFS" : null, isFromAirport: from === P.bfs };
+      return { offer: o, take: (n = reference) => reserveForCheckout(w.env as never, { booking: booking as never, reference: n, channel: "smart-journey", smartJourney: d.claim, interval: d.interval }, () => undefined) };
+    };
+    const drive = (await roads(P.moira, P.bfs)).minutes;
+
+    // Onward, from the airport the job before ends at.
+    const w = await setup();
+    await w.book(P.moira, P.bfs, "13:45", BFS_TO);
+    await w.onward();
+    const first = clock(lateTo("13:45", drive + 15));
+    const early = clock(lateTo("13:45", drive + 14));
+    assert.equal(await w.kindOf(await w.ask(P.bfs, P.dublin, early, 336)), "none", "14 minutes");
+    assert.equal(await w.kindOf(await w.ask(P.bfs, P.dublin, first, 336)), "onward", "15 minutes");
+    const page = await pay(w, P.bfs, P.dublin, first, 336, "MATNI-GAP-1");
+    const tries = await Promise.all([page.take("MATNI-GAP-1"), page.take("MATNI-GAP-2"), page.take("MATNI-GAP-3")]);
+    assert.equal(tries.filter((r) => r.ok).length, 1, "of three customers at once, one gets it");
+    const ledger = reservationLedger(w.env.BOOKING_RESERVATIONS);
+    const held = (await ledger.list(at("00:00"), at("23:59"), "owner")).reservations.find((r) => r.live && r.kind === "smart_journey")!;
+    const paid = (await ledger.confirm({ idempotencyKey: held.idempotencyKey, paymentReference: "pi_test_gap_paid", fallback: { idempotencyKey: held.idempotencyKey, kind: "smart_journey", driver: held.driver, vehicle: held.vehicle, startMs: held.startMs, endMs: held.endMs } } as never)) as { outcome: string; ownerAlert: boolean };
+    assert.deepEqual([paid.outcome, paid.ownerAlert], ["confirmed", false], "paid with no clash alert");
+    assert.ok((await ledger.list(at("00:00"), at("23:59"), "owner")).reservations.filter((r) => r.live).every((r) => !r.conflict));
+
+    // His own longer gap is followed.
+    const v = await setup();
+    await v.book(P.moira, P.bfs, "13:45", BFS_TO);
+    await v.onward();
+    const ops = await getSmartOpsState(v.kv);
+    await saveSmartOpsState(v.kv, { ...ops, config: { ...ops.config, buffers: { ...ops.config.buffers, sameAirportGapMinutes: 30 } } });
+    await reservationLedger(v.env.BOOKING_RESERVATIONS).setSameAirportGap(30);
+    assert.equal(await v.kindOf(await v.ask(P.bfs, P.dublin, clock(lateTo("13:45", drive + 29)), 336)), "none");
+    assert.equal(await v.kindOf(await v.ask(P.bfs, P.dublin, clock(lateTo("13:45", drive + 30)), 336)), "onward");
+    ok(`onward fare from ${first}, 15 minutes after the drop-off (${early} refused): one of three customers gets it, paid with no clash; a 30-minute setting is followed`);
+
+    // The existing Smart Journey fare (the empty drive home from the airport).
+    const e = await setup();
+    await e.book(P.moira, P.bfs, "13:45", BFS_TO);
+    const home = await e.ask(P.bfs, P.city, first, 65);
+    assert.equal(await e.kindOf(home), "empty drive", home.reason);
+    assert.equal(home.offer!.timeChanged, false);
+    assert.ok((await (await pay(e, P.bfs, P.city, first, 65, "MATNI-GAP-4")).take()).ok);
+    const sooner = await e.ask(P.bfs, P.city, early, 65);
+    assert.ok(!sooner.offer || sooner.offer.timeChanged, "never met before the 15 minutes are up");
+    ok("the empty drive home from the airport: offered and payable from the same 15 minutes");
+  }
+
   console.log(`\n${passed} checks passed`);
 }
 main().catch((e) => {
