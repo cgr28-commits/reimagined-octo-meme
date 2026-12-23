@@ -26,6 +26,7 @@
 
 import { estimateDurationMinutes, isAirportPickupJourney, isLongDistanceJourney, occupiedJobsFromPaidBooking, type PaidBookingLikeForJobs } from "./smart-conflict";
 import { parseLondonLocalDateTime } from "./uk-time";
+import { handoverAirport, normalizeHandover, type Handover } from "./same-airport-handover";
 
 export const OWNER_DRIVER = "owner";
 export const OCCUPANCY_DEFAULTS = {
@@ -52,6 +53,8 @@ export type OccupancyClaim = {
   /** The journey time used, and where it came from (see above). */
   journeyMinutes: number;
   durationSource: JourneyDurationSource;
+  /** The journey without the margins, for the same-airport rule. Null: neither end is an airport, or its length is unknown. */
+  handover: Handover | null;
 };
 
 const VEHICLE_KEY: Record<string, string> = { owner: "owner-car", minibus: "seven-seater", executive: "business-class" };
@@ -102,6 +105,7 @@ export function occupancyClaimsForBooking(
       endMs: pickupMs + (wait + journey + s.safetyMarginMinutes) * 60_000,
       journeyMinutes: journey,
       durationSource: source,
+      handover: source === "unknown" ? null : normalizeHandover({ from: handoverAirport(job.pickupLabel), to: handoverAirport(job.dropoffLabel), pickupMs, endsByMs: pickupMs + (wait + journey) * 60_000 }),
     });
   }
   return out;

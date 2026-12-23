@@ -15,6 +15,7 @@
 
 import { parseLondonLocalDateTime } from "./uk-time";
 import { matchServedAirportCode, type ServedAirportCode } from "./served-airports";
+import { handoverAirport } from "./same-airport-handover";
 import {
   areaOfPlace,
   lowerBoundMinutes,
@@ -138,6 +139,12 @@ function airportToAirport(e: SjEnquiry): boolean {
   return e.type === "airport_collection" && airportOfPlace(e.to) !== null;
 }
 
+/** Both ends are the same airport's own address (the one test every same-airport decision uses). */
+export function sameAirport(a: { label?: string | null }, b: { label?: string | null }): boolean {
+  const code = handoverAirport(a.label);
+  return code !== null && code === handoverAirport(b.label);
+}
+
 /** Allowed pickup window for the enquiry type (ms). Airport rules protect the flight. */
 function allowedWindow(e: SjEnquiry, requestedMs: number, s: SmartJourneySettings): { first: number; last: number } {
   // Airport to airport: the collection stays at the landing time, as with a normal booking, and is never moved later.
@@ -166,6 +173,8 @@ export async function matchSmartJourneyEnquiry(input: {
   settings: SmartJourneySettings;
   routes: SjRouteProvider;
   blocked?: SjBlockedPeriod[];
+  /** The owner's same-airport gap (shared/same-airport-handover.ts). Left out: the usual margins everywhere. */
+  sameAirportGapMinutes?: number | null;
 }): Promise<SjMatchResult> {
   const { diary, enquiry, settings: s, routes } = input;
   const blocked = input.blocked ?? [];
@@ -187,6 +196,7 @@ export async function matchSmartJourneyEnquiry(input: {
   const readyMin = enquiry.type === "airport_collection" ? Math.min(s.airportCollectionReadyMinutes, waitMin) : 0;
   const pickup = enquiry.from.point;
   const dropoff = enquiry.to.point;
+  const gap = typeof input.sameAirportGapMinutes === "number" ? input.sameAirportGapMinutes : null;
   const areaUnknown = areaOfPlace(enquiry.from) === "unknown" || areaOfPlace(enquiry.to) === "unknown";
 
   for (const m of diary.movements) {
@@ -196,10 +206,15 @@ export async function matchSmartJourneyEnquiry(input: {
     }
     const start = m.from.point!;
     const end = m.to.point!;
-    const bufferMin = m.followedById ? m.nextBufferMinutes : 0;
+    // Dropped off at the airport the next job starts from: the owner's single gap, not the usual margin (23 Dec 2026).
+    // A longer buffer he set on that job himself is kept.
+    const handsOver = gap !== null && Boolean(m.nextId) && sameAirport(enquiry.to, m.to) && m.nextBufferMinutes <= s.safetyMarginMinutes;
+    const bufferMin = m.followedById ? (handsOver ? gap! : m.nextBufferMinutes) : 0;
     // The empty drive may move by up to emptyDriveFlexMinutes from when it would happen anyway.
     const flex = s.emptyDriveFlexMinutes * MIN;
-    const leaveFrom = Math.max(m.departEarliestMs, m.plannedDepartMs - flex);
+    // Collected from the airport the job before it ended at: the gap runs from that drop-off to the landing.
+    const collectedThere = gap !== null && Boolean(m.prevId) && sameAirport(m.from, enquiry.from);
+    const leaveFrom = Math.max(m.departEarliestMs + (collectedThere ? gap! * MIN : 0), m.plannedDepartMs - flex);
     const arriveBy = Math.min(m.arriveLatestMs, m.plannedArriveMs + flex);
     const deadline = (arriveBy === m.arriveLatestMs ? bufferMin : 0) * MIN;
 
@@ -302,7 +317,7 @@ export async function matchSmartJourneyEnquiry(input: {
     const cautions: string[] = [];
     if (!routesVerified) cautions.push("route estimated, not verified: never rated Good");
     if (m.provisional) cautions.push(...m.provisionalReasons, "planning only: not eligible for a customer discount until confirmed");
-    if (spareMinutes !== null && spareMinutes < s.goodMinSpareMinutes) cautions.push(`only ${duration(spareMinutes)} spare (Good needs ${s.goodMinSpareMinutes} min)`);
+    if (spareMinutes !== null && !handsOver && spareMinutes < s.goodMinSpareMinutes) cautions.push(`only ${duration(spareMinutes)} spare (Good needs ${s.goodMinSpareMinutes} min)`);
     if (areaUnknown) cautions.push("area not confirmed from the address");
     if (extraMiles > s.goodMaxExtraMiles) cautions.push(`adds ${extraMiles} miles (Good is up to ${s.goodMaxExtraMiles})`);
     if (extraDrivingMinutes > s.goodMaxExtraMinutes) cautions.push(`adds ${extraDrivingMinutes} min driving (Good is up to ${s.goodMaxExtraMinutes})`);

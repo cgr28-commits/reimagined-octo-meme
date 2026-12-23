@@ -63,6 +63,8 @@ import {
   type CustomerBookingAvailabilityInput,
   type CustomerSmartAvailabilityGate,
 } from "../shared/customer-smart-availability";
+import { occupancyClaimsForBooking } from "../shared/booking-occupancy";
+import { competes } from "../shared/booking-reservations";
 import { getBookingSettings } from "./booking-settings-store";
 import {
   appendSmartShadowRecord,
@@ -195,6 +197,19 @@ async function emptyRunSettingsForOwnerReport(store: KVNamespace): Promise<Empty
   }
 }
 
+/** Whether a booking is free of every live reservation that day. Reads the ledger once; never writes to it. */
+async function reservationsFit(env: object, day: string, gapMinutes: number): Promise<(booking: CustomerBookingAvailabilityInput) => boolean> {
+  const { reservationsMode, listReservationsForMonitoring } = await import("./booking-reservations-wiring");
+  if (reservationsMode(env as never) !== "enforce") return () => true;
+  const at = Date.parse(`${day}T12:00:00Z`);
+  if (!Number.isFinite(at)) throw new Error("no day");
+  const live = (await listReservationsForMonitoring(env as never, at - 2 * 86_400_000, at + 2 * 86_400_000)).reservations.filter((r) => r.live);
+  return (booking) =>
+    occupancyClaimsForBooking(booking as never, { reference: "next-time" })
+      .filter((c) => Math.abs(c.startMs - at) < 1.5 * 86_400_000)
+      .every((c) => !live.some((r) => competes(r, { ...c, sameAirportGapMinutes: gapMinutes })));
+}
+
 /**
  * Customer payment/quote gate. Flag OFF and non-preview → allow.
  * Fail-open on unexpected errors so quoting/payment cannot break.
@@ -206,6 +221,8 @@ export async function enforceCustomerSmartAvailabilityGate(input: {
   previewRequested?: boolean;
   previewWorkerEnforce?: boolean;
   now?: Date;
+  /** The page's own check: also work out the next time that can be booked, with the reservations read from here. */
+  nextTimeFrom?: object;
 }): Promise<CustomerSmartAvailabilityGate> {
   const allow: CustomerSmartAvailabilityGate = {
     enforce: false,
@@ -232,7 +249,7 @@ export async function enforceCustomerSmartAvailabilityGate(input: {
       fromYmd: addDaysYmd(tripDate || londonYmd(), -3),
       toYmd: addDaysYmd(tripDate || londonYmd(), 3),
     });
-    return decideCustomerSmartAvailabilityGate({
+    const decide = (more: Pick<Parameters<typeof decideCustomerSmartAvailabilityGate>[0], "findNextTime" | "fitsReservations"> = {}) => decideCustomerSmartAvailabilityGate({
       enforce: true,
       booking: input.booking,
       // On a day the owner is the only driver, his Business Class jobs take his Saloon and Estate time (22 Dec 2026).
@@ -249,7 +266,15 @@ export async function enforceCustomerSmartAvailabilityGate(input: {
         previewWorkerEnforce: input.previewWorkerEnforce === true,
       }),
       now: input.now,
+      ...more,
     });
+    const gate = decide();
+    if (!gate.blocked || !input.nextTimeFrom) return gate;
+    // The page is told the next time that really can be booked: also free of unpaid pages, other jobs he entered himself
+    // and anything else already reserved. If those can't be read, no time is promised.
+    const leg = gate.blockedLeg === "return" ? input.booking.returnDate : input.booking.tripDate;
+    const fitsReservations = await reservationsFit(input.nextTimeFrom, String(leg || ""), state.config.buffers.sameAirportGapMinutes).catch(() => null);
+    return fitsReservations ? decide({ findNextTime: true, fitsReservations }) : gate;
   } catch {
     return allow;
   }
@@ -375,6 +400,8 @@ export async function handleOwnerSaveSmartOps(
     const config = normalizeSmartOpsConfig({
       ...current.config,
       ...incoming,
+      // A buffer the page didn't send keeps its saved value.
+      buffers: { ...current.config.buffers, ...((incoming as { buffers?: object }).buffers ?? {}) },
       flags: {
         ...current.config.flags,
         ...incomingFlags,
@@ -388,6 +415,13 @@ export async function handleOwnerSaveSmartOps(
       },
       updatedAt: new Date().toISOString(),
     });
+    // The reservation ledger decides at checkout with its own copy of this gap, so it is told first: if it can't be, nothing
+    // is saved and the two protections never work to different gaps.
+    if (config.buffers.sameAirportGapMinutes !== current.config.buffers.sameAirportGapMinutes || (incoming as { buffers?: { sameAirportGapMinutes?: unknown } }).buffers?.sameAirportGapMinutes !== undefined) {
+      const { saveSameAirportGap } = await import("./booking-reservations-wiring");
+      if (!(await saveSameAirportGap(env as never, config.buffers.sameAirportGapMinutes)))
+        return { error: "Not saved: the booking protection could not be reached. Please try again in a minute.", status: 503 };
+    }
     const state = await saveSmartOpsState(env.TRACKING_STORE, { ...current, config });
     const triedUnsignedOn =
       incomingFlags.smartReturnPricing === true ||

@@ -378,6 +378,7 @@ import {
   savePickupAddressLabel,
 } from "@/lib/address-place-storage";
 import { recordBookingStage, scheduleQuoteContactAlert, scheduleQuoteLeadAlert } from "@/lib/submit-quote-lead";
+import { matchServedAirportCode } from "../../shared/served-airports";
 import { destinationEligibleForStandardAirportPickup } from "../../shared/airport-pickup-service-area";
 import { getPaymentBookingBlockers } from "../../shared/paid-booking-gate";
 import {
@@ -1073,7 +1074,7 @@ function QuoteCard({
   const [suitcasesError, setSuitcasesError] = useState("");
   const [smartAvailabilityBlocked, setSmartAvailabilityBlocked] = useState(false);
   const [ownerNoAvailabilityBlocked, setOwnerNoAvailabilityBlocked] = useState(false);
-  const [nextAvailableTime, setNextAvailableTime] = useState<{ forTrip: string; time: CustomerPublicAlternativeTime | null }>({ forTrip: "", time: null });
+  const [availabilityBlock, setAvailabilityBlock] = useState<{ forTrip: string; next: CustomerPublicAlternativeTime | null; leg: "outbound" | "return"; dayFull: boolean }>({ forTrip: "", next: null, leg: "outbound", dayFull: false });
   const [availabilityAlternatives, setAvailabilityAlternatives] = useState<
     CustomerPublicAlternativeTime[]
   >([]);
@@ -4388,19 +4389,20 @@ function QuoteCard({
 
   /** The trip an availability answer was for: a "next available" time is never shown for another one. */
   function availabilityTripKey(): string {
-    return [pickupLabel, dropoffLabel, tripDate, tripTime, quoteVehicle].join("|");
+    return [pickupLabel, dropoffLabel, tripDate, tripTime, returnJourney ? `${returnDate} ${returnTime}` : "", quoteVehicle].join("|");
   }
 
   function applyCustomerAvailabilityResult(result: CustomerSmartAvailabilityCheckResult): boolean {
     if (result.blocked && !isMinimumNoticeRequest) {
       setSmartAvailabilityBlocked(true);
       setAvailabilityAlternatives(result.alternativeTimes);
-      if (result.nextAvailableTime !== undefined) setNextAvailableTime({ forTrip: availabilityTripKey(), time: result.nextAvailableTime });
+      setAvailabilityBlock({ forTrip: availabilityTripKey(), next: result.nextAvailableTime ?? null, leg: result.blockedLeg ?? "outbound", dayFull: result.dayFull === true });
       setPaymentError(result.customerMessage || CUSTOMER_SMART_AVAILABILITY_UNAVAILABLE_MESSAGE);
       return true;
     }
     setSmartAvailabilityBlocked(false);
     setAvailabilityAlternatives([]);
+    setAvailabilityBlock({ forTrip: "", next: null, leg: "outbound", dayFull: false });
     setPaymentError((prev) =>
       isCustomerSmartAvailabilityBlockMessage(prev) ? "" : prev,
     );
@@ -4452,10 +4454,11 @@ function QuoteCard({
     else setHomepagePriceRequested(false);
     let tries = 0;
     const focusField = () => {
+      const back = availabilityBlock.leg === "return" && returnJourney;
       const field =
         which === "time"
-          ? (tripTimeInputRef.current ?? document.getElementById("time"))
-          : (tripDateInputRef.current ?? document.getElementById("date"));
+          ? back ? returnTimeInputRef.current : (tripTimeInputRef.current ?? document.getElementById("time"))
+          : back ? returnDateInputRef.current : (tripDateInputRef.current ?? document.getElementById("date"));
       if (!(field instanceof HTMLElement) || !field.offsetParent) {
         if (++tries < 20) window.setTimeout(focusField, 80);
         return;
@@ -8481,9 +8484,12 @@ function QuoteCard({
                     ? paymentError
                     : CUSTOMER_SMART_AVAILABILITY_UNAVAILABLE_MESSAGE
                 }
-                requestedTripTime={tripTime}
+                requestedTripTime={availabilityBlock.leg === "return" ? returnTime : tripTime}
                 alternativeTimes={availabilityAlternatives}
-                nextAvailableTime={nextAvailableTime.forTrip === availabilityTripKey() ? nextAvailableTime.time : null}
+                nextAvailableTime={availabilityBlock.forTrip === availabilityTripKey() ? availabilityBlock.next : null}
+                nextTimeIsLanding={matchServedAirportCode(availabilityBlock.leg === "return" ? dropoffLabel : pickupLabel) !== null}
+                blockedLeg={availabilityBlock.leg}
+                dayFull={availabilityBlock.dayFull}
                 onSelectAlternative={(option) => void handleSelectAvailabilityAlternative(option)}
                 onChooseAnotherTime={handleChooseAnotherTime}
                 onChooseAnotherDate={handleChooseAnotherDate}

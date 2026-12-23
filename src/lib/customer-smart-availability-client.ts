@@ -84,6 +84,9 @@ export type CustomerSmartAvailabilityCheckResult = {
   customerMessage: string | null;
   alternativeTimes: CustomerPublicAlternativeTime[];
   nextAvailableTime?: CustomerPublicAlternativeTime | null;
+  /** Which journey can't be done, and whether that day has nothing left for it. */
+  blockedLeg?: "outbound" | "return";
+  dayFull?: boolean;
   minimumBookingNoticeHours?: number;
   ownerAvailability?: PublicOwnerAvailability;
 };
@@ -138,6 +141,8 @@ export async function checkCustomerSmartAvailability(
         customerMessage,
         alternativeTimes,
         nextAvailableTime: parsePublicCustomerAlternativeTimes([payload.nextAvailableTime])[0] ?? null,
+        blockedLeg: payload.blockedLeg === "return" ? "return" : "outbound",
+        dayFull: payload.dayFull === true,
         ownerAvailability,
         ...(noticeHoursFromPayload(payload)
           ? { minimumBookingNoticeHours: noticeHoursFromPayload(payload) }

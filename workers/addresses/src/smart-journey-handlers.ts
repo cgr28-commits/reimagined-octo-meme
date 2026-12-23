@@ -384,13 +384,13 @@ export async function buildOwnerDiary(
   fromYmd: string,
   toYmd: string,
   deps: SmartJourneyDeps = {},
-): Promise<{ diary: SjDiary; blocked: SjBlockedPeriod[]; settings: SmartJourneySettings; routes: SjRouteProvider; journeysFromLedger: boolean; choices: Record<string, SjStoredChoice> }> {
+): Promise<{ diary: SjDiary; blocked: SjBlockedPeriod[]; settings: SmartJourneySettings; routes: SjRouteProvider; journeysFromLedger: boolean; choices: Record<string, SjStoredChoice>; sameAirportGapMinutes: number }> {
   const store = env.TRACKING_STORE;
   // One day either side so drives across midnight and the next morning's first job are known.
   const loadFrom = addDays(fromYmd, -1);
   const loadTo = addDays(toYmd, 1);
   const tJourneys = Date.now();
-  const [settings, website, journeys, choices, blocked] = await Promise.all([
+  const [settings, website, journeys, choices, blocked, ops] = await Promise.all([
     loadSmartJourneySettings(store),
     websiteCommitments(store, loadFrom, loadTo, deps.onTiming),
     readJourneys(env).then((doc) => {
@@ -399,6 +399,7 @@ export async function buildOwnerDiary(
     }),
     readDoc<Record<string, SjStoredChoice>>(store, SJ_CHOICES_KEY, {}),
     blockedPeriods(store, loadFrom, loadTo),
+    getSmartOpsState(store),
   ]);
   const routes = routesFor(deps);
   await placeUnlocatedBookings(env, website, deps).catch(() => undefined);
@@ -408,7 +409,7 @@ export async function buildOwnerDiary(
   deps.onTiming?.("build", Date.now() - tBuild);
   // Whether the owner's journeys came from the ledger (true) or, the ledger being slow, from the copy (false), which
   // can trail an unconfirmed change: a customer offer is never made on the copy (independent review, 20 Dec 2026).
-  return { diary, blocked, settings, routes, journeysFromLedger: journeys.fromLedger, choices: choices.items };
+  return { diary, blocked, settings, routes, journeysFromLedger: journeys.fromLedger, choices: choices.items, sameAirportGapMinutes: ops.config.buffers.sameAirportGapMinutes };
 }
 
 function validRange(from: string, to: string): string | null {
@@ -583,8 +584,8 @@ export async function handleOwnerSmartJourney(request: Request, env: SmartJourne
   if (route === "check" && request.method === "POST") {
     const parsed = normalizeEnquiry(body.enquiry ?? body);
     if (!parsed.ok) return { status: 422, body: { errors: parsed.errors } };
-    const { diary, blocked, settings, routes } = await buildOwnerDiary(env, parsed.enquiry.date, parsed.enquiry.date, deps);
-    const result = await matchSmartJourneyEnquiry({ diary, enquiry: enquiryOf(parsed.enquiry, parsed.label), settings, routes, blocked });
+    const { diary, blocked, settings, routes, sameAirportGapMinutes } = await buildOwnerDiary(env, parsed.enquiry.date, parsed.enquiry.date, deps);
+    const result = await matchSmartJourneyEnquiry({ diary, enquiry: enquiryOf(parsed.enquiry, parsed.label), settings, routes, blocked, sameAirportGapMinutes });
     return { status: 200, body: { result, airportAssumption: AIRPORT_ASSUMPTION_NOTE } };
   }
 
@@ -609,7 +610,7 @@ export async function handleOwnerSmartJourney(request: Request, env: SmartJourne
           built = await buildOwnerDiary(env, o.enquiry.date, o.enquiry.date, deps);
           diaries.set(o.enquiry.date, built);
         }
-        const result = await matchSmartJourneyEnquiry({ diary: built.diary, enquiry: enquiryOf(o.enquiry, o.label), settings: built.settings, routes: built.routes, blocked: built.blocked });
+        const result = await matchSmartJourneyEnquiry({ diary: built.diary, enquiry: enquiryOf(o.enquiry, o.label), settings: built.settings, routes: built.routes, blocked: built.blocked, sameAirportGapMinutes: built.sameAirportGapMinutes });
         const re = reassessOpportunity({ opportunity: o, diary: built.diary, result, now });
         out.push({ ...o, ...re });
       }
@@ -619,8 +620,8 @@ export async function handleOwnerSmartJourney(request: Request, env: SmartJourne
       const parsed = normalizeEnquiry(body.enquiry ?? body);
       if (!parsed.ok) return { status: 422, body: { errors: parsed.errors } };
       if (doc.items.length >= SJ_MAX_OPPORTUNITIES) return { status: 409, body: { error: "The opportunity list is full; archived ones are kept for review." } };
-      const { diary, blocked, settings, routes } = await buildOwnerDiary(env, parsed.enquiry.date, parsed.enquiry.date, deps);
-      const result = await matchSmartJourneyEnquiry({ diary, enquiry: enquiryOf(parsed.enquiry, parsed.label), settings, routes, blocked });
+      const { diary, blocked, settings, routes, sameAirportGapMinutes } = await buildOwnerDiary(env, parsed.enquiry.date, parsed.enquiry.date, deps);
+      const result = await matchSmartJourneyEnquiry({ diary, enquiry: enquiryOf(parsed.enquiry, parsed.label), settings, routes, blocked, sameAirportGapMinutes });
       if (result.enquiryBlockedReason) return { status: 422, body: { errors: [`Not offerable: ${result.enquiryBlockedReason}.`] } };
       const opportunity: SjSavedOpportunity = {
         id: newId(),
@@ -708,7 +709,7 @@ export async function handleOwnerSmartJourney(request: Request, env: SmartJourne
       if ((!end.area || end.area === "unknown") && end.point) Object.assign(end, ukOnIreland(end.label, end.point));
     }
     previewEnquiry.type = enquiryTypeOf(previewEnquiry.from.airportCode, previewEnquiry.to.airportCode);
-    const result = await matchSmartJourneyEnquiry({ diary: built.diary, enquiry: previewEnquiry, settings: built.settings, routes: built.routes, blocked: built.blocked });
+    const result = await matchSmartJourneyEnquiry({ diary: built.diary, enquiry: previewEnquiry, settings: built.settings, routes: built.routes, blocked: built.blocked, sameAirportGapMinutes: built.sameAirportGapMinutes });
     if (result.enquiryBlockedReason) return { status: 200, body: { enquiryType: previewEnquiry.type, offer: null, reason: `Not offerable: ${result.enquiryBlockedReason}.`, candidates: [] } };
 
     // The normal fare: given by the owner, or the website quote tool exactly as a customer gets it.
@@ -759,7 +760,7 @@ export async function handleOwnerSmartJourney(request: Request, env: SmartJourne
     const best = bestSmartJourneyOffer(candidates);
     // The onward fare for the same journey, shown whether or not onward fares are switched on, and marked as which.
     const onwardSettings = pricing.items.onward;
-    const found = await matchOnwardJourney({ diary: built.diary, enquiry: previewEnquiry, settings: built.settings, routes: built.routes, blocked: built.blocked, choices: built.choices, maxWaitMinutes: onwardSettings.maxWaitMinutes });
+    const found = await matchOnwardJourney({ diary: built.diary, enquiry: previewEnquiry, settings: built.settings, routes: built.routes, blocked: built.blocked, sameAirportGapMinutes: built.sameAirportGapMinutes, choices: built.choices, maxWaitMinutes: onwardSettings.maxWaitMinutes });
     const onwardPrice = found.match ? priceOnwardLeg({ settings: pricing.items.settings, onward: onwardSettings, match: found.match, fare, override: onwardOverrideFor(pricing.items.overrides, found.match, onwardSettings) }) : null;
     const onward = {
       enabled: onwardSettings.enabled,

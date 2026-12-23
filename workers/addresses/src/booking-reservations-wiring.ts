@@ -31,6 +31,7 @@ import type { PaidBookingLikeForJobs } from "../shared/smart-conflict";
 import type { SjCommitment } from "../shared/smart-journey-diary";
 import { expireStripeCheckoutSession, isStripeCheckoutId } from "../shared/stripe-payments";
 import { parseLondonLocalDateTime } from "../shared/uk-time";
+import { handoverAirport, normalizeHandover, type Handover } from "../shared/same-airport-handover";
 import { returnLegFieldsIfMissing, routeFieldsForUnmeasuredBooking, type Measure } from "./route-remeasure";
 import { closeUnpaidPages, type CloseOutcome, type PageOps } from "./close-unpaid-pages";
 import { JOURNEYS_COPY_KEY, type JourneysChange, type JourneysChangeResult, type JourneysDoc } from "../shared/manual-journeys-store";
@@ -178,7 +179,7 @@ export async function reserveForCheckout(
     holdMinutes?: number;
     smartJourney?: SmartJourneyClaim;
     /** Smart Journey: the whole driver commitment (travel to the passenger, ride, onward travel and margins). */
-    interval?: { startMs: number; endMs: number };
+    interval?: { startMs: number; endMs: number; handover?: Handover | null };
     /** Checkout references of the SAME customer's own unpaid pages this one replaces (worked out on the server). */
     replacesReferences?: string[];
     /** Tests only: the road-time lookup used when the booking has no road time yet. */
@@ -249,6 +250,7 @@ export async function reserveForCheckout(
         vehicle: c.vehicle,
         startMs: span.startMs,
         endMs: span.endMs,
+        handover: sj && input.interval ? (input.interval.handover ?? null) : c.handover,
         stage: input.stage ?? "held",
         holdMs,
         ...(replacesKeys.length ? { replacesKeys } : {}),
@@ -548,7 +550,7 @@ export async function confirmPaid(
         // one looked up, so two recoveries running at once find the same entry instead of making two (18 Dec 2026).
         idempotencyKey: input.checkoutReference ? checkoutKey(input.checkoutReference, c.leg === "outbound" && input.checkoutLeg ? input.checkoutLeg : c.leg) : paidKey(input.paymentReference, c.leg, c.startMs),
         paymentReference: input.paymentReference,
-        fallback: { idempotencyKey: paidKey(input.paymentReference, c.leg, c.startMs), kind: "booking", driver: c.driver, vehicle: c.vehicle, startMs: c.startMs, endMs: c.endMs },
+        fallback: { idempotencyKey: paidKey(input.paymentReference, c.leg, c.startMs), kind: "booking", driver: c.driver, vehicle: c.vehicle, startMs: c.startMs, endMs: c.endMs, handover: c.handover },
       })) as { ok: boolean; outcome?: string; ownerAlert?: boolean; code?: string };
       const closed = await closeOverlappingPages(env, r, "time paid for by another booking", log);
       if (closed) summary.pagesClosed = (summary.pagesClosed ?? 0) + closed.closed;
@@ -629,14 +631,14 @@ export async function confirmQuotationPayment(
  */
 export async function alignBookingEntry(
   env: ReservationsEnv,
-  input: { entryId: string; paymentReference: string; driver: string; vehicle: string; startMs: number; endMs: number },
+  input: { entryId: string; paymentReference: string; driver: string; vehicle: string; startMs: number; endMs: number; handover?: Handover | null },
 ): Promise<{ ok: boolean; outcome?: string; ownerAlert?: boolean; resized?: { fromMinutes: number; toMinutes: number }; pagesClosed?: number } | null> {
   if (reservationsMode(env) === "off" || !env.BOOKING_RESERVATIONS) return null;
   try {
     const r = (await reservationLedger(env.BOOKING_RESERVATIONS).confirm({
       id: input.entryId,
       paymentReference: input.paymentReference,
-      fallback: { idempotencyKey: paidKey(input.paymentReference, "resize", input.startMs), kind: "booking", driver: input.driver, vehicle: input.vehicle, startMs: input.startMs, endMs: input.endMs },
+      fallback: { idempotencyKey: paidKey(input.paymentReference, "resize", input.startMs), kind: "booking", driver: input.driver, vehicle: input.vehicle, startMs: input.startMs, endMs: input.endMs, ...(input.handover === undefined ? {} : { handover: input.handover }) },
     })) as { ok: boolean; outcome?: string; ownerAlert?: boolean; resized?: { fromMinutes: number; toMinutes: number }; pagesClosed?: number };
     const closed = await closeOverlappingPages(env, r, "protection corrected onto this time");
     return closed ? { ...r, pagesClosed: closed.closed } : r;
@@ -676,7 +678,7 @@ export async function reserveAmendment(
   if (mode === "off") return { ok: true, mode, keys: [] };
   const before = occupancyClaimsForBooking(current, { reference: current.paymentReference });
   const after = occupancyClaimsForBooking(proposed, { reference: proposed.paymentReference });
-  const unchanged = (c: OccupancyClaim) => before.some((b) => b.leg === c.leg && b.startMs === c.startMs && b.endMs === c.endMs && b.vehicle === c.vehicle);
+  const unchanged = (c: OccupancyClaim) => before.some((b) => b.leg === c.leg && b.startMs === c.startMs && b.endMs === c.endMs && b.vehicle === c.vehicle && sameJourney(b, c));
   const recovery = await recoveryBeforePayment(env, mode, log);
   if (!recovery.done && mode === "enforce") {
     log(`enforce amendment ${current.paymentReference}: refused, earlier changes not yet reconciled`);
@@ -706,6 +708,7 @@ export async function reserveAmendment(
         vehicle: c.vehicle,
         startMs: c.startMs,
         endMs: c.endMs,
+        handover: c.handover,
         stage: "held",
         holdMs: (opts.holdMinutes ?? CHECKOUT_PAGE_MINUTES + RESERVATION_GRACE_MINUTES) * 60_000,
         ownPaymentReference: proposed.paymentReference,
@@ -816,7 +819,7 @@ export async function bookingChanged(env: ReservationsEnv, previous: BookingSnap
   const cancelled = isCancelled(current) && !isCancelled(previous);
   const before = occupancyClaimsForBooking(previous, { reference: previous.paymentReference });
   const after = cancelled ? [] : occupancyClaimsForBooking(current, { reference: current.paymentReference });
-  const same = (a: OccupancyClaim[], b: OccupancyClaim[]) => a.length === b.length && a.every((x, i) => x.startMs === b[i].startMs && x.endMs === b[i].endMs && x.vehicle === b[i].vehicle);
+  const same = (a: OccupancyClaim[], b: OccupancyClaim[]) => a.length === b.length && a.every((x, i) => x.startMs === b[i].startMs && x.endMs === b[i].endMs && x.vehicle === b[i].vehicle && sameJourney(x, b[i]));
   if (!cancelled && same(before, after)) return summary;
   const ledger = reservationLedger(env.BOOKING_RESERVATIONS!);
   const changedLegs = cancelled ? undefined : LEGS.filter((leg) => claimsKey(before.filter((c) => c.leg === leg)) !== claimsKey(after.filter((c) => c.leg === leg)));
@@ -851,7 +854,7 @@ export async function bookingChanged(env: ReservationsEnv, previous: BookingSnap
       const r = (await ledger.confirm({
         idempotencyKey: paidKey(current.paymentReference, c.leg, c.startMs),
         paymentReference: current.paymentReference,
-        fallback: { idempotencyKey: paidKey(current.paymentReference, c.leg, c.startMs), kind: "booking", driver: c.driver, vehicle: c.vehicle, startMs: c.startMs, endMs: c.endMs },
+        fallback: { idempotencyKey: paidKey(current.paymentReference, c.leg, c.startMs), kind: "booking", driver: c.driver, vehicle: c.vehicle, startMs: c.startMs, endMs: c.endMs, handover: c.handover },
       })) as { ok?: boolean; ownerAlert?: boolean };
       await closeOverlappingPages(env, r, "booking changed onto this time", log);
       if (r?.ok) summary.reclaimed++;
@@ -1053,12 +1056,17 @@ export const MANUAL_SYNC_DAYS = 60;
 /** Commitments that take the owner's time (planned empty drives are available, not taken). */
 const PROTECTING_KINDS = new Set(["external_booking", "personal", "school_run", "repositioning"]);
 
+/** The same airports at each end. A drop-off moved off the airport keeps its time but no longer hands over there. */
+function sameJourney(a: OccupancyClaim, b: OccupancyClaim): boolean {
+  return (a.handover?.from ?? null) === (b.handover?.from ?? null) && (a.handover?.to ?? null) === (b.handover?.to ?? null);
+}
+
 type StoreEnv = ReservationsEnv & { TRACKING_STORE?: KVNamespace };
 
 /** A booking's journeys as one comparable string (leg, time and vehicle of each). */
 const claimsKey = (claims: OccupancyClaim[]) =>
   claims
-    .map((c) => `${c.leg}|${c.startMs}|${c.endMs}|${c.vehicle}`)
+    .map((c) => `${c.leg}|${c.startMs}|${c.endMs}|${c.vehicle}${c.handover ? `|${c.handover.from ?? ""}>${c.handover.to ?? ""}` : ""}`)
     .sort()
     .join(",");
 
@@ -1102,7 +1110,7 @@ export async function reconcileBooking(
   const claims = isCancelled(b) ? [] : occupancyClaimsForBooking(b, { reference: b.paymentReference }).filter((c) => c.endMs > nowMs);
   const span = [...claims, { startMs: nowMs, endMs: nowMs + 183 * 86_400_000 } as OccupancyClaim];
   /** `timeToldAtMs`: when the ledger last set the entry's time or stage (a driver change or an attached page sets neither). */
-  type Entry = { id: string; startMs: number; endMs: number; kind?: string; key: string; updatedAtMs: number; timeToldAtMs: number };
+  type Entry = { id: string; startMs: number; endMs: number; handover?: Handover | null; kind?: string; key: string; updatedAtMs: number; timeToldAtMs: number };
   const sjHoldKey = b.checkoutReference ? checkoutKey(b.checkoutReference, "outbound") : "";
   // Every entry of this payment in the next half year (one left at the OLD time need not overlap the new one), and the
   // Smart Journey hold of the checkout it was paid through (not confirmed yet if the payment missed the ledger; in any
@@ -1113,6 +1121,7 @@ export async function reconcileBooking(
       id: r.id,
       startMs: r.startMs,
       endMs: r.endMs,
+      handover: r.handover,
       kind: r.kind,
       key: String(r.idempotencyKey ?? ""),
       updatedAtMs: Number(r.updatedAtMs) || 0,
@@ -1283,10 +1292,12 @@ export async function reconcileBooking(
       }
       const e = ordinary.sort((x, y) => Math.min(y.endMs, c.endMs) - Math.max(y.startMs, c.startMs) - (Math.min(x.endMs, c.endMs) - Math.max(x.startMs, c.startMs)))[0];
       const want = { startMs: Math.min(e.startMs, c.startMs), endMs: Math.max(e.endMs, c.endMs) };
-      if (want.startMs !== e.startMs || want.endMs !== e.endMs) {
+      // The journey changed ends (off the airport, say) without changing its time: the entry must not go on handing over there.
+      const otherJourney = e.handover !== undefined && ((e.handover?.from ?? null) !== (c.handover?.from ?? null) || (e.handover?.to ?? null) !== (c.handover?.to ?? null));
+      if (want.startMs !== e.startMs || want.endMs !== e.endMs || otherJourney) {
         const r = strict
-          ? await alignBookingEntry(env, { entryId: e.id, paymentReference: b.paymentReference, driver: c.driver, vehicle: c.vehicle, ...want })
-          : await alignBookingEntry(env, { entryId: e.id, paymentReference: b.paymentReference, driver: c.driver, vehicle: c.vehicle, ...want }).catch(() => null);
+          ? await alignBookingEntry(env, { entryId: e.id, paymentReference: b.paymentReference, driver: c.driver, vehicle: c.vehicle, ...want, handover: c.handover })
+          : await alignBookingEntry(env, { entryId: e.id, paymentReference: b.paymentReference, driver: c.driver, vehicle: c.vehicle, ...want, handover: c.handover }).catch(() => null);
         if (!r?.ok) {
           if (strict) throw new Error("missing protection could not be restored");
           record.push(c);
@@ -1337,7 +1348,7 @@ export async function reconcileBooking(
    */
   async function recordOffSmartJourney(c: OccupancyClaim): Promise<void> {
     const key = paidKey(b.paymentReference, c.leg, c.startMs);
-    const fallback = { idempotencyKey: key, kind: "booking" as const, driver: c.driver, vehicle: c.vehicle, startMs: c.startMs, endMs: c.endMs };
+    const fallback = { idempotencyKey: key, kind: "booking" as const, driver: c.driver, vehicle: c.vehicle, startMs: c.startMs, endMs: c.endMs, handover: c.handover };
     const held = await ledger.hold({
       ...fallback,
       stage: "held",
@@ -2090,12 +2101,42 @@ function overlapsHeld(holds: RecoveryState["holds"], spans: Array<{ startMs: num
  * change made during an outage is put right within minutes of the ledger coming back. It is the only caller that
  * alerts the owner. Inert while reservations are off. Never throws.
  */
+/**
+ * Paid bookings reserved before the same-airport rule (23 Dec 2026): the airports each journey starts and ends at are
+ * filled in once, from the booking, so the next customer can be taken after them. No time, stage or price changes, and a
+ * booking that can't be read or no longer has exactly the reserved time keeps the full margins. Never throws.
+ */
+export async function recordMissingHandovers(env: StoreEnv, nowMs = Date.now(), log: Log = defaultLog): Promise<number> {
+  if (reservationsMode(env) === "off" || !env.BOOKING_RESERVATIONS || !env.TRACKING_STORE) return 0;
+  let recorded = 0;
+  try {
+    const ledger = reservationLedger(env.BOOKING_RESERVATIONS);
+    const missing = (await ledger.list(nowMs, nowMs + 400 * 86_400_000)).reservations.filter((r) => r.live && r.stage === "confirmed" && r.kind === "booking" && r.handover === undefined && r.paymentReference && !String(r.idempotencyKey).startsWith("manual:"));
+    for (const r of missing.slice(0, 40)) {
+      const booking = (await getPaidBookingRecord(env.TRACKING_STORE, r.paymentReference!)) as BookingSnapshot | null;
+      const claim = booking && !isCancelled(booking) ? occupancyClaimsForBooking(booking, { reference: booking.paymentReference }).find((c) => c.startMs === r.startMs && c.endMs === r.endMs) : null;
+      if ((await ledger.recordHandover({ id: r.id, startMs: r.startMs, endMs: r.endMs, handover: claim?.handover ?? null })).ok) recorded++;
+    }
+    if (recorded) log(`same-airport rule: ${recorded} earlier reservation(s) completed`);
+  } catch (error) {
+    log(`same-airport rule: ${error instanceof Error ? error.message : error}`);
+  }
+  return recorded;
+}
+
+/** The owner's same-airport gap saved to the ledger. False if it could not be (the caller then saves nothing). */
+export async function saveSameAirportGap(env: ReservationsEnv, minutes: number): Promise<boolean> {
+  if (!env.BOOKING_RESERVATIONS) return true;
+  return reservationLedger(env.BOOKING_RESERVATIONS).setSameAirportGap(minutes).then((r) => r.ok === true, () => false);
+}
+
 export async function scheduledReconcile(env: StoreEnv, nowMs = Date.now(), log: Log = defaultLog): Promise<void> {
   try {
     await recoverPending(env, nowMs, log, { alert: true });
   } catch (error) {
     log(`scheduled recovery: ${error instanceof Error ? error.message : error}`);
   }
+  await recordMissingHandovers(env, nowMs, log);
 }
 
 /**
@@ -2110,10 +2151,13 @@ export async function scheduledReconcile(env: StoreEnv, nowMs = Date.now(), log:
  * cautious road estimate between its two places, never a flat 60 minutes), 60 minutes' waiting for an
  * airport collection, and 30 minutes after.
  */
-export function manualClaimWindow(c: SjCommitment, startMs: number): { fromMs: number; endMs: number; journeyMinutes: number; durationSource: JourneyDurationSource } {
+export function manualClaimWindow(c: SjCommitment, startMs: number): { fromMs: number; endMs: number; journeyMinutes: number; durationSource: JourneyDurationSource; handover: Handover | null } {
+  // A job he drives that ends (or starts) at an airport hands over there as a booking does; nothing else he entered does.
+  const journeyTo = (endsByMs: number): Handover | null =>
+    c.kind === "external_booking" ? normalizeHandover({ from: handoverAirport(c.from?.label), to: handoverAirport(c.to?.label), pickupMs: startMs, endsByMs }) : null;
   if (c.durationMinutes && c.durationMinutes > 0) {
     const minutes = Math.max(15, Math.min(24 * 60, Math.round(c.durationMinutes)));
-    return { fromMs: startMs, endMs: startMs + minutes * 60_000, journeyMinutes: minutes, durationSource: "stored" };
+    return { fromMs: startMs, endMs: startMs + minutes * 60_000, journeyMinutes: minutes, durationSource: "stored", handover: journeyTo(startMs + minutes * 60_000) };
   }
   const s = OCCUPANCY_DEFAULTS;
   let journey: number;
@@ -2135,6 +2179,7 @@ export function manualClaimWindow(c: SjCommitment, startMs: number): { fromMs: n
     endMs: startMs + (wait + journey + s.safetyMarginMinutes) * 60_000,
     journeyMinutes: journey,
     durationSource: source,
+    handover: source === "unknown" ? null : journeyTo(startMs + (wait + journey) * 60_000),
   };
 }
 
@@ -2256,14 +2301,14 @@ export async function syncManualJourneys(env: StoreEnv, commitments: SjCommitmen
   const ledger = reservationLedger(env.BOOKING_RESERVATIONS!);
   if (typeof version === "number") {
     // One step in the ledger, from one version of the journeys: an older sync can never undo a newer one.
-    const wanted: Array<{ key: string; startMs: number; endMs: number }> = [];
+    const wanted: Array<{ key: string; startMs: number; endMs: number; handover: Handover | null }> = [];
     for (const c of commitments) {
       if (!PROTECTING_KINDS.has(c.kind)) continue;
       const startMs = parseLondonLocalDateTime(c.date, c.time)?.getTime();
       if (!startMs || startMs < nowMs - 86_400_000 || startMs > nowMs + MANUAL_SYNC_DAYS * 86_400_000) continue;
-      const { fromMs, endMs } = manualClaimWindow(c, startMs);
+      const { fromMs, endMs, handover } = manualClaimWindow(c, startMs);
       if (endMs <= nowMs) continue;
-      wanted.push({ key: `manual:${c.id}:${fromMs}:${endMs}`.slice(0, 160), startMs: fromMs, endMs });
+      wanted.push({ key: `manual:${c.id}:${fromMs}:${endMs}`.slice(0, 160), startMs: fromMs, endMs, handover });
     }
     const r = await ledger.manualSync({ version, wanted, horizonEndMs: nowMs + MANUAL_SYNC_DAYS * 86_400_000, driver: OWNER_DRIVER, vehicle: "owner-car" });
     await closeOverlappingPages(env, r, "owner journey added over this time", log);
@@ -2271,15 +2316,15 @@ export async function syncManualJourneys(env: StoreEnv, commitments: SjCommitmen
     return { claimed: r.claimed, released: r.released, clashes: r.clashes, ...(r.skipped ? { skipped: true } : {}) };
   }
   const previous = ((await env.TRACKING_STORE.get(MANUAL_SYNC_KEY, "json").catch(() => null)) as { keys?: string[] } | null)?.keys ?? [];
-  const wanted = new Map<string, { startMs: number; endMs: number }>();
+  const wanted = new Map<string, { startMs: number; endMs: number; handover: Handover | null }>();
   for (const c of commitments) {
     if (!PROTECTING_KINDS.has(c.kind)) continue;
     const startMs = parseLondonLocalDateTime(c.date, c.time)?.getTime();
     if (!startMs || startMs < nowMs - 86_400_000 || startMs > nowMs + MANUAL_SYNC_DAYS * 86_400_000) continue;
-    const { fromMs, endMs } = manualClaimWindow(c, startMs);
+    const { fromMs, endMs, handover } = manualClaimWindow(c, startMs);
     if (endMs <= nowMs) continue;
     // The key includes the time, so a moved occurrence is a new claim and the old one is released.
-    wanted.set(`manual:${c.id}:${fromMs}:${endMs}`.slice(0, 160), { startMs: fromMs, endMs });
+    wanted.set(`manual:${c.id}:${fromMs}:${endMs}`.slice(0, 160), { startMs: fromMs, endMs, handover });
   }
   for (const key of previous) {
     if (wanted.has(key)) continue;
@@ -2291,7 +2336,7 @@ export async function syncManualJourneys(env: StoreEnv, commitments: SjCommitmen
       const r = (await ledger.confirm({
         idempotencyKey: key,
         paymentReference: key,
-        fallback: { idempotencyKey: key, kind: "booking", driver: OWNER_DRIVER, vehicle: "owner-car", startMs: span.startMs, endMs: span.endMs },
+        fallback: { idempotencyKey: key, kind: "booking", driver: OWNER_DRIVER, vehicle: "owner-car", startMs: span.startMs, endMs: span.endMs, handover: span.handover },
       })) as { ok?: boolean; outcome?: string; ownerAlert?: boolean };
       await closeOverlappingPages(env, r, "owner journey added over this time", log);
       if (r?.ok && r.outcome !== "already_confirmed") out.claimed++;
@@ -2371,6 +2416,7 @@ export async function backfillReservations(
           vehicle: c.vehicle,
           startMs: c.startMs,
           endMs: c.endMs,
+          handover: c.handover,
           holdMs: payableUntilMs === null ? Math.max(5 * 60_000, shadowUntilMs - input.nowMs) : RESERVATION_GRACE_MINUTES * 60_000,
           payableUntilMs,
         })
@@ -2436,7 +2482,7 @@ export async function holdBookingChange(env: ReservationsEnv, previous: BookingS
   const ledger = reservationLedger(env.BOOKING_RESERVATIONS!);
   const before = isCancelled(previous) ? [] : occupancyClaimsForBooking(previous, { reference: previous.paymentReference });
   const sameReference = previous.paymentReference === next.paymentReference;
-  const unchanged = (c: OccupancyClaim) => sameReference && before.some((b) => b.leg === c.leg && b.startMs === c.startMs && b.endMs === c.endMs && b.vehicle === c.vehicle);
+  const unchanged = (c: OccupancyClaim) => sameReference && before.some((b) => b.leg === c.leg && b.startMs === c.startMs && b.endMs === c.endMs && b.vehicle === c.vehicle && sameJourney(b, c));
   for (const c of occupancyClaimsForBooking(next, { reference: next.paymentReference }).filter((x) => x.endMs > nowMs && !unchanged(x))) {
     const r = await ledger.hold({
       idempotencyKey: paidKey(next.paymentReference, c.leg, c.startMs),
@@ -2445,6 +2491,7 @@ export async function holdBookingChange(env: ReservationsEnv, previous: BookingS
       vehicle: c.vehicle,
       startMs: c.startMs,
       endMs: c.endMs,
+      handover: c.handover,
       stage: "held",
       holdMs: (CHECKOUT_PAGE_MINUTES + RESERVATION_GRACE_MINUTES) * 60_000,
       ownPaymentReference: previous.paymentReference,

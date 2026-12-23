@@ -18,6 +18,7 @@ import {
   type UntilShortcutId,
 } from "../../shared/smart-availability";
 import { DEFAULT_SMART_OPS_CONFIG, type SmartOpsConfig } from "../../shared/smart-ops-config";
+import { SAME_AIRPORT_GAP_CHOICES } from "../../shared/same-airport-handover";
 import { lockedFeaturesCaption } from "@/lib/locked-features-caption";
 import {
   customerAvailabilityMessage,
@@ -1161,6 +1162,30 @@ export default function OwnerSmartAvailabilityPanel({ ownerKey }: OwnerSmartAvai
               <option value={15}>15 minutes</option>
               <option value={20}>20 minutes</option>
             </select>
+          </label>
+          <label className="text-xs text-white/50">
+            Same-airport gap
+            <select
+              value={config.buffers.sameAirportGapMinutes}
+              onChange={(event) =>
+                void saveSettings({
+                  buffers: {
+                    ...config.buffers,
+                    sameAirportGapMinutes: Number(event.target.value) as SmartOpsConfig["buffers"]["sameAirportGapMinutes"],
+                  },
+                })
+              }
+              className={fieldClass}
+              data-same-airport-gap
+            >
+              {SAME_AIRPORT_GAP_CHOICES.map((minutes) => (
+                <option key={minutes} value={minutes}>{minutes} minutes</option>
+              ))}
+            </select>
+            <span className="mt-1 block text-white/60">
+              When one job ends at the airport the next customer lands at: the time kept from your drop-off to their landing.
+              It replaces the other buffers for that pair of jobs.
+            </span>
           </label>
         </div>
       </details>
