@@ -36,6 +36,7 @@ export default function AirportsIndexPage() {
           headingSubject="Airport"
           navId="airports-index"
           intro="Fixed-price transfers to and from Belfast International, Belfast City and Dublin Airport."
+          airportQuickPicks
         />
         {/* Homepage "Book. Stay informed. Relax." showcase, once per hub, below the quote area (owner, 18 Dec 2026). */}
         <DriverUpdatesShowcase />
