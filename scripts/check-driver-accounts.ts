@@ -108,6 +108,24 @@ async function main() {
   const stored = sqlite.prepare("SELECT token_hash FROM driver_links").all() as { token_hash: string }[];
   assert.ok(stored.every((r) => !r.token_hash.includes("dinv_")));
 
+  // New invitation link (owner, 23 Dec 2026): owner only, invited drivers only, the old link stops working.
+  assert.equal((await call("POST", "/owner/driver-accounts/invite-link", { driverId })).status, 401);
+  assert.equal((await call("POST", "/owner/driver-accounts/invite-link", { driverId: "nope" }, owner)).status, 404);
+  const fresh = await call("POST", "/owner/driver-accounts/invite-link", { driverId }, owner);
+  assert.equal(fresh.status, 201, JSON.stringify(fresh.body));
+  assert.ok(fresh.body.inviteToken.startsWith("dinv_"));
+  assert.notEqual(fresh.body.inviteToken, inv.body.inviteToken);
+  assert.equal(fresh.body.expiresAt, new Date(clock.getTime() + 7 * 24 * 60 * 60 * 1000).toISOString());
+  const oldInvite = await call("POST", "/driver-portal/account/accept-invite", {
+    token: inv.body.inviteToken,
+    operatorName: "TD Cars",
+    operatorLicenceNumber: "OP-123",
+    confirmOwnOperatorLicence: true,
+  });
+  assert.equal(oldInvite.status, 410, "old invitation link stops working");
+  assert.equal((sqlite.prepare("SELECT status FROM drivers WHERE id = ?").get(driverId) as { status: string }).status, "invited");
+  inv.body.inviteToken = fresh.body.inviteToken;
+
   // Accept invite: a form error does not burn the link.
   const bad = await call("POST", "/driver-portal/account/accept-invite", { token: inv.body.inviteToken, operatorName: "TD Cars" });
   assert.equal(bad.status, 400);
@@ -122,6 +140,8 @@ async function main() {
   const session = acc.body.sessionToken as string;
   // Single use.
   assert.equal((await call("POST", "/driver-portal/account/accept-invite", { token: inv.body.inviteToken, operatorName: "a", operatorLicenceNumber: "b", confirmOwnOperatorLicence: true })).status, 410);
+  // A driver who has signed up can't get a new invitation link.
+  assert.equal((await call("POST", "/owner/driver-accounts/invite-link", { driverId }, owner)).status, 409);
 
   // Applied driver: can see profile, cannot set availability or message the office; no support number.
   let me = await call("GET", "/driver-portal/account/me", undefined, asDriver(session));
@@ -211,7 +231,7 @@ async function main() {
   // Audit log is append-only and complete; never contains the support number.
   const audit = sqlite.prepare("SELECT action, detail FROM audit_log ORDER BY seq").all() as { action: string; detail: string }[];
   const actions = audit.map((a) => a.action);
-  for (const expected of ["driver.invited", "driver.applied", "document.submitted", "document.accepted", "driver.approved", "settings.driver_support_set", "driver.available", "driver.office_message", "driver.suspended", "driver.approved", "driver.signed_in", "driver.signed_out", "driver.removed"]) {
+  for (const expected of ["driver.invited", "driver.invite_link_created", "driver.applied", "document.submitted", "document.accepted", "driver.approved", "settings.driver_support_set", "driver.available", "driver.office_message", "driver.suspended", "driver.approved", "driver.signed_in", "driver.signed_out", "driver.removed"]) {
     assert.ok(actions.includes(expected), `audit missing ${expected}`);
   }
   assert.ok(!JSON.stringify(audit).includes("07700900456"));

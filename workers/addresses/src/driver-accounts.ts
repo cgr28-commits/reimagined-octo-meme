@@ -594,6 +594,29 @@ async function ownerRoute(request: Request, url: URL, ctx: Ctx): Promise<Respons
     return json({ ok: true, signInToken: token, expiresAt: expires }, 201, cors);
   }
 
+  // New invitation link for a driver who hasn't signed up yet (owner, 23 Dec 2026): the first link
+  // is shown only once and lasts 7 days. Only the newest invitation link works; nothing is sent.
+  if (path === "/owner/driver-accounts/invite-link" && request.method === "POST") {
+    const body = await readJson(request);
+    const driver = await getDriver(db, text(body.driverId, 64));
+    if (!driver) throw new HttpError(404, "Driver not found.");
+    if (driver.status !== "invited") {
+      throw new HttpError(409, "Only a driver who hasn't signed up yet can get a new invitation link.");
+    }
+    const token = ctx.token("dinv_");
+    const expires = new Date(ctx.now().getTime() + INVITE_TTL_MS).toISOString();
+    await db.batch([
+      db
+        .prepare("UPDATE driver_links SET used_at = ? WHERE driver_id = ? AND purpose = 'invite' AND used_at IS NULL")
+        .bind(at, driver.id),
+      db
+        .prepare("INSERT INTO driver_links (token_hash, driver_id, purpose, created_at, expires_at) VALUES (?, ?, 'invite', ?, ?)")
+        .bind(await hashToken(token), driver.id, at, expires),
+      auditStatement(db, at, "owner", "owner", "driver.invite_link_created", driver.id),
+    ]);
+    return json({ ok: true, inviteToken: token, expiresAt: expires }, 201, cors);
+  }
+
   if (path === "/owner/driver-accounts/status" && request.method === "POST") {
     const body = await readJson(request);
     const action = text(body.action, 20);
