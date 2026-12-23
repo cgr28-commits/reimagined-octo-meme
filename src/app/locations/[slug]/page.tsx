@@ -109,11 +109,13 @@ export default async function TownHubPage({ params }: Props) {
           heading={page.h1}
           headingSubject={page.town.name}
           intro={`Door-to-door airport taxis from ${page.town.name} to Belfast International, Belfast City and Dublin Airport. Fixed price before you pay.`}
+          airportQuickPicks
           {...(design3Hero
             ? {
                 design3TownHero: true,
                 desktopRoomy: true,
                 design3HeroImageUrl: getTownDesign3HeroImageUrl(page.town.slug),
+                ...(page.town.slug === "newry" ? { morePhoto: "day" as const, photoFocus: "30%" } : {}),
               }
             : {})}
         />

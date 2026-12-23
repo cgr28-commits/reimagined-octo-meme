@@ -6,6 +6,7 @@ import "./seasonal-christmas.css";
 import "./mobile-home-mockup.css";
 import "./desktop-home-premium.css";
 import "./desktop-home-twocolumn.css";
+import "./hero-more-photo.css";
 import "./tablet-d3-brand.css";
 import "./mobile-quote-results-compact.css";
 import "./private-transfer-quote.css";

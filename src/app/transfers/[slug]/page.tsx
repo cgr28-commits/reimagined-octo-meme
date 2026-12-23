@@ -227,7 +227,11 @@ export default async function TransferRoutePage({ params }: Props) {
           {...(identity
             ? { heroBackground: identity.heroBackground, showRotatingCards: identity.showRotatingCards }
             : {})}
+          {...(identity?.design3HeroImageUrl
+            ? { design3TownHero: true, desktopRoomy: true, design3HeroImageUrl: identity.design3HeroImageUrl, morePhoto: identity.design3HeroDaylight ? ("day" as const) : true, photoFocus: identity.design3HeroFocus }
+            : {})}
           journeyLinks={DUBLIN_JOURNEY_LINKS[page.slug]}
+          airportQuickPicks
           journey={{
             airportCode: page.airport.code,
             direction: page.direction,

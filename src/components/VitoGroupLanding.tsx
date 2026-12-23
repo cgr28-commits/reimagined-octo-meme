@@ -54,6 +54,8 @@ export default function VitoGroupLanding({ page }: { page: VitoPageContent }) {
           intro={firstSentence(page.intro)}
           benefits={page.airportCode || page.slug.includes("airport") ? undefined : "city"}
           journey={{ airportCode: page.airportCode, direction: page.direction, preferMinibus: true }}
+          // Airport pages only: the party and group pages are not airport quote tools.
+          airportQuickPicks={Boolean(page.airportCode) || page.slug.includes("airport")}
         />
         <div className="mx-auto max-w-3xl px-4 sm:px-6 lg:px-8">
           <LandingBreadcrumbs

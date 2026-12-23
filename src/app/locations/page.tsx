@@ -58,6 +58,7 @@ export default function LocationsPage() {
           headingSubject="Locations"
           navId="locations"
           intro={firstSentence(LOCATIONS_HUB_INTRO)}
+          airportQuickPicks
         />
         {/* Homepage "Book. Stay informed. Relax." showcase, once per hub, below the quote area (owner, 18 Dec 2026). */}
         <DriverUpdatesShowcase />
