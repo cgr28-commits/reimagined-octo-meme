@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { EVENTS_HUB_PATH, EVENTS_HUB_PUBLIC_ENABLED } from "@/lib/bespoke-public";
+import { AirportQuickPicksProvider } from "./AirportQuickPicks";
 import GoogleReviewsBadge from "./GoogleReviewsBadge";
 import HubHeadingText from "./HubHeadingText";
 import FromAirportText from "./FromAirportText";
@@ -68,6 +69,10 @@ type Props = {
   design3TownHero?: boolean;
   /** Site-root URL for the compact Design 3 photo (CSS --design3-hero-image). */
   design3HeroImageUrl?: string;
+  /** Design 3 photo shown larger and clearer, with a lighter navy fade; "day" suits a daylight photo (owner, 23 Dec 2026; hero-more-photo.css). */
+  morePhoto?: boolean | "day";
+  /** With morePhoto on phones and tablets: how far across the photo the landmark is, e.g. "79%". */
+  photoFocus?: string;
   /**
    * The rotating image cards under the quote tool (laptops 1200px+). Off by default, and no
    * page turns them on since the owner removed them from the homepage (17 Nov 2026).
@@ -82,6 +87,12 @@ type Props = {
   belowIntro?: ReactNode;
   /** Homepage only: neutral quote tool with airport quick picks and "More journeys" links. */
   homepageQuickPicks?: boolean;
+  /**
+   * Airport landing pages (owner, 22 Dec 2026): the homepage's four one-tap airport buttons in this
+   * page's quote tool. The page keeps its own card title and pre-filled airport; a tapped airport
+   * replaces the one already in the journey. Not for event, station, port or city-to-city pages.
+   */
+  airportQuickPicks?: boolean;
   /** Page-specific quote card title (e.g. "Events & Concerts"). */
   quoteCardTitle?: string;
   /**
@@ -116,14 +127,14 @@ function HomepageMoreJourneys() {
 }
 
 const HOMEPAGE_INTRO =
-  "Professional, pre-booked private transfers across Northern Ireland and beyond. Whether you’re travelling to the airport, attending an event or planning a longer journey, you get your own vehicle and driver at a fixed price.";
+  "Pre-booked private transfers to Belfast International, George Best Belfast City and Dublin Airport, across Northern Ireland and Ireland. Whether you’re travelling to the airport, attending an event or planning a longer journey, you get your own vehicle and driver at a fixed price.";
 
 /**
  * Server component: static H1/copy stay outside the QuoteCard client boundary.
  * Tablet keeps the Belfast International photograph. Desktop uses a static navy
  * gradient; phones retain their existing navy background.
  */
-export default function HeroSlideshow({ heading, headingSubject, intro, introFromAirport, introFromValue, journey, eventChoices, navId, restore, belowIntro, homepageQuickPicks = false, heroBackground, heroImageSrc, design3TownHero = false, design3HeroImageUrl, showRotatingCards = false, desktopRoomy = false, quoteCardTitle, benefits, journeyLinks }: Props = {}) {
+export default function HeroSlideshow({ heading, headingSubject, intro, introFromAirport, introFromValue, journey, eventChoices, navId, restore, belowIntro, homepageQuickPicks = false, airportQuickPicks = false, heroBackground, heroImageSrc, design3TownHero = false, design3HeroImageUrl, morePhoto = false, photoFocus, showRotatingCards = false, desktopRoomy = false, quoteCardTitle, benefits, journeyLinks }: Props = {}) {
   const introText = intro ?? HOMEPAGE_INTRO;
   const benefitType: JourneyBenefitType =
     benefits ?? (!journey?.airportCode ? "general" : journey.direction === "from-airport" ? "airport-collection" : "airport-departure");
@@ -139,6 +150,7 @@ export default function HeroSlideshow({ heading, headingSubject, intro, introFro
     design3TownHero && design3HeroImageUrl
       ? ({
           ["--design3-hero-image" as string]: `url("${design3HeroImageUrl}")`,
+          ...(photoFocus ? { ["--photo-focus" as string]: photoFocus } : {}),
           ["--design3-hero-image-lg" as string]: `url("${design3HeroImageLarge}")`,
         } as CSSProperties)
       : undefined;
@@ -149,6 +161,9 @@ export default function HeroSlideshow({ heading, headingSubject, intro, introFro
       // Every page with this hero: two-column quote layout on desktops 1200px+ (desktop-home-twocolumn.css).
       data-desktop-split=""
       data-design3-town-hero={design3TownHero ? "" : undefined}
+      data-more-photo={design3TownHero && morePhoto ? (morePhoto === "day" ? "day" : "") : undefined}
+      // Airport landing pages with the homepage's airport buttons (styling hook only).
+      data-airport-quick-picks={airportQuickPicks ? "" : undefined}
       style={design3ImageStyle}
       className="homepage-hero relative max-w-full overflow-x-clip overflow-y-hidden bg-navy pt-16 md:pt-28"
     >
@@ -212,7 +227,7 @@ export default function HeroSlideshow({ heading, headingSubject, intro, introFro
             {/* Desktop homepage (owner, 17 Nov 2026): the shorter wording; shown by desktop-home-premium.css from 1200px. */}
             {introSplit ? (
               <span data-intro-desktop hidden>
-                Professional, pre-booked private airport transfers across Northern Ireland and Ireland.
+                Pre-booked private transfers to Belfast International, George Best Belfast City and Dublin Airport, across Northern Ireland and Ireland.
               </span>
             ) : null}
           </p>
@@ -229,7 +244,7 @@ export default function HeroSlideshow({ heading, headingSubject, intro, introFro
                 Tablet and desktop keep the wording above. */}
             {introSplit ? (
               <span data-d3-intro-phone hidden>
-                Professional, pre-booked private airport transfers across Northern Ireland and Ireland.
+                Pre-booked private transfers to Belfast International, George Best Belfast City and Dublin Airport, across Northern Ireland and Ireland.
               </span>
             ) : null}
           </p>
@@ -253,6 +268,7 @@ export default function HeroSlideshow({ heading, headingSubject, intro, introFro
           id="quote"
         >
           <HeroBenefitsRow />
+          <AirportQuickPicksProvider enabled={airportQuickPicks}>
           <QuoteCard
             presentation="homepage"
             homepagePolish
@@ -276,6 +292,7 @@ export default function HeroSlideshow({ heading, headingSubject, intro, introFro
               initialDropoffHint: restore.dropoffHint,
             } : {})}
           />
+          </AirportQuickPicksProvider>
           {homepageQuickPicks ? <HomepageMoreJourneys /> : null}
           <QuoteHelpContact />
           <div className="mt-4 flex justify-center" data-hero-reviews-badge>

@@ -20,3 +20,9 @@ Shown on the website at /photo-credits/ (linked from the footer).
 
 Identified 9 November 2026 by matching file dimensions and content to the Commons originals.
 Other files in this folder have no recorded source; see the photography review before reuse.
+
+- optimized/titanic-belfast-hero-* (Juan Antonio Segal, CC BY 2.0), optimized/belfast-big-fish-hero-* (Ajay Suresh,
+  CC BY 2.0) and optimized/newry-town-hall-hero-* (Stefan Schäfer, Lich, CC BY-SA 4.0; the edited versions are shared
+  under the same licence): the credited photos in their own daylight and sky, reframed and colour-graded (the -960 files more strongly: deeper blue sky, warm light). The
+  Newry sky/left edge and the Big Fish left edge/paving are extended from the photo itself. Credited at /photo-credits/.
+  -960 is 3:2 for phones and tablets; -1280 (the desktop name HeroSlideshow asks for) is 1920x1080.

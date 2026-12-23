@@ -4,9 +4,11 @@ import ReturnDiscountBadge from "@/components/ReturnDiscountBadge";
 import { useState, type ReactNode } from "react";
 import { UserRound, BriefcaseBusiness, ArrowDownUp, Minus, Plus, Check } from "lucide-react";
 import AddressInput from "@/components/AddressInput";
+import { useAirportQuickPicks } from "@/components/AirportQuickPicks";
 import { useJourneyBenefits, useReportJourney } from "@/components/JourneyBenefits";
 import QuoteHelpContact from "@/components/QuoteHelpContact";
 import { fetchWorkerReverseGeocode } from "@/lib/addresses-api";
+import { airportFieldToReplace } from "@/lib/airport-quick-pick";
 import {
   fetchAddressPredictionsDetailed,
   fetchSelectedPlaceDetails,
@@ -37,7 +39,10 @@ const QUICK_PICK_AIRPORTS: ReadonlyArray<{ code: QuickPickAirportCode; label: st
   { code: "LDY", label: "Derry" },
 ];
 
-/** One-tap airport chips (homepage only). `placement` picks the phone/tablet row or the desktop title row. */
+/**
+ * One-tap airport chips: the homepage, and airport landing pages that ask for them (AirportQuickPicks).
+ * `placement` picks the phone/tablet row or the desktop title row.
+ */
 function QuickPickChips({ placement, onPick, chosenPlaceIds = [] }: { placement: "fields" | "head"; onPick: (code: QuickPickAirportCode) => void; chosenPlaceIds?: ReadonlyArray<string | undefined> }) {
   return (
     <div
@@ -331,7 +336,7 @@ function Design2Stepper({
 export default function HomepageQuoteFields({
   design2 = false,
   homepagePolish = false,
-  quickPicks = false,
+  quickPicks: homepageQuickPicks = false,
   cardTitle,
   onQuickPickAirport,
   journeyMode,
@@ -376,12 +381,38 @@ export default function HomepageQuoteFields({
   quoteFormActive = true,
 }: HomepageQuoteFieldsProps) {
   useReportJourney(pickupConfirmedPlace, dropoffConfirmedPlace, journeyMode === "return");
+  // Airport landing pages (owner, 22 Dec 2026) show the homepage's airport buttons too. The neutral
+  // card title stays homepage-only, so each landing page keeps its own title.
+  const landingQuickPicks = useAirportQuickPicks();
+  const quickPicks = homepageQuickPicks || landingQuickPicks;
   const compactBenefits = useJourneyBenefits("compact");
   const [gpsBusy, setGpsBusy] = useState(false);
   const [gpsMessage, setGpsMessage] = useState("");
   const [gpsSuggestToken, setGpsSuggestToken] = useState(0);
   const passengerChoices = publicPassengerOptions(true);
   const suitcaseChoices = publicSuitcaseOptions(true);
+
+  /**
+   * An airport button was tapped. The homepage keeps its own rule (onQuickPickAirport) unchanged.
+   * On an airport landing page the journey usually has its airport already, so the button swaps that
+   * airport for the chosen one in the same box, exactly as if it had been picked from the suggestions;
+   * the other address, the party size, the dates and times are left alone. With no single airport to
+   * swap, it falls back to the homepage's rule.
+   */
+  function pickAirport(code: QuickPickAirportCode) {
+    if (!onQuickPickAirport) return;
+    const place = landingQuickPicks && !homepageQuickPicks ? quickSelectToPlace(code) : null;
+    const field = place ? airportFieldToReplace(pickupConfirmedPlace, dropoffConfirmedPlace) : null;
+    if (place && field === "pickup") {
+      if (pickupConfirmedPlace?.placeId !== place.placeId) onPickupPlaceSelect(place);
+      return;
+    }
+    if (place && field === "dropoff") {
+      if (dropoffConfirmedPlace?.placeId !== place.placeId) onDropoffPlaceSelect(place);
+      return;
+    }
+    onQuickPickAirport(code);
+  }
 
   async function locatePickup() {
     if (gpsBusy) return;
@@ -426,14 +457,14 @@ export default function HomepageQuoteFields({
         /* Mobile homepage card title (owner mockup, 13 Nov 2026); hidden unless the CSS shows it. */
         <div className="hidden" data-d3-card-head aria-hidden="true">
           {/* Plane icon and green "Instant Quote" chip removed (owner, 17 Nov 2026). */}
-          <span data-d3-card-head-title>{cardTitle ?? (quickPicks ? "Get Your Fixed Price" : "Get Your Fixed Airport Fare")}</span>
+          <span data-d3-card-head-title>{cardTitle ?? (homepageQuickPicks ? "Get Your Fixed Price" : "Get Your Fixed Airport Fare")}</span>
         </div>
       ) : (
         /* Desktop (1200px+) card title, same as the phone card (owner, 13 Nov 2026); hidden unless the CSS shows it. */
         <div className="hidden" data-desktop-card-head aria-hidden={quickPicks || cardTitle ? undefined : true}>
           {/* Plane icon and green "Instant Quote" chip removed (owner, 17 Nov 2026). */}
-          <span data-desktop-card-head-title>{cardTitle ?? (quickPicks ? "Get Your Fixed Price" : "Get Your Fixed Airport Fare")}</span>
-          {quickPicks && onQuickPickAirport ? <QuickPickChips placement="head" onPick={onQuickPickAirport} chosenPlaceIds={[pickupConfirmedPlace?.placeId, dropoffConfirmedPlace?.placeId]} /> : null}
+          <span data-desktop-card-head-title>{cardTitle ?? (homepageQuickPicks ? "Get Your Fixed Price" : "Get Your Fixed Airport Fare")}</span>
+          {quickPicks && onQuickPickAirport ? <QuickPickChips placement="head" onPick={pickAirport} chosenPlaceIds={[pickupConfirmedPlace?.placeId, dropoffConfirmedPlace?.placeId]} /> : null}
         </div>
       )}
       <div className="space-y-1" data-homepage-quote-scroll>
@@ -559,7 +590,7 @@ export default function HomepageQuoteFields({
         </p>
       ) : null}
 
-      {quickPicks && !lockedJourney && onQuickPickAirport ? <QuickPickChips placement="fields" onPick={onQuickPickAirport} chosenPlaceIds={[pickupConfirmedPlace?.placeId, dropoffConfirmedPlace?.placeId]} /> : null}
+      {quickPicks && !lockedJourney && onQuickPickAirport ? <QuickPickChips placement="fields" onPick={pickAirport} chosenPlaceIds={[pickupConfirmedPlace?.placeId, dropoffConfirmedPlace?.placeId]} /> : null}
       </>)}
 
       {design3 && !lockedJourney ? (

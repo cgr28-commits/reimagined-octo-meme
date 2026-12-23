@@ -28,6 +28,9 @@ on:
       - 'scripts/check-homepage-quote-height-compare.mjs'
       - 'scripts/check-return-vehicle-stability.mjs'
       - 'scripts/check-hub-quote-browser.mjs'
+      - 'scripts/check-airport-quick-picks-browser.mjs'
+      - 'src/components/AirportQuickPicks.tsx'
+      - 'src/lib/airport-quick-pick.ts'
       - 'scripts/check-journey-benefits-browser.mjs'
       - 'src/components/JourneyBenefits.tsx'
       - 'src/lib/journey-benefits.ts'
@@ -181,6 +184,7 @@ jobs:
             node --import tsx scripts/check-homepage-booking-browser.mjs || status=1
             node --import tsx scripts/check-return-vehicle-stability.mjs || status=1
             node --import tsx scripts/check-hub-quote-browser.mjs || status=1
+            node --import tsx scripts/check-airport-quick-picks-browser.mjs || status=1
             node --import tsx scripts/check-journey-benefits-browser.mjs || status=1
             node --import tsx scripts/check-email-logo-browser.mjs || status=1
             node --import tsx scripts/check-payment-confirmation-browser.mjs || status=1
