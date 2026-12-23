@@ -38,7 +38,7 @@ export const CUSTOMER_OTHER_TIMES_HEADING = "We can offer these nearby times:";
 
 export const CUSTOMER_SELECT_TIME_HINT = "Select a time above to continue your booking.";
 
-export const CUSTOMER_CHOOSE_ANOTHER_TIME_LABEL = "Choose another time";
+export const CUSTOMER_CHOOSE_ANOTHER_TIME_LABEL = "Choose another collection time";
 
 export const CUSTOMER_CHOOSE_ANOTHER_DATE_LABEL = "Choose another date";
 
@@ -392,9 +392,51 @@ export type CustomerSmartAvailabilityGate = {
   reason: string | null;
   decision: SmartAvailabilityDecision | null;
   alternativeTimes: CustomerPublicAlternativeTime[];
+  /**
+   * Refused because of another booking, with no tap-to-apply times to offer (an airport collection, whose time is the
+   * flight's, or a return journey): the first time later that day the WHOLE booking fits. For information only.
+   */
+  nextAvailableTime?: CustomerPublicAlternativeTime | null;
+  /** Which journey of the booking can't be done, so the page points at that one's time. */
+  blockedLeg?: "outbound" | "return";
+  /** Nothing is left that day for that journey. */
+  dayFull?: boolean;
   /** The time clashes with bookings already taken: take it as a request the owner confirms. */
   requestOnly?: boolean;
 };
+
+/**
+ * The first time later the same day the whole booking fits, to the nearest 5 minutes (owner, 23 Dec 2026). Every journey
+ * of the booking is checked, with the same rules as the booking itself, and, where the caller can read them, against the
+ * times already reserved. For information only: it changes nothing by itself.
+ */
+export function nextFreeTimeSameDay(input: {
+  booking: CustomerBookingAvailabilityInput;
+  leg: "outbound" | "return";
+  /** Can this booking be made exactly as it stands? */
+  fits: (booking: CustomerBookingAvailabilityInput) => boolean;
+}): CustomerPublicAlternativeTime | null {
+  const { booking, leg, fits } = input;
+  const date = String((leg === "return" ? booking.returnDate : booking.tripDate) || "");
+  const time = String((leg === "return" ? booking.returnTime : booking.tripTime) || "");
+  const asked = tripTimeMinutes(time);
+  if (asked == null) return null;
+  // The journey there stays before the journey back.
+  const before = leg === "outbound" && booking.returnJourney && booking.returnDate === date ? (tripTimeMinutes(String(booking.returnTime || "")) ?? 24 * 60) : 24 * 60;
+  const at = (minutes: number): CustomerPublicAlternativeTime | null => {
+    if (minutes >= before) return null;
+    const option = { tripDate: date, tripTime: `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}` };
+    return fits(leg === "return" ? { ...booking, returnTime: option.tripTime } : { ...booking, tripTime: option.tripTime }) ? option : null;
+  };
+  const first = asked + 5 - (asked % 5);
+  // Every quarter of an hour, then the two steps before the first that fits: quick on a busy day.
+  for (let minutes = first; minutes < before; minutes += 15) {
+    const found = at(minutes);
+    if (!found) continue;
+    return (minutes - 10 >= first && at(minutes - 10)) || (minutes - 5 >= first && at(minutes - 5)) || found;
+  }
+  return null;
+}
 
 /** Reason code when a clash with existing bookings is taken as a request. */
 export const BOOKING_CLASH_REQUEST_ONLY_REASON = "booking_clash_request_only";
@@ -412,6 +454,9 @@ export type PublicCustomerSmartAvailability = {
   blocked: boolean;
   customerMessage: string | null;
   alternativeTimes: CustomerPublicAlternativeTime[];
+  nextAvailableTime?: CustomerPublicAlternativeTime;
+  blockedLeg?: "outbound" | "return";
+  dayFull?: boolean;
 };
 
 function emptyGate(partial: Omit<CustomerSmartAvailabilityGate, "alternativeTimes">): CustomerSmartAvailabilityGate {
@@ -430,6 +475,9 @@ export function toPublicCustomerSmartAvailability(
       ? gate.customerMessage || CUSTOMER_SMART_AVAILABILITY_UNAVAILABLE_MESSAGE
       : null,
     alternativeTimes,
+    ...(gate.blocked && gate.nextAvailableTime ? { nextAvailableTime: gate.nextAvailableTime } : {}),
+    ...(gate.blocked && gate.blockedLeg ? { blockedLeg: gate.blockedLeg } : {}),
+    ...(gate.blocked && gate.dayFull ? { dayFull: true } : {}),
   };
 }
 
@@ -470,6 +518,10 @@ export function decideCustomerSmartAvailabilityGate(input: {
   legacyPeriods?: UnavailablePeriod[];
   config: SmartOpsConfig;
   offerAlternatives?: boolean;
+  /** Also work out the next time that fits (only the page's own check asks for it). */
+  findNextTime?: boolean;
+  /** With findNextTime: is this booking free of everything already reserved? Left out: only the diary is checked. */
+  fitsReservations?: (booking: CustomerBookingAvailabilityInput) => boolean;
   now?: Date;
   noticeHours?: number;
 }): CustomerSmartAvailabilityGate {
@@ -601,6 +653,17 @@ export function decideCustomerSmartAvailabilityGate(input: {
       // exist but may not be offered (an airport collection or a return leg), the plain
       // "not available at that time" message is used and no list is shown.
       const noTimesLeft = searchedAlternatives && freeNearbyTimes === 0;
+      const nextAvailableTime =
+        input.findNextTime && searchedAlternatives && !noTimesLeft && suggestionRule === "none" && isBookingClashDecision(decision)
+          ? nextFreeTimeSameDay({
+              booking: input.booking,
+              leg: legIndex === 0 ? "outbound" : "return",
+              fits: (booking) => {
+                const moved = decideCustomerSmartAvailabilityGate({ ...input, booking, offerAlternatives: false, findNextTime: false });
+                return moved.available && !moved.requestOnly && (input.fitsReservations?.(booking) ?? true);
+              },
+            })
+          : null;
       const minibusBlocked = resource === "minibus";
       const executiveBlocked = resource === "executive";
       return {
@@ -619,6 +682,9 @@ export function decideCustomerSmartAvailabilityGate(input: {
         reason: suggestion.reason,
         decision: suggestion,
         alternativeTimes,
+        blockedLeg: legIndex === 0 ? ("outbound" as const) : ("return" as const),
+        ...(noTimesLeft ? { dayFull: true } : {}),
+        ...(nextAvailableTime ? { nextAvailableTime } : {}),
       };
     }
   }

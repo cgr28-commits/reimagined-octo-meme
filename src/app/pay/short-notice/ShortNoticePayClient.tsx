@@ -193,6 +193,7 @@ function ShortNoticePayInner() {
         <div className="mt-4">
           <CustomerSmartAvailabilityBlocked
             message={error}
+            anotherTimeLabel="Get a quote for another time"
             onChooseAnotherTime={() => {
               window.location.assign("/");
             }}

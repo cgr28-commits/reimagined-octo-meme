@@ -37,7 +37,14 @@
  *
  * No customer details are stored: only references, times, driver and vehicle keys, and the
  * opportunity / source ids.
+ *
+ * Same-airport handover (owner, 23 Dec 2026): a claim may also carry its journey without the margins (Handover). When one
+ * claim's journey ends at the airport the other's starts from, with the same driver and car, their MARGINS may overlap
+ * as long as the owner's gap lies between drop-off and landing. The journeys themselves never may. Claims without it
+ * (made before this rule) keep the full margins.
  */
+
+import { normalizeHandover, normalizeSameAirportGap, sameAirportHandover, type Handover, type SameAirportGapMinutes } from "./same-airport-handover";
 
 export type ReservationKind = "booking" | "smart_journey";
 
@@ -84,6 +91,10 @@ export type Reservation = {
   /** Set when a payment was taken although the time or opportunity was no longer free. */
   conflict: { withIds: string[]; reason: string } | null;
   history: ReservationEvent[];
+  /** The journey without its margins, for the same-airport rule. Null: neither end is an airport. Missing: not recorded. */
+  handover?: Handover | null;
+  /** The owner's same-airport gap when this claim was made: a later change never turns an accepted pair into a clash. */
+  sameAirportGapMinutes?: number;
 };
 
 export type InvalidSource = { sourceRef: string; reason: SourceChange; atMs: number };
@@ -105,6 +116,8 @@ export type LedgerState = {
   manualSyncVersion?: number;
   /** Set while discounted checkouts are stopped. Absent or null: not stopped. */
   discountStop?: DiscountStop | null;
+  /** The owner's same-airport gap. Missing: the default. */
+  sameAirportGapMinutes?: SameAirportGapMinutes;
 };
 
 export type SourceChange = "cancelled" | "rescheduled" | "reassigned";
@@ -144,9 +157,35 @@ export function overlaps(a: { startMs: number; endMs: number }, b: { startMs: nu
   return a.startMs < b.endMs && b.startMs < a.endMs;
 }
 
+export type Claimed = { driver: string; vehicle: string; startMs: number; endMs: number; handover?: Handover | null; sameAirportGapMinutes?: number; createdAtMs?: number };
+
+/** The gap this pair was (or is being) accepted with: the one in force when the later of the two claims was made. */
+function gapForPair(a: Claimed, b: Claimed): number | null {
+  const later = (a.createdAtMs ?? Infinity) >= (b.createdAtMs ?? Infinity) ? a : b;
+  return typeof later.sameAirportGapMinutes === "number" ? later.sameAirportGapMinutes : null;
+}
+
+/** The safety margin each side of a claim: the only part of its time that may be shared at an airport. */
+const SHARED_MARGIN_MS = 30 * 60_000;
+
+/**
+ * Same driver, same car, already at the airport the next journey starts from, with the owner's gap between them. Only
+ * MARGINS are shared: a Smart Journey claim also reserves the drives before and after its ride, and those stay taken (so
+ * does any time a claim holds beyond its recorded journey).
+ */
+export function handsOverAtSameAirport(a: Claimed, b: Claimed): boolean {
+  if (a.driver !== b.driver || a.vehicle !== b.vehicle) return false;
+  const gap = gapForPair(a, b);
+  if (gap === null || sameAirportHandover(a.handover, b.handover, gap) !== "fits") return false;
+  const [first, second] = a.handover!.pickupMs < b.handover!.pickupMs ? [a, b] : [b, a];
+  const busyUntil = Math.max(first.handover!.endsByMs, first.endMs - SHARED_MARGIN_MS);
+  const busyFrom = Math.min(second.handover!.pickupMs, second.startMs + SHARED_MARGIN_MS);
+  return busyUntil <= busyFrom;
+}
+
 /** Two claims compete when they overlap in time and need the same driver or the same vehicle. */
-export function competes(a: { driver: string; vehicle: string; startMs: number; endMs: number }, b: { driver: string; vehicle: string; startMs: number; endMs: number }): boolean {
-  return overlaps(a, b) && (a.driver === b.driver || a.vehicle === b.vehicle);
+export function competes(a: Claimed, b: Claimed): boolean {
+  return overlaps(a, b) && (a.driver === b.driver || a.vehicle === b.vehicle) && !handsOverAtSameAirport(a, b);
 }
 
 function withEvent(r: Reservation, nowMs: number, event: string, note?: string): Reservation {
@@ -177,7 +216,7 @@ const KEY = /^[a-z0-9][a-z0-9:_-]{0,59}$/;
 /** Live claims that would compete with this one, by time and driver/vehicle, or by opportunity. */
 export function findConflicts(
   state: LedgerState,
-  claim: { id?: string; driver: string; vehicle: string; startMs: number; endMs: number; opportunityId: string | null },
+  claim: Claimed & { id?: string; opportunityId: string | null },
   nowMs: number,
 ): { time: Reservation[]; opportunity: Reservation[] } {
   const live = state.reservations.filter((r) => r.id !== claim.id && isLive(r, nowMs));
@@ -247,6 +286,8 @@ export type HoldInput = {
    * new time. They are released only once the amendment is saved (bookingChanged), never here.
    */
   ownPaymentReference?: string | null;
+  /** The journey without its margins (see Handover). Null when neither end is an airport. */
+  handover?: Handover | null;
 };
 
 export type HoldResult =
@@ -297,6 +338,21 @@ export function decideHold(state: LedgerState, input: HoldInput, nowMs: number, 
   if (existing && isLive(existing, nowMs)) {
     const sameClaim =
       existing.driver === driver && existing.vehicle === vehicle && existing.startMs === input.startMs && existing.endMs === input.endMs && existing.opportunityId === opportunityId;
+    // Same time but a different journey (the drop-off moved off the airport, say): decided again below as a new claim
+    // would be, against everyone else's time. The entry itself is only changed when the booking is confirmed.
+    const sameJourney = existing.handover === undefined || input.handover === undefined || JSON.stringify(normalizeHandover(input.handover)) === JSON.stringify(existing.handover);
+    if (sameClaim && !sameJourney) {
+      const own = str(input.ownPaymentReference, 160);
+      const keys = new Set((Array.isArray(input.replacesKeys) ? input.replacesKeys : []).map((k) => str(k, 160)).filter(Boolean));
+      const asNow = { ...existing, handover: normalizeHandover(input.handover) };
+      const clash = findConflicts(state, asNow, nowMs).time.filter((r) => !(own && r.paymentReference === own) && !(r.stage === "held" && keys.has(r.idempotencyKey)));
+      if (clash.length) return { state, result: { ok: false, code: "time_taken", message: "The driver or vehicle is already committed at that time.", conflictIds: clash.map((r) => r.id) } };
+      // An unpaid hold takes the new journey now, so nobody can be let in beside the old one. A paid entry waits for its confirmation.
+      if (existing.stage === "held") {
+        const next = withEvent(asNow, nowMs, "journey_updated");
+        return { state: replace(state, next, [driver]), result: { ok: true, reservation: next, reused: true, driverVersion: version + 1 } };
+      }
+    }
     if (sameClaim) return { state, result: { ok: true, reservation: existing, reused: true, driverVersion: version } };
     return invalid("This checkout already holds a different time. Start a new checkout to change it.");
   }
@@ -330,7 +386,9 @@ export function decideHold(state: LedgerState, input: HoldInput, nowMs: number, 
   const ownPayment = str(input.ownPaymentReference, 160);
   const replaceable = (r: Reservation) => r.stage === "held" && replaceKeys.has(r.idempotencyKey);
   const own = (r: Reservation) => Boolean(ownPayment) && r.paymentReference === ownPayment;
-  const found = findConflicts(state, { driver, vehicle, startMs: input.startMs, endMs: input.endMs, opportunityId }, nowMs);
+  // Recorded only for a claim that says where its journey starts and ends: nothing else can hand over at an airport.
+  const route = input.handover === undefined ? {} : { handover: normalizeHandover(input.handover), sameAirportGapMinutes: normalizeSameAirportGap(state.sameAirportGapMinutes) };
+  const found = findConflicts(state, { driver, vehicle, startMs: input.startMs, endMs: input.endMs, opportunityId, ...route }, nowMs);
   const conflicts = { time: found.time.filter((r) => !replaceable(r) && !own(r)), opportunity: found.opportunity.filter((r) => !replaceable(r)) };
   if (conflicts.opportunity.length) {
     return {
@@ -365,6 +423,7 @@ export function decideHold(state: LedgerState, input: HoldInput, nowMs: number, 
     updatedAtMs: nowMs,
     conflict: null,
     history: [{ atMs: nowMs, event: stage }],
+    ...route,
   };
   const base = state;
   const driverVersions = bump(base.driverVersions, driver);
@@ -475,6 +534,7 @@ function decidePayment(state: LedgerState, input: PaymentInput, target: "process
       updatedAtMs: nowMs,
       conflict: null,
       history: [{ atMs: nowMs, event: "recorded_from_payment" }],
+      ...(f.handover === undefined ? {} : { handover: normalizeHandover(f.handover), sameAirportGapMinutes: normalizeSameAirportGap(state.sameAirportGapMinutes) }),
     };
     if (!KEY.test(claim.driver) || !KEY.test(claim.vehicle) || !(claim.endMs > claim.startMs)) {
       return { state, result: { ok: false, code: "invalid", message: "Reservation not found and no valid booking time given." } };
@@ -488,8 +548,14 @@ function decidePayment(state: LedgerState, input: PaymentInput, target: "process
   // Re-syncing a booking whose journey time changed but whose pickup time did not (same key) must not
   // revive the old length — e.g. an owner-approved road-time correction or an address change.
   const fw = input.fallback;
+  // The journey the booking makes now. A new time without one says nothing about its ends: the old one no longer holds.
+  const moved = Boolean(fw && (fw.startMs !== r.startMs || fw.endMs !== r.endMs));
+  // A claim made before this rule takes the gap in force now, with the journey it is given.
+  const route: { handover?: Handover | null; sameAirportGapMinutes?: number } = fw && fw.handover !== undefined ? { handover: normalizeHandover(fw.handover), sameAirportGapMinutes: r.sameAirportGapMinutes ?? normalizeSameAirportGap(state.sameAirportGapMinutes) } : moved && r.handover ? { handover: null } : {};
+  const routeChanged = "handover" in route && JSON.stringify(route.handover) !== JSON.stringify(r.handover);
+  if (r.stage === "released" && fw && r.kind === "booking" && routeChanged && !moved) r = { ...r, ...route };
   if (r.stage === "released" && fw && Number.isFinite(fw.startMs) && Number.isFinite(fw.endMs) && fw.endMs > fw.startMs && (fw.startMs !== r.startMs || fw.endMs !== r.endMs)) {
-    r = withEvent({ ...r, startMs: fw.startMs, endMs: fw.endMs }, nowMs, "window_updated", `${Math.round((r.endMs - r.startMs) / 60_000)}→${Math.round((fw.endMs - fw.startMs) / 60_000)} min`);
+    r = withEvent({ ...r, startMs: fw.startMs, endMs: fw.endMs, ...route }, nowMs, "window_updated", `${Math.round((r.endMs - r.startMs) / 60_000)}→${Math.round((fw.endMs - fw.startMs) / 60_000)} min`);
   }
 
   // The same rule for an ordinary booking's claim in EVERY stage (owner decision, 17 Dec 2026). A hold is made
@@ -497,7 +563,7 @@ function decidePayment(state: LedgerState, input: PaymentInput, target: "process
   // may carry a corrected one. Confirming at the first length left entries too long (free time refused) or too
   // short (real driving unprotected). A Smart Journey claim is left alone: its interval is the whole driver
   // commitment the fare was offered on, not the ordinary booking window.
-  const madeWith = { startMs: r.startMs, endMs: r.endMs };
+  const madeWith = { startMs: r.startMs, endMs: r.endMs, handover: r.handover };
   const current =
     r.kind === "booking" &&
     r.stage !== "released" &&
@@ -506,11 +572,11 @@ function decidePayment(state: LedgerState, input: PaymentInput, target: "process
     Number.isFinite(fw.endMs) &&
     fw.endMs > fw.startMs &&
     fw.endMs - fw.startMs <= RESERVATION_LIMITS.maxDurationMs &&
-    (fw.startMs !== r.startMs || fw.endMs !== r.endMs)
-      ? { startMs: fw.startMs, endMs: fw.endMs }
+    (fw.startMs !== r.startMs || fw.endMs !== r.endMs || routeChanged)
+      ? { startMs: fw.startMs, endMs: fw.endMs, ...route }
       : null;
-  const resized = current ? { fromMinutes: Math.round((madeWith.endMs - madeWith.startMs) / 60_000), toMinutes: Math.round((current.endMs - current.startMs) / 60_000) } : undefined;
-  const toCurrent = (x: Reservation): Reservation => (current ? withEvent({ ...x, ...current }, nowMs, "window_updated", `${resized!.fromMinutes}→${resized!.toMinutes} min`) : x);
+  const resized = current && (current.startMs !== madeWith.startMs || current.endMs !== madeWith.endMs) ? { fromMinutes: Math.round((madeWith.endMs - madeWith.startMs) / 60_000), toMinutes: Math.round((current.endMs - current.startMs) / 60_000) } : undefined;
+  const toCurrent = (x: Reservation): Reservation => (current ? (resized ? withEvent({ ...x, ...current }, nowMs, "window_updated", `${resized.fromMinutes}→${resized.toMinutes} min`) : withEvent({ ...x, ...current }, nowMs, "journey_updated")) : x);
   const paid = (o: Reservation) => o.stage === "confirmed" || o.stage === "processing";
   /** Paid bookings the corrected time runs into that the first time did not. The payment is never refused. */
   const grownInto = (x: Reservation) => (current ? findConflicts(state, x, nowMs).time.filter((o) => paid(o) && !competes(o, { ...x, ...madeWith })) : []);
@@ -536,10 +602,10 @@ function decidePayment(state: LedgerState, input: PaymentInput, target: "process
     const flagged = withGrowth(moved, into);
     if (r.stage === "confirmed" || target === "processing") {
       const outcome = into.length && r.stage === "confirmed" ? "confirmed_with_conflict" : r.stage === "confirmed" ? "already_confirmed" : "already_processing";
-      return { state: replace(state, flagged, [r.driver]), result: { ok: true, reservation: flagged, outcome, ownerAlert: into.length > 0, resized } };
+      return { state: replace(state, flagged, [r.driver]), result: { ok: true, reservation: flagged, outcome, ownerAlert: into.length > 0, ...(resized ? { resized } : {}) } };
     }
     const next = withEvent({ ...flagged, stage: "confirmed", paymentReference }, nowMs, "confirmed");
-    return { state: replace(state, next, [r.driver]), result: { ok: true, reservation: next, outcome: into.length ? "confirmed_with_conflict" : "confirmed", ownerAlert: !!r.conflict || into.length > 0, resized } };
+    return { state: replace(state, next, [r.driver]), result: { ok: true, reservation: next, outcome: into.length ? "confirmed_with_conflict" : "confirmed", ownerAlert: !!r.conflict || into.length > 0, ...(resized ? { resized } : {}) } };
   }
 
   const stillHeld = isLive(r, nowMs) && (r.stage === "held" || r.stage === "requested");
@@ -635,7 +701,7 @@ function withOpenPages<T extends { state: LedgerState; result: unknown }>(d: T, 
 export type ManualSyncInput = {
   /** The owner's-journeys version these claims were worked out from. */
   version: number;
-  wanted: Array<{ key: string; startMs: number; endMs: number }>;
+  wanted: Array<{ key: string; startMs: number; endMs: number; handover?: Handover | null }>;
   /** Entries starting after this are outside the sync window and are left alone. */
   horizonEndMs: number;
   driver: string;
@@ -669,7 +735,7 @@ export function decideManualSync(state: LedgerState, input: ManualSyncInput, now
     }
   }
   for (const [key, w] of wanted) {
-    const d = decideConfirm(next, { idempotencyKey: key, paymentReference: key, fallback: { idempotencyKey: key, kind: "booking", driver: input.driver, vehicle: input.vehicle, startMs: w.startMs, endMs: w.endMs } }, nowMs, newId);
+    const d = decideConfirm(next, { idempotencyKey: key, paymentReference: key, fallback: { idempotencyKey: key, kind: "booking", driver: input.driver, vehicle: input.vehicle, startMs: w.startMs, endMs: w.endMs, ...(w.handover === undefined ? {} : { handover: w.handover }) } }, nowMs, newId);
     next = d.state;
     const res = d.result as { ok?: boolean; outcome?: string; ownerAlert?: boolean; openPagesToClose?: OpenPageToClose[] };
     if (res.ok && res.outcome !== "already_confirmed") claimed++;
@@ -678,6 +744,26 @@ export function decideManualSync(state: LedgerState, input: ManualSyncInput, now
   }
   next = { ...next, manualSyncVersion: input.version };
   return { state: next, result: { ok: true as const, skipped: false, appliedVersion: input.version, claimed, released, clashes, openPagesToClose: pages } };
+}
+
+/* ---------------------------------------------------------------- same-airport gap */
+
+/** The owner's same-airport gap, for claims made from now on. Claims already made keep the gap they were accepted with. */
+export function decideSameAirportGap(state: LedgerState, minutes: number): { state: LedgerState; result: { ok: true; minutes: number; changed: boolean } } {
+  const next = normalizeSameAirportGap(minutes);
+  const current = normalizeSameAirportGap(state.sameAirportGapMinutes);
+  if (state.sameAirportGapMinutes === next) return { state, result: { ok: true, minutes: next, changed: false } };
+  return { state: { ...state, sameAirportGapMinutes: next }, result: { ok: true, minutes: next, changed: next !== current } };
+}
+
+/**
+ * The journey of a claim made before the same-airport rule, filled in once from its booking. Only while the claim still
+ * has exactly the time it was worked out for, and never over one already recorded. Its time does not change.
+ */
+export function decideRecordHandover(state: LedgerState, input: { id: string; startMs: number; endMs: number; handover: Handover | null }, nowMs: number): { state: LedgerState; result: { ok: boolean } } {
+  const r = state.reservations.find((x) => x.id === input.id);
+  if (!r || r.handover !== undefined || !isLive(r, nowMs) || r.startMs !== input.startMs || r.endMs !== input.endMs) return { state, result: { ok: false } };
+  return { state: replace(state, withEvent({ ...r, handover: normalizeHandover(input.handover) }, nowMs, "journey_recorded")), result: { ok: true } };
 }
 
 /* ---------------------------------------------------------------- emergency stop for discounted checkouts */

@@ -378,6 +378,7 @@ import {
   savePickupAddressLabel,
 } from "@/lib/address-place-storage";
 import { recordBookingStage, scheduleQuoteContactAlert, scheduleQuoteLeadAlert } from "@/lib/submit-quote-lead";
+import { matchServedAirportCode } from "../../shared/served-airports";
 import { destinationEligibleForStandardAirportPickup } from "../../shared/airport-pickup-service-area";
 import { getPaymentBookingBlockers } from "../../shared/paid-booking-gate";
 import {
@@ -1073,6 +1074,7 @@ function QuoteCard({
   const [suitcasesError, setSuitcasesError] = useState("");
   const [smartAvailabilityBlocked, setSmartAvailabilityBlocked] = useState(false);
   const [ownerNoAvailabilityBlocked, setOwnerNoAvailabilityBlocked] = useState(false);
+  const [availabilityBlock, setAvailabilityBlock] = useState<{ forTrip: string; next: CustomerPublicAlternativeTime | null; leg: "outbound" | "return"; dayFull: boolean }>({ forTrip: "", next: null, leg: "outbound", dayFull: false });
   const [availabilityAlternatives, setAvailabilityAlternatives] = useState<
     CustomerPublicAlternativeTime[]
   >([]);
@@ -4385,15 +4387,22 @@ function QuoteCard({
     return applyCustomerAvailabilityResult(result);
   }
 
+  /** The trip an availability answer was for: a "next available" time is never shown for another one. */
+  function availabilityTripKey(): string {
+    return [pickupLabel, dropoffLabel, tripDate, tripTime, returnJourney ? `${returnDate} ${returnTime}` : "", quoteVehicle].join("|");
+  }
+
   function applyCustomerAvailabilityResult(result: CustomerSmartAvailabilityCheckResult): boolean {
     if (result.blocked && !isMinimumNoticeRequest) {
       setSmartAvailabilityBlocked(true);
       setAvailabilityAlternatives(result.alternativeTimes);
+      setAvailabilityBlock({ forTrip: availabilityTripKey(), next: result.nextAvailableTime ?? null, leg: result.blockedLeg ?? "outbound", dayFull: result.dayFull === true });
       setPaymentError(result.customerMessage || CUSTOMER_SMART_AVAILABILITY_UNAVAILABLE_MESSAGE);
       return true;
     }
     setSmartAvailabilityBlocked(false);
     setAvailabilityAlternatives([]);
+    setAvailabilityBlock({ forTrip: "", next: null, leg: "outbound", dayFull: false });
     setPaymentError((prev) =>
       isCustomerSmartAvailabilityBlockMessage(prev) ? "" : prev,
     );
@@ -4428,33 +4437,38 @@ function QuoteCard({
   }
 
   function handleChooseAnotherTime() {
-    navigateQuoteStep(2);
-    window.setTimeout(() => {
-      const field = tripTimeInputRef.current ?? document.getElementById("time");
-      if (field instanceof HTMLElement) {
-        try {
-          field.focus({ preventScroll: true });
-        } catch {
-          field.focus();
-        }
-        scrollQuoteStage(field);
-      }
-    }, 80);
+    openTripField("time");
   }
 
   function handleChooseAnotherDate() {
-    navigateQuoteStep(2);
-    window.setTimeout(() => {
-      const field = tripDateInputRef.current ?? document.getElementById("date");
-      if (field instanceof HTMLElement) {
-        try {
-          field.focus({ preventScroll: true });
-        } catch {
-          field.focus();
-        }
-        scrollQuoteStage(field);
+    openTripField("date");
+  }
+
+  /**
+   * Back to the journey form, at the time or date box (23 Dec 2026). The boxes are on the first step; these buttons used
+   * to stay on the booking details, where they did nothing. Nothing the customer typed is cleared.
+   */
+  function openTripField(which: "time" | "date") {
+    navigateQuoteStep(1);
+    if (desktopWide) setDesktopJourneyEditing(true);
+    else setHomepagePriceRequested(false);
+    let tries = 0;
+    const focusField = () => {
+      const back = availabilityBlock.leg === "return" && returnJourney;
+      const field =
+        which === "time"
+          ? back ? returnTimeInputRef.current : (tripTimeInputRef.current ?? document.getElementById("time"))
+          : back ? returnDateInputRef.current : (tripDateInputRef.current ?? document.getElementById("date"));
+      if (!(field instanceof HTMLElement) || !field.offsetParent) {
+        if (++tries < 20) window.setTimeout(focusField, 80);
+        return;
       }
-    }, 80);
+      scrollQuoteStage(field);
+      // The scroll helper takes the focus off; put it back so the box is ready to change.
+      field.focus({ preventScroll: true });
+    };
+    // After the step change's own scroll, so the box is what the customer ends up looking at.
+    window.setTimeout(focusField, 450);
   }
 
   useEffect(() => {
@@ -8470,8 +8484,12 @@ function QuoteCard({
                     ? paymentError
                     : CUSTOMER_SMART_AVAILABILITY_UNAVAILABLE_MESSAGE
                 }
-                requestedTripTime={tripTime}
+                requestedTripTime={availabilityBlock.leg === "return" ? returnTime : tripTime}
                 alternativeTimes={availabilityAlternatives}
+                nextAvailableTime={availabilityBlock.forTrip === availabilityTripKey() ? availabilityBlock.next : null}
+                nextTimeIsLanding={matchServedAirportCode(availabilityBlock.leg === "return" ? dropoffLabel : pickupLabel) !== null}
+                blockedLeg={availabilityBlock.leg}
+                dayFull={availabilityBlock.dayFull}
                 onSelectAlternative={(option) => void handleSelectAvailabilityAlternative(option)}
                 onChooseAnotherTime={handleChooseAnotherTime}
                 onChooseAnotherDate={handleChooseAnotherDate}

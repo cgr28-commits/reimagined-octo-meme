@@ -26,7 +26,9 @@ import {
   decideManualSync,
   decideProcessing,
   decideReassign,
+  decideRecordHandover,
   decideRelease,
+  decideSameAirportGap,
   decideSourceChanged,
   decideSourceRestored,
   listReservations,
@@ -39,6 +41,7 @@ import {
   type Reservation,
   type SourceChange,
 } from "../shared/booking-reservations";
+import { normalizeSameAirportGap, type Handover } from "../shared/same-airport-handover";
 import { applyJourneysChange, type JourneysChange, type JourneysChangeResult, type JourneysDoc } from "../shared/manual-journeys-store";
 import { SJ_MAX_MANUAL_JOURNEYS, type SjManualJourney } from "../shared/smart-journey-records";
 
@@ -51,6 +54,8 @@ const JOURNEY_PREFIX = "mj:";
 const JOURNEYS_META_KEY = "mj-meta";
 /** The emergency stop for discounted checkouts. Written only by its own operation, never by the general save. */
 const STOP_KEY = "discount-stop";
+/** The owner's same-airport gap (minutes). Written only by its own operation, never by the general save. */
+const SAME_AIRPORT_GAP_KEY = "same-airport-gap";
 export const FLEET_LEDGER = "fleet";
 
 export type ReservationOp =
@@ -68,7 +73,10 @@ export type ReservationOp =
   | { op: "journeys_change"; change: JourneysChange; ifVersion?: number | null; seed?: JourneysDoc | null }
   | ({ op: "manual_sync" } & ManualSyncInput)
   | { op: "discount_stop"; stopped: boolean; note?: string }
-  | { op: "discount_stop_get" };
+  | { op: "discount_stop_get" }
+  | { op: "same_airport_gap"; minutes: number }
+  | { op: "same_airport_gap_get" }
+  | { op: "record_handover"; id: string; startMs: number; endMs: number; handover: Handover | null };
 
 type PaymentOp = {
   id?: string;
@@ -92,7 +100,8 @@ export class BookingReservations {
     const driverVersions = (await this.state.storage.get<LedgerState["driverVersions"]>(VERSIONS_KEY)) ?? {};
     const manualSyncVersion = await this.state.storage.get<number>(MANUAL_SYNC_VERSION_KEY);
     const discountStop = (await this.state.storage.get<DiscountStop>(STOP_KEY)) ?? null;
-    return { reservations: [...map.values()], invalidSources, driverVersions, discountStop, ...(typeof manualSyncVersion === "number" ? { manualSyncVersion } : {}) };
+    const gap = await this.state.storage.get<number>(SAME_AIRPORT_GAP_KEY);
+    return { reservations: [...map.values()], invalidSources, driverVersions, discountStop, ...(typeof gap === "number" ? { sameAirportGapMinutes: normalizeSameAirportGap(gap) } : {}), ...(typeof manualSyncVersion === "number" ? { manualSyncVersion } : {}) };
   }
 
   /** The owner's journeys, or null if they were never stored here (the KV copy is then the seed). */
@@ -237,6 +246,21 @@ export class BookingReservations {
         case "discount_stop_get":
           result = { ok: true, stopped: !!before.discountStop, atMs: before.discountStop?.atMs ?? null, changed: false } satisfies DiscountStopResult;
           break;
+        case "same_airport_gap": {
+          const d = decideSameAirportGap(before, body.minutes);
+          await this.state.storage.put({ [SAME_AIRPORT_GAP_KEY]: d.result.minutes });
+          result = d.result;
+          break;
+        }
+        case "same_airport_gap_get":
+          result = { ok: true, minutes: normalizeSameAirportGap(before.sameAirportGapMinutes) };
+          break;
+        case "record_handover": {
+          const d = decideRecordHandover(before, body, nowMs);
+          after = d.state;
+          result = d.result;
+          break;
+        }
         case "sweep": {
           const d = sweepLedger(before, nowMs);
           after = d.state;
@@ -328,6 +352,10 @@ export function reservationLedger(namespace: ReservationsNamespace) {
     /** The emergency stop for discounted checkouts: set (true) or lift (false). Strongly consistent. */
     discountStop: (stopped: boolean, note?: string) => call<DiscountStopResult>({ op: "discount_stop", stopped, ...(note ? { note } : {}) }),
     discountStopState: () => call<DiscountStopResult>({ op: "discount_stop_get" }),
+    /** The owner's same-airport gap for claims made from now on (minutes), and reading it back. */
+    setSameAirportGap: (minutes: number) => call<{ ok: true; minutes: number; changed: boolean }>({ op: "same_airport_gap", minutes }),
+    sameAirportGap: () => call<{ ok: true; minutes: number }>({ op: "same_airport_gap_get" }),
+    recordHandover: (input: { id: string; startMs: number; endMs: number; handover: Handover | null }) => call<{ ok: boolean }>({ op: "record_handover", ...input }),
     list: (fromMs: number, toMs: number, driver?: string) =>
       call<{ reservations: ReturnType<typeof listReservations>; invalidSources: LedgerState["invalidSources"]; driverVersions: LedgerState["driverVersions"]; discountStop?: DiscountStop | null }>({
         op: "list",

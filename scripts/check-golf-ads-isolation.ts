@@ -73,7 +73,10 @@ const PROTECTED: Array<[string, string]> = [
   // Smart Journey page the same fare and time, within its 30-minute window), and the payment buttons work again after
   // the browser's back-forward cache. No tracking, attribution, conversion, pricing rule or golf changes;
   // scripts/check-smart-journey-offer-browser.mjs and check-open-checkout-journey assert it.
-  ["src/components/QuoteCard.tsx", "dc382316e66bfb63fcc4c05caa5cc4a43068f43435b14595203ce9961740d160"],
+  // Owner request 23 Dec 2026 (taken collection time; go-live approved by Colin 23 Dec): the message names the next time the
+  // whole booking fits and its button opens the outward or return time box. No Ads, golf, tracking or fare code changed;
+  // scripts/check-choose-another-time-browser.mjs asserts it.
+  ["src/components/QuoteCard.tsx", "1592fd2c0bcd8ab6fcad002cb8b736d57043bb8817ba1381816024e2e1e25864"],
   // Email migration stage 3 (owner order, 8 Dec 2026: branded paid confirmations): one routing hook
   // around the existing customer confirmation send, plus two imports. No tracking, pricing,
   // payment or Ads code changed; scripts/check-paid-confirmation.ts asserts the hook.

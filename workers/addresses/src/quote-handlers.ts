@@ -1112,6 +1112,7 @@ export async function handleQuoteAvailabilityRequest(
 
   const availabilityGate = await enforceCustomerSmartAvailabilityGate({
     store: env?.TRACKING_STORE,
+    nextTimeFrom: env,
     origin,
     previewRequested: customerSmartAvailabilityPreviewRequested(request),
     previewWorkerEnforce: env?.CUSTOMER_SMART_AVAILABILITY_PREVIEW_ENFORCE === "1",

@@ -636,7 +636,7 @@ console.log("\n=== Alternative suggestions are engine-validated and preview-only
   assert.match(blockedUi, /CUSTOMER_CHOOSE_ANOTHER_TIME_LABEL/);
   assert.match(blockedUi, /CUSTOMER_CHOOSE_ANOTHER_DATE_LABEL/);
   assert.match(blockedUi, /CUSTOMER_WHATSAPP_SECONDARY_MESSAGE/);
-  assert.match(blockedUi, /hasAlternatives && onChooseAnotherTime/);
+  assert.match(blockedUi, /hasAlternatives \|\| !dayFull/, "another time is offered unless the whole day is full");
   assert.match(blockedUi, /!hasAlternatives && chooseAnotherDate/);
   assert.match(blockedUi, /sortCustomerAlternativeTimesByCloseness/);
   assert.doesNotMatch(blockedUi, /BookingErrorWhatsAppHelp/);
