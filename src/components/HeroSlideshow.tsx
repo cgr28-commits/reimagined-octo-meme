@@ -71,6 +71,8 @@ type Props = {
   design3HeroImageUrl?: string;
   /** Design 3 photo shown larger and clearer, with a lighter navy fade; "day" suits a daylight photo (owner, 23 Dec 2026; hero-more-photo.css). */
   morePhoto?: boolean | "day";
+  /** With morePhoto on phones and tablets: how far across the photo the landmark is, e.g. "79%". */
+  photoFocus?: string;
   /**
    * The rotating image cards under the quote tool (laptops 1200px+). Off by default, and no
    * page turns them on since the owner removed them from the homepage (17 Nov 2026).
@@ -132,7 +134,7 @@ const HOMEPAGE_INTRO =
  * Tablet keeps the Belfast International photograph. Desktop uses a static navy
  * gradient; phones retain their existing navy background.
  */
-export default function HeroSlideshow({ heading, headingSubject, intro, introFromAirport, introFromValue, journey, eventChoices, navId, restore, belowIntro, homepageQuickPicks = false, airportQuickPicks = false, heroBackground, heroImageSrc, design3TownHero = false, design3HeroImageUrl, morePhoto = false, showRotatingCards = false, desktopRoomy = false, quoteCardTitle, benefits, journeyLinks }: Props = {}) {
+export default function HeroSlideshow({ heading, headingSubject, intro, introFromAirport, introFromValue, journey, eventChoices, navId, restore, belowIntro, homepageQuickPicks = false, airportQuickPicks = false, heroBackground, heroImageSrc, design3TownHero = false, design3HeroImageUrl, morePhoto = false, photoFocus, showRotatingCards = false, desktopRoomy = false, quoteCardTitle, benefits, journeyLinks }: Props = {}) {
   const introText = intro ?? HOMEPAGE_INTRO;
   const benefitType: JourneyBenefitType =
     benefits ?? (!journey?.airportCode ? "general" : journey.direction === "from-airport" ? "airport-collection" : "airport-departure");
@@ -148,6 +150,7 @@ export default function HeroSlideshow({ heading, headingSubject, intro, introFro
     design3TownHero && design3HeroImageUrl
       ? ({
           ["--design3-hero-image" as string]: `url("${design3HeroImageUrl}")`,
+          ...(photoFocus ? { ["--photo-focus" as string]: photoFocus } : {}),
           ["--design3-hero-image-lg" as string]: `url("${design3HeroImageLarge}")`,
         } as CSSProperties)
       : undefined;

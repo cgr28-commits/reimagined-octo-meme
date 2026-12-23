@@ -14,6 +14,8 @@ export type LandingIdentity = {
   design3HeroImageUrl?: string;
   /** That photo was taken in daylight, so it gets more navy behind the white words. */
   design3HeroDaylight?: boolean;
+  /** Phones and tablets: how far across that photo the landmark is. */
+  design3HeroFocus?: string;
   /** The homepage's rotating cards under the quote tool. Off on landing pages. */
   showRotatingCards: boolean;
   /** Two or three lines shown with the page photo. */
@@ -30,6 +32,7 @@ const LANDING_IDENTITY: Record<string, LandingIdentity> = {
     heroBackground: { baseName: "dublin-airport", widths: [960, 1920] },
     // The phone homepage's Dublin Airport dusk photo, on every screen size (owner, 22 Dec 2026).
     design3HeroImageUrl: "/images/hero/mobile-dublin-airport-dusk.webp",
+    design3HeroFocus: "100%",
     showRotatingCards: false,
     headingHighlight: { toAirport: "Dublin Airport", fromAirport: "Belfast" },
     keyFacts: [
@@ -48,6 +51,7 @@ const LANDING_IDENTITY: Record<string, LandingIdentity> = {
     // The real Titanic Belfast photo in its own daylight (credited on /photo-credits/) (owner, 23 Dec 2026).
     design3HeroImageUrl: "/images/hero/optimized/titanic-belfast-hero-960.webp",
     design3HeroDaylight: true,
+    design3HeroFocus: "44%",
     showRotatingCards: false,
     headingHighlight: { toAirport: "Belfast", fromAirport: "Belfast" },
     keyFacts: [

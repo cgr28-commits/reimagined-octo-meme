@@ -115,7 +115,7 @@ export default async function TownHubPage({ params }: Props) {
                 design3TownHero: true,
                 desktopRoomy: true,
                 design3HeroImageUrl: getTownDesign3HeroImageUrl(page.town.slug),
-                morePhoto: page.town.slug === "newry" ? ("day" as const) : false,
+                ...(page.town.slug === "newry" ? { morePhoto: "day" as const, photoFocus: "79%" } : {}),
               }
             : {})}
         />
