@@ -47,11 +47,11 @@ export function CustomerSmartAvailabilityBlocked({
     alternativeTimes,
   );
   const hasAlternatives = orderedTimes.length > 0 && Boolean(onSelectAlternative);
-  // Only this time is taken, so another time comes first (owner, 23 Dec 2026); the date is the second choice. A day with
-  // nothing left offers the date alone.
+  // Only this time is taken, so the customer is given a time, never sent to another date (owner, 23 Dec 2026). Another
+  // date is offered only when the day has nothing left.
   const dayFull = message === CUSTOMER_SMART_AVAILABILITY_NO_TIMES_LEFT_MESSAGE;
   const offerAnotherTime = Boolean(onChooseAnotherTime) && (hasAlternatives || !dayFull);
-  const chooseAnotherDate = onChooseAnotherDate ?? (dayFull ? onChooseAnotherTime : undefined);
+  const chooseAnotherDate = dayFull ? (onChooseAnotherDate ?? onChooseAnotherTime) : undefined;
 
   return (
     <div

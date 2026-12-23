@@ -4435,33 +4435,37 @@ function QuoteCard({
   }
 
   function handleChooseAnotherTime() {
-    navigateQuoteStep(2);
-    window.setTimeout(() => {
-      const field = tripTimeInputRef.current ?? document.getElementById("time");
-      if (field instanceof HTMLElement) {
-        try {
-          field.focus({ preventScroll: true });
-        } catch {
-          field.focus();
-        }
-        scrollQuoteStage(field);
-      }
-    }, 80);
+    openTripField("time");
   }
 
   function handleChooseAnotherDate() {
-    navigateQuoteStep(2);
-    window.setTimeout(() => {
-      const field = tripDateInputRef.current ?? document.getElementById("date");
-      if (field instanceof HTMLElement) {
-        try {
-          field.focus({ preventScroll: true });
-        } catch {
-          field.focus();
-        }
-        scrollQuoteStage(field);
+    openTripField("date");
+  }
+
+  /**
+   * Back to the journey form, at the time or date box (23 Dec 2026). The boxes are on the first step; these buttons used
+   * to stay on the booking details, where they did nothing. Nothing the customer typed is cleared.
+   */
+  function openTripField(which: "time" | "date") {
+    navigateQuoteStep(1);
+    if (desktopWide) setDesktopJourneyEditing(true);
+    else setHomepagePriceRequested(false);
+    let tries = 0;
+    const focusField = () => {
+      const field =
+        which === "time"
+          ? (tripTimeInputRef.current ?? document.getElementById("time"))
+          : (tripDateInputRef.current ?? document.getElementById("date"));
+      if (!(field instanceof HTMLElement) || !field.offsetParent) {
+        if (++tries < 20) window.setTimeout(focusField, 80);
+        return;
       }
-    }, 80);
+      scrollQuoteStage(field);
+      // The scroll helper takes the focus off; put it back so the box is ready to change.
+      field.focus({ preventScroll: true });
+    };
+    // After the step change's own scroll, so the box is what the customer ends up looking at.
+    window.setTimeout(focusField, 450);
   }
 
   useEffect(() => {

@@ -1,6 +1,6 @@
 /**
- * "That time isn't available" (owner, 23 Dec 2026): when only the time is taken, the customer is asked for another
- * collection time first, not another date; an airport collection is told the next free time. Fictional jobs, no network.
+ * "That time isn't available" (owner, 23 Dec 2026): when only the time is taken, the customer is told the next free
+ * collection time and never sent to another date. Fictional jobs, no network.
  *   npx tsx scripts/check-next-collection-time.ts
  */
 import assert from "node:assert/strict";
@@ -66,10 +66,11 @@ const ask = (booking: ReturnType<typeof landing>, occupied = [job("14:45")]) => 
   const next = { tripDate: DAY, tripTime: "16:55" };
   const airport = show({ message: CUSTOMER_SMART_AVAILABILITY_UNAVAILABLE_MESSAGE, nextAvailableTime: next });
   assert.match(airport, /Next available collection time: 16:55/);
-  assert.ok(airport.indexOf("Choose another collection time") > 0 && airport.indexOf("Choose another collection time") < airport.indexOf("Choose another date"), "time first, date second");
+  assert.match(airport, /Choose another collection time/);
+  assert.doesNotMatch(airport, /another date/i, "never another date while the day has free times");
   const plain = show({ message: CUSTOMER_SMART_AVAILABILITY_UNAVAILABLE_MESSAGE });
   assert.match(plain, /Choose another collection time/);
-  assert.doesNotMatch(plain, /Next available/);
+  assert.doesNotMatch(plain, /Next available|another date/i);
   const full = show({ message: CUSTOMER_SMART_AVAILABILITY_NO_TIMES_LEFT_MESSAGE, nextAvailableTime: next });
   assert.doesNotMatch(full, /Choose another collection time|Next available/, "a full day asks for another date only");
   assert.match(full, /Choose another date/);
@@ -77,5 +78,5 @@ const ask = (booking: ReturnType<typeof landing>, occupied = [job("14:45")]) => 
   assert.match(nearby, /17:00/);
   assert.match(nearby, /Choose another collection time/);
   assert.doesNotMatch(nearby, /Choose another date|Next available/);
-  ok("the message: another collection time first, then the date; a full day offers the date only");
+  ok("the message: the next free time and another collection time, no other date; a full day offers the date only");
 }
