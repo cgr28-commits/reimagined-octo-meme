@@ -664,9 +664,9 @@ async function main() {
     assert.deepEqual(readSmartJourneyFields({}), {});
     const lines = smartJourneyEmailLines({ smartJourney: fields, tripTime: "10:00" }, "customer");
     assert.equal(lines[0], "Smart Journey fare: £56 (normal fare £70, you saved £14)");
-    assert.equal(lines[1], "Your flight lands at 10:00. Your driver meets you in arrivals at 10:45. We still track your flight.", "the landing time is kept; the meeting time is shown separately");
+    assert.equal(lines[1], "Your flight lands at 10:00. Airport collection time: 10:45. We still track your flight.", "the landing time is kept; the meeting time is shown separately");
     const atLanding = smartJourneyEmailLines({ smartJourney: { ...fields, pickupTime: "10:00", collectionTime: "10:00" }, tripTime: "10:00" }, "customer");
-    assert.equal(atLanding[1], "Your flight lands at 10:00. Your driver will be waiting in arrivals, with up to 60 minutes' waiting included. We still track your flight.", "no promise of collection at touchdown");
+    assert.equal(atLanding[1], "Your flight lands at 10:00. Up to 60 minutes' complimentary waiting from landing is included. We still track your flight.", "no promise of collection at touchdown");
     assert.ok(!smartJourneyEmailLines({ smartJourney: fields, tripTime: "10:00" }, "customer").some((l) => /Smart Journey drive:|>/.test(l)), "no internal drive details for the customer");
     assert.deepEqual(smartJourneyEmailLines({}, "customer"), [], "other bookings' emails are unchanged");
     ok("booking keeps the agreed price and times (validated); emails gain lines only for Smart Journey bookings");

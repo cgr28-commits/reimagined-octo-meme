@@ -67,7 +67,13 @@ const PROTECTED: Array<[string, string]> = [
   // Owner approval 21 Dec 2026 (#1290, private transfer wording C1): the instant price label becomes
   // PRIVATE_TRANSFER_PRICE_LABEL and one privateTransferNote prop is passed to QuoteResultShowcase (one import).
   // Wording only. No tracking, attribution, conversion, pricing, payment or golf changes.
-  ["src/components/QuoteCard.tsx", "4624932a37d3758daa420b65aa345d45eff423550a35e83c326a216b0a2171a9"],
+  // Owner approval 22 Dec 2026 (#1308, Smart Journey fare on the quote screen): the server's signed Smart Journey
+  // offer is shown before Book and carried, once chosen, through every total to payment (the amount sent is the
+  // server-checked fare, as before). Back from a payment page offers that same page again (same journey, and for a
+  // Smart Journey page the same fare and time, within its 30-minute window), and the payment buttons work again after
+  // the browser's back-forward cache. No tracking, attribution, conversion, pricing rule or golf changes;
+  // scripts/check-smart-journey-offer-browser.mjs and check-open-checkout-journey assert it.
+  ["src/components/QuoteCard.tsx", "dc382316e66bfb63fcc4c05caa5cc4a43068f43435b14595203ce9961740d160"],
   // Email migration stage 3 (owner order, 8 Dec 2026: branded paid confirmations): one routing hook
   // around the existing customer confirmation send, plus two imports. No tracking, pricing,
   // payment or Ads code changed; scripts/check-paid-confirmation.ts asserts the hook.

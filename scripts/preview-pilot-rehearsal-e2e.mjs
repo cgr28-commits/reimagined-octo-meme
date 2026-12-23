@@ -741,9 +741,31 @@ async function main() {
       step = "getting the price";
       await page.getByRole("button", { name: /Get My Fixed Price/ }).last().click();
       await page.getByRole("button", { name: /Continue (?:with|to booking)|BOOK THIS TRANSFER/i }).first().waitFor({ timeout: 60_000 });
-      const next = page.getByRole("button", { name: /Continue to booking/i }).first();
-      await next.evaluate((el) => el.scrollIntoView({ block: "center" }));
-      await next.click();
+      let offerCards = 0;
+      let offerShownMs = null;
+      let chosenLabel = "";
+      let quotePanels = 0;
+      let quotePanelText = "";
+      if (pilot) {
+        // #1308: the Smart Journey fare is on the QUOTE SCREEN, before Book and before any details, and chosen there.
+        step = "waiting for the Smart Journey fare on the quote screen";
+        const t = Date.now();
+        const panel = page.locator("[data-smart-journey-quote-offer]:visible").first();
+        await panel.waitFor({ timeout: 30_000 });
+        offerShownMs = Date.now() - t;
+        quotePanels = await page.locator("[data-smart-journey-quote-offer]:visible").count();
+        quotePanelText = (await panel.innerText()).replace(/\s+/g, " ").trim();
+        const book = panel.locator("[data-smart-journey-book]");
+        await book.evaluate((el) => el.scrollIntoView({ block: "center" }));
+        await book.click();
+      } else {
+        // An ordinary booking: whatever the quote screen shows, the customer goes on with the normal Book button.
+        await sleep(5000);
+        quotePanels = await page.locator("[data-smart-journey-quote-offer]:visible").count();
+        const next = page.getByRole("button", { name: /Continue to booking/i }).first();
+        await next.evaluate((el) => el.scrollIntoView({ block: "center" }));
+        await next.click();
+      }
       step = "opening the booking step";
       await page.locator("#name").waitFor();
       // The no-automatic-keyboard rule (draft #1214): opening the booking step focuses no contact field.
@@ -758,21 +780,14 @@ async function main() {
       if (await noMeetGreet.count()) await noMeetGreet.check();
       const noAccess = page.locator('[data-access-option="no-meet-greet"] input');
       for (let i = 0; i < (await noAccess.count()); i++) await noAccess.nth(i).check();
-      let offerCards = 0;
-      let offerShownMs = null;
-      let chosenLabel = "";
       if (pilot) {
-        // The pilot fare appears on the booking step, after the normal price is already shown.
-        step = "waiting for the pilot fare card";
-        const t = Date.now();
-        await page.locator("[data-smart-journey-offer]").first().waitFor({ timeout: 30_000 });
-        offerShownMs = Date.now() - t;
-        offerCards = await page.locator("[data-smart-journey-offer]").count();
-        await page.locator("[data-smart-journey-choose]").first().click();
+        // Chosen on the quote screen: shown as already chosen at payment, never chosen again.
+        step = "checking the chosen Smart Journey fare at payment";
         await page.locator("[data-smart-journey-selected]").first().waitFor({ timeout: 10_000 });
+        offerCards = await page.locator("[data-smart-journey-offer]").count();
         chosenLabel = (await page.getByRole("button", { name: /Pay £.*Confirm Booking/ }).first().innerText()).trim();
       } else {
-        await sleep(5000);
+        await sleep(3000);
         offerCards = await page.locator("[data-smart-journey-offer]").count();
       }
       await page.locator("#name").fill(name);
@@ -799,14 +814,14 @@ async function main() {
         const pay = page.getByRole("button", { name: /^Pay\b/ });
         await pay.waitFor({ state: "visible", timeout: 90_000 });
         const cardLabel = (await pay.innerText()).trim();
-        return { ok: true, cardPageOnly: true, offerCards, offerShownMs, chosenLabel, shown, focusedContact, sent, checkoutId, label: cardLabel, paymentReference: "", email, amount: sent?.acceptedFinalAmountGbp ?? null };
+        return { ok: true, cardPageOnly: true, offerCards, quotePanels, quotePanelText, offerShownMs, chosenLabel, shown, focusedContact, sent, checkoutId, label: cardLabel, paymentReference: "", email, amount: sent?.acceptedFinalAmountGbp ?? null };
       }
       const label = await payOnCardPage(page);
       await page.waitForURL(/booking-confirmed/, { timeout: 90_000 });
       await page.getByRole("heading", { name: /Thank You for Your Booking/i }).waitFor({ timeout: 60_000 });
       for (let i = 0; i < 20 && !seen.confirms.some((c) => c.json?.paymentReference); i++) await sleep(500);
       const confirm = seen.confirms.find((c) => c.json?.paymentReference)?.json ?? null;
-      return { ok: true, offerCards, offerShownMs, chosenLabel, shown, focusedContact, sent, checkoutId, label, paymentReference: String(confirm?.paymentReference ?? ""), email, amount: sent?.acceptedFinalAmountGbp ?? null };
+      return { ok: true, offerCards, quotePanels, quotePanelText, offerShownMs, chosenLabel, shown, focusedContact, sent, checkoutId, label, paymentReference: String(confirm?.paymentReference ?? ""), email, amount: sent?.acceptedFinalAmountGbp ?? null };
     } catch (error) {
       await page.screenshot({ path: `${SHOTS}/${tag}-failed.png`, fullPage: true }).catch(() => undefined);
       const alert = await page.locator('[role="alert"]').first().innerText().catch(() => "");
@@ -1091,7 +1106,7 @@ async function main() {
     T = template;
     EXTRAS = Number.isFinite(Number(A.sent.acceptedFinalAmountGbp) - Math.round(Number(A.sent.amount))) ? round2(Number(A.sent.acceptedFinalAmountGbp) - Math.round(Number(A.sent.amount))) : 0;
     const aEntry = await entryOf(D[0], A.paymentReference);
-    record("Enforced: a normal website booking is quoted, paid with Stripe's test card and confirmed; its time is reserved once", A.ok && aEntry && A.offerCards === 0 ? "PASS" : "FAIL", `pay button "${A.label}"; Smart Journey cards: ${A.offerCards}; ledger: ${span(aEntry)}`);
+    record("Enforced: a normal website booking is quoted, paid with Stripe's test card and confirmed; its time is reserved once", A.ok && aEntry && A.offerCards === 0 ? "PASS" : "FAIL", `pay button "${A.label}"; Smart Journey panels on the quote screen: ${A.quotePanels}; cards at payment: ${A.offerCards}; ledger: ${span(aEntry)}`);
     record("Booking step opens with no contact field focused (no automatic keyboard)", A.focusedContact === false ? "PASS" : "FAIL", `contact field focused on arrival: ${A.focusedContact}`);
     // #1297 (21 Dec 2026): a payment request re-sent under the reference of a journey ALREADY PAID (as a stored draft
     // or a crafted request could) must never release that booking's reservation. The Worker now ignores a
@@ -2140,9 +2155,9 @@ async function main() {
            }
             const entry = j.ok ? (await claimsOn(fit.d)).find((x) => x.paymentReference === j.paymentReference && x.stage === "confirmed") : null;
             record(
-              `Mobile, ${label}, slow connection (+600 ms per request): normal price shown first; the pilot fare appears on the booking step; chosen, paid with the test card, confirmed and reserved`,
-              j.ok && j.offerCards === 1 && entry && j.shown.offer && j.chosenLabel.includes(`£${j.shown.offer} `) && round2(Number(j.amount)) === round2(j.shown.offer + (j.extras ?? 0)) && j.shown.offer <= j.shown.normal * 0.83 && Math.abs(j.shown.offer - fit.f.offer.priceGbp) <= 2 ? "PASS" : "FAIL",
-              (retryNotes.length ? `${retryNotes.join("; ")}. ` : "") + (j.ok ? "" : why.length ? `the Worker's reasons: ${tally(why)}; ` : "") + (j.ok ? `pilot card on screen ${j.offerShownMs} ms after the booking step opened; pay button "${j.chosenLabel}" ; this customer's own page: normal £${j.shown.normal}, fare £${j.shown.offer}, charged £${j.amount} (a separate quote just before: £${fit.f.q.json.amount} → £${fit.f.offer.priceGbp}); ledger ${span(entry)}` : j.error),
+              `Mobile, ${label}, slow connection (+600 ms per request): the Smart Journey fare is on the quote screen before Book (normal fare crossed out, saving shown); chosen there, shown as chosen at payment, paid with the test card, confirmed and reserved`,
+              j.ok && j.quotePanels === 1 && j.offerCards === 1 && entry && j.shown.offer && j.quotePanelText.includes(`£${Number(j.shown.offer).toFixed(2).replace(/\.00$/, "")}`) && /instead of £[\d.]+[\s\S]*You save £/.test(j.quotePanelText) && j.chosenLabel.includes(`£${j.shown.offer} `) && round2(Number(j.amount)) === round2(j.shown.offer + (j.extras ?? 0)) && j.shown.offer <= j.shown.normal * 0.83 && Math.abs(j.shown.offer - fit.f.offer.priceGbp) <= 2 ? "PASS" : "FAIL",
+              (retryNotes.length ? `${retryNotes.join("; ")}. ` : "") + (j.ok ? "" : why.length ? `the Worker's reasons: ${tally(why)}; ` : "") + (j.ok ? `quote-screen panel on screen ${j.offerShownMs} ms after the price ("${j.quotePanelText.slice(0, 160)}"); pay button "${j.chosenLabel}" ; this customer's own page: normal £${j.shown.normal}, fare £${j.shown.offer}, charged £${j.amount} (a separate quote just before: £${fit.f.q.json.amount} → £${fit.f.offer.priceGbp}); ledger ${span(entry)}` : j.error),
             );
           }
           // The first test day: an ordinary booking there was already accepted straight to payment in this run.
@@ -2156,8 +2171,8 @@ async function main() {
           const nEntry = n.ok ? (await claimsOn(normalDay)).find((x) => x.paymentReference === n.paymentReference && x.stage === "confirmed") : null;
           record(
             "Ordinary booking on Safari's engine with the pilot ON (Lisburn → Newry, slow connection): no pilot card, normal price, checkout and confirmation unchanged, time reserved",
-            n.ok && n.offerCards === 0 && nEntry ? "PASS" : "FAIL",
-            n.ok ? `pay button "${n.label}" (quote £${q.json?.amount}); Smart Journey cards: ${n.offerCards}; ledger ${span(nEntry)}` : n.error,
+            n.ok && n.offerCards === 0 && n.quotePanels === 0 && nEntry ? "PASS" : "FAIL",
+            n.ok ? `pay button "${n.label}" (quote £${q.json?.amount}); Smart Journey panels on the quote screen: ${n.quotePanels}; cards at payment: ${n.offerCards}; ledger ${span(nEntry)}` : n.error,
           );
         } finally {
           await wk.close().catch(() => undefined);

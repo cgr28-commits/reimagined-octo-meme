@@ -1,14 +1,17 @@
-name: "Full rehearsal: live main with #1304 (isolated staging, never merged)"
+name: "Full rehearsal: live main with #1304 and #1308 (isolated staging, never merged)"
 
-# Smart Journey Belfast–Dublin PILOT rehearsal. Colin asked on 17 Dec 2026 (06:03 UK) for the remaining staging
-# tests of PR #1218, and on 17 Dec (22:38 UK) for the complete rehearsal to be repeated with both fixes together.
-# ISOLATED staging Worker only, fictional bookings and Stripe TEST payments. Code under test: PR #1218's head with
-# #1226 (reservation length) and #1227 (emergency stop kept in the reservation ledger) merged in. Configs: enforce WITH customer offers allowed (staging only) and plain watch-only without offers.
-# Staging is always left on plain watch-only, offers unset, at the end. The live Worker, the live site and live
-# bookings are never touched. This branch is never merged.
+# Smart Journey fare on the QUOTE SCREEN (#1308). Colin approved the design on 22 Dec 2026 and asked for all automated
+# checks, an independent review and staging tests before release. Code under test: exactly what will be live once both
+# are released: live main 45b6814, #1304 (onward fares) at 885d5481 and #1308 at be77a276, merged as 4e3f68b2.
+# ISOLATED staging Worker only, fictional bookings and Stripe TEST payments. Configs: enforce WITH customer offers
+# allowed (staging only) and plain watch-only without offers. Staging is always left on plain watch-only, offers unset,
+# at the end. The live Worker, the live site and live bookings are never touched. This branch is never merged.
+# Copied from claude/pilot-rehearsal (Session 1) at 9cd46ba6, with its staging-only Google memory, its Google check and
+# the onward part's own day; only the trigger, this header, the empty focus file (a full run) and the website's Smart
+# Journey steps (chosen on the quote screen) differ.
 on:
   push:
-    branches: [claude/pilot-rehearsal]
+    branches: [claude/release-rehearsal-1308]
 
 permissions:
   contents: read

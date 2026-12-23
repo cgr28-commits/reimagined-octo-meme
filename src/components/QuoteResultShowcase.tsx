@@ -59,6 +59,8 @@ type QuoteResultShowcaseProps = {
   desktopActions?: ReactNode;
   /** Date-specific booking message: under the price, straight above the book button. */
   bookingMessage?: ReactNode;
+  /** Smart Journey fare (owner decision, 22 Dec 2026): straight above the book button, where the customer decides. */
+  smartJourneyOffer?: ReactNode;
 };
 
 // Presentational only: image follows the vehicle type already chosen for
@@ -116,6 +118,7 @@ const QuoteResultShowcase = forwardRef<HTMLDivElement, QuoteResultShowcaseProps>
       desktopBreakdown = null,
       desktopActions = null,
       bookingMessage = null,
+      smartJourneyOffer = null,
     },
     ref,
   ) {
@@ -324,6 +327,7 @@ const QuoteResultShowcase = forwardRef<HTMLDivElement, QuoteResultShowcaseProps>
         </div>
         {desktopBreakdown}
         {bookingMessage}
+        {smartJourneyOffer ? <div className="mt-3" data-quote-result-smart-journey>{smartJourneyOffer}</div> : null}
         <div className="mt-3" data-quote-result-main-action>{bookButton}</div>
         {desktopActions}
         <div data-quote-footer-grid>
