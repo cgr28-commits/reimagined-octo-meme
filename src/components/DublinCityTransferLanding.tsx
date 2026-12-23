@@ -151,7 +151,7 @@ export default function DublinCityTransferLanding({
             benefits="city"
             journeyLinks={DUBLIN_JOURNEY_LINKS["dublin-to-belfast"]}
             {...(page.design3HeroImageUrl
-              ? { design3TownHero: true, desktopRoomy: true, design3HeroImageUrl: page.design3HeroImageUrl, morePhoto: "day" as const, photoFocus: "54%" }
+              ? { design3TownHero: true, desktopRoomy: true, design3HeroImageUrl: page.design3HeroImageUrl, morePhoto: "day" as const, photoFocus: "0%" }
               : {})}
           />
         ) : (

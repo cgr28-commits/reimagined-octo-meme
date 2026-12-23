@@ -51,7 +51,7 @@ const LANDING_IDENTITY: Record<string, LandingIdentity> = {
     // The real Titanic Belfast photo in its own daylight (credited on /photo-credits/) (owner, 23 Dec 2026).
     design3HeroImageUrl: "/images/hero/optimized/titanic-belfast-hero-960.webp",
     design3HeroDaylight: true,
-    design3HeroFocus: "44%",
+    design3HeroFocus: "0%",
     showRotatingCards: false,
     headingHighlight: { toAirport: "Belfast", fromAirport: "Belfast" },
     keyFacts: [
