@@ -1119,7 +1119,10 @@ async function main() {
     // farthest of those; everything else (reservation length, emergency stop) takes what is left.
     const pool = [...nonD];
     // The whole-area part (and the onward fares in it) has a day to itself: taken out before any other part is given one.
-    const AREA_DAY = pool.pop();
+    // Never one of the reservation-length days: that part leaves a customer request waiting there (13:26 Lisburn → Newry),
+    // and an onward fare is rightly refused while such a request is open (run 51283009779).
+    const areaAt = pool.findLastIndex((d) => !lenDays.includes(d));
+    const AREA_DAY = areaAt >= 0 ? pool.splice(areaAt, 1)[0] : null;
     const spare0 = pool.length >= 6 ? pool : [...pool].reverse();
     // The reservation-length checks use spare[0] and spare[1]: the days set aside inside the audit window come first.
     const spare = [...lenDays.filter((d) => !D.includes(d)), ...spare0.filter((d) => !lenDays.includes(d))];
@@ -2201,6 +2204,8 @@ async function main() {
       await section("Whole service area", async () => {
         const day = AREA_DAY;
         need(day, "no spare day for the whole-area steps");
+        const already = (await claimsOn(day)).filter((r) => !["released", "invalidated"].includes(r.stage));
+        need(!already.length && (await diaryEmpty(day)), `the whole-area day is not empty: ${already.map((r) => `${r.stage} ${span(r)}`).join(", ") || "something in the diary"}`);
         const set = await pilotSet({ enabled: true, area: "service" });
         need(set.status === 200 && set.json?.settings?.area === "service", `area: HTTP ${set.status} ${JSON.stringify(set.json?.settings ?? {}).slice(0, 120)}`);
         await sleep(65_000); // an ordinary setting: up to a minute to reach every location
