@@ -1,5 +1,6 @@
 /**
- * Checks the Christmas homepage video date window (Europe/London, inclusive days).
+ * Checks that the Christmas video is off (owner, 23 Dec 2026), and that its date window
+ * (Europe/London, inclusive days) still works for a future campaign.
  * Run: npx tsx scripts/check-christmas-video-schedule.ts
  */
 import { CHRISTMAS_VIDEO, CHRISTMAS_WELCOME, isChristmasVideoLive } from "../src/lib/seasonal";
@@ -16,14 +17,16 @@ const cases: [string, boolean][] = [
 let failed = 0;
 for (const [iso, expected] of cases) {
   for (const [name, config] of [["video section", CHRISTMAS_VIDEO], ["welcome pop-up", CHRISTMAS_WELCOME]] as const) {
-    const got = isChristmasVideoLive(new Date(iso), config);
+    const got = isChristmasVideoLive(new Date(iso), { ...config, enabled: true });
     const ok = got === expected;
     if (!ok) failed++;
     console.log(`${ok ? "PASS" : "FAIL"}  ${name}  ${iso}  live=${got}  expected=${expected}`);
   }
 }
-if (isChristmasVideoLive(new Date("2026-12-25T12:00:00Z"), { ...CHRISTMAS_VIDEO, enabled: false })) {
-  failed++;
-  console.log("FAIL  enabled:false should hide the section");
-} else console.log("PASS  enabled:false hides the section");
+for (const [name, config] of [["video section", CHRISTMAS_VIDEO], ["welcome pop-up", CHRISTMAS_WELCOME]] as const) {
+  // As shipped: removed from the site, even on dates inside the campaign window.
+  const off = !isChristmasVideoLive(new Date("2026-12-25T12:00:00Z"), config);
+  if (!off) failed++;
+  console.log(`${off ? "PASS" : "FAIL"}  ${name}  is switched off`);
+}
 if (failed) process.exit(1);
