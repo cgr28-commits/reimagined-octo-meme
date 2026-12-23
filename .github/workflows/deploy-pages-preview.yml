@@ -94,19 +94,15 @@ jobs:
           GOOGLE_PLACES_API_KEY: ${{ secrets.GOOGLE_PLACES_API_KEY_STAGING }}
           IDEAL_POSTCODES_API_KEY: ${{ secrets.IDEAL_POSTCODES_API_KEY }}
           GETADDRESS_API_KEY: ${{ secrets.GETADDRESS_API_KEY }}
-          WEB3FORMS_ACCESS_KEY: ${{ secrets.WEB3FORMS_ACCESS_KEY }}
-          SUMUP_API_KEY: ${{ secrets.SUMUP_API_KEY }}
-          SUMUP_MERCHANT_CODE: ${{ secrets.SUMUP_MERCHANT_CODE }}
+          # No payment, email or messaging keys: a preview never charges or contacts anyone (owner, 22 Dec 2026).
         run: |
           set -euo pipefail
           node ../../scripts/sync-worker-shared.mjs
           npm ci
-          DEFAULT_WORKER="https://reimagined-octo-meme.cgr28.workers.dev"
           PREVIEW_WORKER="https://reimagined-octo-meme-sa-preview.cgr28.workers.dev"
           if [ -z "${CLOUDFLARE_API_TOKEN:-}" ] || [ -z "${CLOUDFLARE_ACCOUNT_ID:-}" ]; then
-            echo "::warning::Skipping preview Worker deploy — Pages preview would call production and cannot enforce the customer gate."
-            echo "url=$DEFAULT_WORKER" >> "$GITHUB_OUTPUT"
-            exit 0
+            echo "::error::No preview Worker could be deployed, and a preview is never pointed at the live one."
+            exit 1
           fi
           put_secret() {
             local name="$1"
@@ -123,7 +119,8 @@ jobs:
           if [ -z "${GOOGLE_PLACES_API_KEY:-}" ]; then bash "$GITHUB_WORKSPACE/scripts/ensure-no-preview-google-key.sh" --env preview; fi
           put_secret IDEAL_POSTCODES_API_KEY "${IDEAL_POSTCODES_API_KEY:-}"
           put_secret GETADDRESS_API_KEY "${GETADDRESS_API_KEY:-}"
-          put_secret WEB3FORMS_ACCESS_KEY "${WEB3FORMS_ACCESS_KEY:-}"
+          # Take away any payment, email or messaging key left by an older deploy, then read the list back.
+          bash "$GITHUB_WORKSPACE/scripts/ensure-no-preview-live-keys.sh" --env preview
           if [ "${GITHUB_REF_NAME:-}" = "claude/owner-dashboard-mobile" ]; then
             # The preview Worker shares the live booking store (TRACKING_STORE), so it must NOT
             # hold the owner key: remove it so the staging dashboard can't read or change live data.
@@ -133,12 +130,6 @@ jobs:
               exit 1
             fi
             echo "::notice::OWNER_ACCESS_KEY is not set on the preview Worker."
-          fi
-          if [ -n "${SUMUP_API_KEY:-}" ] && [ -n "${SUMUP_MERCHANT_CODE:-}" ]; then
-            put_secret SUMUP_API_KEY "$SUMUP_API_KEY"
-            put_secret SUMUP_MERCHANT_CODE "$SUMUP_MERCHANT_CODE"
-          else
-            echo "::warning::SumUp secrets missing on preview Worker — AVAILABLE Pay now may not open checkout."
           fi
           # Profitability protection signs the displayed fare. The preview Worker
           # does not inherit production secrets, so create its own key once.
@@ -192,27 +183,15 @@ jobs:
           GOOGLE_API_KEY: ""
           GOOGLE_MAPS_API_KEY: ""
           GETADDRESS_DOMAIN_TOKEN: ${{ secrets.GETADDRESS_DOMAIN_TOKEN }}
-          BOOKINGS_API_URL: ${{ secrets.BOOKINGS_API_URL }}
-          WEB3FORMS_ACCESS_KEY: ${{ secrets.WEB3FORMS_ACCESS_KEY }}
-          GOOGLE_ADS_ID: ${{ secrets.GOOGLE_ADS_ID }}
-          GOOGLE_ADS_QUOTE_CONVERSION_LABEL: ${{ secrets.GOOGLE_ADS_QUOTE_CONVERSION_LABEL }}
-          GOOGLE_ADS_BOOKING_REQUEST_CONVERSION_LABEL: ${{ secrets.GOOGLE_ADS_BOOKING_REQUEST_CONVERSION_LABEL }}
-          GOOGLE_ADS_PURCHASE_CONVERSION_LABEL: ${{ secrets.GOOGLE_ADS_PURCHASE_CONVERSION_LABEL }}
-          GOOGLE_ADS_BOOKING_CONVERSION_LABEL: ${{ secrets.GOOGLE_ADS_BOOKING_CONVERSION_LABEL }}
-          GOOGLE_ADS_WHATSAPP_CLICK_CONVERSION_LABEL: ${{ secrets.GOOGLE_ADS_WHATSAPP_CLICK_CONVERSION_LABEL }}
-          GOOGLE_ADS_PHONE_CLICK_CONVERSION_LABEL: ${{ secrets.GOOGLE_ADS_PHONE_CLICK_CONVERSION_LABEL }}
         run: |
           KEY="${GOOGLE_PLACES_API_KEY:-${GOOGLE_API_KEY:-${GOOGLE_MAPS_API_KEY}}}"
-          if [ "${GITHUB_REF_NAME:-}" = "claude/owner-dashboard-mobile" ] || [ "${GITHUB_REF_NAME:-}" = "feature/email-promo-10pct" ] || [ "${GITHUB_REF_NAME:-}" = "feature/black-friday-15" ] || [ "${GITHUB_REF_NAME:-}" = "feature/home-no-phone" ] || [ "${GITHUB_REF_NAME:-}" = "feature/promo-prominent" ] || [ "${GITHUB_REF_NAME:-}" = "feature/promo-modal" ] || [ "${GITHUB_REF_NAME:-}" = "feature/promo-popup-all-devices" ] || [ "${GITHUB_REF_NAME:-}" = "feature/promo-hide-excluded" ] || [ "${GITHUB_REF_NAME:-}" = "claude/home-bigger-quote" ]; then
-            # No Google Ads tracking on these previews.
-            GOOGLE_ADS_ID=""
-          fi
+          # No Google Ads tracking and no enquiry email key on any preview (owner, 22 Dec 2026).
           WORKER_PREVIEW="${{ needs.preview-worker.outputs.url }}"
-          if [ -n "$WORKER_PREVIEW" ]; then
-            BOOKINGS_API_URL="${WORKER_PREVIEW%/}/bookings"
-          elif [ -z "$BOOKINGS_API_URL" ] || [[ "$BOOKINGS_API_URL" == *"myairporttaxini.co.uk"* ]]; then
-            BOOKINGS_API_URL="https://reimagined-octo-meme.cgr28.workers.dev/bookings"
+          if [ -z "$WORKER_PREVIEW" ]; then
+            echo "::error::No preview Worker to use. A preview is never built against the live one."
+            exit 1
           fi
+          BOOKINGS_API_URL="${WORKER_PREVIEW%/}/bookings"
           ADDRESSES_API_URL="${BOOKINGS_API_URL%/bookings}/addresses"
           echo "Preview build → Worker API $BOOKINGS_API_URL"
           echo "Dispatch note: ${{ inputs.note }}"
@@ -225,14 +204,6 @@ jobs:
             NEXT_PUBLIC_GETADDRESS_API_KEY="$GETADDRESS_DOMAIN_TOKEN" \
             NEXT_PUBLIC_BOOKINGS_API_URL="$BOOKINGS_API_URL" \
             NEXT_PUBLIC_ADDRESSES_API_URL="$ADDRESSES_API_URL" \
-            NEXT_PUBLIC_WEB3FORMS_ACCESS_KEY="$WEB3FORMS_ACCESS_KEY" \
-            NEXT_PUBLIC_GOOGLE_ADS_ID="$GOOGLE_ADS_ID" \
-            NEXT_PUBLIC_GOOGLE_ADS_QUOTE_CONVERSION_LABEL="$GOOGLE_ADS_QUOTE_CONVERSION_LABEL" \
-            NEXT_PUBLIC_GOOGLE_ADS_BOOKING_REQUEST_CONVERSION_LABEL="$GOOGLE_ADS_BOOKING_REQUEST_CONVERSION_LABEL" \
-            NEXT_PUBLIC_GOOGLE_ADS_PURCHASE_CONVERSION_LABEL="$GOOGLE_ADS_PURCHASE_CONVERSION_LABEL" \
-            NEXT_PUBLIC_GOOGLE_ADS_BOOKING_CONVERSION_LABEL="$GOOGLE_ADS_BOOKING_CONVERSION_LABEL" \
-            NEXT_PUBLIC_GOOGLE_ADS_WHATSAPP_CLICK_CONVERSION_LABEL="$GOOGLE_ADS_WHATSAPP_CLICK_CONVERSION_LABEL" \
-            NEXT_PUBLIC_GOOGLE_ADS_PHONE_CLICK_CONVERSION_LABEL="$GOOGLE_ADS_PHONE_CLICK_CONVERSION_LABEL" \
             GITHUB_PAGES=true npm run build
           do
             if [ "$attempt" -ge 3 ]; then

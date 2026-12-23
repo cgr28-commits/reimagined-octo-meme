@@ -19,6 +19,9 @@ concurrency:
 jobs:
   email-readability:
     runs-on: ubuntu-24.04
+    defaults:
+      run:
+        shell: bash ${{ github.workspace }}/scripts/ci/test-shell.sh {0}
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     steps:
       - uses: actions/checkout@v4

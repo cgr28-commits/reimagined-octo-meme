@@ -4,7 +4,7 @@
  * (EVENT_INSTANT_BOOKING). With either off, the form is the existing personalised quotation request.
  */
 import { resolveWorkerBaseUrl } from "@/lib/worker-api";
-import { instantEventById, type InstantLegKind, type InstantVehicle } from "../../shared/event-instant-booking";
+import { instantEventById, type InstantFare, type InstantLegKind, type InstantVehicle } from "../../shared/event-instant-booking";
 
 const BASE = resolveWorkerBaseUrl();
 export const EVENT_INSTANT_BOOKING_BUILT = process.env.NEXT_PUBLIC_EVENT_INSTANT_BOOKING === "1";
@@ -13,7 +13,7 @@ export const isInstantEventId = (id: string | null | undefined) => EVENT_INSTANT
 export type InstantLegInput = { address: string; placeId: string; date: string; time: string };
 export type InstantLegs = Partial<Record<InstantLegKind, InstantLegInput>>;
 export type InstantQuoteView =
-  | { mode: "book"; fares: Record<InstantVehicle, { totalGbp: number; legs: Array<{ kind: InstantLegKind; fareGbp: number }> }> }
+  | { mode: "book"; fares: Record<InstantVehicle, InstantFare> }
   | { mode: "unavailable"; message: string; legs: Array<{ kind: InstantLegKind; time: string; available: boolean; alternatives: string[] }> }
   | { mode: "request" };
 export type InstantStatus = { enabled: boolean; sevenSeater: string | null; quote?: InstantQuoteView };

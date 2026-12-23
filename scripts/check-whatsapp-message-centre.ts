@@ -5,6 +5,7 @@
  *
  * Run: npx tsx scripts/check-whatsapp-message-centre.ts
  */
+import { mockOutside } from "./lib/mock-outside";
 import assert from "node:assert/strict";
 import {
   CENTRE_MESSAGES,
@@ -164,6 +165,9 @@ const confirm = () => ({
 function status(id: string, s: string, extra: Record<string, unknown> = {}, ts = 1_800_000_000) {
   return { id, status: s as never, to: CUSTOMER, timestamp: ts, ...extra };
 }
+
+// WhatsApp's provider, answering as it does to a wrong key: nothing is sent.
+mockOutside({ "waba-v2.360dialog.io": () => Response.json({ error: "Invalid api key" }, { status: 401 }) });
 
 let passed = 0;
 async function check(name: string, run: () => Promise<void> | void) {

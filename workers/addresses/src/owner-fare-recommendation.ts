@@ -32,6 +32,7 @@ import {
   fareDecisionSettingsMoved,
   fareDecisionState,
   fareDifference,
+  isEventReturnPair,
   parseRecommendationOverrides,
   RECOMMENDATION_SOURCES,
   RECOMMENDATION_VEHICLE_LABELS,
@@ -48,7 +49,8 @@ import {
   type ResolvedRecommendationParty,
 } from "../shared/fare-recommendation";
 import type { BookingJobRecord } from "../shared/booking-job";
-import { roundGbp } from "../shared/gbp";
+import { roundCustomerPayableGbp, roundGbp } from "../shared/gbp";
+import { returnPairDiscountGbp } from "../shared/return-journey-discount";
 import { airportVisitKey, listTerminalAccessVisits, quoteAirportAccessCharges, quoteOptionalMeetGreet, type AirportAccessChoice } from "../shared/meet-greet";
 import { resolvePaymentAirportContextFromAddresses } from "../shared/open-website-payment-fares";
 import { ownerPricingEngineOptions } from "../shared/owner-pricing-config";
@@ -184,6 +186,8 @@ export type FareRecommendation = {
   known: Pick<RecommendationEnquiry, "passengers" | "suitcases" | "vehicle" | "luggageText" | "stops"> & { airportAccess: boolean };
   journeys: RecommendedJourney[];
   recommendedFareGbp: number | null;
+  /** Taken off the two journeys above: an event booked both ways with different addresses. */
+  returnDiscount?: { percent: number; savingGbp: number };
   incompleteFare: boolean;
   /** Short notice only: the price the customer already has. Comparison only. */
   customerPrice: { gbp: number; differenceGbp: number | null; differencePercent: number | null } | null;
@@ -203,7 +207,9 @@ export type FareRecommendation = {
 
 const gbp = (n: number): string => `${n < 0 ? "−" : ""}£${Math.abs(n).toFixed(2)}`;
 
-type PricedJourney = { ok: true; value: RecommendedJourney } | { ok: false; issue: RecommendationIssue };
+/** One vehicle's fare before access and rounding, and the part of it that is never discounted. */
+type PairPart = { fareGbp: number; chargesAndTollsGbp: number; keepPence: boolean };
+type PricedJourney = { ok: true; value: RecommendedJourney; part: PairPart } | { ok: false; issue: RecommendationIssue };
 
 async function priceJourney(
   j: RecommendationJourney,
@@ -366,6 +372,12 @@ async function priceJourney(
 
   return {
     ok: true,
+    part: {
+      // A Business Class minimum raises the journey's own fare, so the discount comes off the raised fare, as on the website.
+      fareGbp: Math.abs(adjustment) < 1 ? quote.amount : roundGbp(payable - accessGbp),
+      chargesAndTollsGbp: roundGbp((quote.airportFixedCostsGbp ?? 0) + part("dublinTollsGbp")),
+      keepPence: quote.preserveBfsMinimumPence === true,
+    },
     value: {
       key: j.key, label: j.label, pickup: j.pickup, dropoff: j.dropoff, date: j.date, time: j.time,
       ...(j.returnJourney ? { returnDate: j.returnDate, returnTime: j.returnTime } : {}),
@@ -429,7 +441,8 @@ export async function recommendFare(
 
   // A live offer switches the return discount off. The website keeps the discount when it can't tell; a return
   // recommended that way could be too low, so here "can't tell" is not "no offer".
-  if (pricing.returnDiscount.rate > 0 && e.journeys.some((j) => j.returnJourney)) {
+  const pair = isEventReturnPair(e);
+  if (pricing.returnDiscount.rate > 0 && (pair || e.journeys.some((j) => j.returnJourney))) {
     const db = promoDb(env as Parameters<typeof promoDb>[0]);
     const offer = db ? await getPromoSettings(db).then((p) => (p.enabled ? "on" : "off"), () => "unknown") : "off";
     if (offer !== "off") {
@@ -438,10 +451,14 @@ export async function recommendFare(
   }
 
   const journeys: RecommendedJourney[] = [];
+  const parts: PairPart[] = [];
   const failed: RecommendationIssue[] = [];
   for (const j of e.journeys) {
     const r = await priceJourney(j, e, o, party, pricing, safeEnv, request, comparison);
-    if (r.ok) journeys.push(r.value);
+    if (r.ok) {
+      journeys.push(r.value);
+      parts.push(r.part);
+    }
     else failed.push(r.issue);
   }
   // One journey that can't be priced means no total: a part-total would look like a fare.
@@ -526,13 +543,21 @@ export async function recommendFare(
     checks.push({ code: "premium_unclear", confirm: true, message: "A higher date or event rate may apply, but the calculator doesn't show which journey it was charged on. Check the fare." });
   }
 
-  const total = roundGbp(journeys.reduce((s, j) => s + j.fareGbp, 0));
+  const apart = roundGbp(journeys.reduce((s, j) => s + j.fareGbp, 0));
+  // Both ways with different addresses: the website's return discount, rounded once at the end like its own return fare.
+  const discount = pair ? returnPairDiscountGbp(parts, pricing.returnDiscount.rate) : 0;
+  const together = roundGbp(parts.reduce((s, x) => s + x.fareGbp, 0) - discount);
+  const total = discount > 0
+    ? roundGbp(((parts.some((x) => x.keepPence) ? together : roundCustomerPayableGbp(together)) + journeys.reduce((s, j) => s + j.airportAccessGbp, 0)) * party.vehicleCount)
+    : apart;
+  const savingGbp = roundGbp(apart - total);
+  const returnDiscount = savingGbp > 0 ? { percent: Math.round(pricing.returnDiscount.rate * 1000) / 10, savingGbp } : null;
   const diff = e.customerPriceGbp === undefined ? null : fareDifference(e.customerPriceGbp, total);
   // Whether a route was remembered says nothing about the fare, so it can't make a saved price look out of date.
   const priced = journeys.map(({ routeReused: _routeReused, ...j }) => j);
-  const resultDigest = await sha256Hex(canonicalJson({ party, journeys: priced, checks, total }));
+  const resultDigest = await sha256Hex(canonicalJson({ party, journeys: priced, checks, total, ...(returnDiscount ? { returnDiscount } : {}) }));
   return {
-    ...withSettings, status: "ready", journeys, checks, recommendedFareGbp: total, resultDigest,
+    ...withSettings, status: "ready", journeys, checks, recommendedFareGbp: total, resultDigest, ...(returnDiscount ? { returnDiscount } : {}),
     settingsDigest: await sha256Hex(canonicalJson({ ...pricing, eventVenuePickups: undefined })),
     revision: await sha256Hex(canonicalJson({ enquiryDigest, choices: o, settings: await sha256Hex(settingsText), resultDigest })),
     incompleteFare: Boolean(o.priceWithoutStops && e.stops.length),

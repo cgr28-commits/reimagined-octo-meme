@@ -8,7 +8,7 @@
  * personalised quotation request, so no enquiry is lost.
  *
  * Nothing here has its own prices, diary or payment code: fares come from the website's calculator (each journey on its
- * own, so no return discount), availability from the Smart Availability engine, the Smart Journey diary and the
+ * own, then its return discount when both are booked), availability from the Smart Availability engine, the Smart Journey diary and the
  * reservation ledger, and payment, jobs, calendar and confirmation from the event quotation path.
  */
 import { corsHeaders } from "../shared/google-places";
@@ -39,6 +39,7 @@ import {
   type DiaryInput,
   type InstantBookingDetails,
   type InstantEvent,
+  type InstantFare,
   type InstantLeg,
   type InstantLegKind,
   type InstantVehicle,
@@ -52,6 +53,7 @@ import { OCCUPANCY_DEFAULTS } from "../shared/booking-occupancy";
 import { estimateDurationMinutes, occupiedJobsFromPaidBooking, type SmartOccupiedJob } from "../shared/smart-conflict";
 import { addDaysYmd } from "../shared/upcoming-jobs";
 import { roundCustomerPayableGbp } from "../shared/gbp";
+import { returnPairDiscountGbp } from "../shared/return-journey-discount";
 import type { SjCommitment } from "../shared/smart-journey-diary";
 import { ESTATE_VEHICLE, MINIBUS_VEHICLE, SALOON_VEHICLE } from "../../../src/lib/vehicle-selection";
 import { ownerReservationsBetween, releaseCheckout, reservationsMode, type ReservationsEnv } from "./booking-reservations-wiring";
@@ -267,7 +269,7 @@ function askedLegs(body: Record<string, unknown>, event: InstantEvent): AskedLeg
 }
 
 export type InstantQuote =
-  | { mode: "book"; fares: Record<InstantVehicle, { totalGbp: number; legs: Array<{ kind: InstantLegKind; fareGbp: number }> }>; pricingVersion: number; measured: InstantLeg[] }
+  | { mode: "book"; fares: Record<InstantVehicle, InstantFare>; pricingVersion: number; measured: InstantLeg[] }
   | { mode: "unavailable"; legs: Array<{ kind: InstantLegKind; time: string; available: boolean; alternatives: string[] }>; message: string }
   /** Can't be booked online: the page keeps its personalised quotation request. `reason` is never shown. */
   | { mode: "request"; reason: string };
@@ -334,7 +336,8 @@ export async function quoteInstantJourneys(env: Env, event: InstantEvent, asked:
   const price = deps.price ?? priceWithMainQuoteTool;
   const fares = {} as Extract<InstantQuote, { mode: "book" }>["fares"];
   for (const vehicle of INSTANT_VEHICLES) {
-    const each: Array<{ kind: InstantLegKind; fareGbp: number }> = [];
+    const each: InstantFare["legs"] = [];
+    const exact: Array<{ fareGbp: number; chargesAndTollsGbp: number }> = [];
     for (const [i, leg] of measured.entries()) {
       let driveReason: string | null = null;
       const placeId = asked[i]!.placeId || null;
@@ -349,11 +352,19 @@ export async function quoteInstantJourneys(env: Env, event: InstantEvent, asked:
       if (driveReason === "missing_point" || driveReason === "routing_failed") return request("drive_charge_unavailable");
       // Never a discounted fare: the standard fare is used if an Empty Run price came back.
       const normal = Number(q.payload.emptyRunNormalAmountGbp);
-      const fareGbp = roundCustomerPayableGbp(Number.isFinite(normal) && normal > 0 ? normal : q.amount);
+      const amount = Number.isFinite(normal) && normal > 0 ? normal : q.amount;
+      const fareGbp = roundCustomerPayableGbp(amount);
       if (!(fareGbp >= 1)) return request("no_fare");
       each.push({ kind: leg.kind, fareGbp });
+      exact.push({ fareGbp: amount, chargesAndTollsGbp: (q.airportFixedCostsGbp ?? 0) + (Number(q.payload.dublinTollsGbp) || 0) });
     }
-    fares[vehicle] = { totalGbp: Math.round(each.reduce((s, l) => s + l.fareGbp, 0) * 100) / 100, legs: each };
+    const apart = Math.round(each.reduce((s, l) => s + l.fareGbp, 0) * 100) / 100;
+    // Both ways together: the website's return discount, at the rate in force now (0 while a promotional offer runs),
+    // rounded once at the end like its own return price.
+    const discount = returnPairDiscountGbp(exact, pricing.returnDiscount.rate);
+    const totalGbp = discount > 0 ? roundCustomerPayableGbp(exact.reduce((s, l) => s + l.fareGbp, 0) - discount) : apart;
+    const savingGbp = Math.round((apart - totalGbp) * 100) / 100;
+    fares[vehicle] = { totalGbp, legs: each, ...(savingGbp > 0 ? { returnDiscount: { percent: Math.round(pricing.returnDiscount.rate * 1000) / 10, savingGbp } } : {}) };
   }
   return { mode: "book", fares, pricingVersion: Number(pricing.version), measured };
 }
@@ -474,6 +485,7 @@ export async function handleInstantBook(request: Request, env: Env, origin: stri
   const instant: InstantBookingDetails = {
     vehicle, vehicleLabel: LABEL[vehicle], trafficMinutes: event.trafficMinutes, waitingMinutes: event.waitingMinutes,
     legs: quote.measured.map((l, i) => ({ ...l, fareGbp: fare.legs[i]!.fareGbp })),
+    ...(fare.returnDiscount ? { returnDiscountGbp: fare.returnDiscount.savingGbp } : {}),
   };
   const base = createBespokeQuoteRecord({ reference, request: validated.value, fingerprint: `instant:${await sha256Hex(nonce)}`, now: deps.now?.() });
   const waitingPolicy = waitingPolicyFor(base.event, body.waitingPolicyVersion);

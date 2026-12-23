@@ -34,6 +34,7 @@ import { defaultOwnerPricingSettings } from "../shared/owner-pricing-config";
 import { INSTANT_VEHICLES, isInstantEventJourney, withSingleDriverJobs } from "../shared/event-instant-booking";
 import { INSTANT_EVENTS } from "../workers/addresses/shared/event-instant-booking"; // the copy the server uses
 import { RACE_DAY_WAITING_PARAGRAPHS, RACE_DAY_WAITING_TITLE, RACE_DAY_WAITING_VERSION } from "../shared/race-day-waiting";
+import { mainQuoteRequestBody, priceWithMainQuoteTool } from "../workers/addresses/src/main-quote-pricing";
 import { eventJourneyReference } from "../shared/event-journeys";
 import { configureStripe } from "../shared/stripe-payments";
 
@@ -421,16 +422,20 @@ async function main() {
     assert.equal(q.quote.mode, "book", JSON.stringify(q));
     const { saloon, estate } = q.quote.fares;
     assert.deepEqual(saloon.legs.map((l: Json) => l.kind), ["to_event", "from_event"]);
-    assert.equal(estate.totalGbp - saloon.totalGbp, 30, "Estate: £15 each way");
+    const apart = (f: Json) => f.legs[0].fareGbp + f.legs[1].fareGbp;
+    assert.equal(apart(estate) - apart(saloon), 30, "Estate: £15 each way");
     assert.equal(estate.legs[0].fareGbp - saloon.legs[0].fareGbp, 15);
-    assert.equal(saloon.totalGbp, saloon.legs[0].fareGbp + saloon.legs[1].fareGbp, "the return is the two fares added together, with no 5% off");
+    for (const f of [saloon, estate]) {
+      assert.equal(f.totalGbp, Math.round(apart(f) * 0.95), "both ways together: 5% off the two fares");
+      assert.deepEqual(f.returnDiscount, { percent: 5, savingGbp: apart(f) - f.totalGbp }, "and the saving is shown");
+    }
     saloonThere = saloon.legs[0].fareGbp;
     saveSettings((s) => { s.specialDateFares = []; s.weekend.enabled = s.christmas.enabled = s.night.enabled = s.evening.enabled = false; });
     const ordinary = (await price(to("11:00"))).quote.fares.saloon.totalGbp;
     assert.equal(saloonThere, ordinary * 2, `the website's own festive pricing: ${ordinary} becomes ${saloonThere}`);
     const text = JSON.stringify(q);
-    assert.ok(!/surcharge|rate|discount|version|reason|minutes/i.test(text), "nothing internal is sent to the browser");
-    ok("1. both cars are priced by the website's calculator with festive pricing, Estate £15 more each way, and no return discount");
+    assert.ok(!/surcharge|rate"|version|reason|minutes/i.test(text), "nothing internal is sent to the browser");
+    ok("1. both cars are priced by the website's calculator with festive pricing, Estate £15 more each way, and 5% off for booking both ways");
   }
 
   fresh();
@@ -773,17 +778,50 @@ async function main() {
 
   fresh();
   {
-    // The Estate supplement is whatever the owner's pricing page says.
+    // The Estate supplement is whatever the owner's pricing page says, and so is the return discount.
+    const both = { ...to("11:00"), ...from("16:30") };
+    const sum = (f: Json) => f.legs.reduce((s: number, l: Json) => s + l.fareGbp, 0);
     for (const uplift of [15, 22]) {
       saveSettings((s) => { s.estate.upliftGbp = uplift; });
-      const f = (await price({ ...to("11:00"), ...from("16:30") })).quote.fares;
-      assert.equal(f.estate.totalGbp - f.saloon.totalGbp, uplift * 2, `£${uplift} each way`);
+      const f = (await price(both)).quote.fares;
+      assert.equal(sum(f.estate) - sum(f.saloon), uplift * 2, `£${uplift} each way`);
+      assert.equal(f.estate.totalGbp, Math.round(sum(f.estate) * 0.95), "the 5% comes off the Estate fare with its supplement");
     }
-    // No discount of any size reaches these fares.
-    const full = (await price({ ...to("11:00"), ...from("16:30") })).quote.fares.saloon.totalGbp;
-    saveSettings((s) => { s.estate.upliftGbp = 22; s.returnDiscount = { rate: 0.25 }; });
-    assert.equal((await price({ ...to("11:00"), ...from("16:30") })).quote.fares.saloon.totalGbp, full, "a bigger return discount changes nothing here");
-    ok("17. the Estate supplement follows the owner's setting, and the return discount never reaches these fares");
+    // The same price as the homepage calculator gives for the same return, in both cars.
+    saveSettings();
+    const here = (await price(both)).quote.fares;
+    for (const [v, label] of [["saloon", "Standard Saloon (1–4 passengers)"], ["estate", "Estate (1–4 passengers)"]] as const) {
+      const q = await priceWithMainQuoteTool(mainQuoteRequestBody({ pickupAddress: HOME, dropoffAddress: "Down Royal Racecourse, Maze, Lisburn BT27 5RW", returnJourney: true, outboundDate: DAY, outboundTime: "11:00", returnDate: DAY, returnTime: "16:30", passengers: 3, suitcases: 0, vehicleType: label }), env as never);
+      assert.ok(q.ok);
+      assert.equal(here[v].totalGbp, Math.round(q.amount), `${v}: the homepage's return price`);
+    }
+    // One way: no discount, and nothing said about one.
+    for (const legs of [to("11:00"), from("16:30")]) {
+      const f = (await price(legs)).quote.fares.saloon;
+      assert.deepEqual([f.totalGbp, f.returnDiscount], [f.legs[0].fareGbp, undefined]);
+    }
+    // A different address home: still 5% off the two fares, and exactly that is charged, stored and counted.
+    const legs = { ...to("11:00"), ...from("16:30", HOTEL) };
+    for (const vehicle of INSTANT_VEHICLES) {
+      fresh();
+      const f = (await price(legs)).quote.fares[vehicle];
+      assert.notEqual(f.legs[0].fareGbp, f.legs[1].fareGbp);
+      assert.ok(Math.abs(f.totalGbp - sum(f) * 0.95) <= 1 && f.returnDiscount.savingGbp === sum(f) - f.totalGbp, JSON.stringify(f));
+      assert.equal((await book(bookBody(legs, sum(f), { vehicle }))).json.code, "price_changed", "the price without the discount is never charged");
+      const b = await book(bookBody(legs, f.totalGbp, { vehicle }));
+      assert.equal(b.status, 201, b.text);
+      assert.equal(sessions.get(b.json.checkoutId)!.amount_total, f.totalGbp * 100, "Stripe");
+      const paid = await payFor(b.json);
+      assert.equal(paid.paidBooking.valueGbp, f.totalGbp, "Google Ads");
+      const r = (await detail(b.json.reference)).request;
+      assert.deepEqual([r.payments[0].amountGbp, r.instant.returnDiscountGbp], [f.totalGbp, f.returnDiscount.savingGbp], "the booking");
+    }
+    // The owner's rate is followed: 0 while a promotional offer pauses it.
+    fresh();
+    saveSettings((s) => { s.returnDiscount = { rate: 0.1 }; });
+    const ten = (await price(both)).quote.fares.saloon;
+    assert.deepEqual([ten.totalGbp, ten.returnDiscount.percent], [Math.round(sum(ten) * 0.9), 10]);
+    ok("17. both ways together get the website's return discount in either car, whatever the addresses, right through to payment");
   }
   assert.deepEqual(unmocked, [], "nothing left the test");
   console.log(`\n${passed} checks passed`);

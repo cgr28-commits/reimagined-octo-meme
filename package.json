@@ -3,6 +3,8 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
+    "test:safe": "node scripts/test-safety/run.mjs",
+    "check:test-safety": "npx tsx scripts/check-test-safety.ts",
     "dev": "next dev",
     "dev:addresses": "npm --prefix workers/addresses run dev",
     "build": "node scripts/generate-sitemap.mjs && node scripts/snapshot-quote-schedule-default.mjs && rm -f .next/cache/.tsbuildinfo && next build",
@@ -249,6 +251,7 @@
     "check:changed": "node scripts/run-checks.mjs --changed origin/main",
     "check:all": "node scripts/run-checks.mjs --all",
     "check:smart-journey-self-check": "tsx scripts/check-smart-journey-self-check.ts",
+    "check:smart-journey-self-check-paid": "tsx scripts/check-smart-journey-self-check-paid.ts",
     "check:site-watch": "npx tsx scripts/check-site-watch.ts",
     "check:journey-durations": "npx tsx scripts/check-journey-durations.ts",
     "check:enforcement-fixes": "tsx scripts/check-enforcement-fixes.ts",
