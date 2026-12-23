@@ -67,6 +67,13 @@ export const TOWN_DESIGN3_HEROES = [
     widths: [640, 960, 1280] as const,
     alt: "Antrim Castle Gardens ruin and tower at sunset",
   },
+  {
+    townSlug: "newry",
+    // The credited Newry Town Hall photo, reframed, in its own daylight (owner, 23 Dec 2026).
+    heroBase: "newry-town-hall-hero",
+    widths: [960, 1280] as const,
+    alt: "Newry Town Hall",
+  },
 ] as const satisfies readonly TownDesign3Hero[];
 
 const byTownSlug = new Map<string, TownDesign3Hero>(

@@ -108,6 +108,7 @@ export default function BusinessClassDublinAirportPage() {
           headingSubject="Business Class"
           intro="Travel in a premium executive car with luggage assistance, complimentary bottled water and a fixed fare confirmed before booking."
           journey={{ airportCode: "DUB", direction: "to-airport" }}
+          airportQuickPicks
         />
         <LandingHeroMedia
           baseName="business-class-executive-dublin"
