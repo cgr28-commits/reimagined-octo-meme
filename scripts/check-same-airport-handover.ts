@@ -148,7 +148,7 @@ async function main() {
   {
     for (const [label, code] of [
       [P.bfs.label, "BFS"], ["Belfast International", "BFS"], [P.bhd.label, "BHD"], [P.dub.label, "DUB"], ["City of Derry Airport, Airport Road, Eglinton BT47 3GY, UK", "LDY"], ["Dublin Airport Terminal 2", "DUB"],
-      ["Airport Road West, Belfast", null], ["Fictional Hotel, Belfast International Airport", null], ["Dublin Airport Business Park", null], ["4 Fictional Lane, Aldergrove, Crumlin", null], ["Dublin", null], ["Belfast", null], ["", null],
+      ["Airport Road West, Belfast", null], ["Fictional Hotel, Belfast International Airport", null], ["Dublin Airport Business Park", null], ["4 Fictional Lane, Aldergrove, Crumlin", null], ["Rose Cottage, Airport Road, Aldergrove, Crumlin", null], ["Fictional Flats, Dublin Airport Road, Swords", null], ["Fictional Lodge Dublin Airport, Stockhole Lane", null], ["Fictional Blu, Dublin Airport", null], ["Terminal 1, Dublin Airport, Co. Dublin", "DUB"], ["Belfast International Airport (BFS)", "BFS"], ["Dublin", null], ["Belfast", null], ["", null],
     ] as const) assert.equal(handoverAirport(label), code, label);
     assert.equal(normalizeSameAirportGap(undefined), 15);
     assert.equal(normalizeSameAirportGap(0), 15, "never no gap at all");
@@ -230,6 +230,30 @@ async function main() {
     ok("a different vehicle keeps the usual margins");
   }
 
+  // ── A Smart Journey reserves its drives too: only margins are shared (independent review, 23 Dec 2026) ──
+  {
+    const at = (t: string) => Date.parse(`${DAY}T${t}:00Z`) - (new Date(`${DAY}T12:00:00Z`).toLocaleString("en-GB", { timeZone: "Europe/London", hour: "2-digit" }) === "13" ? 3_600_000 : 0);
+    const sj = async (startMs: number, endMs: number, handover: { from: "BFS" | null; to: "BFS" | null; pickupMs: number; endsByMs: number }) => {
+      const w = await world();
+      const r = await w.ledger.hold({ idempotencyKey: "sj", kind: "smart_journey", driver: "owner", vehicle: "owner-car", startMs, endMs, holdMs: 3_600_000, opportunityId: "o", sourceRefs: ["s"], handover });
+      assert.ok(r.ok);
+      return w;
+    };
+    // Empty drive Dublin to Belfast International from 13:00, landing 15:15.
+    const before = await sj(at("13:00"), at("17:30"), { from: "BFS", to: null, pickupMs: at("15:15"), endsByMs: at("17:00") });
+    assert.ok(!(await before.checkout(trip(P.newcastle, P.bfs, "13:45", 55))).ok, "he is still driving up from Dublin");
+    // Ride ends at Belfast International 11:00, then a drive on until 14:00.
+    const after = await sj(at("09:30"), at("14:30"), { from: null, to: "BFS", pickupMs: at("10:00"), endsByMs: at("11:00") });
+    assert.ok(!(await after.checkout(trip(P.bfs, P.antrim, "11:15", 20))).ok, "the drive after it is reserved");
+    // The ride alone, margins only: shared as for any booking.
+    const alone = await sj(at("09:30"), at("11:30"), { from: null, to: "BFS", pickupMs: at("10:00"), endsByMs: at("11:00") });
+    assert.ok((await alone.checkout(trip(P.bfs, P.antrim, "11:15", 20))).ok);
+    // An entry whose time was changed without its journey (an older version of the site): its time wins.
+    const stale = await sj(at("14:15"), at("18:30"), { from: null, to: "BFS", pickupMs: at("14:45"), endsByMs: at("15:40") });
+    assert.ok(!(await stale.checkout(trip(P.bfs, P.dublin, "16:00", 120))).ok);
+    ok("the empty drives a Smart Journey reserves are never given away, nor any time beyond the recorded journey");
+  }
+
   // ── Bookings made before this rule ─────────────────────────────────────────────────────
   {
     const w = await world();
@@ -239,7 +263,11 @@ async function main() {
     assert.equal(before.handover, undefined);
     const strict = await w.checkout(trip(P.bfs, P.dublin, "16:00", 120));
     assert.ok(!strict.ok, "full margins until its journey is recorded");
-    assert.equal(await recordMissingHandovers(w.env, Date.now(), () => undefined), 1);
+    const saved = new Map(w.data);
+    w.data.clear();
+    assert.equal(await recordMissingHandovers(w.env, Date.now(), () => undefined), 0, "booking unreadable: nothing is written");
+    for (const [k, v] of saved) w.data.set(k, v);
+    assert.equal(await recordMissingHandovers(w.env, Date.now(), () => undefined), 1, "and it is looked at again");
     assert.equal(await recordMissingHandovers(w.env, Date.now(), () => undefined), 0, "once only");
     const now = (await w.live())[0]!;
     assert.deepEqual([now.id, now.stage, now.startMs, now.endMs, now.paymentReference, now.driver, now.vehicle], [before.id, before.stage, before.startMs, before.endMs, before.paymentReference, before.driver, before.vehicle], "nothing else about it changes");
@@ -290,6 +318,10 @@ async function main() {
     const r = (await handleOwnerSaveSmartOps(new Request("https://w.invalid/", { method: "POST", headers: { "X-Owner-Key": "handover-owner" } }), broken as never, { action: "save_config", config: { buffers: { sameAirportGapMinutes: 45 } } })) as { error?: string; status?: number };
     assert.equal(r.status, 503);
     assert.equal((await getSmartOpsState(down.kv)).config.buffers.sameAirportGapMinutes, 15, "nothing half-saved");
+    assert.equal((await down.setGap(7)).status, 400, "only the listed gaps");
+    await down.pay("pi_test_job", JOB);
+    const g = await enforceCustomerSmartAvailabilityGate({ store: down.kv, booking: trip(P.bfs, P.dublin, "15:30", 120) as never, now: NOW, nextTimeFrom: broken });
+    assert.ok(g.blocked && !g.nextAvailableTime, "reservations unreachable: still refused, with no time promised");
     ok("if the reservations can't be reached the setting isn't saved at all, so the two never disagree");
   }
 

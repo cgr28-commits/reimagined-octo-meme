@@ -31,23 +31,22 @@ export function normalizeSameAirportGap(value: unknown): SameAirportGapMinutes {
   return (SAME_AIRPORT_GAP_CHOICES as readonly number[]).includes(n) ? (n as SameAirportGapMinutes) : DEFAULT_SAME_AIRPORT_GAP_MINUTES;
 }
 
-/** An address on a road or estate named after an airport is not the airport ("Airport Road West, Belfast"). */
-const NAMED_AFTER_AIRPORT =
-  /\b(?:airport|aerodrome)\s+(?:road|rd|street|st|avenue|ave|drive|dr|lane|ln|view|way|park|close|court|gardens|terrace|crescent|business|industrial|retail|hotel)\b/i;
-const NOT_THE_TERMINAL = /\b(?:hotel|inn|lodge|b\s*&\s*b|guest\s*house|business\s+park|industrial\s+estate|retail\s+park)\b/i;
+/** The airport's own name, and nothing else ("Dublin Airport Terminal 2", "Belfast International Airport (BFS)"). */
+const AIRPORT_ITSELF =
+  /^(?:the\s+)?(?:belfast\s+international(?:\s+airport)?|(?:george\s+best\s+)?belfast\s+city\s+airport|george\s+best\s+belfast\s+city|dublin\s+airport|city\s+of\s+derry\s+airport|derry\s+airport|BFS|BHD|DUB|LDY)(?:\s+(?:terminal|t)\s*[12])?(?:\s+(?:arrivals|departures))?$/i;
+const INSIDE_IT = /^(?:(?:terminal|t)\s*[12]|arrivals|departures)(?:\s+(?:arrivals|departures))?$/i;
 
-/** A home in Aldergrove is matched to its airport elsewhere; here the address itself must say so. */
-const SAYS_AIRPORT = /\bairport\b|\baerfort\b|\bbelfast international\b|\b(?:BFS|BHD|DUB|LDY)\b/i;
-
-/** The served airport this place IS, from its address. Null when it is anywhere else, or not certain. */
+/**
+ * The served airport this place IS, from the start of its address. Null when it is anywhere else or not certain: hotels,
+ * business parks, roads and homes near an airport are a drive away from it, and then every usual allowance stays.
+ */
 export function handoverAirport(label: string | null | undefined): ServedAirportCode | null {
-  const text = String(label ?? "").trim();
-  if (!text || NOT_THE_TERMINAL.test(text) || !SAYS_AIRPORT.test(text)) return null;
-  const code = matchServedAirportCode(text);
-  if (!code) return null;
-  // The airports' own postal addresses include a road ("Airport Road, Belfast BT29 4AB"): the first part decides.
-  const first = text.split(",")[0]!;
-  return NAMED_AFTER_AIRPORT.test(first) && !matchServedAirportCode(first.replace(NAMED_AFTER_AIRPORT, " ")) ? null : code;
+  const parts = String(label ?? "")
+    .split(",")
+    .map((p) => p.replace(/\((?:BFS|BHD|DUB|LDY)\)/gi, " ").replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+  const named = parts[0] && INSIDE_IT.test(parts[0]) ? parts[1] : parts[0];
+  return named && AIRPORT_ITSELF.test(named) ? matchServedAirportCode(/^(?:bfs|bhd|dub|ldy)$/i.test(named) ? named.toUpperCase() : named) : null;
 }
 
 /** What a reservation needs to remember for this rule: the journey itself, without the margins around it. */

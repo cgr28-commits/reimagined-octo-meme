@@ -165,11 +165,22 @@ function gapForPair(a: Claimed, b: Claimed): number | null {
   return typeof later.sameAirportGapMinutes === "number" ? later.sameAirportGapMinutes : null;
 }
 
-/** Same driver, same car, already at the airport the next journey starts from, with the owner's gap between them. */
+/** The safety margin each side of a claim: the only part of its time that may be shared at an airport. */
+const SHARED_MARGIN_MS = 30 * 60_000;
+
+/**
+ * Same driver, same car, already at the airport the next journey starts from, with the owner's gap between them. Only
+ * MARGINS are shared: a Smart Journey claim also reserves the drives before and after its ride, and those stay taken (so
+ * does any time a claim holds beyond its recorded journey).
+ */
 export function handsOverAtSameAirport(a: Claimed, b: Claimed): boolean {
   if (a.driver !== b.driver || a.vehicle !== b.vehicle) return false;
   const gap = gapForPair(a, b);
-  return gap !== null && sameAirportHandover(a.handover, b.handover, gap) === "fits";
+  if (gap === null || sameAirportHandover(a.handover, b.handover, gap) !== "fits") return false;
+  const [first, second] = a.handover!.pickupMs < b.handover!.pickupMs ? [a, b] : [b, a];
+  const busyUntil = Math.max(first.handover!.endsByMs, first.endMs - SHARED_MARGIN_MS);
+  const busyFrom = Math.min(second.handover!.pickupMs, second.startMs + SHARED_MARGIN_MS);
+  return busyUntil <= busyFrom;
 }
 
 /** Two claims compete when they overlap in time and need the same driver or the same vehicle. */

@@ -64,6 +64,7 @@ export function useCustomerSmartAvailabilityPreflight(
           return;
         }
         if (!result.blocked) {
+          if (!result.checked) return;
           onFree(shown.current);
           shown.current = "";
           return;

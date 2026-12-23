@@ -89,6 +89,8 @@ export type CustomerSmartAvailabilityCheckResult = {
   dayFull?: boolean;
   minimumBookingNoticeHours?: number;
   ownerAvailability?: PublicOwnerAvailability;
+  /** The server answered. Missing when the check could not run: nothing is known, so nothing shown is taken down. */
+  checked?: true;
 };
 
 function failOpenAvailability(): CustomerSmartAvailabilityCheckResult {
@@ -152,6 +154,7 @@ export async function checkCustomerSmartAvailability(
     const hours = noticeHoursFromPayload(payload);
     return {
       ...failOpenAvailability(),
+      ...(response.ok ? { checked: true as const } : {}),
       ownerAvailability,
       ...(hours == null ? {} : { minimumBookingNoticeHours: hours }),
     };

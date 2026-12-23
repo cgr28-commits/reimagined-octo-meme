@@ -55,6 +55,8 @@ export type SmartOccupiedJob = {
   durationEstimated?: boolean;
   /** Stored vehicle label. Missing is owner-operated, never guessed as Minibus. */
   vehicle?: string | null;
+  /** Driven by the owner in another car that day: he would have to change cars, so no same-airport handover. */
+  otherCar?: boolean;
   /** Set when the job is built. Missing falls back to the vehicle label. */
   resource?: "owner" | "minibus" | "executive";
 };
@@ -740,6 +742,7 @@ function conflictAgainstJob(
  * guess (no time known and a place that can't be put on the map): the usual allowances then stay.
  */
 export function handoverOf(job: SmartRequestedJourney | SmartOccupiedJob): Handover | null {
+  if ("otherCar" in job && job.otherCar) return null;
   const from = handoverAirport(job.pickupLabel);
   const to = handoverAirport(job.dropoffLabel);
   const at = pickupMs(job.tripDate, job.tripTime);

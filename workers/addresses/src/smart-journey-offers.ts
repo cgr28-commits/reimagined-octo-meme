@@ -34,7 +34,7 @@
 import { isInstantEventJourney } from "../shared/event-instant-booking";
 import { matchServedAirportCode } from "../shared/served-airports";
 import { parseLondonLocalDateTime } from "../shared/uk-time";
-import { handoverAirport, normalizeHandover, type Handover } from "../shared/same-airport-handover";
+import { HANDOVER_COLLECTION_WAIT_MINUTES, handoverAirport, normalizeHandover, type Handover } from "../shared/same-airport-handover";
 import { handsOverAtSameAirport } from "../shared/booking-reservations";
 import { ukOnIreland } from "../shared/smart-journey-core";
 import { roundCustomerPayableGbp } from "../shared/gbp";
@@ -598,7 +598,7 @@ async function findSmartJourneyOfferInner(env: SjOffersEnv, quoteReceipt: unknow
       // Meet neighbouring reservations without a gap (their buffers already cover that time).
       // Next to a job that ends (or starts) at this same airport, the margins may be shared: only its journey counts, and
       // the owner's gap between them is checked here and again by the ledger (same-airport rule, 23 Dec 2026).
-      const handover = normalizeHandover({ from: handoverAirport(r.pickupAddress), to: handoverAirport(r.dropoffAddress), pickupMs: rideStartMs, endsByMs: rideEndMs });
+      const handover = normalizeHandover({ from: handoverAirport(r.pickupAddress), to: handoverAirport(r.dropoffAddress), pickupMs: rideStartMs, endsByMs: rideStartMs + (Math.max(m.extraWaitingMinutes ?? 0, handoverAirport(r.pickupAddress) ? HANDOVER_COLLECTION_WAIT_MINUTES : 0) + m.routes.passenger.minutes) * 60_000 });
       const ride = { driver: OWNER_DRIVER, vehicle: OWNER_CAR, startMs: rideStartMs, endMs: rideEndMs, handover, sameAirportGapMinutes: built.sameAirportGapMinutes };
       const besides = (x: (typeof live)[number]) => Boolean(x.handover) && handsOverAtSameAirport({ ...x, createdAtMs: 0 }, ride);
       const prevEndMs = Math.max(-Infinity, ...live.filter((x) => x.startMs < travelStartMs).map((x) => (besides(x) && x.handover!.pickupMs < rideStartMs ? x.handover!.endsByMs : x.endMs)));

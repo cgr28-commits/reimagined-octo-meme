@@ -197,16 +197,19 @@ async function emptyRunSettingsForOwnerReport(store: KVNamespace): Promise<Empty
   }
 }
 
+/** Longest wait for the reservations; after it the page is answered without a next time. */
+const NEXT_TIME_READ_MS = 2500;
+
 /** Whether a booking is free of every live reservation that day. Reads the ledger once; never writes to it. */
-async function reservationsFit(env: object, day: string, gapMinutes: number): Promise<(booking: CustomerBookingAvailabilityInput) => boolean> {
+async function reservationsFit(env: object, days: string[], gapMinutes: number): Promise<(booking: CustomerBookingAvailabilityInput) => boolean> {
   const { reservationsMode, listReservationsForMonitoring } = await import("./booking-reservations-wiring");
   if (reservationsMode(env as never) !== "enforce") return () => true;
-  const at = Date.parse(`${day}T12:00:00Z`);
-  if (!Number.isFinite(at)) throw new Error("no day");
-  const live = (await listReservationsForMonitoring(env as never, at - 2 * 86_400_000, at + 2 * 86_400_000)).reservations.filter((r) => r.live);
+  const at = days.map((d) => Date.parse(`${d}T12:00:00Z`));
+  if (!at.length || at.some((x) => !Number.isFinite(x))) throw new Error("no day");
+  const listed = await Promise.race([listReservationsForMonitoring(env as never, Math.min(...at) - 2 * 86_400_000, Math.max(...at) + 2 * 86_400_000), new Promise<never>((_, reject) => setTimeout(() => reject(new Error("slow")), NEXT_TIME_READ_MS))]);
+  const live = listed.reservations.filter((r) => r.live);
   return (booking) =>
     occupancyClaimsForBooking(booking as never, { reference: "next-time" })
-      .filter((c) => Math.abs(c.startMs - at) < 1.5 * 86_400_000)
       .every((c) => !live.some((r) => competes(r, { ...c, sameAirportGapMinutes: gapMinutes })));
 }
 
@@ -272,9 +275,14 @@ export async function enforceCustomerSmartAvailabilityGate(input: {
     if (!gate.blocked || !input.nextTimeFrom) return gate;
     // The page is told the next time that really can be booked: also free of unpaid pages, other jobs he entered himself
     // and anything else already reserved. If those can't be read, no time is promised.
-    const leg = gate.blockedLeg === "return" ? input.booking.returnDate : input.booking.tripDate;
-    const fitsReservations = await reservationsFit(input.nextTimeFrom, String(leg || ""), state.config.buffers.sameAirportGapMinutes).catch(() => null);
-    return fitsReservations ? decide({ findNextTime: true, fitsReservations }) : gate;
+    // Whatever happens here, the time stays refused.
+    try {
+      const days = [input.booking.tripDate, ...(input.booking.returnJourney ? [input.booking.returnDate] : [])].map((d) => String(d || "")).filter(Boolean);
+      const withNext = decide({ findNextTime: true, fitsReservations: await reservationsFit(input.nextTimeFrom, days, state.config.buffers.sameAirportGapMinutes) });
+      return withNext.blocked ? withNext : gate;
+    } catch {
+      return gate;
+    }
   } catch {
     return allow;
   }
@@ -417,9 +425,13 @@ export async function handleOwnerSaveSmartOps(
     });
     // The reservation ledger decides at checkout with its own copy of this gap, so it is told first: if it can't be, nothing
     // is saved and the two protections never work to different gaps.
-    if (config.buffers.sameAirportGapMinutes !== current.config.buffers.sameAirportGapMinutes || (incoming as { buffers?: { sameAirportGapMinutes?: unknown } }).buffers?.sameAirportGapMinutes !== undefined) {
+    const askedGap = (incoming as { buffers?: { sameAirportGapMinutes?: unknown } }).buffers?.sameAirportGapMinutes;
+    if (askedGap !== undefined && askedGap !== config.buffers.sameAirportGapMinutes) return { error: "Choose one of the listed same-airport gaps.", status: 400 };
+    if (askedGap !== undefined) {
+      const changed = config.buffers.sameAirportGapMinutes !== current.config.buffers.sameAirportGapMinutes;
       const { saveSameAirportGap } = await import("./booking-reservations-wiring");
-      if (!(await saveSameAirportGap(env as never, config.buffers.sameAirportGapMinutes)))
+      // Sent again when unchanged, to put right a save that only half landed; another setting never waits for it.
+      if (!(await saveSameAirportGap(env as never, config.buffers.sameAirportGapMinutes)) && changed)
         return { error: "Not saved: the booking protection could not be reached. Please try again in a minute.", status: 503 };
     }
     const state = await saveSmartOpsState(env.TRACKING_STORE, { ...current, config });

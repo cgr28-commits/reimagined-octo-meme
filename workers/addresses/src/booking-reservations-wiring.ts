@@ -2115,7 +2115,9 @@ export async function recordMissingHandovers(env: StoreEnv, nowMs = Date.now(), 
     for (const r of missing.slice(0, 40)) {
       const booking = (await getPaidBookingRecord(env.TRACKING_STORE, r.paymentReference!)) as BookingSnapshot | null;
       const claim = booking && !isCancelled(booking) ? occupancyClaimsForBooking(booking, { reference: booking.paymentReference }).find((c) => c.startMs === r.startMs && c.endMs === r.endMs) : null;
-      if ((await ledger.recordHandover({ id: r.id, startMs: r.startMs, endMs: r.endMs, handover: claim?.handover ?? null })).ok) recorded++;
+      // Not readable, or not as reserved, just now: left alone with its full margins, and looked at again next time.
+      if (!claim) continue;
+      if ((await ledger.recordHandover({ id: r.id, startMs: r.startMs, endMs: r.endMs, handover: claim.handover })).ok) recorded++;
     }
     if (recorded) log(`same-airport rule: ${recorded} earlier reservation(s) completed`);
   } catch (error) {
