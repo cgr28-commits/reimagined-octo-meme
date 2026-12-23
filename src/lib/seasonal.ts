@@ -21,7 +21,7 @@ export const CHRISTMAS_DECORATIONS = {
  * video files in public/seasonal/video/) for future Christmas campaigns, or set `enabled` to false.
  */
 export const CHRISTMAS_VIDEO = {
-  enabled: true,
+  enabled: false, // removed from the site at the owner's request, 23 Dec 2026
   showFrom: "2026-11-17",
   showUntil: "2027-01-01",
   timeZone: "Europe/London",
@@ -53,7 +53,7 @@ export function isChristmasVideoLive(
  * see the video on its own, see it with the email promotion, or skip it entirely.
  */
 export const CHRISTMAS_WELCOME = {
-  enabled: true,
+  enabled: false, // removed from the site at the owner's request, 23 Dec 2026
   showFrom: "2026-11-17",
   showUntil: "2027-01-01",
   timeZone: "Europe/London",
