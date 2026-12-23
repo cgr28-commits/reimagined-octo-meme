@@ -6,6 +6,7 @@
  */
 import assert from "node:assert/strict";
 import { BookingReservations } from "../workers/addresses/src/booking-reservations-do";
+import { parseLondonLocalDateTime } from "../shared/uk-time";
 import { straightLineMiles } from "../shared/smart-journey-core";
 import { signQuoteReceipt, verifyQuoteReceipt } from "../workers/addresses/src/quote-receipt";
 import { decideSmartJourneyCheckout, findSmartJourneyOffer, setOffersSwitch } from "../workers/addresses/src/smart-journey-offers";
@@ -135,21 +136,28 @@ async function setup(whenFull: "block" | "request_only" = "block") {
   return { env, kv, ask };
 }
 
-/** A customer takes the fare from Glengormley to Moira (the empty drive out to the 13:45 job) and pays. */
-async function paid() {
+/** A customer takes the fare and pays. By default Glengormley to Moira: the empty drive out to the 13:45 job. */
+async function paid(from = P.glengormley, to = P.moira, time = "12:00", ownJob = false) {
   const s = await setup();
   const env = { ...s.env, SMART_JOURNEY_EXPECTED_MODE: "enforce", SMART_JOURNEY_EXPECTED_OFFERS: "1" };
-  const r = await s.ask(P.glengormley, P.moira, "12:00");
+  if (ownJob) {
+    // His own job to the airport, 17:45 to 18:30; the landing customer is met when it is over.
+    const headers = { "Content-Type": "application/json", "X-Owner-Key": "bookable-owner" };
+    const r = await handleOwnerSmartJourney(new Request("https://w.invalid/owner/smart-journey/journeys", { method: "POST", headers, body: JSON.stringify({ kind: "external_booking", externalSource: "ots", label: "Fictional job", date: DAY, time: "17:45", endTime: "18:30", from: P.moira, to: P.bfs }) }), env as never, { routes: roads, now: () => NOW } as never);
+    assert.equal(r!.status, 201, JSON.stringify(r!.body));
+  }
+  const collection = from === P.bfs;
+  const r = await s.ask(from, to, time);
   assert.ok(r.offer, String(r.reason));
   const v = await verifyQuoteReceipt(lastReceipt, "bookable-secret", NOW.getTime());
   assert.ok(v.ok);
   const d = await decideSmartJourneyCheckout(env as never, { token: r.offer.token, receipt: v.claims, nowMs: NOW.getTime() });
   assert.ok(d.ok);
-  const road = await roads(P.glengormley, P.moira);
-  const booking = { tripDate: DAY, tripTime: r.offer.pickupTime, pickupLabel: P.glengormley.label, dropoffLabel: P.moira.label, pickupLat: P.glengormley.lat, pickupLng: P.glengormley.lng, dropoffLat: P.moira.lat, dropoffLng: P.moira.lng, vehicle: SALOON, routeDurationMinutes: road.minutes };
+  const road = await roads(from, to);
+  const booking = { tripDate: d.tripDate, tripTime: d.tripTime, pickupLabel: from.label, dropoffLabel: to.label, pickupLat: from.lat, pickupLng: from.lng, dropoffLat: to.lat, dropoffLng: to.lng, vehicle: SALOON, routeDurationMinutes: road.minutes, airportCode: collection ? "BFS" : null, isFromAirport: collection };
   const hold = await reserveForCheckout(env as never, { booking: booking as never, reference: "MATNI-SJ-PAID-1", channel: "smart-journey", smartJourney: d.claim, interval: d.interval }, () => undefined);
   assert.equal(hold.ok, true, JSON.stringify(hold));
-  const record = { ...booking, paymentReference: "pi_test_sjpaid01", checkoutId: "cs_test_sjpaid01", amount: d.amountGbp, currency: "GBP", status: "confirmed", customerName: "Fictional Customer", customerEmail: "customer@example.test" };
+  const record = { ...booking, smartJourney: d.fields, paymentReference: "pi_test_sjpaid01", checkoutId: "cs_test_sjpaid01", amount: d.amountGbp, currency: "GBP", status: "confirmed", customerName: "Fictional Customer", customerEmail: "customer@example.test" };
   await savePaidBookingRecord(s.kv as never, record as never);
   const c = await confirmPaid(env as never, { booking: record as never, checkoutReference: "MATNI-SJ-PAID-1", paymentReference: record.paymentReference }, () => undefined);
   assert.equal(c.confirmed, 1, JSON.stringify(c));
@@ -200,6 +208,24 @@ async function main() {
     assert.deepEqual(types(compareBookingsWithLedger({ ...i, mode: "shadow" })), ["settings"]);
     assert.deepEqual(types(compareBookingsWithLedger({ ...i, offers: { ...i.offers, allowed: false } })), ["settings"]);
     ok("protection off, or fares not allowed on the server → still reported");
+  }
+  {
+    const w = await paid(P.bfs, P.glengormley, "18:10", true);
+    const sj = w.record.smartJourney as { collectionTime?: string };
+    assert.equal(w.record.tripTime, "18:10", "the landing time stays the booked time");
+    assert.ok(sj.collectionTime && sj.collectionTime > "18:10", `met later: ${sj.collectionTime}`);
+    assert.deepEqual((await w.check()).issues, [], "no false alert, for the customer or his own job");
+    const i = await w.inputs();
+    assert.ok(i.ledger.some((e) => String(e.idempotencyKey).startsWith("manual:") && e.stage === "confirmed"), "his own job is in the ledger");
+    const cut = (minutes: number) => compareBookingsWithLedger({ ...i, ledger: i.ledger.map((e) => (e.kind === "smart_journey" && e.stage === "confirmed" ? { ...e, endMs: e.endMs - minutes * 60_000 } : e)) });
+    const ride = (await roads(P.bfs, P.glengormley)).minutes + 60;
+    const e = i.ledger.find((x) => x.kind === "smart_journey" && x.stage === "confirmed")!;
+    const meet = parseLondonLocalDateTime(DAY, sj.collectionTime)!.getTime();
+    const spare = Math.round((e.endMs - meet) / 60_000) - ride;
+    assert.ok(spare >= 0 && spare < 90, `spare ${spare}`);
+    assert.equal(cut(spare).ok, true, "exactly the ride");
+    assert.deepEqual(types(cut(spare + 1)), ["stale_time"], "a minute less than the ride");
+    ok(`an airport collection met at ${sj.collectionTime} after landing 18:10, following his own job: all normal; a reservation a minute too short is reported`);
   }
   console.log(`\n${passed} checks passed`);
 }

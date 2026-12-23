@@ -139,6 +139,33 @@ const types = (r: ReturnType<typeof compareBookingsWithLedger>) => r.issues.map(
     const airStd = entryFor(air);
     assert.equal(run([{ ...airStd, kind: "smart_journey" }], [air]).ok, true);
     assert.deepEqual(types(run([{ ...airStd, kind: "smart_journey", endMs: airStd.endMs - 45 * min }], [air])), ["stale_time"]);
+    // Lands at 10:00, agreed meeting 10:20: the ride runs from the meeting (independent review, 23 Dec 2026).
+    const met = booking("PAY-SJRN-0004", "10:00", { pickupLabel: "Belfast International Airport", airportCode: "BFS", isFromAirport: true, smartJourney: { requestedTime: "10:00", collectionTime: "10:20" } });
+    const metStd = entryFor(met);
+    const rideAt = (from: number, to: number) => ({ ...metStd, kind: "smart_journey" as const, startMs: metStd.startMs + 30 * min + from * min, endMs: metStd.endMs - 30 * min + to * min });
+    assert.equal(run([rideAt(20, 20)], [met]).ok, true, "held from the meeting to the end of the ride");
+    assert.deepEqual(types(run([rideAt(20, 19)], [met])), ["stale_time"], "a minute short at the end");
+    assert.deepEqual(types(run([rideAt(0, 0)], [met])), ["stale_time"], "held as if met at landing: the end is not protected");
+    assert.deepEqual(types(run([rideAt(21, 30)], [met])), ["stale_time"], "starts after the meeting");
+    assert.equal(run([metStd], [met]).ok, true, "an ordinary entry is still compared with the booked time");
+    const changed = { ...met, tripTime: "10:05" };
+    assert.deepEqual(types(run([rideAt(20, 20)], [changed])), ["stale_time"], "time changed since: the old meeting no longer applies");
+    const midnight = booking("PAY-SJRN-0005", "23:50", { pickupLabel: "Belfast International Airport", airportCode: "BFS", isFromAirport: true, smartJourney: { requestedTime: "23:50", collectionTime: "00:10" } });
+    const midStd = entryFor(midnight);
+    assert.equal(run([{ ...midStd, kind: "smart_journey", startMs: midStd.startMs + 50 * min, endMs: midStd.endMs - 10 * min }], [midnight]).ok, true, "a meeting after midnight");
+    // A second Smart Journey reservation left at another time, beside the right one or after the ride is over.
+    const left = sj({ startMs: std.startMs + 5 * 60 * min, endMs: std.endMs + 5 * 60 * min });
+    assert.deepEqual(types(run([std, left])), ["stale_time"], "old Smart Journey time left behind beside the right reservation");
+    assert.deepEqual(types(run([sj(), left])), ["stale_time"]);
+    const after = std.endMs + 5 * min;
+    assert.equal(run([sj({ endMs: std.endMs + 90 * min })], [b], { nowMs: after }).ok, true, "the drive on after its ride is not a leftover");
+    assert.deepEqual(types(run([sj(), left], [b], { nowMs: after })), ["stale_time"]);
+    // Owner-entered journeys sit under their own "manual:" key.
+    const job = { id: "job1", kind: "external_booking", startMs: std.startMs + 30 * min, fromMs: std.startMs, endMs: std.endMs, journeyMinutes: 30, durationSource: "stored" };
+    const jobEntry = { ...std, id: "m1", paymentReference: `manual:job1:${std.startMs}:${std.endMs}`, idempotencyKey: `manual:job1:${std.startMs}:${std.endMs}` };
+    assert.equal(run([jobEntry], [], { manual: [job] }).ok, true, "his own journey, exactly protected: no 'unknown payment'");
+    assert.deepEqual(types(run([jobEntry], [], { manual: [] })), ["unknown"], "a journey he no longer has");
+    assert.deepEqual(types(run([jobEntry], [], { manual: [{ ...job, fromMs: job.fromMs + min }] })), ["unknown"], "held at an old time");
     // No stored road time: still flagged as an estimate, and other driving the entry holds never hides a short ride.
     const est = booking("PAY-SJRN-0003", "10:00", { routeDurationMinutes: null });
     const estStd = entryFor(est);
