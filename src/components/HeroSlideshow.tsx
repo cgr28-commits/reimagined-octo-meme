@@ -69,6 +69,8 @@ type Props = {
   design3TownHero?: boolean;
   /** Site-root URL for the compact Design 3 photo (CSS --design3-hero-image). */
   design3HeroImageUrl?: string;
+  /** Design 3 photo shown larger and clearer, with a lighter navy fade; "day" suits a daylight photo (owner, 23 Dec 2026; hero-more-photo.css). */
+  morePhoto?: boolean | "day";
   /**
    * The rotating image cards under the quote tool (laptops 1200px+). Off by default, and no
    * page turns them on since the owner removed them from the homepage (17 Nov 2026).
@@ -130,7 +132,7 @@ const HOMEPAGE_INTRO =
  * Tablet keeps the Belfast International photograph. Desktop uses a static navy
  * gradient; phones retain their existing navy background.
  */
-export default function HeroSlideshow({ heading, headingSubject, intro, introFromAirport, introFromValue, journey, eventChoices, navId, restore, belowIntro, homepageQuickPicks = false, airportQuickPicks = false, heroBackground, heroImageSrc, design3TownHero = false, design3HeroImageUrl, showRotatingCards = false, desktopRoomy = false, quoteCardTitle, benefits, journeyLinks }: Props = {}) {
+export default function HeroSlideshow({ heading, headingSubject, intro, introFromAirport, introFromValue, journey, eventChoices, navId, restore, belowIntro, homepageQuickPicks = false, airportQuickPicks = false, heroBackground, heroImageSrc, design3TownHero = false, design3HeroImageUrl, morePhoto = false, showRotatingCards = false, desktopRoomy = false, quoteCardTitle, benefits, journeyLinks }: Props = {}) {
   const introText = intro ?? HOMEPAGE_INTRO;
   const benefitType: JourneyBenefitType =
     benefits ?? (!journey?.airportCode ? "general" : journey.direction === "from-airport" ? "airport-collection" : "airport-departure");
@@ -156,6 +158,7 @@ export default function HeroSlideshow({ heading, headingSubject, intro, introFro
       // Every page with this hero: two-column quote layout on desktops 1200px+ (desktop-home-twocolumn.css).
       data-desktop-split=""
       data-design3-town-hero={design3TownHero ? "" : undefined}
+      data-more-photo={design3TownHero && morePhoto ? (morePhoto === "day" ? "day" : "") : undefined}
       // Airport landing pages with the homepage's airport buttons (styling hook only).
       data-airport-quick-picks={airportQuickPicks ? "" : undefined}
       style={design3ImageStyle}

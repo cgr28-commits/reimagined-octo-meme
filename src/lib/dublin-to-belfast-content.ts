@@ -48,6 +48,8 @@ export const DUBLIN_TO_BELFAST_PAGE: BelfastDublinLandingContent = {
   ],
   quoteText:
     "Enter your Dublin pickup address and your Belfast drop-off address, your travel date and time, and the number of passengers and suitcases. Where an instant fare is shown you can book and pay online in minutes. Otherwise send the request and we confirm a fixed price and availability before you pay.",
+  // Behind the heading and quote tool on every screen size; the credited photo below, reframed (owner, 23 Dec 2026).
+  design3HeroImageUrl: "/images/hero/optimized/belfast-big-fish-hero-960.webp",
   hero: {
     base: "belfast-big-fish",
     alt: "The Big Fish landmark on Donegall Quay in Belfast",

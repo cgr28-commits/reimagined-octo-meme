@@ -1,0 +1,82 @@
+/*
+ * Pages with [data-more-photo] (owner, 23 Dec 2026: "I want to see more of the background"): the Design 3
+ * photo is larger and the navy fade lighter, so the landmark can be seen. First step of the quote only.
+ * Other airport and town pages keep their existing photo treatment.
+ */
+@layer base {
+  @media (max-width: 767.98px) {
+    html:root:root:root:root:root:root:root:root:root:root:root[data-mobile-d3] main > section.homepage-hero[data-desktop-roomy][data-design3-town-hero][data-more-photo]:not(:has([data-quote-results], [data-checkout-aside]))::before {
+      width: 100% !important;
+      background:
+        linear-gradient(90deg, rgba(1, 25, 48, 0.8) 0%, rgba(1, 25, 48, 0.55) 34%, rgba(1, 25, 48, 0.16) 58%, rgba(1, 25, 48, 0) 72%),
+        linear-gradient(0deg, #00182f 0%, rgba(0, 24, 47, 0.35) 12%, rgba(0, 24, 47, 0) 28%),
+        var(--design3-hero-image) center / 100% 100% no-repeat !important;
+    }
+  }
+  @media (min-width: 768px) and (max-width: 1199.98px) {
+    html:root:root:root:root:root:root:root:root:root:root:root[data-mobile-d3] main > section.homepage-hero[data-desktop-roomy][data-design3-town-hero][data-more-photo]:not(:has([data-quote-results], [data-checkout-aside]))::before {
+      width: 84% !important;
+      background:
+        linear-gradient(90deg, #011930 0%, rgba(1, 25, 48, 0.72) 16%, rgba(1, 25, 48, 0.36) 36%, rgba(1, 25, 48, 0) 56%),
+        linear-gradient(0deg, #00182f 0%, rgba(0, 24, 47, 0.4) 14%, rgba(0, 24, 47, 0) 30%),
+        var(--design3-hero-image) center / 100% 100% no-repeat !important;
+    }
+  }
+  @media (max-width: 1199.98px) {
+    html:root:root:root:root:root:root:root:root:root:root:root[data-mobile-d3] main > section.homepage-hero[data-desktop-roomy][data-design3-town-hero][data-more-photo]:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > :is(h1, p) { text-shadow: 0 1px 3px rgba(1, 25, 48, 0.9), 0 2px 14px rgba(1, 25, 48, 0.85) !important; }
+  }
+  @media (min-width: 1200px) {
+    html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-roomy][data-design3-town-hero][data-desktop-split][data-more-photo]:not(:has([data-quote-results], [data-checkout-aside]))::before {
+      width: 100% !important;
+      background-position: center 55% !important;
+      -webkit-mask-image: linear-gradient(90deg, rgba(0, 0, 0, 0.55) 0%, rgba(0, 0, 0, 0.75) 25%, #000 42%), linear-gradient(180deg, #000 0%, #000 88%, transparent 100%) !important;
+              mask-image: linear-gradient(90deg, rgba(0, 0, 0, 0.55) 0%, rgba(0, 0, 0, 0.75) 25%, #000 42%), linear-gradient(180deg, #000 0%, #000 88%, transparent 100%) !important;
+    }
+    html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-roomy][data-design3-town-hero][data-desktop-split][data-more-photo]:not(:has([data-quote-results], [data-checkout-aside]))::after {
+      background: linear-gradient(90deg, rgba(4, 22, 46, 0.62) 0%, rgba(4, 22, 46, 0.42) 34%, rgba(4, 22, 46, 0.08) 52%, rgba(4, 22, 46, 0) 100%) !important;
+    }
+    html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-roomy][data-design3-town-hero][data-desktop-split][data-more-photo]:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > :is(h1, p) { text-shadow: 0 1px 3px rgba(1, 25, 48, 0.85), 0 2px 16px rgba(1, 25, 48, 0.85) !important; }
+  }
+
+  /* Daylight photos: enough navy behind the white words, clearing towards the landmark. */
+  @media (max-width: 767.98px) {
+    html:root:root:root:root:root:root:root:root:root:root:root:root[data-mobile-d3] main > section.homepage-hero[data-desktop-roomy][data-design3-town-hero][data-more-photo="day"]:not(:has([data-quote-results], [data-checkout-aside]))::before {
+      background:
+        linear-gradient(90deg, rgba(1, 25, 48, 0.64) 0%, rgba(1, 25, 48, 0.56) 52%, rgba(1, 25, 48, 0.34) 72%, rgba(1, 25, 48, 0) 90%),
+        linear-gradient(0deg, #00182f 0%, rgba(0, 24, 47, 0.35) 12%, rgba(0, 24, 47, 0) 28%),
+        var(--design3-hero-image) center / 100% 100% no-repeat !important;
+    }
+  }
+  @media (min-width: 768px) and (max-width: 1199.98px) {
+    html:root:root:root:root:root:root:root:root:root:root:root:root[data-mobile-d3] main > section.homepage-hero[data-desktop-roomy][data-design3-town-hero][data-more-photo="day"]:not(:has([data-quote-results], [data-checkout-aside]))::before {
+      top: 6.375rem !important;
+      width: 100% !important;
+      background:
+        linear-gradient(90deg, rgba(1, 25, 48, 0.68) 0%, rgba(1, 25, 48, 0.52) 48%, rgba(1, 25, 48, 0.34) 68%, rgba(1, 25, 48, 0) 84%),
+        linear-gradient(0deg, #00182f 0%, rgba(0, 24, 47, 0.4) 14%, rgba(0, 24, 47, 0) 30%),
+        var(--design3-hero-image) center / 100% 100% no-repeat !important;
+    }
+  }
+  @media (min-width: 1200px) {
+    html:root:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-roomy][data-design3-town-hero][data-desktop-split][data-more-photo="day"]:not(:has([data-quote-results], [data-checkout-aside]))::before {
+      /* Start under the menu bar, so the top of the landmark is not hidden behind it. */
+      top: 4.6rem !important;
+      height: auto !important;
+      bottom: 0 !important;
+      background-position: center 8% !important;
+      -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 90%, transparent 100%) !important;
+              mask-image: linear-gradient(180deg, #000 0%, #000 90%, transparent 100%) !important;
+      -webkit-mask-composite: source-over !important;
+              mask-composite: add !important;
+    }
+    html:root:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-roomy][data-design3-town-hero][data-desktop-split][data-more-photo="day"]:not(:has([data-quote-results], [data-checkout-aside]))::after {
+      background: linear-gradient(90deg, rgba(3, 20, 42, 0.64) 0%, rgba(3, 20, 42, 0.56) 36%, rgba(3, 20, 42, 0.44) 48%, rgba(3, 20, 42, 0.08) 58%, rgba(3, 20, 42, 0) 66%) !important;
+    }
+  }
+  /* Wide screens: the words end sooner, so the photo clears sooner. */
+  @media (min-width: 1600px) {
+    html:root:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-roomy][data-design3-town-hero][data-desktop-split][data-more-photo="day"]:not(:has([data-quote-results], [data-checkout-aside]))::after {
+      background: linear-gradient(90deg, rgba(3, 20, 42, 0.62) 0%, rgba(3, 20, 42, 0.54) 30%, rgba(3, 20, 42, 0.42) 40%, rgba(3, 20, 42, 0.05) 48%, rgba(3, 20, 42, 0) 56%) !important;
+    }
+  }
+}

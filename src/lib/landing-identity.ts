@@ -12,6 +12,8 @@ export type LandingIdentity = {
    * pages show theirs (Design 3 hero). Without it the top of the page stays plain navy.
    */
   design3HeroImageUrl?: string;
+  /** That photo was taken in daylight, so it gets more navy behind the white words. */
+  design3HeroDaylight?: boolean;
   /** The homepage's rotating cards under the quote tool. Off on landing pages. */
   showRotatingCards: boolean;
   /** Two or three lines shown with the page photo. */
@@ -43,8 +45,9 @@ const LANDING_IDENTITY: Record<string, LandingIdentity> = {
   },
   "dublin-airport-to-belfast": {
     heroBackground: { baseName: "belfast-city", widths: [960, 1920] },
-    // Titanic Belfast, edited to a dusk scene (credited on /photo-credits/) (owner, 23 Dec 2026).
-    design3HeroImageUrl: "/images/hero/optimized/titanic-belfast-dusk-960.webp",
+    // The real Titanic Belfast photo in its own daylight (credited on /photo-credits/) (owner, 23 Dec 2026).
+    design3HeroImageUrl: "/images/hero/optimized/titanic-belfast-hero-960.webp",
+    design3HeroDaylight: true,
     showRotatingCards: false,
     headingHighlight: { toAirport: "Belfast", fromAirport: "Belfast" },
     keyFacts: [
