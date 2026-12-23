@@ -10048,6 +10048,7 @@ function QuoteCard({
     return (
       <SmartJourneyQuoteOffer
         offer={smartJourneyOffer}
+        normalTotalGbp={standardPaymentAmount}
         disabled={submitted || (instantPriceExpected && !mayPaintNumericFare)}
         onChoose={() => choose("chosen")}
         onContinueOriginal={() => choose("original")}
