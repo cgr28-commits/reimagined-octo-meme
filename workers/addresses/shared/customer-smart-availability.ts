@@ -6,6 +6,7 @@
 
 import { DEFAULT_BOOKING_CLASH_SETTINGS, type SmartOpsConfig } from "./smart-ops-config";
 import {
+  addMinutesToTrip,
   evaluateSmartAvailability,
   parseJourneyDurationMinutes,
   type SmartAlternativeTime,
@@ -38,7 +39,7 @@ export const CUSTOMER_OTHER_TIMES_HEADING = "We can offer these nearby times:";
 
 export const CUSTOMER_SELECT_TIME_HINT = "Select a time above to continue your booking.";
 
-export const CUSTOMER_CHOOSE_ANOTHER_TIME_LABEL = "Choose another time";
+export const CUSTOMER_CHOOSE_ANOTHER_TIME_LABEL = "Choose another collection time";
 
 export const CUSTOMER_CHOOSE_ANOTHER_DATE_LABEL = "Choose another date";
 
@@ -392,9 +393,35 @@ export type CustomerSmartAvailabilityGate = {
   reason: string | null;
   decision: SmartAvailabilityDecision | null;
   alternativeTimes: CustomerPublicAlternativeTime[];
+  /** Airport collection refused because of another booking: the first free time later that day, for information only. */
+  nextAvailableTime?: CustomerPublicAlternativeTime | null;
   /** The time clashes with bookings already taken: take it as a request the owner confirms. */
   requestOnly?: boolean;
 };
+
+/**
+ * The first free time later the same day, to the nearest 5 minutes (owner, 23 Dec 2026). Shown on an airport collection,
+ * which gets no tap-to-apply times because its time is the flight's. For information only: it changes nothing by itself.
+ */
+export function nextFreeTimeSameDay(input: {
+  requested: SmartRequestedJourney;
+  occupied: SmartOccupiedJob[];
+  rules?: SmartAvailabilityRule[];
+  exceptions?: SmartAvailabilityException[];
+  legacyPeriods?: UnavailablePeriod[];
+  config: SmartOpsConfig;
+  now?: Date;
+}): CustomerPublicAlternativeTime | null {
+  const asked = tripTimeMinutes(input.requested.tripTime);
+  if (asked == null) return null;
+  for (let minutes = 5 - (asked % 5); minutes < 24 * 60; minutes += 5) {
+    const at = addMinutesToTrip(input.requested.tripDate, input.requested.tripTime, minutes);
+    if (!at) continue;
+    if (at.tripDate !== input.requested.tripDate) return null;
+    if (evaluateCustomerSmartAvailability({ ...input, requested: { ...input.requested, ...at }, searchAlternatives: false }).available) return at;
+  }
+  return null;
+}
 
 /** Reason code when a clash with existing bookings is taken as a request. */
 export const BOOKING_CLASH_REQUEST_ONLY_REASON = "booking_clash_request_only";
@@ -412,6 +439,7 @@ export type PublicCustomerSmartAvailability = {
   blocked: boolean;
   customerMessage: string | null;
   alternativeTimes: CustomerPublicAlternativeTime[];
+  nextAvailableTime?: CustomerPublicAlternativeTime;
 };
 
 function emptyGate(partial: Omit<CustomerSmartAvailabilityGate, "alternativeTimes">): CustomerSmartAvailabilityGate {
@@ -430,6 +458,7 @@ export function toPublicCustomerSmartAvailability(
       ? gate.customerMessage || CUSTOMER_SMART_AVAILABILITY_UNAVAILABLE_MESSAGE
       : null,
     alternativeTimes,
+    ...(gate.blocked && gate.nextAvailableTime ? { nextAvailableTime: gate.nextAvailableTime } : {}),
   };
 }
 
@@ -601,6 +630,10 @@ export function decideCustomerSmartAvailabilityGate(input: {
       // exist but may not be offered (an airport collection or a return leg), the plain
       // "not available at that time" message is used and no list is shown.
       const noTimesLeft = searchedAlternatives && freeNearbyTimes === 0;
+      const nextAvailableTime =
+        searchedAlternatives && legIndex === 0 && suggestionRule === "none" && isBookingClashDecision(decision)
+          ? nextFreeTimeSameDay({ requested, occupied: input.occupied, rules: input.rules, exceptions: input.exceptions, legacyPeriods: input.legacyPeriods, config: input.config, now: input.now })
+          : null;
       const minibusBlocked = resource === "minibus";
       const executiveBlocked = resource === "executive";
       return {
@@ -619,6 +652,7 @@ export function decideCustomerSmartAvailabilityGate(input: {
         reason: suggestion.reason,
         decision: suggestion,
         alternativeTimes,
+        ...(nextAvailableTime ? { nextAvailableTime } : {}),
       };
     }
   }

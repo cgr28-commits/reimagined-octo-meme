@@ -1073,6 +1073,7 @@ function QuoteCard({
   const [suitcasesError, setSuitcasesError] = useState("");
   const [smartAvailabilityBlocked, setSmartAvailabilityBlocked] = useState(false);
   const [ownerNoAvailabilityBlocked, setOwnerNoAvailabilityBlocked] = useState(false);
+  const [nextAvailableTime, setNextAvailableTime] = useState<{ forTrip: string; time: CustomerPublicAlternativeTime | null }>({ forTrip: "", time: null });
   const [availabilityAlternatives, setAvailabilityAlternatives] = useState<
     CustomerPublicAlternativeTime[]
   >([]);
@@ -4385,10 +4386,16 @@ function QuoteCard({
     return applyCustomerAvailabilityResult(result);
   }
 
+  /** The trip an availability answer was for: a "next available" time is never shown for another one. */
+  function availabilityTripKey(): string {
+    return [pickupLabel, dropoffLabel, tripDate, tripTime, quoteVehicle].join("|");
+  }
+
   function applyCustomerAvailabilityResult(result: CustomerSmartAvailabilityCheckResult): boolean {
     if (result.blocked && !isMinimumNoticeRequest) {
       setSmartAvailabilityBlocked(true);
       setAvailabilityAlternatives(result.alternativeTimes);
+      if (result.nextAvailableTime !== undefined) setNextAvailableTime({ forTrip: availabilityTripKey(), time: result.nextAvailableTime });
       setPaymentError(result.customerMessage || CUSTOMER_SMART_AVAILABILITY_UNAVAILABLE_MESSAGE);
       return true;
     }
@@ -8472,6 +8479,7 @@ function QuoteCard({
                 }
                 requestedTripTime={tripTime}
                 alternativeTimes={availabilityAlternatives}
+                nextAvailableTime={nextAvailableTime.forTrip === availabilityTripKey() ? nextAvailableTime.time : null}
                 onSelectAlternative={(option) => void handleSelectAvailabilityAlternative(option)}
                 onChooseAnotherTime={handleChooseAnotherTime}
                 onChooseAnotherDate={handleChooseAnotherDate}

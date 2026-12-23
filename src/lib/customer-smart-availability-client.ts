@@ -83,6 +83,7 @@ export type CustomerSmartAvailabilityCheckResult = {
   available: boolean;
   customerMessage: string | null;
   alternativeTimes: CustomerPublicAlternativeTime[];
+  nextAvailableTime?: CustomerPublicAlternativeTime | null;
   minimumBookingNoticeHours?: number;
   ownerAvailability?: PublicOwnerAvailability;
 };
@@ -136,6 +137,7 @@ export async function checkCustomerSmartAvailability(
         available: false,
         customerMessage,
         alternativeTimes,
+        nextAvailableTime: parsePublicCustomerAlternativeTimes([payload.nextAvailableTime])[0] ?? null,
         ownerAvailability,
         ...(noticeHoursFromPayload(payload)
           ? { minimumBookingNoticeHours: noticeHoursFromPayload(payload) }
