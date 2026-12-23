@@ -13,6 +13,7 @@
  *     included), and the other address, the party size, the dates, times and return journey stay;
  *   - the price request is made for the airport the customer chose, and "Flight arrival time" still
  *     shows only when the pickup is an airport;
+ *   - the Derry button keeps to the greater Belfast service area, like the homepage's;
  *   - the homepage behaves exactly as before, and event, station, port and city-to-city quote tools
  *     have no airport buttons.
  *
@@ -114,7 +115,7 @@ const pricingConfig = toPublicOwnerPricingConfig(settings);
 const results = [];
 const pass = (label) => { results.push(label); console.log('PASS', label); };
 
-async function newContext(browser, viewport) {
+async function newContext(browser, viewport, place = null) {
   const mobile = viewport.width < 768;
   const context = await browser.newContext({
     viewport: { width: viewport.width, height: viewport.height },
@@ -137,10 +138,12 @@ async function newContext(browser, viewport) {
     }
     if (url.pathname.endsWith('/addresses')) {
       if (url.searchParams.has('id')) {
+        if (place) return json({ placeId: ADDRESS_ID, address: place.address, formattedAddress: place.address, lat: place.lat, lng: place.lng, countryCode: 'GB', postalCode: place.postalCode });
         return json({ placeId: ADDRESS_ID, address: ADDRESS, formattedAddress: ADDRESS, lat: 54.5162, lng: -6.0444, countryCode: 'GB', postalCode: 'BT28 1AA' });
       }
-      const [mainText, ...rest] = ADDRESS.split(', ');
-      return json({ suggestions: [{ id: ADDRESS_ID, label: ADDRESS, mainText, secondaryText: rest.join(', ') }] });
+      const label = place?.address ?? ADDRESS;
+      const [mainText, ...rest] = label.split(', ');
+      return json({ suggestions: [{ id: ADDRESS_ID, label, mainText, secondaryText: rest.join(', ') }] });
     }
     if (url.pathname === '/pricing/public') return json({ ok: true, config: pricingConfig });
     if (url.pathname === '/quote/availability') return json({ blocked: false, available: true, alternativeTimes: [] });
@@ -236,10 +239,10 @@ async function journeyDetails(page) {
   });
 }
 
-async function chooseAddress(page, fieldId) {
-  await page.locator(`#${fieldId}`).fill(ADDRESS_START);
-  await page.getByRole('button', { name: new RegExp(ADDRESS_START.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')) }).first().click();
-  await assert.doesNotReject(page.waitForFunction(([id, start]) => document.getElementById(id)?.value.startsWith(start), [fieldId, ADDRESS_START]));
+async function chooseAddress(page, fieldId, start = ADDRESS_START) {
+  await page.locator(`#${fieldId}`).fill(start);
+  await page.getByRole('button', { name: new RegExp(start.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')) }).first().click();
+  await assert.doesNotReject(page.waitForFunction(([id, begins]) => document.getElementById(id)?.value.startsWith(begins), [fieldId, start]));
 }
 
 async function setTime(page, fieldId, hour, minute) {
@@ -503,6 +506,40 @@ async function checkNoPrefillAndReset(browser, viewport) {
   await context.close();
 }
 
+/**
+ * City of Derry Airport is only for the greater Belfast area (shared/ldy-service-area.ts). The Derry button must
+ * keep to that rule exactly as the homepage does: outside the area no price is shown or asked for, in both directions.
+ */
+async function checkDerryServiceArea(browser, viewport) {
+  const outside = { address: '1 Example Street, Enniskillen, BT74 1AA, UK', lat: 54.3438, lng: -7.6315, postalCode: 'BT74 1AA' };
+  const rule = /greater Belfast area/i;
+  for (const pagePath of ['/', '/locations/newry-airport-taxis/', '/transfers/belfast-to-dublin-airport/', '/transfers/dublin-airport-to-belfast/']) {
+    const where = `${viewport.width}px ${pagePath}`;
+    const fromAirport = pagePath === '/transfers/dublin-airport-to-belfast/';
+    const { context, traffic } = await newContext(browser, viewport, outside);
+    const page = await context.newPage();
+    await scenario(page, `derry-area-${slug(pagePath)}`, async () => {
+      await open(page, pagePath);
+      await chooseAddress(page, fromAirport ? 'dropoff' : 'pickup', '1 Example Street');
+      await chip(page, 'LDY').click();
+      assert.match(await value(page, fromAirport ? 'pickup' : 'dropoff'), AIRPORTS.LDY.field);
+      await page.locator('#date').fill(tripDate);
+      await setTime(page, 'time', '10', '30');
+      await setQuoteCount(page, 'passengers', 2);
+      await setQuoteCount(page, 'suitcases', 1);
+      await page.getByRole('button', { name: /Get My Fixed Price/ }).last().click({ force: true });
+      await page.waitForTimeout(800);
+      const derryQuotes = traffic.quotes.filter((quote) => AIRPORTS.LDY.field.test(quote.pickupAddress ?? '') || AIRPORTS.LDY.field.test(quote.dropoffAddress ?? ''));
+      assert.deepEqual(derryQuotes, [], `${where}: no Derry price is asked for an address outside the area`);
+      assert.equal(await page.locator('[data-quote-fare-status="ready"]').count(), 0, `${where}: no Derry price is shown for an address outside the area`);
+      assert.match(await page.locator('#quote').innerText(), rule, `${where}: the customer is told why`);
+      assert.deepEqual(traffic.writes, []);
+    });
+    await context.close();
+  }
+  pass(`${engine} ${viewport.width}px: the Derry button keeps to the greater Belfast service area on the homepage, town and route pages, in both directions`);
+}
+
 const slug = (pagePath) => pagePath.split('?')[0].split('/').filter(Boolean).join('_') || 'home';
 
 /** Every exported page that has the quote calculator (for the full sweep). */
@@ -566,6 +603,7 @@ try {
     await checkJourneyKept(browser, viewport, { path: '/transfers/belfast-to-dublin-airport/', airport: 'DUB' });
     await checkFromAirportLanding(browser, viewport);
     await checkNoPrefillAndReset(browser, viewport);
+    await checkDerryServiceArea(browser, viewport);
 
     // Optional: every exported quote page.
     if (sweepAllPages) {
