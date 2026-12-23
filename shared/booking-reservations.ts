@@ -375,7 +375,8 @@ export function decideHold(state: LedgerState, input: HoldInput, nowMs: number, 
   const ownPayment = str(input.ownPaymentReference, 160);
   const replaceable = (r: Reservation) => r.stage === "held" && replaceKeys.has(r.idempotencyKey);
   const own = (r: Reservation) => Boolean(ownPayment) && r.paymentReference === ownPayment;
-  const route = { ...(input.handover === undefined ? {} : { handover: normalizeHandover(input.handover) }), sameAirportGapMinutes: normalizeSameAirportGap(state.sameAirportGapMinutes) };
+  // Recorded only for a claim that says where its journey starts and ends: nothing else can hand over at an airport.
+  const route = input.handover === undefined ? {} : { handover: normalizeHandover(input.handover), sameAirportGapMinutes: normalizeSameAirportGap(state.sameAirportGapMinutes) };
   const found = findConflicts(state, { driver, vehicle, startMs: input.startMs, endMs: input.endMs, opportunityId, ...route }, nowMs);
   const conflicts = { time: found.time.filter((r) => !replaceable(r) && !own(r)), opportunity: found.opportunity.filter((r) => !replaceable(r)) };
   if (conflicts.opportunity.length) {
@@ -522,8 +523,7 @@ function decidePayment(state: LedgerState, input: PaymentInput, target: "process
       updatedAtMs: nowMs,
       conflict: null,
       history: [{ atMs: nowMs, event: "recorded_from_payment" }],
-      ...(f.handover === undefined ? {} : { handover: normalizeHandover(f.handover) }),
-      sameAirportGapMinutes: normalizeSameAirportGap(state.sameAirportGapMinutes),
+      ...(f.handover === undefined ? {} : { handover: normalizeHandover(f.handover), sameAirportGapMinutes: normalizeSameAirportGap(state.sameAirportGapMinutes) }),
     };
     if (!KEY.test(claim.driver) || !KEY.test(claim.vehicle) || !(claim.endMs > claim.startMs)) {
       return { state, result: { ok: false, code: "invalid", message: "Reservation not found and no valid booking time given." } };
@@ -539,7 +539,8 @@ function decidePayment(state: LedgerState, input: PaymentInput, target: "process
   const fw = input.fallback;
   // The journey the booking makes now. A new time without one says nothing about its ends: the old one no longer holds.
   const moved = Boolean(fw && (fw.startMs !== r.startMs || fw.endMs !== r.endMs));
-  const route: { handover?: Handover | null } = fw && fw.handover !== undefined ? { handover: normalizeHandover(fw.handover) } : moved && r.handover ? { handover: null } : {};
+  // A claim made before this rule takes the gap in force now, with the journey it is given.
+  const route: { handover?: Handover | null; sameAirportGapMinutes?: number } = fw && fw.handover !== undefined ? { handover: normalizeHandover(fw.handover), sameAirportGapMinutes: r.sameAirportGapMinutes ?? normalizeSameAirportGap(state.sameAirportGapMinutes) } : moved && r.handover ? { handover: null } : {};
   const routeChanged = "handover" in route && JSON.stringify(route.handover) !== JSON.stringify(r.handover);
   if (r.stage === "released" && fw && r.kind === "booking" && routeChanged && !moved) r = { ...r, ...route };
   if (r.stage === "released" && fw && Number.isFinite(fw.startMs) && Number.isFinite(fw.endMs) && fw.endMs > fw.startMs && (fw.startMs !== r.startMs || fw.endMs !== r.endMs)) {

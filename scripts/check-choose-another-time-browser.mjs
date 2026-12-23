@@ -151,7 +151,7 @@ async function start({ width = 390, offer = OFFER(), offerAfterPayment, payment 
 
 const quoteOffer = (page) => page.locator("[data-smart-journey-quote-offer]:visible").first();
 const checkoutCard = (page) => page.locator("[data-smart-journey-offer]:visible").first();
-const mainContinue = (page) => page.locator("button:visible").filter({ hasText: /Continue to booking details|BOOK THIS TRANSFER/i }).first();
+const mainContinue = (page) => page.locator("button:visible").filter({ hasText: /Continue to (?:booking|travel) details|BOOK THIS TRANSFER/i }).first();
 const payButton = (page) => page.getByRole("button", { name: /Pay £.*Confirm Booking/ }).first();
 const payAmount = async (page) => Number((await payButton(page).innerText()).match(/£([\d.]+)/)[1]);
 
@@ -263,6 +263,77 @@ try {
       }
       await context.close();
       console.log(`PASS ${engine} ${width}px: "${name}" opens the journey form at the ${box} box${box === "time" ? "; the free time is then booked with their details kept" : ""}`);
+    }
+  }
+
+  // Saved quote links: the outward and the return time. Taken at 16:00, free at any other time (made-up quotes).
+  const AIRPORT = "Belfast International Airport, Airport Rd, Aldergrove BT29 4AB, UK";
+  const TOWN = "Fictional House, Main Street, Newcastle BT33 0AD, UK";
+  const quickQuote = (over) => ({ id: "ab".repeat(24), status: "sent", expiresAt: null, expired: false, quotedAmount: 70, quotedAmountLabel: "£70", journey: { passengers: 2, suitcases: 1, vehicleType: "Standard Saloon (1–4 passengers)", airportCode: "BFS", expressDropOffSelected: true, ...over } });
+  const PAGES = {
+    "/book-quote/": {
+      field: "book-quote",
+      url: `/book-quote/?id=${"ab".repeat(24)}`,
+      quote: (leg) => (leg === "return"
+        ? quickQuote({ pickupAddress: TOWN, dropoffAddress: AIRPORT, fromAirport: false, returnJourney: true, outboundDate: DATE, outboundTime: "08:00", returnDate: DATE, returnTime: "16:00" })
+        : quickQuote({ pickupAddress: AIRPORT, dropoffAddress: TOWN, fromAirport: true, returnJourney: false, outboundDate: DATE, outboundTime: "16:00" })),
+    },
+    "/personal-quote/": {
+      field: "personal-quote",
+      url: "/personal-quote/?t=ISOLATED-TEST-TOKEN",
+      quote: (leg) => ({
+        code: "ISOLATED", customerName: "Fictional Customer", agreedAmount: 70, amountLabel: "£70", expiresOn: "2099-01-01", singleUse: true, pricingMode: "live-discount", discountType: "percent", discountValue: 0,
+        ...(leg === "return" ? { pickupLabel: TOWN, dropoffLabel: AIRPORT } : { pickupLabel: AIRPORT, dropoffLabel: TOWN }),
+        journey: { passengers: 2, suitcases: 1, vehicle: "Standard Saloon (1–4 passengers)", returnJourney: leg === "return", tripDate: DATE, tripTime: leg === "return" ? "08:00" : "16:00", ...(leg === "return" ? { returnDate: DATE, returnTime: "16:00" } : {}) },
+      }),
+    },
+  };
+  for (const [name, p] of Object.entries(PAGES)) {
+    for (const leg of ["outbound", "return"]) {
+      const browser = await { chromium, webkit }[engine].launch();
+      browsers.push(browser);
+      const context = await browser.newContext({ ...devices["iPhone 13"], locale: "en-GB", timezoneId: "Europe/London" });
+      const quote = p.quote(leg);
+      await context.route("**/*", async (route) => {
+        const req = route.request();
+        const u = new URL(req.url());
+        if (u.origin === base) return route.continue();
+        const json = (body, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
+        if (/\/(?:by-id|by-token)$/.test(u.pathname)) return json({ ok: true, quote });
+        if (/\/reschedule$/.test(u.pathname)) {
+          const j = req.postDataJSON();
+          Object.assign(quote.journey, { outboundDate: j.outboundDate, outboundTime: j.outboundTime, ...(j.returnDate ? { returnDate: j.returnDate, returnTime: j.returnTime } : {}) });
+          return json({ ok: true, quote });
+        }
+        if (u.pathname === "/quote/availability") {
+          const b = req.postDataJSON();
+          const taken = (leg === "return" ? b.returnTime : b.tripTime) === "16:00";
+          return json({ ok: true, enforced: true, blocked: taken, available: !taken, customerMessage: taken ? "Unfortunately, we’re not available at that time." : null, alternativeTimes: [], ...(taken ? { blockedLeg: leg, nextAvailableTime: { tripDate: DATE, tripTime: "16:55" } } : {}), ownerAvailability: { state: "available", blocked: false, code: null, customerMessage: null } });
+        }
+        if (u.pathname === "/pricing/public") return json({ config: toPublicOwnerPricingConfig(defaultOwnerPricingSettings()) });
+        return json({ error: "Isolated test" }, 503);
+      });
+      const page = await context.newPage();
+      page.setDefaultTimeout(15_000);
+      await page.goto(`${base}${p.url}`);
+      await page.getByRole("button", { name: "Decline all", exact: true }).click();
+      const panel = page.locator("[data-customer-smart-availability-blocked]:visible").first();
+      await panel.waitFor();
+      const text = await panel.innerText();
+      assert.match(text, /Next available collection time: 16:55/);
+      assert.match(text, /For a flight landing at 16:55 or later/);
+      assert.equal(/This is your return journey/.test(text), leg === "return");
+      assert.doesNotMatch(text, /another date/i);
+      await shot(page, `quote-link-${p.field}-${leg}`, panel);
+      await panel.getByRole("button", { name: "Choose another collection time" }).click();
+      const id = leg === "return" ? `${p.field}-return-time` : `${p.field}-time`;
+      await page.waitForFunction((x) => document.activeElement?.id === x, id);
+      await page.locator(`#${id}`).fill("16:55");
+      await panel.waitFor({ state: "hidden" });
+      await page.locator(`#${id}`).fill("16:00");
+      await panel.waitFor();
+      await context.close();
+      console.log(`PASS ${engine} ${name} ${leg}: next time shown, the button opens the ${leg} time, a free time clears the message and a taken one brings it back`);
     }
   }
 } finally {
