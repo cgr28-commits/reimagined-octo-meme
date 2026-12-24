@@ -419,7 +419,7 @@ export const TRANSFER_ROUTE_BATCH_6A: TransferRouteContent[] = [
       {
         question: "Can you collect golfers arriving at Dublin Airport for Royal County Down?",
         answer:
-          "Yes. Book with your flight number, group size and number of club bags; your driver meets you in Arrivals and takes you straight to your Newcastle accommodation.",
+          "Yes, subject to availability. Please tell us your flight number and how many golf bags, suitcases and passengers are travelling so we can confirm suitable transport arrangements before booking. Your driver meets you in Arrivals and takes you straight to your Newcastle accommodation.",
       },
       {
         question: "Are M1 tolls included from Newcastle to Dublin Airport?",
