@@ -2,7 +2,7 @@
 # proposed release commit of PR #1322, because those workflows have no manual trigger and their path filters do not
 # match that PR. Only the trigger, the checked-out commit and the artifact names differ from the original jobs.
 # No secrets, no deploy. This file exists only on the branch claude/release-check-1322, which is deleted after the run.
-name: Release check for 1322 (temporary, branch to be deleted)
+name: Release check for 1322 temporary
 on:
   push:
     branches:
