@@ -58,7 +58,7 @@ export default function VitoGroupTransfersSection() {
               Get an Instant Quote
             </QuoteNavLink>
           </div>
-          <VitoVehiclePlaceholder />
+          <VitoVehiclePlaceholder lazy />
         </div>
       </div>
     </section>
