@@ -102,7 +102,7 @@ export const TOWN_HUB_BATCH_6A: TownHubContent[] = [
       "Newcastle, Co Down at the foot of the Mournes — the A24 north to the Belfast airports, or the A50 and A1 south to Dublin Airport.",
     areas: ["Newcastle", "Dundrum", "Castlewellan", "Annsborough", "Clough"],
     localNotes: [
-      "Visiting golfers heading for Royal County Down: tell us how many sets of clubs and bags are travelling so the vehicle has room.",
+      "Visiting golfers heading for Royal County Down: tell us how many golf bags, suitcases and passengers are travelling so we can confirm suitable transport arrangements before booking.",
       "Holiday cottages and caravan parks around Dundrum and the Mournes should include the property or park name.",
       "Castlewellan, Annsborough and Clough are separate pickups — enter that address so the quote matches your door.",
     ],

@@ -301,7 +301,7 @@ export const TRANSFER_ROUTE_BATCH_6A: TransferRouteContent[] = [
     metaDescription:
       "Taxi from Newcastle, Co Down, Dundrum or Castlewellan to Belfast International Airport. Fixed fare for walkers, golfers and locals; Express Drop-Off included.",
     intro:
-      "Newcastle to Belfast International Airport runs from the foot of Slieve Donard right across to Aldergrove: usually north on the A24 through Clough and Ballynahinch, then round Belfast, though the driver may use the A50 and A1 instead depending on traffic. My Airport Taxi NI collects from Newcastle, Dundrum, Castlewellan, Annsborough and Clough, and prices the trip as a fixed fare from your exact address, with Belfast International preselected on this page. Express Drop-Off and the applicable airport access charge are included. Hillwalkers leaving the Mournes and golfers finishing a week at Royal County Down can book a pickup from their hotel, guest house or cottage at any hour. Arriving into Belfast International for a Mourne break? Book the collection here with your flight number; we monitor flights where possible and airport pickups include up to 60 minutes complimentary waiting. Mention golf clubs or bulky walking kit so we send a suitable vehicle.",
+      "Newcastle to Belfast International Airport runs from the foot of Slieve Donard right across to Aldergrove: usually north on the A24 through Clough and Ballynahinch, then round Belfast, though the driver may use the A50 and A1 instead depending on traffic. My Airport Taxi NI collects from Newcastle, Dundrum, Castlewellan, Annsborough and Clough, and prices the trip as a fixed fare from your exact address, with Belfast International preselected on this page. Express Drop-Off and the applicable airport access charge are included. Hillwalkers leaving the Mournes and golfers finishing a week at Royal County Down can book a pickup from their hotel, guest house or cottage at any hour. Arriving into Belfast International for a Mourne break? Book the collection here with your flight number; we monitor flights where possible and airport pickups include up to 60 minutes complimentary waiting. Travelling with golf clubs or bulky walking kit? Please tell us before booking so we can confirm suitable transport arrangements.",
     journeyInfo: `The A24 north through Clough and Ballynahinch, then round Belfast towards Aldergrove, is the usual line, with the A50 and A1 as an alternative. The Belfast section and the airport approach are the parts to allow for. ${TRAFFIC}`,
     goingToAirport:
       "We collect from Newcastle, Dundrum, Castlewellan or anywhere around the Mournes and drive you to Belfast International. Pick a time that leaves the cross-country run well ahead of check-in. Express Drop-Off and the applicable airport access charge are included in your fixed fare.",
@@ -325,7 +325,7 @@ export const TRANSFER_ROUTE_BATCH_6A: TransferRouteContent[] = [
       {
         question: "Can you fit golf clubs for a trip from Royal County Down to Belfast International?",
         answer:
-          "Yes. Tell us how many golfers and sets of clubs are travelling when you book, and we allocate a vehicle with enough boot space for bags and clubs.",
+          "Please let us know how many golf bags, suitcases and passengers are travelling so we can confirm suitable transport arrangements before booking.",
       },
       {
         question: "Do you collect walkers from Mourne accommodation near Castlewellan or Annsborough?",
@@ -348,7 +348,7 @@ export const TRANSFER_ROUTE_BATCH_6A: TransferRouteContent[] = [
     metaDescription:
       "Book a fixed-fare taxi from Newcastle, Co Down or Clough to George Best Belfast City Airport via the A24. Ideal for golfers flying from Great Britain.",
     intro:
-      "Newcastle to Belfast City Airport is the classic golf transfer: George Best Belfast City Airport has frequent flights from London and other Great Britain airports, and the A24 runs north from Newcastle through Clough, Ballynahinch and Carryduff into Belfast and across to Sydenham. My Airport Taxi NI collects from Newcastle, Dundrum, Castlewellan, Annsborough and Clough, and quotes a fixed fare from your exact address, with Belfast City Airport already selected here. Express Drop-Off and the applicable airport access charge are included. Golf parties staying near Royal County Down should mention clubs and bags so we send the right vehicle, and the booking form takes early-morning and late-evening times. Flying into Belfast City for a round or a weekend in the Mournes? Book the collection on this page with your flight number; we monitor flights where possible and airport pickups include up to 60 minutes complimentary waiting. Add a return to cover both legs.",
+      "Newcastle to Belfast City Airport is the classic golf transfer: George Best Belfast City Airport has frequent flights from London and other Great Britain airports, and the A24 runs north from Newcastle through Clough, Ballynahinch and Carryduff into Belfast and across to Sydenham. My Airport Taxi NI collects from Newcastle, Dundrum, Castlewellan, Annsborough and Clough, and quotes a fixed fare from your exact address, with Belfast City Airport already selected here. Express Drop-Off and the applicable airport access charge are included. Golf parties staying near Royal County Down should tell us about clubs and bags before booking so we can confirm suitable transport arrangements, and the booking form takes early-morning and late-evening times. Flying into Belfast City for a round or a weekend in the Mournes? Book the collection on this page with your flight number; we monitor flights where possible and airport pickups include up to 60 minutes complimentary waiting. Add a return to cover both legs.",
     journeyInfo: `The A24 north through Clough, Ballynahinch and Carryduff into Belfast, then across to Sydenham, is the usual line. The Carryduff approach and the city roads are the parts to allow for at peak times. ${TRAFFIC}`,
     goingToAirport:
       "We collect from Newcastle, Dundrum, Clough or anywhere nearby and drive you to Belfast City Airport. Allow for Belfast traffic when choosing your pickup. Express Drop-Off and the applicable airport access charge are included in your fixed fare.",
@@ -372,7 +372,7 @@ export const TRANSFER_ROUTE_BATCH_6A: TransferRouteContent[] = [
       {
         question: "Can a golf group be collected at Belfast City Airport and taken to Newcastle?",
         answer:
-          "Yes. Book the collection with your flight number, the number of passengers and how many sets of clubs, and we send a vehicle sized for the group.",
+          "Yes, subject to availability. Please tell us your flight number and how many golf bags, suitcases and passengers are travelling so we can confirm suitable transport arrangements before booking.",
       },
       {
         question: "Do you monitor flights into Belfast City for Newcastle transfers?",

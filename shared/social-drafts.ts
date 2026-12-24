@@ -85,8 +85,8 @@ const BUSINESS: Words[] = [
     body: "Two hours in the back of a premium vehicle is time to prepare, make calls or switch off.\n\nOur Business Class transfers run door to door between Belfast and Dublin, at a price fixed before you travel." },
 ];
 const GOLF: Words[] = [
-  { title: "Golf transfers", kicker: "Golf transfers", heading: "Clubs, bags and the first tee", rows: ["Room planned for your clubs", "Airport, hotel and course", "Personal quote for your group"], photo: "portrush", tags: ["#GolfNorthernIreland", "#GolfTravel"],
-    body: "Bringing a group over to play? Tell us your courses, dates and how many sets of clubs, and our team will plan the transfers around your tee times.\n\nAirport to hotel, hotel to course and back again, with space for the clubs." },
+  { title: "Golf transfers", kicker: "Golf transfers", heading: "Clubs, bags and the first tee", rows: ["Tell us about your golf bags", "Airport, hotel and course", "Personal quote for your group"], photo: "portrush", tags: ["#GolfNorthernIreland", "#GolfTravel"],
+    body: "Bringing a group over to play? Tell us your courses and dates, and how many golf bags, suitcases and passengers are travelling so we can confirm suitable transport arrangements before booking.\n\nAirport to hotel, hotel to course and back again, planned around your tee times." },
   { title: "Golf trip planning", kicker: "Golf transfers", heading: "You book the tee times", rows: ["We plan the driving", "One team for the whole trip", "Enquire online"], photo: "portrush", tags: ["#GolfNorthernIreland", "#GolfTravel"],
     body: "You sort the tee times. We’ll sort the driving.\n\nSend us your golf itinerary and we’ll come back with a personal quote covering airport, hotel and course transfers for your group." },
 ];
