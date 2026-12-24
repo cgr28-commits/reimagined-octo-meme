@@ -1,0 +1,582 @@
+# TEMPORARY. Runs the eight path-triggered review workflows' own jobs, unchanged, against today's main and against the
+# proposed release commit of PR #1322, because those workflows have no manual trigger and their path filters do not
+# match that PR. Only the trigger, the checked-out commit and the artifact names differ from the original jobs.
+# No secrets, no deploy. This file exists only on the branch claude/release-check-1322, which is deleted after the run.
+name: Release check for 1322 (temporary, branch to be deleted)
+on:
+  push:
+    branches:
+    - claude/release-check-1322
+permissions:
+  contents: read
+jobs:
+  save-my-quote-review__isolated-review:
+    name: Save My Quote review / isolated-review (${{ matrix.target }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - target: main
+          ref: b40567189ec10e4778edcd3814b91a6315f7e6d0
+        - target: release
+          ref: 91954b3a8edaf91b733995a2906b5b3782dfb297
+    defaults:
+      run:
+        shell: bash ${{ github.workspace }}/scripts/ci/test-shell.sh {0}
+    timeout-minutes: 20
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ matrix.ref }}
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 22
+        cache: npm
+    - run: npm ci
+    - run: node scripts/sync-worker-shared.mjs
+    - run: node --import tsx scripts/check-save-my-quote.ts
+    - run: node --import tsx scripts/check-saved-quote.ts
+    - run: node --import tsx scripts/check-saved-quote-booking-suppression.ts
+    - run: node --import tsx scripts/check-saved-quote-held-price.ts
+    - run: npm ci --prefix workers/addresses
+    - run: npm --prefix workers/addresses run build
+    - run: npm run lint
+    - name: Build Next.js app
+      env:
+        GITHUB_PAGES: 'true'
+        NEXT_PUBLIC_ADDRESSES_API_URL: http://localhost:8787/addresses
+        NEXT_PUBLIC_BOOKINGS_API_URL: http://localhost:8787/bookings
+      run: |
+        for attempt in 1 2 3; do
+          npm run build && exit 0
+          echo "build attempt ${attempt} failed; retrying..."
+          sleep $((attempt * 5))
+        done
+        exit 1
+    - run: npm install --no-save --package-lock=false playwright@1.56.1
+    - name: Reuse the test browsers downloaded by earlier runs
+      uses: actions/cache@v4
+      with:
+        path: ~/.cache/ms-playwright
+        key: ${{ runner.os }}-ms-playwright-${{ github.workflow }}-${{ hashFiles('package-lock.json') }}
+    - run: npx playwright install --with-deps chromium
+    - run: node --import tsx scripts/check-save-my-quote-browser.mjs
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: relcheck-save-my-quote-review-isolated-review-save-my-quote-screenshots-${{ matrix.target }}
+        path: test-results/save-my-quote/
+        retention-days: 3
+  checkout-loading-review__checkout-loading:
+    name: Checkout loading review / checkout-loading (${{ matrix.target }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - target: main
+          ref: b40567189ec10e4778edcd3814b91a6315f7e6d0
+        - target: release
+          ref: 91954b3a8edaf91b733995a2906b5b3782dfb297
+    defaults:
+      run:
+        shell: bash ${{ github.workspace }}/scripts/ci/test-shell.sh {0}
+    timeout-minutes: 20
+    env:
+      NEXT_PUBLIC_BOOKINGS_API_URL: https://mock.invalid/bookings
+      NEXT_PUBLIC_ADDRESSES_API_URL: https://mock.invalid/addresses
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ matrix.ref }}
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 22
+        cache: npm
+    - run: npm ci
+    - run: npm ci --prefix workers/addresses
+    - run: npm run sync:worker-shared
+    - run: node --import tsx scripts/check-checkout-loading-timing.ts
+    - run: node --import tsx scripts/check-checkout-loading-recovery.ts
+    - run: node --import tsx scripts/check-payment-operation.ts
+    - run: node --import tsx scripts/check-sumup-payment-ux.ts
+    - run: node --import tsx scripts/check-deposit-cash.ts
+    - run: node --import tsx scripts/check-quote-required-fields.ts
+    - run: node --import tsx scripts/check-sumup-booking-conversion.ts
+    - run: npm --prefix workers/addresses run typecheck
+    - run: npm run lint
+    - name: Build static export
+      run: |
+        for attempt in 1 2 3; do
+          GITHUB_PAGES=true npm run build && exit 0
+          echo "build attempt ${attempt} failed; retrying..."
+          sleep $((attempt * 5))
+        done
+        exit 1
+    - run: npm install --no-save --package-lock=false playwright@1.56.1
+    - name: Reuse the test browsers downloaded by earlier runs
+      uses: actions/cache@v4
+      with:
+        path: ~/.cache/ms-playwright
+        key: ${{ runner.os }}-ms-playwright-${{ github.workflow }}-${{ hashFiles('package-lock.json') }}
+    - run: npx playwright install --with-deps chromium
+    - name: Mocked desktop and mobile checkout
+      run: |
+        python3 -m http.server 3000 --directory out > /tmp/checkout-server.log 2>&1 &
+        node --import tsx scripts/check-checkout-loading-browser.mjs
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: relcheck-checkout-loading-review-checkout-loading-checkout-loading-screenshots-${{ matrix.target }}
+        path: test-results/checkout-loading/
+        retention-days: 3
+  payment-link-journey-review__check:
+    name: Payment link journey review / check (${{ matrix.target }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - target: main
+          ref: b40567189ec10e4778edcd3814b91a6315f7e6d0
+        - target: release
+          ref: 91954b3a8edaf91b733995a2906b5b3782dfb297
+    defaults:
+      run:
+        shell: bash ${{ github.workspace }}/scripts/ci/test-shell.sh {0}
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ matrix.ref }}
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 22
+        cache: npm
+    - run: npm ci
+    - run: npx tsx scripts/check-open-checkout-journey.ts
+    - run: npx tsx scripts/check-supersede-checkout.ts
+    - run: npx tsx scripts/check-child-seats-booking-sumup.ts
+  terminal-access-review__booking-and-mobile:
+    name: Terminal access review / booking-and-mobile (${{ matrix.target }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - target: main
+          ref: b40567189ec10e4778edcd3814b91a6315f7e6d0
+        - target: release
+          ref: 91954b3a8edaf91b733995a2906b5b3782dfb297
+    defaults:
+      run:
+        shell: bash ${{ github.workspace }}/scripts/ci/test-shell.sh {0}
+    timeout-minutes: 25
+    env:
+      NEXT_PUBLIC_ADDRESSES_API_URL: http://127.0.0.1:8787/addresses
+      NEXT_PUBLIC_BOOKINGS_API_URL: http://127.0.0.1:8787/bookings
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ matrix.ref }}
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 22
+        cache: npm
+    - uses: actions/checkout@v4
+      with:
+        ref: 2c6bfb59a9fad54389990f217ee3b0cc056af93b
+        path: .compat-baseline
+        persist-credentials: false
+    - run: npm ci
+    - run: npm ci --prefix workers/addresses
+    - run: npm run sync:worker-shared
+    - run: npx tsc --noEmit
+    - run: npm run lint
+    - run: npm --prefix workers/addresses run build
+    - name: Isolated pricing, booking, payment and email matrix
+      run: |
+        node --import tsx scripts/check-terminal-access.ts
+        node --import tsx scripts/check-homepage-hero-copy.ts
+        node --import tsx scripts/check-terminal-access-payment.ts
+        PR692_BASELINE_ROOT="$GITHUB_WORKSPACE/.compat-baseline" node --import tsx scripts/check-receipt-release-compatibility.ts
+        PR692_BASELINE_ROOT="$GITHUB_WORKSPACE/.compat-baseline" node --import tsx scripts/check-receipt-storage-rollback.ts
+        node --import tsx scripts/check-deposit-cash.ts
+        node --import tsx scripts/check-airport-pickup-flight-required.ts
+        node --import tsx scripts/check-meet-greet.ts
+        node --import tsx scripts/check-bfs-minimum-only.ts
+        node --import tsx scripts/release-fare-snapshot.ts
+        node --import tsx scripts/check-saved-quote.ts
+        node --import tsx scripts/check-quote-receipt.ts
+        node --import tsx scripts/check-payment-operation.ts
+    - run: GITHUB_PAGES=true npm run build
+    - run: npm install --no-save --package-lock=false playwright@1.58.2
+    - name: Reuse the test browsers downloaded by earlier runs
+      uses: actions/cache@v4
+      with:
+        path: ~/.cache/ms-playwright
+        key: ${{ runner.os }}-ms-playwright-${{ github.workflow }}-${{ hashFiles('package-lock.json') }}
+    - run: npx playwright install --with-deps chromium webkit
+    - name: Check 375px and 390px on Chromium and WebKit
+      run: |
+        python3 -m http.server 3000 --directory out > "$RUNNER_TEMP/terminal-server.log" 2>&1 &
+        TEST_BASE_URL=http://127.0.0.1:3000 PLAYWRIGHT_BROWSER=chromium node --import tsx scripts/check-terminal-access-browser.mjs
+        TEST_BASE_URL=http://127.0.0.1:3000 PLAYWRIGHT_BROWSER=chromium node --import tsx scripts/check-homepage-field-layout.mjs
+        TEST_BASE_URL=http://127.0.0.1:3000 PLAYWRIGHT_BROWSER=webkit node --import tsx scripts/check-terminal-access-browser.mjs
+        TEST_BASE_URL=http://127.0.0.1:3000 PLAYWRIGHT_BROWSER=webkit node --import tsx scripts/check-homepage-field-layout.mjs
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: relcheck-terminal-access-review-booking-and-mobile-terminal-access-mobile-${{ matrix.target }}
+        path: test-results/terminal-access
+        retention-days: 3
+  booking-meet-greet-review__validate:
+    name: Optional Meet and Greet review / validate (${{ matrix.target }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - target: main
+          ref: b40567189ec10e4778edcd3814b91a6315f7e6d0
+        - target: release
+          ref: 91954b3a8edaf91b733995a2906b5b3782dfb297
+    defaults:
+      run:
+        shell: bash ${{ github.workspace }}/scripts/ci/test-shell.sh {0}
+    timeout-minutes: 45
+    env:
+      NEXT_PUBLIC_ADDRESSES_API_URL: http://127.0.0.1:8787/addresses
+      NEXT_PUBLIC_BOOKINGS_API_URL: http://127.0.0.1:8787/bookings
+      NEXT_TELEMETRY_DISABLED: '1'
+      GITHUB_PAGES: 'true'
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ matrix.ref }}
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 22
+        cache: npm
+    - run: npm ci
+    - run: npm ci --prefix workers/addresses
+    - run: node scripts/sync-worker-shared.mjs
+    - name: Service, checkout and notification regressions
+      run: |
+        set -e
+        for suite in booking-meet-greet-payment meet-greet meet-greet-email-upgrade bfs-minimum-only bfs-minimum-payment deposit-cash express-drop-off customer-confirm-email owner-email-bcc driver-whatsapp-voice add-driver quote-checkout-page pricing-vehicle-quote-flow open-website-payment-fares pricing-confirmation quote-authoritative-fare; do
+          node --import tsx "scripts/check-$suite.ts"
+        done
+    - run: npm run lint
+    - run: npm --prefix workers/addresses run build
+    - name: Build Next.js app
+      run: |
+        for attempt in 1 2 3; do
+          npm run build && exit 0
+          echo "build attempt ${attempt} failed; retrying..."
+          sleep $((attempt * 5))
+        done
+        exit 1
+    - run: npm install --no-save --package-lock=false playwright@1.58.2
+    - name: Reuse the test browsers downloaded by earlier runs
+      uses: actions/cache@v4
+      with:
+        path: ~/.cache/ms-playwright
+        key: ${{ runner.os }}-ms-playwright-${{ github.workflow }}-${{ hashFiles('package-lock.json') }}
+    - run: npx playwright install --with-deps chromium webkit
+    - name: Mobile and desktop service selection and payment summary
+      run: |
+        status=0
+        for engine in chromium webkit; do
+          PLAYWRIGHT_BROWSER=$engine node --import tsx scripts/check-booking-meet-greet-browser.mjs || status=1
+        done
+        exit "$status"
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: relcheck-booking-meet-greet-review-validate-booking-meet-greet-review-${{ matrix.target }}
+        path: test-results/booking-meet-greet/
+        if-no-files-found: warn
+        retention-days: 3
+  card-balance-review__card-balance:
+    name: Deposit + card balance review / card-balance (${{ matrix.target }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - target: main
+          ref: b40567189ec10e4778edcd3814b91a6315f7e6d0
+        - target: release
+          ref: 91954b3a8edaf91b733995a2906b5b3782dfb297
+    defaults:
+      run:
+        shell: bash ${{ github.workspace }}/scripts/ci/test-shell.sh {0}
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ matrix.ref }}
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 22
+        cache: npm
+    - run: npm ci
+    - run: node scripts/sync-worker-shared.mjs
+    - run: node --import tsx scripts/check-card-balance.ts
+    - run: node --import tsx scripts/check-deposit-cash.ts
+    - run: node --import tsx scripts/check-customer-confirm-email.ts
+    - name: Worker typecheck
+      working-directory: workers/addresses
+      run: |
+        npm ci
+        npx tsc --noEmit
+  cookie-banner-review__isolated-browser-review:
+    name: Compact cookie banner review / isolated-browser-review (${{ matrix.target }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - target: main
+          ref: b40567189ec10e4778edcd3814b91a6315f7e6d0
+        - target: release
+          ref: 91954b3a8edaf91b733995a2906b5b3782dfb297
+    defaults:
+      run:
+        shell: bash ${{ github.workspace }}/candidate/scripts/ci/test-shell.sh {0}
+    timeout-minutes: 40
+    env:
+      GITHUB_PAGES: 'true'
+      NEXT_PUBLIC_ADDRESSES_API_URL: http://127.0.0.1:3198/isolated-api/addresses
+      NEXT_PUBLIC_BOOKINGS_API_URL: http://127.0.0.1:3198/isolated-api/bookings
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        path: candidate
+        ref: ${{ matrix.ref }}
+    - uses: actions/checkout@v4
+      with:
+        ref: ed67b1f85debc674eed0fe71a3a8ee6ccbed9dad
+        path: baseline
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 22
+        cache: npm
+        cache-dependency-path: candidate/package-lock.json
+    - name: Build unchanged main baseline
+      working-directory: baseline
+      run: |
+        # next/font Google fetch is intermittently null in CI; retry the build.
+        for attempt in 1 2 3; do
+          npm ci && npm run build && exit 0
+          echo "baseline build attempt ${attempt} failed; retrying..."
+          sleep $((attempt * 5))
+        done
+        exit 1
+    - name: Build candidate and check consent code
+      working-directory: candidate
+      run: |
+        npm ci
+        npm run lint
+        npm run check:google-ads
+        npm run check:conversion-tracking
+        for attempt in 1 2 3; do
+          npm run build && exit 0
+          echo "candidate build attempt ${attempt} failed; retrying..."
+          sleep $((attempt * 5))
+        done
+        exit 1
+    - name: Reuse the test browsers downloaded by earlier runs
+      uses: actions/cache@v4
+      with:
+        path: ~/.cache/ms-playwright
+        key: ${{ runner.os }}-ms-playwright-${{ github.workflow }}-${{ hashFiles('package-lock.json') }}
+    - name: Install test browsers
+      working-directory: candidate
+      run: |
+        npm install --no-save --package-lock=false playwright@1.58.2
+        npx playwright install --with-deps chromium webkit
+    - name: Compare banner, consent and unchanged page at five widths
+      working-directory: candidate
+      run: BASELINE_OUT=../baseline/out node scripts/check-cookie-banner-browser.mjs
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: relcheck-cookie-banner-review-isolated-browser-review-cookie-banner-before-after-${{ matrix.target }}
+        path: candidate/test-results/cookie-banner/
+        retention-days: 3
+  homepage-booking-review__compact-schedule-browser:
+    name: Homepage booking review / compact-schedule-browser (${{ matrix.target }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - target: main
+          ref: b40567189ec10e4778edcd3814b91a6315f7e6d0
+        - target: release
+          ref: 91954b3a8edaf91b733995a2906b5b3782dfb297
+    defaults:
+      run:
+        shell: bash ${{ github.workspace }}/scripts/ci/test-shell.sh {0}
+    timeout-minutes: 40
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ matrix.ref }}
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 22
+        cache: npm
+    - run: npm ci
+    - name: Build updated quote flow
+      run: |
+        for attempt in 1 2 3; do
+          GITHUB_PAGES=true npm run build && exit 0
+          echo "build attempt ${attempt} failed; retrying..."
+          sleep $((attempt * 5))
+        done
+        exit 1
+    - name: Check out reviewed inline form for before/after measurements
+      uses: actions/checkout@v4
+      with:
+        ref: 9d9ef4180925f9f526e15b6c247e979e9fa09688
+        path: baseline
+    - name: Build reviewed baseline and serve it
+      working-directory: baseline
+      run: |
+        npm ci
+        for attempt in 1 2 3; do
+          GITHUB_PAGES=true npm run build && break
+          echo "baseline build attempt ${attempt} failed; retrying..."
+          sleep $((attempt * 5))
+          if [ "$attempt" -eq 3 ]; then exit 1; fi
+        done
+        python3 -m http.server 3001 --directory out > "$RUNNER_TEMP/matni-baseline-server.log" 2>&1 &
+        for attempt in {1..30}; do
+          if curl --silent --fail http://127.0.0.1:3001/ > /dev/null; then break; fi
+          sleep 1
+        done
+        curl --silent --fail http://127.0.0.1:3001/ > /dev/null
+    - run: npm install --no-save --package-lock=false playwright@1.58.2
+    - name: Reuse the test browsers downloaded by earlier runs
+      uses: actions/cache@v4
+      with:
+        path: ~/.cache/ms-playwright
+        key: ${{ runner.os }}-ms-playwright-${{ github.workflow }}-${{ hashFiles('package-lock.json') }}
+    - run: npx playwright install --with-deps chromium webkit
+    - name: Schedule and checkout regression checks
+      run: |
+        node --import tsx scripts/check-quote-schedule-price-gate.ts
+        node --import tsx scripts/check-quote-checkout-page.ts
+        node --import tsx scripts/check-quote-required-fields.ts
+    - name: Test inline schedule, booking and compare card heights at five viewports
+      run: |
+        python3 -m http.server 3000 --directory out > "$RUNNER_TEMP/matni-updated-server.log" 2>&1 &
+        for attempt in {1..30}; do
+          if curl --silent --fail http://127.0.0.1:3000/ > /dev/null; then break; fi
+          sleep 1
+        done
+        curl --silent --fail http://127.0.0.1:3000/ > /dev/null
+        status=0
+        for engine in chromium webkit; do
+          PLAYWRIGHT_BROWSER=$engine QUOTE_BASELINE_URL=http://127.0.0.1:3001 QUOTE_UPDATED_URL=http://127.0.0.1:3000 node --import tsx scripts/check-homepage-quote-height-compare.mjs || status=1
+          PLAYWRIGHT_BROWSER=$engine TEST_BASE_URL=http://127.0.0.1:3000 node --import tsx scripts/check-homepage-field-layout.mjs || status=1
+          PLAYWRIGHT_BROWSER=$engine TEST_BASE_URL=http://127.0.0.1:3000 node --import tsx scripts/check-homepage-booking-browser.mjs || status=1
+        done
+        exit "$status"
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: relcheck-homepage-booking-review-compact-schedule-browser-compact-schedule-browser-review-${{ matrix.target }}
+        path: |
+          test-results/homepage-booking/
+          test-results/journey-benefits/
+          test-results/homepage-layout-compare/
+          test-results/homepage-fields/
+        if-no-files-found: warn
+        retention-days: 3
+  homepage-booking-review__browser-review:
+    name: Homepage booking review / browser-review (${{ matrix.target }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - target: main
+          ref: b40567189ec10e4778edcd3814b91a6315f7e6d0
+        - target: release
+          ref: 91954b3a8edaf91b733995a2906b5b3782dfb297
+    defaults:
+      run:
+        shell: bash ${{ github.workspace }}/scripts/ci/test-shell.sh {0}
+    timeout-minutes: 60
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ matrix.ref }}
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 22
+        cache: npm
+    - run: npm ci
+    - name: Dublin city corridor and profitability regression checks
+      run: |
+        node --import tsx scripts/check-quote-reveal-scroll.ts
+        node --import tsx scripts/check-greater-belfast-ireland.ts
+        node --import tsx scripts/check-a2a-roi-journeys.ts
+        node --import tsx scripts/check-bfs-bhd-roi-instant-quote.ts
+        node --import tsx scripts/check-profitability-floor.ts
+        node --import tsx scripts/check-dublin-city-profitability.ts
+    - name: Build static export
+      run: |
+        for attempt in 1 2 3; do
+          GITHUB_PAGES=true npm run build && exit 0
+          echo "build attempt ${attempt} failed; retrying..."
+          sleep $((attempt * 5))
+        done
+        exit 1
+    - run: npm install --no-save --package-lock=false playwright@1.58.2
+    - name: Reuse the test browsers downloaded by earlier runs
+      uses: actions/cache@v4
+      with:
+        path: ~/.cache/ms-playwright
+        key: ${{ runner.os }}-ms-playwright-${{ github.workflow }}-${{ hashFiles('package-lock.json') }}
+    - run: npx playwright install --with-deps chromium webkit
+    - run: node --import tsx scripts/check-dublin-airport-label.ts
+    - run: node --import tsx scripts/check-email-logo.ts
+    - run: node --import tsx scripts/check-booking-confirmation-preview.ts
+    - name: Mobile result scroll keeps the booking action visible
+      run: |
+        status=0
+        QUOTE_TEST_BROWSER=webkit node --import tsx scripts/check-mobile-result-action-browser.cjs || status=1
+        node --import tsx scripts/check-mobile-result-action-browser.cjs || status=1
+        exit "$status"
+    - name: Test homepage and booking on mobile and desktop
+      if: ${{ !cancelled() }}
+      run: |
+        python3 -m http.server 3000 --directory out &
+        status=0
+        for engine in chromium webkit; do
+          export PLAYWRIGHT_BROWSER="$engine"
+          node --import tsx scripts/check-greater-belfast-ireland-browser.mjs || status=1
+          node --import tsx scripts/check-homepage-booking-browser.mjs || status=1
+          node --import tsx scripts/check-return-vehicle-stability.mjs || status=1
+          node --import tsx scripts/check-hub-quote-browser.mjs || status=1
+          node --import tsx scripts/check-airport-quick-picks-browser.mjs || status=1
+          node --import tsx scripts/check-journey-benefits-browser.mjs || status=1
+          node --import tsx scripts/check-email-logo-browser.mjs || status=1
+          node --import tsx scripts/check-payment-confirmation-browser.mjs || status=1
+        done
+        exit "$status"
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: relcheck-homepage-booking-review-browser-review-homepage-booking-review-${{ matrix.target }}
+        path: |
+          test-results/mobile-result/
+          test-results/homepage-booking/
+          test-results/greater-belfast-ireland/
+        retention-days: 3
