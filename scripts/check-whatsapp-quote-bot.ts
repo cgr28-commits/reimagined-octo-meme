@@ -301,7 +301,7 @@ async function main() {
       outboundTime: "05:00",
       passengers: 9,
     });
-    assert.match(reply, /right vehicles/);
+    assert.match(reply, /check which vehicles are available for you/);
     const link = reply.match(/https:\/\/wa\.me\/(\d+)\?text=(\S+)/);
     assert.ok(link);
     assert.equal(link[1], "447549815538");

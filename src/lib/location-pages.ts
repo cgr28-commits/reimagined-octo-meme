@@ -94,7 +94,7 @@ const AIRPORT_PAGES_ALL: AirportPage[] = [
     localTips: [
       "For departures, allow extra time for the M2 and A57 in peak morning traffic when you choose your pickup time.",
       "For an airport collection, follow the meeting point confirmed for your booking. Read your driver’s instructions before leaving the terminal; do not assume a different car park or the airport taxi rank is your collection point.",
-      "Spacious private transfers are ideal for family holidays with multiple standard suitcases (23kg) from BFS.",
+      "Travelling from BFS with several standard suitcases (23kg)? Enter them all in the quote to see suitable vehicles.",
       "For an airport collection, use “Swap pickup and drop-off” to put the airport in Pickup location, then enter your destination in Drop-off location and choose the matching address suggestion. Add your travel date, flight arrival time, passengers and suitcases, then choose “Get My Fixed Price”. Add your flight number when completing the booking.",
     ],
     fromPriceLabel: "Get your fixed price based on your journey.",
@@ -152,7 +152,7 @@ const AIRPORT_PAGES_ALL: AirportPage[] = [
       {
         question: "Can you take a family or group with lots of luggage?",
         answer:
-          "Yes. Choose an Estate for extra suitcases or a 7 Seater Minibus when available for larger groups. Enter everyone travelling and every suitcase in the quote so we send the right vehicle.",
+          "Yes, subject to availability. An Estate has additional luggage space compared with a standard Saloon, and a 7 Seater Minibus suits larger groups when available. Enter everyone travelling and every suitcase in the quote to see suitable vehicles, and contact us before booking to confirm oversized luggage.",
       },
       {
         question: "Do you cover early-morning flights from Belfast International?",
@@ -424,7 +424,7 @@ function buildRouteNotes(town: TownArea, airport: AirportPage): string[] {
   if (airport.code === "BFS") {
     return [
       `${town.name} to Belfast International: choose a pickup time that allows for the airport approach roads and your check-in window.`,
-      `Private transfers from ${town.name} suit family holidays with multiple suitcases.`,
+      `Travelling from ${town.name} with several suitcases? Enter them all in the quote to see suitable vehicles.`,
       "Share your flight number for arrivals so waiting time starts from the actual landing.",
     ];
   }

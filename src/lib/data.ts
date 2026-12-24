@@ -573,7 +573,7 @@ export const VEHICLE_FLEET = [
     name: "Estate Car",
     capacity: "1–4 passengers",
     description:
-      "1–4 passengers — spacious estate with a large boot for family holidays and airport luggage. Instant online price.",
+      "1–4 passengers — additional luggage space compared with a standard Saloon. Please contact us to confirm suitability for golf bags or oversized luggage. Instant online price.",
     enquiryOnly: false,
     requestQuote: false,
     partnerOperated: false,
