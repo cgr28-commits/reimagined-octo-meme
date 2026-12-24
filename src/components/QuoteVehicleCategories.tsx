@@ -47,7 +47,7 @@ const MINIBUS_IMAGE = withBasePath("/images/vehicles/quote-minibus.webp");
 /** Desktop (1200px+) only: one plain line under each vehicle. Hidden below 1200px. */
 const DESKTOP_DESCRIPTIONS: Record<string, string> = {
   saloon: "Comfortable for most airport trips",
-  estate: "More boot space for extra luggage, golf bags or buggies",
+  estate: "Additional luggage space compared with a standard Saloon. Please contact us to confirm suitability for golf bags or oversized luggage.",
   executive: "Send a request and we’ll confirm a price by email",
   minibus: "For families and groups travelling together",
 };

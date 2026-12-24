@@ -1055,7 +1055,7 @@ export function validateWhatsAppDraft(
   if (largest > WHATSAPP_MAX_PASSENGERS) {
     return {
       message:
-        `For groups of more than ${WHATSAPP_MAX_PASSENGERS} we'll arrange the right vehicles for you. ` +
+        `For groups of more than ${WHATSAPP_MAX_PASSENGERS} we'll check which vehicles are available for you. ` +
         `A member of our team will reply here with a price shortly.`,
       handoff: true,
     };
@@ -1436,7 +1436,7 @@ export function buildWhatsAppTeamHandoffReply(teamNumber: string, draft: WhatsAp
     : "Hi, I'd like some help with a booking please.";
   const link = `https://wa.me/${digits}?text=${encodeURIComponent(prefill)}`;
   const intro = largeGroup
-    ? `For groups of more than ${WHATSAPP_MAX_PASSENGERS} we'll arrange the right vehicles for you.`
+    ? `For groups of more than ${WHATSAPP_MAX_PASSENGERS} we'll check which vehicles are available for you.`
     : "No problem! 👍";
   return `${intro}\n\nTap here to chat with our team directly:\n${link}`;
 }
