@@ -319,9 +319,23 @@ console.log("\n=== A fare already fetched is back on screen in the same frame as
   // Owner, 25 Dec 2026 ("can we make it less jumpy"): picking another vehicle used to draw one frame with
   // "…" and "Calculating your transfer price…" before the fare already held for that vehicle was put back.
   const card = read("src/components/QuoteCard.tsx");
-  assert.match(card, /useLayoutEffect\(\(\) => \{\s*quoteVehicleRef\.current = quoteVehicle;/, "the held fare must be restored before the screen is drawn (useLayoutEffect)");
-  assert.doesNotMatch(card, /useEffect\(\(\) => \{\s*quoteVehicleRef\.current = quoteVehicle;/);
-  console.log("OK  the held fare for a newly picked vehicle is restored before the browser draws");
+  // The effect that decides everything about the displayed fare still runs after the screen is drawn.
+  const mainAt = card.search(/useEffect\(\(\) => \{\s*quoteVehicleRef\.current = quoteVehicle;/);
+  assert.ok(mainAt > 0, "the displayed-fare effect must stay a useEffect");
+  // Just before it, one effect runs before the screen is drawn and only puts a held fare back.
+  const earlyAt = card.lastIndexOf("useLayoutEffect(() => {", mainAt);
+  assert.ok(earlyAt > 0, "the held fare must be restored before the screen is drawn (useLayoutEffect)");
+  const early = card.slice(earlyAt, mainAt);
+  assert.match(early, /^useLayoutEffect\(\(\) => \{\s*if \(passengers == null \|\| suitcases == null\) return;\s*const held = authoritativeFareCacheRef\.current\.get\(/, "it reads the fare cache and nothing else");
+  assert.match(early, /if \(!held\) return;\s*setServerFareParts\(held\);\s*setServerQuoteUnavailable\(false\);\s*setVehicleFareUpdating\(false\);\s*\}, \[/, "with no held fare it does nothing; with one it shows it");
+  assert.doesNotMatch(early, /setServerFareParts\(null\)|setVehicleFareUpdating\(true\)|refreshAuthoritativeServerQuote|fetch\(|Ref\.current = /, "it never clears a fare, starts a lookup or writes a ref");
+  // Both effects name the held fare with the same request, and react to the same changes.
+  const main = card.slice(mainAt, card.indexOf("const quoteRequestKey = [", mainAt));
+  const fareKey = (text: string) => text.match(/quoteFareRequestKey\(\{[\s\S]*?\}\)/)?.[0].replace(/\s+/g, " ");
+  const watched = (text: string) => text.match(/\}, \[([\s\S]*?)\]\);/)?.[1].replace(/\s+/g, " ").trim();
+  assert.ok(fareKey(early) && fareKey(early) === fareKey(main), "both effects must look the held fare up with the same request");
+  assert.ok(watched(early) && watched(early) === watched(main), "both effects must react to the same changes");
+  console.log("OK  the held fare for a newly picked vehicle is restored before the browser draws; nothing else moved");
 }
 
 console.log("\n=== Phone and tablet booking bar keeps one height and one layout ===");

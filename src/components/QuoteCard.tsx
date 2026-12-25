@@ -3198,11 +3198,47 @@ function QuoteCard({
     void refreshAuthoritativeServerQuote(true);
   }
 
-  // Before the screen is drawn (owner, 25 Dec 2026: steadier quote screen). A fare already fetched for the
-  // newly picked vehicle is put back in the same frame as the tap, so the price and the Continue button
-  // do not flash "…" / "Calculating your transfer price…" on every change of vehicle. Same fares, same
-  // cache and same requests as before; only when this runs has changed.
+  // Before the screen is drawn (owner, 25 Dec 2026: steadier quote screen). When the fare for the newly
+  // picked vehicle is already held, it is put back in the same frame as the tap, so the price and the
+  // Continue button do not flash "…" / "Calculating your transfer price…" on every change of vehicle.
+  // Only that one case is handled here: with no held fare this does nothing. The effect below is unchanged
+  // and still decides everything else after the screen is drawn; for a held fare it sets the same values
+  // again, which changes nothing. Same fares, same cache, same requests.
   useLayoutEffect(() => {
+    if (passengers == null || suitcases == null) return;
+    const held = authoritativeFareCacheRef.current.get(
+      quoteFareRequestKey({
+        pickup: pickupAddress.trim(),
+        dropoff: dropoffAddress.trim(),
+        passengers: effectivePassengers ?? passengers,
+        suitcases,
+        vehicle: quoteVehicle,
+        outboundDate: tripDate.trim(),
+        outboundTime: tripTime.trim(),
+        returnJourney,
+        returnDate,
+        returnTime,
+      }),
+    );
+    if (!held) return;
+    setServerFareParts(held);
+    setServerQuoteUnavailable(false);
+    setVehicleFareUpdating(false);
+  }, [
+    dropoffAddress,
+    passengers,
+    effectivePassengers,
+    pickupAddress,
+    quoteVehicle,
+    returnDate,
+    returnJourney,
+    returnTime,
+    suitcases,
+    tripDate,
+    tripTime,
+  ]);
+
+  useEffect(() => {
     quoteVehicleRef.current = quoteVehicle;
     const routeKey = [
       pickupAddress.trim(),

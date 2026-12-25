@@ -78,12 +78,13 @@ const PROTECTED: Array<[string, string]> = [
   // scripts/check-choose-another-time-browser.mjs asserts it.
   // Owner request 25 Dec 2026 ("can we make it less jumpy", the booking bar on the phone and tablet quote screen;
   // go-live needs Colin's approval): the fare already held for a newly picked vehicle is restored before the screen
-  // is drawn (one useEffect becomes useLayoutEffect, so the price and button no longer flash "Calculating…" on each
-  // change of vehicle), the bar carries data-d2-sticky-state for its stylesheet, and the Save my quote row keeps its
+  // is drawn (a small useLayoutEffect added ahead of the displayed-fare effect, which is itself unchanged, so the
+  // price and button no longer flash "Calculating…" on each change of vehicle), the bar carries
+  // data-d2-sticky-state for its stylesheet, and the Save my quote row keeps its
   // place, invisible and switched off, while there is no price to save. Display only: the same fares, requests and
   // save-quote handler; no tracking, attribution, conversion, pricing, payment or golf changes;
   // scripts/check-quote-vehicle-fare-refresh.ts asserts it.
-  ["src/components/QuoteCard.tsx", "2ac023de0bf035af9ec611d983d81d6a0ebdc29d866d79abd7faeb6b07655c74"],
+  ["src/components/QuoteCard.tsx", "c664585654034b4d971bace63affe7807e18ebdd238d8e97daa35f6a3b81f05a"],
   // Email migration stage 3 (owner order, 8 Dec 2026: branded paid confirmations): one routing hook
   // around the existing customer confirmation send, plus two imports. No tracking, pricing,
   // payment or Ads code changed; scripts/check-paid-confirmation.ts asserts the hook.
