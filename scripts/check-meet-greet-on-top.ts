@@ -44,6 +44,7 @@ import { calculateServerQuote } from "../src/lib/quick-quote-api";
 import { handleQuoteCalculateRequest } from "../workers/addresses/src/quote-handlers";
 import worker from "../workers/addresses/src/index";
 import { composeWebsiteFareBreakdown } from "../shared/website-fare-breakdown";
+import { calculateDepositCashQuote } from "../shared/deposit-cash";
 import {
   formatAirportAccessOptionCustomerLines,
   formatAirportAccessOptionDashboardValue,
@@ -287,7 +288,9 @@ async function main() {
   const store = new Map<string, string>();
   const kv = { async get(key: string, type?: string) { const v = store.get(key); return v == null ? null : type === "json" ? JSON.parse(v) : v; }, async put(key: string, value: string) { store.set(key, value); }, async delete(key: string) { store.delete(key); }, async list() { return { keys: [], list_complete: true }; } } as unknown as KVNamespace;
   const env = { TRACKING_STORE: kv, GOOGLE_PLACES_API_KEY: "mock-google", SUMUP_API_KEY: "mock-sumup", SUMUP_MERCHANT_CODE: "mock-merchant", QUOTE_RECEIPT_SECRET: "isolated-receipt-secret", PUBLIC_SITE_ORIGIN: origin, RESEND_API_KEY: "mock-email", BOOKING_TO_EMAIL: "owner@example.invalid", BOOKING_FROM_EMAIL: "bookings@example.invalid" };
-  let checkoutAmount = 0, checkouts = 0, cases = 0, websiteRequests = 0;
+  let checkoutAmount = 0, checkouts = 0, cases = 0, websiteRequests = 0, depositCases = 0;
+  // Deposit + cash, switched on for the deposit cases only (owner booking settings).
+  const DEPOSIT = { enabled: true, percent: 20, minimumGbp: 15 };
   /** The rule the paying page totals by, for the request being sent. */
   let pageRule: MeetGreetPricingRule = WEBSITE_RULE;
   const paidCheckouts = new Map<string, SumUpCheckoutDetails>();
@@ -432,11 +435,34 @@ async function main() {
         }
         cases++;
       }
+      // A deposit is worked out by the Worker from the total it has just checked, so it follows the
+      // paying page's rule too. One-way Belfast pickups with Meet & Greet, a page of each kind.
+      if (belfastMeetGreet && !returning) {
+        for (const rule of rules) {
+          store.clear(); store.set("owner:pricing-settings", JSON.stringify(pricing));
+          store.set("booking:settings", JSON.stringify({ depositCash: DEPOSIT }));
+          const expectedDeposit = calculateDepositCashQuote(totalBy(rule), DEPOSIT);
+          assert.equal(expectedDeposit.eligible, true, "The deposit case must be one a deposit is offered for");
+          assert.equal(expectedDeposit.totalFare, totalBy(rule));
+          const beforeDeposit = checkouts;
+          pageRule = rule;
+          try {
+            const body = await createPaymentCheckout({ ...request(totalBy(rule)), paymentMethod: "DEPOSIT_CASH", cashAgreementAccepted: true });
+            assert.ok(body.checkoutId);
+          } finally { pageRule = WEBSITE_RULE; }
+          assert.equal(checkouts, beforeDeposit + 1);
+          assert.equal(checkoutAmount, expectedDeposit.depositGbp, `${airport.code}: the deposit is the deposit on the total the page showed (${rule})`);
+          assert.ok(checkoutAmount < totalBy(rule), "A deposit, not the whole fare, was taken");
+          depositCases++;
+        }
+      }
     }
     // Per receipt mode: 12 without Meet & Greet; with it, Belfast International and Belfast City 3 pickups each and Dublin 2, each paid by both kinds of page (16).
     assert.equal(cases, 56, `cases: ${cases}`);
-    assert.ok(websiteRequests >= cases, "Every payment went through the website's own request");
-    ok(`D. ${cases} real quote → payment → paid booking → email cases with dashboard prices: a page that totals on top pays the standard quoted fare plus Meet & Greet at Belfast International and Belfast City; a page that totals the earlier way pays what it shows; neither can be charged the other amount; Dublin is the same either way`);
+    assert.ok(websiteRequests >= cases + depositCases, "Every payment went through the website's own request");
+    // Belfast International and Belfast City, one-way pickup, a page of each kind, with and without a signed receipt.
+    assert.equal(depositCases, 8, `deposit cases: ${depositCases}`);
+    ok(`D. ${cases} real quote → payment → paid booking → email cases with dashboard prices: a page that totals on top pays the standard quoted fare plus Meet & Greet at Belfast International and Belfast City; a page that totals the earlier way pays what it shows; neither can be charged the other amount; Dublin is the same either way; ${depositCases} deposit payments take the deposit on the total the page showed`);
     console.log(`PASS ${checks} groups`);
   } finally { globalThis.fetch = originalFetch; Date.now = originalNow; }
 }
