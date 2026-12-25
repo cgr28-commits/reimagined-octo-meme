@@ -77,7 +77,7 @@ export const SITE_NAV_DESTINATIONS: readonly SiteNavDestination[] = [
     label: "Areas We Cover",
     href: "/#areas",
     hash: "areas",
-    heading: "Areas We Cover",
+    heading: "Airport Transfers Across Northern Ireland & Ireland",
     navId: "areas",
   },
   {

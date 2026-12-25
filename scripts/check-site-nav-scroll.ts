@@ -41,7 +41,7 @@ check("Canonical destinations map covers acceptance matrix", () => {
     ["Locations", "/locations/", "Airport Taxi Locations Across Northern Ireland"],
     ["Vehicles", "/#vehicles", "Vehicles for your airport transfer"],
     ["Check Flights", "/#flight-status", "Check Your Flight"],
-    ["Areas We Cover", "/#areas", "Areas We Cover"],
+    ["Areas We Cover", "/#areas", "Airport Transfers Across Northern Ireland & Ireland"],
     ["Why Us", "/#why-us", "Why Choose Us"],
     ["FAQ", "/#faq", "Frequently Asked Questions"],
     ["Manage Your Booking", "/manage-booking/", "Manage Your Booking"],
