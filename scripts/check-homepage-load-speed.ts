@@ -9,6 +9,8 @@
  * 2. The quote result vehicle photos are not in any page's HTML: they are fetched in the browser once
  *    the customer touches a quote form or the page has finished loading. The homepage's 7-seater photo,
  *    far below the first screen, loads as it comes near.
+ *    The photos fetched are the ones the vehicle cards show (25 Dec 2026): the cards and the fetch read
+ *    one list, src/lib/vehicle-art-sources.ts, and the plain fallback files are fetched by neither.
  * 3. The header preloads the logo customers see (the wide one), not the hidden compact mark.
  * 4. The italic Cormorant face is loaded only by the one page that uses it (Business Class).
  * 5. The QR code library loads when the WhatsApp panel is opened, not with every page.
@@ -19,6 +21,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { HOMEPAGE_PHONE_HERO_PRELOAD } from "../src/lib/homepage-hero-preload";
+import { vehicleQuoteArtSources, warmVehicleQuoteArt, type VehicleArtId } from "../src/lib/vehicle-art-sources";
 
 const root = join(__dirname, "..");
 const read = (path: string) => readFileSync(join(root, path), "utf8");
@@ -26,6 +29,8 @@ const failures: string[] = [];
 const check = (ok: unknown, message: string) => {
   if (!ok) failures.push(message);
 };
+/** Parts that can only be judged a moment later; the result is reported once they have all finished. */
+const laterChecks: Promise<void>[] = [];
 
 function walk(dir: string, out: string[] = []): string[] {
   for (const name of readdirSync(dir)) {
@@ -69,6 +74,87 @@ const code = (path: string) => read(path).replace(/\/\*[\s\S]*?\*\//g, "").repla
   check(/addEventListener\("load", whenLoaded/.test(showcase) && /closest\("\.quote-flow"\)/.test(showcase), "the result photos must wait for the page to load or for the customer to touch a quote form");
   // The homepage's 7-seater section is far below the first screen: its photo loads on approach.
   check(/<VitoVehiclePlaceholder lazy \/>/.test(code("src/components/VitoGroupTransfersSection.tsx")), "the homepage 7-seater photo downloads with the page again (VitoGroupTransfersSection.tsx: <VitoVehiclePlaceholder lazy />)");
+}
+
+// 2b. The photos fetched ahead are the photos the vehicle cards show.
+{
+  const showcase = code("src/components/QuoteResultShowcase.tsx");
+  check(/warmedVehiclePictures = warmVehicleQuoteArt\(/.test(showcase), "QuoteResultShowcase.tsx must fetch the vehicle cards' own pictures (warmVehicleQuoteArt), not a list of its own");
+  check(!/new Image\(/.test(showcase), "QuoteResultShowcase.tsx builds its own pictures to fetch again: that is how the wrong four files came to be downloaded");
+  const art = code("src/components/vehicle-quote-art.tsx");
+  check(/const \[cardSource\] = vehicleQuoteArtSources\(vehicle, src, size\);/.test(art) && /srcSet=\{cardSource\.srcSet\}/.test(art) && /sizes=\{quoteArtDesktopSizes\(size\)\}/.test(art), "the vehicle card must take its picture sources from src/lib/vehicle-art-sources.ts, the list the fetch reads");
+  check(!/\bpriority\b/.test(art), "vehicle-quote-art.tsx marks a picture `priority` again: that preloads the plain fallback file, which no current browser shows");
+  check(/desktopVehicleSources\(vehicle, sizes\)/.test(code("src/components/DesktopVehicleSources.tsx")), "DesktopVehicleSources.tsx must take its sources from src/lib/vehicle-art-sources.ts");
+
+  const vehicles: Array<[VehicleArtId, string]> = [
+    ["saloon", "/images/vehicles/quote-saloon.webp"],
+    ["estate", "/images/vehicles/quote-estate.webp"],
+    ["executive", "/images/vehicles/quote-business-class.webp"],
+    ["minibus", "/images/vehicles/quote-minibus.webp"],
+  ];
+  for (const [vehicle, src] of vehicles) {
+    check(new RegExp(`"${src}"`).test(showcase), `QuoteResultShowcase.tsx no longer names ${src}`);
+    for (const size of ["option", "result"] as const) {
+      const sources = vehicleQuoteArtSources(vehicle, src, size);
+      check(sources.length === 3 && sources[0].media === "(max-width: 1199px)" && sources[0].type === "image/webp" && sources[1].type === "image/avif" && sources[2].type === "image/webp", `${vehicle} ${size}: expected the phone and tablet picture first, then desktop AVIF and WebP`);
+      for (const source of sources) {
+        for (const candidate of source.srcSet.split(", ")) {
+          const file = candidate.split(" ")[0];
+          check(existsSync(join(root, "public", file)), `${vehicle} ${size}: public${file} does not exist`);
+        }
+      }
+    }
+  }
+
+  // The fetch builds each picture off the page with the card's sources, in order, and no fallback file.
+  type Fake = { tag: string; children: Fake[]; lastChild?: Fake; appendChild(child: Fake): Fake } & Record<string, unknown>;
+  const fakePage = (chooses: boolean) => {
+    const element = (tag: string): Fake => ({
+      tag,
+      children: [],
+      appendChild(child: Fake) {
+        this.children.push(child);
+        this.lastChild = child;
+        // A browser that chooses a source off the page reports it on the <img>; one that does not leaves it empty.
+        if (this.tag === "picture" && child.tag === "img") child.currentSrc = chooses ? "/chosen.webp" : "";
+        return child;
+      },
+      setAttribute(name: string, value: string) { this[`attr:${name}`] = value; },
+    });
+    const body = element("body");
+    return { body, createElement: element };
+  };
+  const scope = globalThis as { document?: unknown };
+  const before = scope.document;
+  const warmWith = (chooses: boolean) => {
+    const page = fakePage(chooses);
+    scope.document = page;
+    try {
+      return { page, pictures: warmVehicleQuoteArt([{ vehicle: "saloon", src: vehicles[0][1], size: "option" }]) as unknown as Fake[] };
+    } finally {
+      scope.document = before;
+    }
+  };
+  const offPage = warmWith(true);
+  const intoPage = warmWith(false);
+  const expected = vehicleQuoteArtSources("saloon", vehicles[0][1], "option");
+  const built = offPage.pictures[0]?.children ?? [];
+  check(offPage.pictures.length === 1 && offPage.pictures[0].tag === "picture" && built.map((el) => el.tag).join() === "source,source,source,img", "warmVehicleQuoteArt must build one <picture> with the card's three sources and an <img>");
+  expected.forEach((source, index) => {
+    const el = built[index];
+    check(el && el.media === source.media && el.type === source.type && el.sizes === source.sizes && el.srcset === source.srcSet, `warmVehicleQuoteArt: source ${index + 1} differs from the card's`);
+  });
+  const image = built[3];
+  check(image && image.src === undefined && image.fetchPriority === "low", "warmVehicleQuoteArt must fetch at low priority and never the plain fallback file (no src on its <img>)");
+  // A moment later: nothing is added to the page when the browser chose a source off it; otherwise the
+  // pictures go into the page inside one hidden holder.
+  laterChecks.push(new Promise<void>((resolve) => setTimeout(() => {
+    check(offPage.page.body.children.length === 0, "warmVehicleQuoteArt added to the page although the browser had already chosen a source");
+    const holder = intoPage.page.body.children[0];
+    check(intoPage.page.body.children.length === 1 && holder.tag === "div" && holder.hidden === true && holder["attr:aria-hidden"] === "true" && holder.children[0] === intoPage.pictures[0],
+      "warmVehicleQuoteArt must move pictures no source was chosen for into one hidden holder in the page");
+    resolve();
+  }, 400)));
 }
 
 // 3. Header logo.
@@ -124,9 +210,13 @@ if (existsSync(built)) {
   console.log("Built homepage checked as well (out/index.html).");
 }
 
-if (failures.length) {
-  console.error("Homepage loading check failed:\n");
-  for (const failure of failures) console.error(`- ${failure}`);
-  process.exit(1);
-}
-console.log("Homepage loading checks passed.");
+// The result is printed only after the delayed parts above have run (independent review of #1324, 25 Dec 2026:
+// "passed" used to be printed before they could fail).
+void Promise.all(laterChecks).then(() => {
+  if (failures.length) {
+    console.error("Homepage loading check failed:\n");
+    for (const failure of failures) console.error(`- ${failure}`);
+    process.exit(1);
+  }
+  console.log("Homepage loading checks passed.");
+});

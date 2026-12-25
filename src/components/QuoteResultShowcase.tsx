@@ -10,6 +10,7 @@ import {
 } from "@/lib/vehicle-selection";
 import { EXECUTIVE_CUSTOMER_CAPACITY } from "../../shared/vehicle-display";
 import { VehicleQuoteArt, type VehicleArtId } from "@/components/vehicle-quote-art";
+import { warmVehicleQuoteArt } from "@/lib/vehicle-art-sources";
 import { QuoteLuggageIcon as QuoteSuitcaseIcon } from "@/components/quote-vehicle-line-icons";
 import {
   formatPublicSuitcaseChoice,
@@ -70,33 +71,39 @@ const ESTATE_IMAGE = withBasePath("/images/vehicles/quote-estate.webp");
 const BUSINESS_CLASS_IMAGE = withBasePath("/images/vehicles/quote-business-class.webp");
 const MINIBUS_IMAGE = withBasePath("/images/vehicles/quote-minibus.webp");
 
-/** Vehicle art used on the result card. */
-const QUOTE_RESULT_VEHICLE_IMAGES = [
-  SALOON_IMAGE,
-  ESTATE_IMAGE,
-  BUSINESS_CLASS_IMAGE,
-  MINIBUS_IMAGE,
-] as const;
+/** The four vehicles of the quote tool, each with its plain fallback picture. */
+const QUOTE_VEHICLE_ART: ReadonlyArray<{ vehicle: VehicleArtId; src: string }> = [
+  { vehicle: "saloon", src: SALOON_IMAGE },
+  { vehicle: "estate", src: ESTATE_IMAGE },
+  { vehicle: "executive", src: BUSINESS_CLASS_IMAGE },
+  { vehicle: "minibus", src: MINIBUS_IMAGE },
+];
 
-/** Kept so the browser holds the photos until the result card asks for them. */
-const warmedVehicleImages: HTMLImageElement[] = [];
+/** Kept so the browser holds the pictures until the vehicle list and the price card ask for them. */
+let warmedVehiclePictures: HTMLPictureElement[] = [];
 let vehicleImageWarmUpScheduled = false;
 
-/** Fetch the four result photos into the browser's cache, at low priority. Browser only, once per page. */
+/**
+ * Fetch the vehicle pictures this screen will show, at low priority. Browser only, once per page.
+ *
+ * The files are the ones the cards themselves pick (see src/lib/vehicle-art-sources.ts): the cropped
+ * card pictures below 1200px, the desktop pictures above. The plain fallback files are not fetched:
+ * no current browser shows them.
+ */
 function warmQuoteResultVehicleImages() {
-  if (typeof window === "undefined" || warmedVehicleImages.length > 0) return;
-  for (const href of QUOTE_RESULT_VEHICLE_IMAGES) {
-    const image = new Image();
-    image.decoding = "async";
-    image.fetchPriority = "low";
-    image.src = href;
-    warmedVehicleImages.push(image);
-  }
+  if (typeof window === "undefined" || warmedVehiclePictures.length > 0) return;
+  warmedVehiclePictures = warmVehicleQuoteArt([
+    // The vehicle list shows all four vehicles.
+    ...QUOTE_VEHICLE_ART.map((art) => ({ ...art, size: "option" as const })),
+    // The price card shows the selected vehicle: Saloon or Estate unless the customer picks another.
+    // Below 1200px these are the same files as the list's, so nothing more is downloaded there.
+    ...QUOTE_VEHICLE_ART.slice(0, 2).map((art) => ({ ...art, size: "result" as const })),
+  ]);
 }
 
 /**
- * Have the result photos in the browser's cache before a price exists, so the photo is already there
- * when the result shows. The quote form calls this as it renders.
+ * Have the vehicle pictures in the browser before a price exists, so they are already there when the
+ * vehicle step opens. The quote form calls this as it renders.
  *
  * On the server it does nothing. In the browser it waits, once per page, for whichever comes first:
  * the customer touching a quote form (tap, focus or key press), or the page having finished loading
