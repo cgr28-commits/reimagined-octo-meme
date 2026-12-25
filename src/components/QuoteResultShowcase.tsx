@@ -1,7 +1,6 @@
 "use client";
 
 import { forwardRef, type ReactNode } from "react";
-import { preload } from "react-dom";
 import { withBasePath } from "@/lib/paths";
 import {
   ESTATE_VEHICLE,
@@ -79,15 +78,62 @@ const QUOTE_RESULT_VEHICLE_IMAGES = [
   MINIBUS_IMAGE,
 ] as const;
 
+/** Kept so the browser holds the photos until the result card asks for them. */
+const warmedVehicleImages: HTMLImageElement[] = [];
+let vehicleImageWarmUpScheduled = false;
+
+/** Fetch the four result photos into the browser's cache, at low priority. Browser only, once per page. */
+function warmQuoteResultVehicleImages() {
+  if (typeof window === "undefined" || warmedVehicleImages.length > 0) return;
+  for (const href of QUOTE_RESULT_VEHICLE_IMAGES) {
+    const image = new Image();
+    image.decoding = "async";
+    image.fetchPriority = "low";
+    image.src = href;
+    warmedVehicleImages.push(image);
+  }
+}
+
 /**
- * Start these downloads with the quote form, before a price exists.
- * Low priority so they do not compete with the page's hero image.
- * The result photo then comes from cache.
+ * Have the result photos in the browser's cache before a price exists, so the photo is already there
+ * when the result shows. The quote form calls this as it renders.
+ *
+ * On the server it does nothing. In the browser it waits, once per page, for whichever comes first:
+ * the customer touching a quote form (tap, focus or key press), or the page having finished loading
+ * with the browser idle.
+ *
+ * These used to be preload links in the page's HTML (23 Dec 2026). On a phone connection they then
+ * downloaded alongside the stylesheet, the hero photo and the page's scripts, and delayed all three.
  */
 export function preloadQuoteResultVehicleImages() {
-  for (const href of QUOTE_RESULT_VEHICLE_IMAGES) {
-    preload(href, { as: "image", fetchPriority: "low" });
+  if (typeof window === "undefined" || vehicleImageWarmUpScheduled) return;
+  vehicleImageWarmUpScheduled = true;
+  const firstUse = ["pointerdown", "focusin", "keydown"] as const;
+  let idleHandle: number | undefined;
+  let timeoutHandle: number | undefined;
+
+  const cleanup = () => {
+    for (const type of firstUse) document.removeEventListener(type, onFirstUse, true);
+    window.removeEventListener("load", whenLoaded);
+    if (idleHandle !== undefined && typeof window.cancelIdleCallback === "function") window.cancelIdleCallback(idleHandle);
+    if (timeoutHandle !== undefined) window.clearTimeout(timeoutHandle);
+  };
+  function run() {
+    cleanup();
+    warmQuoteResultVehicleImages();
   }
+  function onFirstUse(event: Event) {
+    if (event.target instanceof Element && event.target.closest(".quote-flow")) run();
+  }
+  function whenLoaded() {
+    // Safari has no requestIdleCallback: a short pause after load does the same job there.
+    if (typeof window.requestIdleCallback === "function") idleHandle = window.requestIdleCallback(run, { timeout: 4000 });
+    else timeoutHandle = window.setTimeout(run, 2500);
+  }
+
+  for (const type of firstUse) document.addEventListener(type, onFirstUse, { capture: true, passive: true });
+  if (document.readyState === "complete") whenLoaded();
+  else window.addEventListener("load", whenLoaded, { once: true });
 }
 
 const QuoteResultShowcase = forwardRef<HTMLDivElement, QuoteResultShowcaseProps>(

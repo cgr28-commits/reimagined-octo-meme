@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Cormorant_Garamond, Manrope } from "next/font/google";
 import Script from "next/script";
+import { preconnect } from "react-dom";
 import "./globals.css";
 import "./seasonal-christmas.css";
 import "./mobile-home-mockup.css";
@@ -28,6 +29,7 @@ import {
 } from "@/lib/pricing-config";
 import { getGoogleAdsConfig } from "@/lib/google-ads";
 import { absoluteSiteUrl } from "@/lib/paths";
+import { resolveWorkerBaseUrl } from "@/lib/worker-api";
 import { getLocalBusinessJsonLd, getWebSiteJsonLd } from "@/lib/structured-data";
 import { TIP_TOKEN_STRIP_SCRIPT } from "../../shared/journey-tip";
 import { TAP_TIP_TOKEN_STRIP_SCRIPT } from "../../shared/tap-page";
@@ -41,8 +43,10 @@ const manrope = Manrope({
 const cormorant = Cormorant_Garamond({
   subsets: ["latin"],
   weight: ["500", "600", "700"],
-  // Italic faces are only downloaded where italic display type is used (Business Class page).
-  style: ["normal", "italic"],
+  // Upright faces only. The italic face is used on one page (Business Class), which loads its own in
+  // src/app/business-class/page.tsx. Listed here it was preloaded on every page of the site (23 Dec 2026).
+  // Any other page that sets Cormorant in italic must load the italic face the same way.
+  style: ["normal"],
   variable: "--font-cormorant",
   display: "swap",
 });
@@ -142,6 +146,17 @@ export const metadata: Metadata = {
   },
 };
 
+/** The booking API's origin when it is a separate secure host; null when it shares the site's own. */
+function bookingApiOrigin(): string | null {
+  try {
+    const api = new URL(resolveWorkerBaseUrl());
+    if (api.protocol !== "https:" || api.origin === new URL(SITE.url).origin) return null;
+    return api.origin;
+  } catch {
+    return null;
+  }
+}
+
 export default function RootLayout({
   children,
 }: Readonly<{
@@ -150,6 +165,11 @@ export default function RootLayout({
   const structuredData = [getWebSiteJsonLd(), getLocalBusinessJsonLd()];
 
   const googleAdsConfig = getGoogleAdsConfig();
+
+  // Open the connection to the booking API while the page loads, so its first answers (booking notice,
+  // review count, quote settings) are not held up by connection set-up (23 Dec 2026).
+  const apiOrigin = bookingApiOrigin();
+  if (apiOrigin) preconnect(apiOrigin, { crossOrigin: "anonymous" });
 
   return (
     <html lang="en-GB" className={`${manrope.variable} ${cormorant.variable}`} suppressHydrationWarning>

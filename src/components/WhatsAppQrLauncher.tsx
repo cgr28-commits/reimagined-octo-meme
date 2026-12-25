@@ -9,7 +9,6 @@
 import { useEffect, useId, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { usePathname } from "next/navigation";
-import QRCode from "qrcode";
 import { SITE } from "@/lib/data";
 import { useIsMobileDevice } from "@/lib/device";
 import { shouldHidePublicSalesWidgets } from "@/lib/owner-portal";
@@ -30,7 +29,12 @@ function WhatsAppQrLauncher({ style, corner }: Props) {
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
-    QRCode.toString(href, { type: "svg", margin: 1, errorCorrectionLevel: "M", color: { dark: "#071c38", light: "#ffffff" } })
+    // The QR library is fetched when the panel is first opened, not with every page (23 Dec 2026).
+    import("qrcode")
+      .then((qr) => {
+        const QRCode = qr.default ?? qr;
+        return QRCode.toString(href, { type: "svg", margin: 1, errorCorrectionLevel: "M", color: { dark: "#071c38", light: "#ffffff" } });
+      })
       .then((svg) => {
         if (!cancelled) setQrSvg(svg);
       })
