@@ -51,11 +51,19 @@ const ask = (booking: ReturnType<typeof landing>, occupied = [job("14:45")]) => 
   ok("another job later the same day is respected");
 
   const busy = Array.from({ length: 12 }, (_, i) => job(`${String(6 + i).padStart(2, "0")}:00`, 55));
+  // The limit is on the processor time the calculation itself uses, not on the clock. The full check run
+  // executes three checks at once, so on a busy runner the clock says more about the neighbours than about
+  // this calculation. Measured on main, 25 Dec 2026: about 0.9 s of processor time whether the machine is
+  // idle or busy, against 0.8 s on the clock idle and 1.7 s busy, which failed the old clock limit on main
+  // itself. The limit is the same 1,500 ms; the clock time is still reported.
+  const cpu0 = process.cpuUsage();
   const t0 = performance.now();
   const late = ask(landing("06:30"), busy);
-  const ms = performance.now() - t0;
-  assert.ok(late.blocked && ms < 1500, `${Math.round(ms)} ms`);
-  ok(`a very busy day is answered in ${Math.round(ms)} ms (${late.nextAvailableTime?.tripTime ?? "nothing left"})`);
+  const clockMs = performance.now() - t0;
+  const used = process.cpuUsage(cpu0);
+  const ms = (used.user + used.system) / 1000;
+  assert.ok(late.blocked && ms < 1500, `${Math.round(ms)} ms of processor time (${Math.round(clockMs)} ms on the clock)`);
+  ok(`a very busy day is answered in ${Math.round(ms)} ms of processor time, ${Math.round(clockMs)} ms on the clock (${late.nextAvailableTime?.tripTime ?? "nothing left"})`);
 }
 {
   const free = toPublicCustomerSmartAvailability(ask(landing("20:00")));
