@@ -314,4 +314,55 @@ console.log("\n=== QuoteCard drops stale server fares when the vehicle changes =
   console.log("OK  QuoteCard ignores Worker splits that belong to the previous vehicle");
 }
 
+console.log("\n=== A fare already fetched is back on screen in the same frame as the tap ===");
+{
+  // Owner, 25 Dec 2026 ("can we make it less jumpy"): picking another vehicle used to draw one frame with
+  // "…" and "Calculating your transfer price…" before the fare already held for that vehicle was put back.
+  const card = read("src/components/QuoteCard.tsx");
+  // The effect that decides everything about the displayed fare still runs after the screen is drawn.
+  const mainAt = card.search(/useEffect\(\(\) => \{\s*quoteVehicleRef\.current = quoteVehicle;/);
+  assert.ok(mainAt > 0, "the displayed-fare effect must stay a useEffect");
+  // Just before it, one effect runs before the screen is drawn and only puts a held fare back.
+  const earlyAt = card.lastIndexOf("useLayoutEffect(() => {", mainAt);
+  assert.ok(earlyAt > 0, "the held fare must be restored before the screen is drawn (useLayoutEffect)");
+  const early = card.slice(earlyAt, mainAt);
+  assert.match(early, /^useLayoutEffect\(\(\) => \{\s*if \(passengers == null \|\| suitcases == null\) return;\s*const held = authoritativeFareCacheRef\.current\.get\(/, "it reads the fare cache and nothing else");
+  assert.match(early, /if \(!held\) return;\s*setServerFareParts\(held\);\s*setServerQuoteUnavailable\(false\);\s*setVehicleFareUpdating\(false\);\s*\}, \[/, "with no held fare it does nothing; with one it shows it");
+  assert.doesNotMatch(early, /setServerFareParts\(null\)|setVehicleFareUpdating\(true\)|refreshAuthoritativeServerQuote|fetch\(|Ref\.current = /, "it never clears a fare, starts a lookup or writes a ref");
+  // Both effects name the held fare with the same request, and react to the same changes.
+  const main = card.slice(mainAt, card.indexOf("const quoteRequestKey = [", mainAt));
+  const fareKey = (text: string) => text.match(/quoteFareRequestKey\(\{[\s\S]*?\}\)/)?.[0].replace(/\s+/g, " ");
+  const watched = (text: string) => text.match(/\}, \[([\s\S]*?)\]\);/)?.[1].replace(/\s+/g, " ").trim();
+  assert.ok(fareKey(early) && fareKey(early) === fareKey(main), "both effects must look the held fare up with the same request");
+  assert.ok(watched(early) && watched(early) === watched(main), "both effects must react to the same changes");
+  console.log("OK  the held fare for a newly picked vehicle is restored before the browser draws; nothing else moved");
+}
+
+console.log("\n=== Phone and tablet booking bar keeps one height and one layout ===");
+{
+  const card = read("src/components/QuoteCard.tsx");
+  // The bar tells the stylesheet which state it is in, and nothing else.
+  assert.match(card, /data-d2-sticky-state=\{isVehiclePersonalQuote \? "request" : vehicleStepTotal != null \? "price" : "pending"\}/);
+  // "Save my quote" is usable only beside a price; otherwise its row stays, invisible and switched off.
+  assert.match(card, /const stickySaveQuoteUsable = Boolean\(liveQuote\) && !isVehiclePersonalQuote;/);
+  assert.match(card, /data-unavailable=\{stickySaveQuoteUsable \? undefined : "true"\}\s*aria-hidden=\{stickySaveQuoteUsable \? undefined : true\}\s*style=\{stickySaveQuoteUsable \? undefined : \{ visibility: "hidden" \}\}/);
+  assert.match(card, /data-d3-sticky-send-quote\s*disabled=\{!stickySaveQuoteUsable\}/, "a hidden Save my quote must not be pressable");
+
+  const css = read("src/app/mobile-quote-results-compact.css");
+  const steady = css.slice(css.indexOf("/* Steady booking panel"));
+  assert.ok(steady.length > 0 && steady.length < css.length, "the steady booking panel rules are missing");
+  // One width for the action whatever it says; the summary takes the rest and can never push it to a new row.
+  assert.match(steady, /\[data-d2-sticky\] > #quote-book-now-button \{\s*flex: 0 0 var\(--d3-sticky-action-width\) !important;\s*width: var\(--d3-sticky-action-width\) !important;/);
+  assert.match(steady, /\[data-d2-sticky\] > \[data-d2-sticky-summary\] \{\s*flex: 1 1 0 !important;\s*min-width: 0 !important;/);
+  assert.match(steady, /\[data-d2-sticky\]\[data-d2-sticky-state="request"\] \[data-d2-price-details\] \{\s*display: none !important;/);
+  for (const width of ["10.75rem", "10rem", "8.375rem", "20rem"]) {
+    assert.ok(steady.includes(`--d3-sticky-action-width: ${width};`), `the action width ${width} is missing`);
+  }
+  // The rule that let the action grow to its label, and so drop to its own row at 390 to 411px, is gone.
+  assert.doesNotMatch(css, /\[data-d2-sticky\] > #quote-book-now-button \{\s*flex: 0 0 auto !important;/);
+  // The bar is still hidden while a field has focus: its display is never forced here.
+  assert.doesNotMatch(steady, /\[data-d2-sticky\] \{[^}]*\bdisplay:/);
+  console.log("OK  one action width per screen size, the save row keeps its place, Price details hidden on request");
+}
+
 console.log("\nAll quote vehicle fare-refresh checks passed.");
