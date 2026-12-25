@@ -26,3 +26,6 @@ Other files in this folder have no recorded source; see the photography review b
   under the same licence): the credited photos in their own daylight and sky, reframed and colour-graded (the -960 files more strongly: deeper blue sky, warm light). The
   Newry sky/left edge and the Big Fish left edge/paving are extended from the photo itself. Credited at /photo-credits/.
   -960 is 3:2 for phones and tablets; -1280 (the desktop name HeroSlideshow asks for) is 1920x1080.
+
+- optimized/newcastle-slieve-donard-hero-*: made from images/tours/mourne-mountains.jpg (Newcastle seafront and Slieve Donard),
+  reframed and colour-graded. SOURCE NOT RECORDED: the owner must confirm where it came from before this goes live.

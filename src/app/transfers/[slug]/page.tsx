@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { getLandingIdentity } from "@/lib/landing-identity";
+import { getHeadingPhoto, getLandingIdentity } from "@/lib/landing-identity";
 import Link from "next/link";
 import { notFound, permanentRedirect } from "next/navigation";
 import Footer from "@/components/Footer";
@@ -135,6 +135,7 @@ export default async function TransferRoutePage({ params }: Props) {
   const faqLd = page.faqs?.length ? getFaqPageJsonLd(page.faqs) : null;
   const quoteFirstLede = QUOTE_FIRST_LEDE[page.slug];
   const identity = getLandingIdentity(page.slug);
+  const headingPhoto = getHeadingPhoto(page.slug);
   const introDetails = (
     <>
       <p className="mt-6 text-lg leading-relaxed text-white/70">{page.intro}</p>
@@ -227,8 +228,8 @@ export default async function TransferRoutePage({ params }: Props) {
           {...(identity
             ? { heroBackground: identity.heroBackground, showRotatingCards: identity.showRotatingCards }
             : {})}
-          {...(identity?.design3HeroImageUrl
-            ? { design3TownHero: true, desktopRoomy: true, design3HeroImageUrl: identity.design3HeroImageUrl, morePhoto: identity.design3HeroDaylight ? ("day" as const) : true, photoFocus: identity.design3HeroFocus }
+          {...(headingPhoto
+            ? { design3TownHero: true, desktopRoomy: true, design3HeroImageUrl: headingPhoto.imageUrl, morePhoto: headingPhoto.daylight ? ("day" as const) : true, photoFocus: headingPhoto.focus }
             : {})}
           journeyLinks={DUBLIN_JOURNEY_LINKS[page.slug]}
           airportQuickPicks

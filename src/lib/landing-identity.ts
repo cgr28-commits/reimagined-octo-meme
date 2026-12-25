@@ -67,6 +67,26 @@ const LANDING_IDENTITY: Record<string, LandingIdentity> = {
   },
 };
 
+/**
+ * Pages that only get a photo behind the heading and quote tool; everything else on them stays as it is.
+ * Newcastle seafront with Slieve Donard (owner, 23 Dec 2026).
+ */
+export type HeadingPhoto = { imageUrl: string; daylight: boolean; focus?: string };
+const NEWCASTLE_PHOTO: HeadingPhoto = { imageUrl: "/images/hero/optimized/newcastle-slieve-donard-hero-960.webp", daylight: true, focus: "0%" };
+const HEADING_PHOTOS: Record<string, HeadingPhoto> = {
+  "newcastle-to-belfast-international": NEWCASTLE_PHOTO,
+  "newcastle-to-belfast-city-airport": NEWCASTLE_PHOTO,
+};
+
+/** The photo behind a route page's heading, or null for the plain navy top. */
+export function getHeadingPhoto(slug: string): HeadingPhoto | null {
+  const identity = getLandingIdentity(slug);
+  if (identity?.design3HeroImageUrl) {
+    return { imageUrl: identity.design3HeroImageUrl, daylight: Boolean(identity.design3HeroDaylight), focus: identity.design3HeroFocus };
+  }
+  return HEADING_PHOTOS[slug] ?? null;
+}
+
 export function getLandingIdentity(slug: string): LandingIdentity | null {
   return LANDING_IDENTITY[slug] ?? null;
 }
