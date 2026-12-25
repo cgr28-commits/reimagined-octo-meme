@@ -14,7 +14,7 @@ import { listQuoteAirportVisits, quoteConfidenceInclusionLines, quoteWaitingLine
 import TerminalAccessOptions from "@/components/TerminalAccessOptions";
 
 
-import { FormEvent, memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type FocusEvent as ReactFocusEvent } from "react";
+import { FormEvent, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type FocusEvent as ReactFocusEvent } from "react";
 import { flushSync } from "react-dom";
 import AddressInput from "@/components/AddressInput";
 import HomepageQuoteFields from "@/components/HomepageQuoteFields";
@@ -3197,6 +3197,46 @@ function QuoteCard({
     }
     void refreshAuthoritativeServerQuote(true);
   }
+
+  // Before the screen is drawn (owner, 25 Dec 2026: steadier quote screen). When the fare for the newly
+  // picked vehicle is already held, it is put back in the same frame as the tap, so the price and the
+  // Continue button do not flash "…" / "Calculating your transfer price…" on every change of vehicle.
+  // Only that one case is handled here: with no held fare this does nothing. The effect below is unchanged
+  // and still decides everything else after the screen is drawn; for a held fare it sets the same values
+  // again, which changes nothing. Same fares, same cache, same requests.
+  useLayoutEffect(() => {
+    if (passengers == null || suitcases == null) return;
+    const held = authoritativeFareCacheRef.current.get(
+      quoteFareRequestKey({
+        pickup: pickupAddress.trim(),
+        dropoff: dropoffAddress.trim(),
+        passengers: effectivePassengers ?? passengers,
+        suitcases,
+        vehicle: quoteVehicle,
+        outboundDate: tripDate.trim(),
+        outboundTime: tripTime.trim(),
+        returnJourney,
+        returnDate,
+        returnTime,
+      }),
+    );
+    if (!held) return;
+    setServerFareParts(held);
+    setServerQuoteUnavailable(false);
+    setVehicleFareUpdating(false);
+  }, [
+    dropoffAddress,
+    passengers,
+    effectivePassengers,
+    pickupAddress,
+    quoteVehicle,
+    returnDate,
+    returnJourney,
+    returnTime,
+    suitcases,
+    tripDate,
+    tripTime,
+  ]);
 
   useEffect(() => {
     quoteVehicleRef.current = quoteVehicle;
@@ -10359,6 +10399,9 @@ function QuoteCard({
         .filter((upgrade) => upgrade.selected)
         .reduce((sum, upgrade) => sum + upgrade.feeGbp, 0)) * 100) / 100
     : null;
+  // Sticky bar (phones and tablets): "Save my quote" can be used only beside a price. While it cannot, its
+  // row keeps its place, hidden and switched off, so the bar stays one height (owner, 25 Dec 2026).
+  const stickySaveQuoteUsable = Boolean(liveQuote) && !isVehiclePersonalQuote;
   const eventFareShare = !isVehiclePersonalQuote && !isEnquiryOnly && !isManualQuoteJourney &&
     !isTownGuidePickup && !authoritativeQuoteFailed && testChargeAmount == null
     ? eventFareShareLabel(vehicleStepTotal, { eventTransfer: isEventTrip, passengers: effectivePassengers })
@@ -11178,7 +11221,13 @@ function QuoteCard({
                       <>
                         {renderInstantQuoteResultCard()}
                         {design2Home ? (
-                          <div data-d2-sticky role="region" aria-label="Selected vehicle and continue">
+                          <div
+                            data-d2-sticky
+                            // For the stylesheet only: which of its three states the bar is in.
+                            data-d2-sticky-state={isVehiclePersonalQuote ? "request" : vehicleStepTotal != null ? "price" : "pending"}
+                            role="region"
+                            aria-label="Selected vehicle and continue"
+                          >
                             <div data-d2-sticky-summary>
                               <span data-d2-sticky-label>
                                 {vehicleShortLabel(quoteVehicle)} · {returnJourney ? "return" : "one way"}
@@ -11205,19 +11254,25 @@ function QuoteCard({
                             </div>
                             {renderStep1BookButton({ instantTransferLabel: true })}
                             {mobileDesign3 &&
-                            liveQuote &&
                             !returnOfferToken &&
-                            !isVehiclePersonalQuote &&
                             !appliedPersonalQuote &&
                             saveQuoteSettings.enabled &&
                             (saveQuoteSettings.emailEnabled || saveQuoteSettings.whatsappEnabled) ? (
                               /* Design 3 (phones and tablets): send the quote link to the customer's WhatsApp
-                                 or email so they can finish booking later. Same save-quote handler as before. */
-                              <div data-d3-sticky-save-quote>
+                                 or email so they can finish booking later. Same save-quote handler as before.
+                                 Offered in exactly the same cases as before; in the others (no price yet, or a
+                                 vehicle priced on request) the row is kept, invisible and switched off. */
+                              <div
+                                data-d3-sticky-save-quote
+                                data-unavailable={stickySaveQuoteUsable ? undefined : "true"}
+                                aria-hidden={stickySaveQuoteUsable ? undefined : true}
+                                style={stickySaveQuoteUsable ? undefined : { visibility: "hidden" }}
+                              >
                                 <p data-d3-sticky-save-quote-note>Not ready to book?</p>
                                 <button
                                   type="button"
                                   data-d3-sticky-send-quote
+                                  disabled={!stickySaveQuoteUsable}
                                   onClick={() => handleSaveQuoteClick()}
                                 >
                                   <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden focusable="false">

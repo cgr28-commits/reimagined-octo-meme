@@ -90,16 +90,83 @@
     }
   }
 }
-/* Wider phones (390px and up): "Continue to booking details" fits on one line. */
-@media (min-width: 390px) and (max-width: 767.98px) {
+/* Steady booking panel (owner, 25 Dec 2026: "can we make it less jumpy"). Design 3, below 1200px.
+
+   Measured before this change, the panel was a different height and shape from one tap to the next:
+   - 390 to 411px wide: the one-line "Continue to booking details" (233px) did not fit beside the total,
+     so it dropped to a row of its own and the panel stood 134px tall; picking a vehicle priced on request
+     shrank it to 58px, and picking a priced one grew it back.
+   - 412px and wider: 91px with a price, 58px on request, and the action changed width (233px, then 265px
+     for "Calculating your transfer price…") each time a fare was looked up.
+   - Under 390px: 91px with a price, 100px on request, with the action jumping to a second row.
+
+   Now the action is one width whatever it says, the vehicle, total and Price details take the rest of
+   the row, and the "Not ready to book?" row keeps its place while it cannot be used (QuoteCard keeps
+   it, invisible and switched off). One height (91px on phones and tablets) in every state. Layout
+   only: no wording, price or booking change. */
+@media (max-width: 1199.98px) {
   @layer base {
-    html:root:root:root:root:root:root:root:root[data-mobile-d3] [data-d2-sticky] > #quote-book-now-button {
-      flex: 0 0 auto !important;
-      max-width: none !important;
-      white-space: nowrap !important;
-      padding-left: 0.875rem !important;
-      padding-right: 0.875rem !important;
-      font-size: 0.9375rem !important;
+    html:root:root:root:root:root:root:root:root:root[data-mobile-d3] [data-d2-sticky] {
+      --d3-sticky-action-width: 10.75rem;
+    }
+    html:root:root:root:root:root:root:root:root:root[data-mobile-d3] [data-d2-sticky] > [data-d2-sticky-summary] {
+      flex: 1 1 0 !important;
+      min-width: 0 !important;
+    }
+    html:root:root:root:root:root:root:root:root:root[data-mobile-d3] [data-d2-sticky] > #quote-book-now-button {
+      flex: 0 0 var(--d3-sticky-action-width) !important;
+      width: var(--d3-sticky-action-width) !important;
+      min-width: 0 !important;
+      max-width: var(--d3-sticky-action-width) !important;
+      white-space: normal !important;
+      text-wrap: balance;
+      text-align: center !important;
+      line-height: 1.15 !important;
+    }
+    /* A vehicle priced on request has no price to break down, and "On request" needs the room. */
+    html:root:root:root:root:root:root:root:root:root[data-mobile-d3] [data-d2-sticky][data-d2-sticky-state="request"] [data-d2-price-details] {
+      display: none !important;
+    }
+    /* A very long total never runs under the action: "Price details" drops below it instead. */
+    html:root:root:root:root:root:root:root:root:root[data-mobile-d3] [data-d2-sticky] [data-d2-sticky-price] {
+      flex-wrap: wrap !important;
+      row-gap: 0 !important;
+    }
+  }
+}
+/* Phones: "Save my quote" lines up under the action above it, as it did before at 10.75rem. */
+@media (max-width: 767.98px) {
+  @layer base {
+    html:root:root:root:root:root:root:root:root:root[data-mobile-d3] [data-d3-sticky-save-quote] > button[data-d3-sticky-send-quote] {
+      flex: 0 0 var(--d3-sticky-action-width) !important;
+    }
+  }
+}
+/* 360 to 374px: a little narrower, so "7 Seater Minibus · one way" fits beside it without being cut short. */
+@media (max-width: 374.98px) {
+  @layer base {
+    html:root:root:root:root:root:root:root:root:root[data-mobile-d3] [data-d2-sticky] {
+      --d3-sticky-action-width: 10rem;
+    }
+  }
+}
+/* Narrow phones (320 to 359px): narrower again and closer to the edges (the 0.75rem these phones were
+   given on 25 Nov), so the longest vehicle name, and a four-figure total with Price details, fit on a line. */
+@media (max-width: 359.98px) {
+  @layer base {
+    html:root:root:root:root:root:root:root:root:root[data-mobile-d3] [data-d2-sticky] {
+      --d3-sticky-action-width: 8.375rem;
+      padding-left: 0.75rem !important;
+      padding-right: 0.75rem !important;
+      column-gap: 0.5rem !important;
+    }
+  }
+}
+/* Tablets (768 to 1199px): room for every label on one line. */
+@media (min-width: 768px) and (max-width: 1199.98px) {
+  @layer base {
+    html:root:root:root:root:root:root:root:root:root[data-mobile-d3] [data-d2-sticky] {
+      --d3-sticky-action-width: 20rem;
     }
   }
 }
