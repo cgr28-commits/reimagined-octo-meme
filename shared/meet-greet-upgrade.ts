@@ -14,7 +14,7 @@ export const defaultMeetGreetEmailSettings = (): MeetGreetEmailSettings => ({ en
 export type MeetGreetUpgrade = {
   token: string; paymentReference: string; customerReference: string;
   leg: "outbound" | "return"; airport: MeetGreetAirportCode; amount: number;
-  /** Terminal access already paid for this pickup, taken off the Meet & Greet price (owner, 19 Dec 2026). */
+  /** Terminal access already paid for this pickup and taken off the Meet & Greet price. Only on offers made while the terminal charge was optional, or before 25 Dec 2026's rule. */
   terminalAccessCreditGbp?: number;
   pickupDate: string; pickupTime: string; pickupLabel: string; dropoffLabel: string;
   manual?: boolean;
@@ -44,8 +44,9 @@ export function airportPickupOffers(booking: PaidBookingRecord, pricing: OwnerPr
   });
 }
 /**
- * Terminal access the customer already paid for this airport pickup. Meet & Greet includes terminal
- * access, so the upgrade price is reduced by it and the customer never pays for both (owner, 19 Dec 2026).
+ * Terminal access the customer chose and already paid for this airport pickup. Used only while the
+ * terminal charge is optional (owner switch off): the upgrade price is then reduced by it
+ * (owner, 19 Dec 2026). See meetGreetUpgradePrice for the 25 Dec 2026 rule.
  */
 export function terminalAccessPaidForPickup(
   booking: Pick<PaidBookingRecord, "terminalAccessVisits" | "outboundAirportAccessOption" | "returnAirportAccessOption" |
@@ -64,15 +65,24 @@ export function terminalAccessPaidForPickup(
   return round(Math.max(0, Number(leg === "return" ? booking.returnAirportAccessChargeGbp : booking.outboundAirportAccessChargeGbp) || 0));
 }
 
-/** Meet & Greet upgrade price for one pickup: the dashboard price less terminal access already paid. */
+/**
+ * Meet & Greet upgrade price for one pickup: the dashboard price.
+ *
+ * Owner, 25 Dec 2026: Meet & Greet is charged on top of the standard fare. While the terminal charge
+ * is always part of that fare (owner switch), nothing comes off the upgrade for terminal access
+ * already paid. With the switch off (the customer chose and paid for Terminal Access instead of the
+ * free Long Stay area) the 19 Dec 2026 credit for that payment is unchanged.
+ */
 export function meetGreetUpgradePrice(
   booking: Parameters<typeof terminalAccessPaidForPickup>[0],
   leg: "outbound" | "return",
   airportCode: MeetGreetAirportCode,
-  pricing: Pick<OwnerPricingSettings, "meetGreet">,
+  pricing: Pick<OwnerPricingSettings, "meetGreet"> & { terminalAccess?: { alwaysIncluded?: boolean } },
 ): { amount: number; terminalAccessCreditGbp: number } {
   const fee = meetGreetFeeGbp(airportCode, pricing.meetGreet);
-  const credit = Math.min(fee, terminalAccessPaidForPickup(booking, leg, airportCode));
+  const credit = pricing.terminalAccess?.alwaysIncluded === true
+    ? 0
+    : Math.min(fee, terminalAccessPaidForPickup(booking, leg, airportCode));
   return { amount: Math.round((fee - credit) * 100) / 100, terminalAccessCreditGbp: credit };
 }
 

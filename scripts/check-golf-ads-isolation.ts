@@ -76,7 +76,11 @@ const PROTECTED: Array<[string, string]> = [
   // Owner request 23 Dec 2026 (taken collection time; go-live approved by Colin 23 Dec): the message names the next time the
   // whole booking fits and its button opens the outward or return time box. No Ads, golf, tracking or fare code changed;
   // scripts/check-choose-another-time-browser.mjs asserts it.
-  ["src/components/QuoteCard.tsx", "1592fd2c0bcd8ab6fcad002cb8b736d57043bb8817ba1381816024e2e1e25864"],
+  // Owner instruction 25 Dec 2026 (Meet & Greet charged on top of the standard quoted fare; prepared for review, merge
+  // needs Colin's approval): the checkout summary shows the airport charge and Meet & Greet on a line each, and the
+  // access summary text names both amounts. Display only: the amounts come from the shared calculator
+  // (shared/meet-greet.ts). No Ads, golf, tracking or payment code changed; scripts/check-meet-greet-on-top.ts asserts it.
+  ["src/components/QuoteCard.tsx", "06ad77d05a800899b15a531596fc14724e10df70fa29f15671a94457c94267e5"],
   // Email migration stage 3 (owner order, 8 Dec 2026: branded paid confirmations): one routing hook
   // around the existing customer confirmation send, plus two imports. No tracking, pricing,
   // payment or Ads code changed; scripts/check-paid-confirmation.ts asserts the hook.

@@ -41,7 +41,7 @@ const AIRPORTS={
 };
 // Standard airport parking / toll costs carried inside every mocked fare. Choosing Meet & Greet must never change them.
 const FIXED_COSTS=4;
-async function quote(url,width,total=68,enabled=true,collection=true,fee=18.25,ap=AIRPORTS.BFS) {
+async function quote(url,width,total=68,enabled=true,collection=true,fee=18.25,ap=AIRPORTS.BFS,terminalAccess=null) {
  const browser=await ({chromium,webkit}[engine]).launch(launch);browsers.push(browser);
  const context=await browser.newContext({viewport:{width,height:900},isMobile:width<768,hasTouch:width<768,reducedMotion:'reduce',locale:'en-GB',timezoneId:'Europe/London'});
  const requests=[];
@@ -59,7 +59,7 @@ async function quote(url,width,total=68,enabled=true,collection=true,fee=18.25,a
    if(u.searchParams.has('id'))return json({...place,address:place.formattedAddress,provider:airport?'airport':'google'});
    return json({suggestions:[{id:place.placeId,label:place.formattedAddress,mainText:place.placeName,secondaryText:'Northern Ireland'}]});
   }
-  if(u.pathname==='/pricing/public'){const config=defaultOwnerPricingSettings();config.meetGreet.bfsGbp=fee;config.meetGreet.bhdGbp=fee;config.meetGreet.dubGbp=fee;return json({config:toPublicOwnerPricingConfig(config)});}
+  if(u.pathname==='/pricing/public'){const config=defaultOwnerPricingSettings();config.meetGreet.bfsGbp=fee;config.meetGreet.bhdGbp=fee;config.meetGreet.dubGbp=fee;if(terminalAccess)config.terminalAccess={...config.terminalAccess,...terminalAccess};return json({config:toPublicOwnerPricingConfig(config)});}
   if(u.pathname==='/quote/availability')return json({blocked:false,available:true,alternativeTimes:[]});
   if(u.pathname.endsWith('/quote/calculate')) {
    const j=req.postDataJSON();
@@ -236,6 +236,63 @@ try {
   await page.getByRole('heading',{name:'Thank You for Your Booking',exact:true}).waitFor();
   assert.match(await page.locator('main').innerText(),/Meet & Greet: £18.25/);
   await q.context.close();console.log('PASS 390 BFS payment attempt and booking confirmation show the selected Meet & Greet');
+ }
+ // Owner, 25 Dec 2026: "The £15 upgrade should be additional to the standard quoted fare at all three airports.
+ // Existing airport access, parking and toll charges must remain applicable. The Meet & Greet price must remain
+ // dashboard-configurable." With the owner switch "Always include Belfast airport access charges" on (the live
+ // setting) the standard fare carries the Terminal Access charge, so Yes must add the whole Meet & Greet price
+ // to that fare and the access charge must stay. Both amounts here are non-default dashboard prices.
+ {
+  const TERMINAL={bfsGbp:6,bhdGbp:3,alwaysIncluded:true};
+  // Both Belfast airports on a phone, and Belfast International at desktop width.
+  for(const [key,width] of [['BFS',390],['BHD',390],['BFS',1280]]) {
+   const ap=AIRPORTS[key],terminal=key==='BFS'?TERMINAL.bfsGbp:TERMINAL.bhdGbp;
+   const q=await quote(base,width,68,true,true,ap.fee,ap,TERMINAL),{page}=q;
+   const before=await vehicleTotal(page,width);
+   assert.equal(cents(before),cents(63+terminal),`${key} always included: the standard fare carries the ${gbp(terminal)} airport access charge`);
+   await toCheckout(page);
+   await page.locator('[data-meet-greet-choice]').first().waitFor();
+   assert.equal(await payCents(page),cents(before),`${key} always included: the standard fare is payable until the customer chooses`);
+   await fillDetails(page);
+   await choose(page,true);
+   assert.equal(await payCents(page),cents(before+ap.fee),`${key} always included: Yes adds the whole ${gbp(ap.fee)} to the standard fare`);
+   // Both amounts are shown, each at its own price. Phones and tablets: a summary line each.
+   // Desktop: one line of the booking card names both (its price breakdown totals them as airport services).
+   const access=page.locator('[data-d2-pay-access]:visible'),meetGreet=page.locator('[data-d2-pay-meet-greet]:visible');
+   const both=page.getByText(`Terminal Access — ${gbp(terminal)} + Meet & Greet — ${gbp(ap.fee)}`).filter({visible:true});
+   if(width<1200){
+    assert.equal(await access.count(),1,`${key} always included: the airport access charge keeps its own line with Meet & Greet`);
+    assert.ok((await access.first().innerText()).includes(gbp(terminal)),`${key} always included: the access line shows ${gbp(terminal)}`);
+    assert.equal(await meetGreet.count(),1,`${key} always included: Meet & Greet has its own line`);
+    assert.ok((await meetGreet.first().innerText()).includes(gbp(ap.fee)),`${key} always included: the Meet & Greet line shows ${gbp(ap.fee)}`);
+   } else {
+    assert.ok(await both.count()>=1,`${key} ${width}px always included: the booking card names the access charge and Meet & Greet at their own prices`);
+   }
+   const note=page.locator('[data-meet-greet-access-note]:visible');
+   if(await note.count())assert.match(await note.first().innerText(),/Meet & Greet is added to your price\. The airport access charge is still included\./,`${key} always included: the pickup note says the access charge stays`);
+   assert.doesNotMatch(await page.locator('form').filter({has:page.locator('#name')}).innerText(),/No separate access charge/,`${key} always included: nothing says the access charge is dropped`);
+   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),`${key} ${width}px always included: no horizontal scroll`);
+   if(process.env.PREVIEW_DIR){
+    await fs.mkdir(process.env.PREVIEW_DIR,{recursive:true});
+    await page.locator('[data-meet-greet-choice]').first().evaluate(el=>el.scrollIntoView({block:'center'}));await page.screenshot({path:`${process.env.PREVIEW_DIR}/on-top-${key}-${width}-question.png`});
+    await (width<1200?meetGreet:both).first().evaluate(el=>el.scrollIntoView({block:'center'}));await page.screenshot({path:`${process.env.PREVIEW_DIR}/on-top-${key}-${width}-summary.png`});
+   }
+   await choose(page,false);
+   assert.equal(await payCents(page),cents(before),`${key} always included: No returns to the standard fare`);
+   assert.equal(await page.locator('[data-d2-pay-meet-greet]:visible').count(),0,`${key} always included: no Meet & Greet line after No`);
+   assert.equal(await both.count(),0,`${key} always included: Meet & Greet is not named in the booking card after No`);
+   await choose(page,true);await ackPrice(page);
+   await page.getByRole('button',{name:/Pay £.*Confirm Booking/}).first().click();
+   await page.getByText(PAYMENT_UNCERTAIN_MESSAGE,{exact:true}).waitFor();
+   assert.equal(q.requests.length,1);
+   const request=q.requests[0];
+   assert.equal(cents(request.acceptedFinalAmountGbp),cents(before+ap.fee),`${key} always included: the amount sent for payment is the standard fare plus Meet & Greet`);
+   assert.equal(request.meetGreetPricing,'on-top-of-terminal-access-v1',`${key} always included: the page tells the server which rule its total follows`);
+   assert.equal(request.booking.terminalAccessChoices[`outbound:${key}:pick-up`],'meet-greet',`${key} always included: choice sent per pickup`);
+   assert.equal(request.airportFixedCostsGbp,FIXED_COSTS,`${key} always included: standard parking and toll costs unchanged`);
+   await q.context.close();
+   console.log('PASS',width,key,`always-included airport access: Meet & Greet ${gbp(ap.fee)} is added on top of the standard fare (${gbp(before)} to ${gbp(before+ap.fee)})`);
+  }
  }
 } finally {
  await Promise.allSettled(browsers.map(browser=>browser.close()));for(const server of servers)server.close();
