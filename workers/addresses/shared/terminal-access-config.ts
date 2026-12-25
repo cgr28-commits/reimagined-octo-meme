@@ -32,7 +32,11 @@ export function isTerminalAccessAlwaysIncluded(
  * and what the customer paid do not change.
  *
  * Switch off, or not known where the message is built: the stored option stands, as before.
- * For pickups only. A drop-off is the driver's to make and sends the customer nowhere.
+ *
+ * Named for collections, where it started. Owner, 25 Dec 2026, later the same day: "everyone now
+ * gets pickup and dropped off at the express lanes closest to the airports" and "I no longer give
+ * the option to remove the pickup or drop off charge". So a drop-off stored with the free option
+ * is made at Express Drop-Off too. Only the driver is told where to drop off, in the job notes.
  */
 export function belfastCollectionOption<T extends string | null | undefined>(
   storedOption: T,
@@ -43,20 +47,24 @@ export function belfastCollectionOption<T extends string | null | undefined>(
 
 /**
  * One line of a driver's job notes for a Belfast airport visit, as "BFS pick-up: Terminal Access (£5.00)".
- * A pickup booked with the free option names the paid pickup area while the switch is on, so the
- * driver is sent where the customer is sent. Every other line is worded as it always was.
+ * A visit booked with the free option names the express lane while the switch is on: Express Pick-Up
+ * for a collection, so the driver is sent where the customer is sent, and Express Drop-Off for a
+ * drop-off. Every other line is worded as it always was.
  */
 export function driverTerminalAccessVisitNote(
   visit: { airportCode: string; service: string; option: string; chargeGbp: number },
   terminalAccessAlwaysIncluded?: boolean | null,
 ): string {
+  const atExpressLane = belfastCollectionOption(visit.option, terminalAccessAlwaysIncluded) !== visit.option;
   const what =
     visit.option === "meet-greet"
       ? "Meet & Greet"
       : visit.option === "express"
         ? "Terminal Access"
-        : visit.service === "pick-up" && belfastCollectionOption(visit.option, terminalAccessAlwaysIncluded) === "express"
-          ? "Free Airport Access booked — collect from the paid pickup area, not Long Stay"
-          : "Free Airport Access — Long Stay car park";
+        : !atExpressLane
+          ? "Free Airport Access — Long Stay car park"
+          : visit.service === "pick-up"
+            ? "Free Airport Access booked — collect at Express Pick-Up, not Long Stay"
+            : "Free Airport Access booked — drop off at Express Drop-Off, not Long Stay";
   return `${visit.airportCode} ${visit.service}: ${what} (£${visit.chargeGbp.toFixed(2)})`;
 }

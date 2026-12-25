@@ -2,7 +2,9 @@
  * Where a Belfast airport pickup booked with the free option is collected, and what its customer and
  * its driver are told.
  *
- * Colin, 25 Dec 2026: "All collections now are from the paid locations not long stay".
+ * Colin, 25 Dec 2026: "All collections now are from the paid locations not long stay". Later the same
+ * day: "everyone now gets pickup and dropped off at the express lanes closest to the airports" and
+ * "I no longer give the option to remove the pickup or drop off charge".
  *
  * Since 19 Dec the owner's switch "Always include Belfast airport access charges" has been on, so no
  * new booking can choose the free Long Stay pickup. A booking made before that with the free option
@@ -19,7 +21,7 @@
  *  B  "driver has arrived": email, the owner's WhatsApp text and a driver's own words
  *  C  the collection email: directions, option line, "when you are ready", map and its caption
  *  D  the WhatsApp assistant's answer to "where do I get picked up?"
- *  E  the driver's job notes
+ *  E  the driver's job notes, for a collection and for a drop-off
  *  F  the real handlers with an in-memory store and intercepted email: nothing leaves this check
  *  G  the automatic WhatsApp for these bookings stays on hold (owner, Oct 2026); wiring
  *
@@ -263,15 +265,19 @@ function collection(airport: (typeof AIRPORTS)[number], option: "express" | "fre
   const pickup = { airportCode: "BFS", service: "pick-up", option: "free", chargeGbp: 0 };
   assert.equal(driverTerminalAccessVisitNote(pickup), "BFS pick-up: Free Airport Access — Long Stay car park (£0.00)");
   assert.equal(driverTerminalAccessVisitNote(pickup, false), "BFS pick-up: Free Airport Access — Long Stay car park (£0.00)");
-  assert.equal(driverTerminalAccessVisitNote(pickup, true), "BFS pick-up: Free Airport Access booked — collect from the paid pickup area, not Long Stay (£0.00)");
-  assert.equal(driverTerminalAccessVisitNote({ ...pickup, airportCode: "BHD" }, true), "BHD pick-up: Free Airport Access booked — collect from the paid pickup area, not Long Stay (£0.00)");
-  // A drop-off sends the customer nowhere and is not part of "collections": unchanged.
-  assert.equal(driverTerminalAccessVisitNote({ ...pickup, service: "drop-off" }, true), "BFS drop-off: Free Airport Access — Long Stay car park (£0.00)");
+  assert.equal(driverTerminalAccessVisitNote(pickup, true), "BFS pick-up: Free Airport Access booked — collect at Express Pick-Up, not Long Stay (£0.00)");
+  assert.equal(driverTerminalAccessVisitNote({ ...pickup, airportCode: "BHD" }, true), "BHD pick-up: Free Airport Access booked — collect at Express Pick-Up, not Long Stay (£0.00)");
+  // Colin: "everyone now gets pickup and dropped off at the express lanes closest to the airports".
+  const dropOff = { ...pickup, service: "drop-off" };
+  assert.equal(driverTerminalAccessVisitNote(dropOff, true), "BFS drop-off: Free Airport Access booked — drop off at Express Drop-Off, not Long Stay (£0.00)");
+  assert.equal(driverTerminalAccessVisitNote({ ...dropOff, airportCode: "BHD" }, true), "BHD drop-off: Free Airport Access booked — drop off at Express Drop-Off, not Long Stay (£0.00)");
+  for (const off of [undefined, false, null]) assert.equal(driverTerminalAccessVisitNote(dropOff, off), "BFS drop-off: Free Airport Access — Long Stay car park (£0.00)");
   for (const flag of [true, false, undefined]) {
     assert.equal(driverTerminalAccessVisitNote({ airportCode: "BFS", service: "pick-up", option: "express", chargeGbp: 5 }, flag), "BFS pick-up: Terminal Access (£5.00)");
+    assert.equal(driverTerminalAccessVisitNote({ airportCode: "BFS", service: "drop-off", option: "express", chargeGbp: 5 }, flag), "BFS drop-off: Terminal Access (£5.00)");
     assert.equal(driverTerminalAccessVisitNote({ airportCode: "BHD", service: "pick-up", option: "meet-greet", chargeGbp: 19 }, flag), "BHD pick-up: Meet & Greet (£19.00)");
   }
-  ok("Driver's notes: switch on names the paid pickup area for a free pickup; drop-offs, Terminal Access and Meet & Greet lines unchanged");
+  ok("Driver's notes: switch on names Express Pick-Up for a free collection and Express Drop-Off for a free drop-off; switch off, Terminal Access and Meet & Greet lines unchanged");
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -448,15 +454,18 @@ async function handlerChecks() {
         String(((await enrichDriverJob({ ...job, journeyLeg: leg } as TrackingJobRecord, env as never, null, role)) as { notes?: string }).notes ?? "");
       for (const role of ["owner", "driver"] as const) {
         await setSwitch(store, false);
-        assert.ok((await notesFor("outbound", role)).includes("BFS pick-up: Free Airport Access — Long Stay car park (£0.00)"), `${role}, switch off: as before`);
+        assert.ok((await notesFor("outbound", role)).includes("BFS pick-up: Free Airport Access — Long Stay car park (£0.00)"), `${role}, switch off: collection as before`);
+        assert.ok((await notesFor("return", role)).includes("BFS drop-off: Free Airport Access — Long Stay car park (£0.00)"), `${role}, switch off: drop-off as before`);
         await setSwitch(store, true);
         const pickupNotes = await notesFor("outbound", role);
-        assert.ok(pickupNotes.includes("BFS pick-up: Free Airport Access booked — collect from the paid pickup area, not Long Stay (£0.00)"), `${role}, switch on: paid area`);
+        assert.ok(pickupNotes.includes("BFS pick-up: Free Airport Access booked — collect at Express Pick-Up, not Long Stay (£0.00)"), `${role}, switch on: Express Pick-Up`);
         assert.ok(!pickupNotes.includes("Long Stay car park"));
-        // The return leg of this booking is a drop-off: unchanged.
-        assert.ok((await notesFor("return", role)).includes("BFS drop-off: Free Airport Access — Long Stay car park (£0.00)"), `${role}: drop-off unchanged`);
+        // The return leg of this booking is a drop-off: the express lane too.
+        const dropOffNotes = await notesFor("return", role);
+        assert.ok(dropOffNotes.includes("BFS drop-off: Free Airport Access booked — drop off at Express Drop-Off, not Long Stay (£0.00)"), `${role}, switch on: Express Drop-Off`);
+        assert.ok(!dropOffNotes.includes("Long Stay car park"));
       }
-      ok("Handler, driver's job: the notes send the driver to the paid pickup area for a free pickup while the switch is on; drop-off unchanged");
+      ok("Handler, driver's job: while the switch is on the notes send the driver to Express Pick-Up for a free collection and Express Drop-Off for a free drop-off; switch off, as before");
     }
   } finally {
     globalThis.fetch = originalFetch;

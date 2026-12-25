@@ -210,13 +210,13 @@ export async function enrichDriverJob(
     paidRecord?.customerReference?.trim() ||
     (role === "owner" ? job.paymentReference : undefined);
 
-  // Belfast airport visits of this leg, for the driver's notes. Owner, 25 Dec 2026: a pickup booked
-  // with the free option is collected from the paid pickup area while the switch is on. The switch
-  // is only read for a leg that has such a pickup.
+  // Belfast airport visits of this leg, for the driver's notes. Owner, 25 Dec 2026: everyone is picked
+  // up and dropped off at the express lanes, so a visit booked with the free option names the express
+  // lane while the switch is on. The switch is only read for a leg that has such a visit.
   const legAccessVisits = (paidRecord?.terminalAccessVisits ?? []).filter(
     visit => visit.leg === (job.journeyLeg === "return" ? "return" : "outbound"),
   );
-  const terminalAccessAlwaysIncluded = legAccessVisits.some(visit => visit.option === "free" && visit.service === "pick-up")
+  const terminalAccessAlwaysIncluded = legAccessVisits.some(visit => visit.option === "free")
     ? await belfastTerminalAccessAlwaysIncluded(env.TRACKING_STORE)
     : false;
 
