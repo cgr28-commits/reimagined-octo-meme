@@ -76,11 +76,19 @@ const PROTECTED: Array<[string, string]> = [
   // Owner request 23 Dec 2026 (taken collection time; go-live approved by Colin 23 Dec): the message names the next time the
   // whole booking fits and its button opens the outward or return time box. No Ads, golf, tracking or fare code changed;
   // scripts/check-choose-another-time-browser.mjs asserts it.
+  // Owner request 25 Dec 2026 ("can we make it less jumpy", the booking bar on the phone and tablet quote screen;
+  // go-live needs Colin's approval): the fare already held for a newly picked vehicle is restored before the screen
+  // is drawn (a small useLayoutEffect added ahead of the displayed-fare effect, which is itself unchanged, so the
+  // price and button no longer flash "Calculating…" on each change of vehicle), the bar carries
+  // data-d2-sticky-state for its stylesheet, and the Save my quote row keeps its
+  // place, invisible and switched off, while there is no price to save. Display only: the same fares, requests and
+  // save-quote handler; no tracking, attribution, conversion, pricing, payment or golf changes;
+  // scripts/check-quote-vehicle-fare-refresh.ts asserts it.
   // Owner instruction 25 Dec 2026 (Meet & Greet charged on top of the standard quoted fare; prepared for review, merge
   // needs Colin's approval): the checkout summary shows the airport charge and Meet & Greet on a line each, and the
   // access summary text names both amounts. Display only: the amounts come from the shared calculator
   // (shared/meet-greet.ts). No Ads, golf, tracking or payment code changed; scripts/check-meet-greet-on-top.ts asserts it.
-  ["src/components/QuoteCard.tsx", "06ad77d05a800899b15a531596fc14724e10df70fa29f15671a94457c94267e5"],
+  ["src/components/QuoteCard.tsx", "380a869606df5f3bdc7e251b5440ba14699d4952b7675440bbf499a3d26d0e83"],
   // Email migration stage 3 (owner order, 8 Dec 2026: branded paid confirmations): one routing hook
   // around the existing customer confirmation send, plus two imports. No tracking, pricing,
   // payment or Ads code changed; scripts/check-paid-confirmation.ts asserts the hook.

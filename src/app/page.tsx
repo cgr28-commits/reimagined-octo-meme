@@ -18,7 +18,8 @@ import ChauffeurSection from "@/components/ChauffeurSection";
 import EmergePromoCard from "@/components/EmergePromoCard";
 import Footer from "@/components/Footer";
 import { HOMEPAGE_SEO_DESCRIPTION, HOMEPAGE_SEO_TITLE, SERVICE_FLAGS, SITE } from "@/lib/data";
-import { absoluteSiteUrl } from "@/lib/paths";
+import { HOMEPAGE_PHONE_HERO_PRELOAD } from "@/lib/homepage-hero-preload";
+import { absoluteSiteUrl, withBasePath } from "@/lib/paths";
 import { isChristmasVideoLive } from "@/lib/seasonal";
 import { getFaqPageJsonLd } from "@/lib/structured-data";
 
@@ -52,6 +53,16 @@ export default function Home() {
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(faqLd) }}
+      />
+      {/* Phones: start the hero photo with the page, not after the stylesheet (23 Dec 2026).
+          Loading only: nothing on the page looks different. See src/lib/homepage-hero-preload.ts. */}
+      <link
+        rel="preload"
+        as="image"
+        href={withBasePath(HOMEPAGE_PHONE_HERO_PRELOAD.href)}
+        type={HOMEPAGE_PHONE_HERO_PRELOAD.type}
+        media={HOMEPAGE_PHONE_HERO_PRELOAD.media}
+        fetchPriority="high"
       />
       <Header />
       <main className="overflow-x-clip">
