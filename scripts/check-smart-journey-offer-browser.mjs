@@ -72,7 +72,7 @@ const RECEIPT = "v4-optional-terminal-access.ISOLATED.RECEIPT";
 const ESTATE_RECEIPT = "v4-optional-terminal-access.ISOLATED.ESTATE-RECEIPT";
 
 /** Opens the homepage, asks for a quote and stops on the quote screen (no personal details entered). */
-async function start({ width = 390, offer = OFFER(), offerAfterPayment, payment = "uncertain", payPage = "serve", offerMode = "normal", offerDelayMs = 0, reducedMotion = "reduce" } = {}) {
+async function start({ width = 390, offer = OFFER(), offerAfterPayment, payment = "uncertain", payPage = "serve", offerMode = "normal", offerDelayMs = 0, reducedMotion = "reduce", servicesGbp = 0 } = {}) {
   const browser = await { chromium, webkit }[engine].launch();
   browsers.push(browser);
   const profile = width < 768 ? { ...devices["iPhone 13"], viewport: { width, height: 844 } } : { viewport: { width, height: 900 } };
@@ -104,7 +104,7 @@ async function start({ width = 390, offer = OFFER(), offerAfterPayment, payment 
       const j = req.postDataJSON();
       const estate = /estate/i.test(String(j.vehicleType ?? ""));
       const fare = estate ? 75 : 70;
-      return json({ ok: true, amount: fare, amountLabel: `£${fare}`, vehicleType: j.vehicleType, vehicleChoice: estate ? "Estate" : "Saloon", premiumApplied: false, returnJourney: Boolean(j.returnJourney), journeyFareGbp: fare, airportFixedCostsGbp: 0, nightWeekendSurchargeGbp: 0, distanceKm: 62, durationMinutes: 48, quoteReceipt: estate ? ESTATE_RECEIPT : RECEIPT });
+      return json({ ok: true, amount: fare + servicesGbp, amountLabel: `£${fare + servicesGbp}`, vehicleType: j.vehicleType, vehicleChoice: estate ? "Estate" : "Saloon", premiumApplied: false, returnJourney: Boolean(j.returnJourney), journeyFareGbp: fare, airportFixedCostsGbp: servicesGbp, nightWeekendSurchargeGbp: 0, distanceKm: 62, durationMinutes: 48, quoteReceipt: estate ? ESTATE_RECEIPT : RECEIPT });
     }
     if (u.pathname.endsWith("/quote/smart-journey")) {
       seen.offerRequests.push(req.postDataJSON());
@@ -265,6 +265,7 @@ try {
     // Until chosen, the quote's own price (desktop price panel, phone vehicle list) is the normal fare.
     for (const el of await page.locator("[data-quote-result-price]:visible").all()) assert.match(await el.innerText(), /£70(?!\d)/, "until chosen, the quote's own price is the normal fare");
     assert.doesNotMatch((await page.locator("[data-vehicle-price-amount]:visible").allInnerTexts()).join(" "), /£56/, "until chosen, the vehicles show their normal fares");
+    assert.equal(await panel.locator("[data-smart-journey-quote-total]").count(), 0, "nothing added: no extra line");
     await noSideways(page);
     await shot(page, `${width}-1-quote-offer`, panel);
 
@@ -294,6 +295,25 @@ try {
     assert.equal(body.promoCode, undefined, "no promo code");
     await context.close();
     console.log(`PASS ${engine} ${width}px: offer on the quote screen before details; chosen there, payable at £56 with the agreed time, no second selection`);
+  }
+
+  // 1a. With airport services: both buttons show the full amount to pay (owner decision, 23 Dec 2026), the same amount as
+  // the Pay button, and one line says what is added. The fares above the buttons stay fare against fare.
+  for (const [width, pick, total] of [[390, "book", 61], [1280, "book", 61], [390, "continue-original", 75], [1280, "continue-original", 75]]) {
+    const { context, page } = await start({ width, servicesGbp: 5 });
+    const panel = quoteOffer(page);
+    await panel.waitFor();
+    assert.match(await panel.locator("[data-smart-journey-book]").innerText(), /Book Smart Journey fare · £61$/);
+    assert.match(await panel.locator("[data-smart-journey-continue-original]").innerText(), /Continue at the original fare \(£75\)/);
+    assert.equal((await panel.locator("[data-smart-journey-quote-total]").innerText()).trim(), "Total to pay £61, including £5 airport services.");
+    assert.match(await panel.locator("[data-smart-journey-quote-prices]").innerText(), /£56\s*instead of £70/);
+    assert.ok((await contrastOf(panel.locator("[data-smart-journey-quote-total]"))) >= 4.5, "readable");
+    await noSideways(page);
+    await shot(page, `${width}-1a-services-${pick}`, panel);
+    await goOn(page, panel.locator(`[data-smart-journey-${pick}]`));
+    assert.equal(await payAmount(page), total, "the button's amount is the amount to pay");
+    await context.close();
+    console.log(`PASS ${engine} ${width}px: with £5 airport services, "${pick}" shows and charges £${total}`);
   }
 
   // 1b. Back on the quote screen after choosing the Smart Journey fare: its total shows that fare, and the normal Book

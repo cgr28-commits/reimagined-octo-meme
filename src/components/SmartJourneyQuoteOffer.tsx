@@ -52,11 +52,17 @@ function submitQuoteForm(button: HTMLButtonElement) {
 
 export function SmartJourneyQuoteOffer({
   offer,
+  normalTotalGbp = null,
   disabled = false,
   onChoose,
   onContinueOriginal,
 }: {
   offer: SmartJourneyCustomerOffer;
+  /**
+   * What the customer would pay at the original fare, airport services included. The buttons show the full amount to
+   * pay (owner decision, 23 Dec 2026); the prices above them compare the fares alone.
+   */
+  normalTotalGbp?: number | null;
   disabled?: boolean;
   /** Runs just before the form is sent on: the Smart Journey fare is chosen. */
   onChoose: () => void;
@@ -68,6 +74,9 @@ export function SmartJourneyQuoteOffer({
     reportSmartJourneyOfferShown(offer.token);
   }, [offer.token]);
   const percent = smartJourneySavingPercent(offer);
+  const round = (n: number) => Math.round(n * 100) / 100;
+  const servicesGbp = normalTotalGbp != null && Number.isFinite(normalTotalGbp) ? Math.max(0, round(normalTotalGbp - offer.normalFareGbp)) : 0;
+  const totalGbp = round(offer.priceGbp + servicesGbp);
   // Type sizes and spacing are inline on purpose: the desktop price panel restyles every text element inside it
   // (globals.css, "Price panel"), and the offer must read the same wherever it is placed.
   const NAVY = "#071C38";
@@ -101,6 +110,11 @@ export function SmartJourneyQuoteOffer({
       <p style={{ fontSize: "0.875rem", lineHeight: 1.4, margin: "0.125rem 0 0", color: NAVY }} data-smart-journey-quote-time>
         {smartJourneyReason(offer)} {smartJourneyTimeLine(offer)}
       </p>
+      {servicesGbp > 0 ? (
+        <p className="font-semibold" style={{ fontSize: "0.875rem", lineHeight: 1.4, margin: "0.5rem 0 0", color: NAVY }} data-smart-journey-quote-total>
+          Total to pay {gbp(totalGbp)}, including {gbp(servicesGbp)} airport services.
+        </p>
+      ) : null}
       <button
         type="button"
         disabled={disabled}
@@ -113,7 +127,7 @@ export function SmartJourneyQuoteOffer({
         style={{ background: "#2FBF4A", color: NAVY, WebkitTextFillColor: NAVY, fontSize: "1rem", lineHeight: 1.25, minHeight: "3rem", padding: "0.5rem 1rem", marginTop: "0.75rem" }}
       >
         <span>
-          Book Smart Journey <span className="whitespace-nowrap">fare · {gbp(offer.priceGbp)}</span>
+          Book Smart Journey <span className="whitespace-nowrap">fare · {gbp(totalGbp)}</span>
         </span>
       </button>
       <button
@@ -128,7 +142,7 @@ export function SmartJourneyQuoteOffer({
         style={{ borderColor: NAVY, background: "#FFFFFF", color: NAVY, WebkitTextFillColor: NAVY, fontSize: "0.875rem", lineHeight: 1.25, minHeight: "2.75rem", padding: "0.5rem 1rem", marginTop: "0.5rem" }}
       >
         <span>
-          Continue at the original <span className="whitespace-nowrap">fare ({gbp(offer.normalFareGbp)})</span>
+          Continue at the original <span className="whitespace-nowrap">fare ({gbp(round(offer.normalFareGbp + servicesGbp))})</span>
         </span>
       </button>
       <p style={{ color: MUTED, fontSize: "0.75rem", lineHeight: 1.4, margin: "0.5rem 0 0" }}>
