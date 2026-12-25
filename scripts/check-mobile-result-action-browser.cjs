@@ -224,12 +224,12 @@ async function main() {
    // Steady bar (owner, 25 Dec 2026: "can we make it less jumpy"): its height and the booking control's
    // box are read on every frame while the customer moves between priced and request-only vehicles.
    await page.evaluate(() => {
-    window.testBarFrames = [];
+    window.testBarFrames = []; window.testBarVehicle = '';
     const sample = () => {
      if (!window.testBarFrames) return;
      const bar = document.querySelector('[data-d2-sticky]'), action = bar?.querySelector('#quote-book-now-button');
      const b = bar?.getBoundingClientRect(), a = action?.getBoundingClientRect();
-     window.testBarFrames.push({ bar: b ? Math.round(b.height) : 0, action: a ? [a.left, a.top, a.width, a.height].map(Math.round).join() : 'missing' });
+     window.testBarFrames.push({ vehicle: window.testBarVehicle, bar: b ? Math.round(b.height) : 0, action: a ? [a.left, a.top, a.width, a.height].map(Math.round).join() : 'missing' });
      requestAnimationFrame(sample);
     };
     requestAnimationFrame(sample);
@@ -237,6 +237,7 @@ async function main() {
    for (const [category, expectedPrice, label] of [
     ['saloon', '£50', 'Saloon'], ['executive', 'On request', 'Business Class'], ['estate', '£50', 'Estate'],
    ]) {
+    await page.evaluate(vehicle => { window.testBarVehicle = vehicle; }, category);
     await page.locator(`[data-vehicle-category="${category}"]`).tap();
     await bar.getByText(expectedPrice, { exact: true }).waitFor();
     assert.match(await bar.locator('[data-d2-sticky-label]').innerText(), new RegExp(label, 'i'));
@@ -252,11 +253,12 @@ async function main() {
     assert.ok(accessible, `${width}px: floating booking control must stay visible and accept touch`);
     // A request-only vehicle has no price to explain or to save: neither control is offered for it.
     assert.equal(await bar.getByRole('button', { name: 'Price details' }).isVisible(), category !== 'executive', 'Price details is offered for priced vehicles only');
+    // The bar is read on at least two drawn frames with this vehicle showing, however slowly the browser draws.
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
    }
-   await page.waitForTimeout(300);
    const frames = await page.evaluate(() => { const frames = window.testBarFrames; window.testBarFrames = null; return frames; });
    const seen = key => [...new Set(frames.map(frame => frame[key]))];
-   assert.ok(frames.length > 20, `${width}px: the floating bar was not watched (${frames.length} frames)`);
+   assert.deepEqual(seen('vehicle').filter(Boolean).sort(), ['estate', 'executive', 'saloon'], `${width}px: the floating bar was not watched for every vehicle (${frames.length} frames: ${JSON.stringify(seen('vehicle'))})`);
    assert.deepEqual(seen('bar').length, 1, `${width}px: the floating bar changed height while vehicles were changed: ${JSON.stringify(seen('bar'))}`);
    assert.deepEqual(seen('action').length, 1, `${width}px: the booking control moved or changed size while vehicles were changed: ${JSON.stringify(seen('action'))}`);
    console.log(`OK ${engine} ${width}px: floating bar steady over ${frames.length} frames ` + JSON.stringify({ bar: seen('bar')[0], action: seen('action')[0] }));
