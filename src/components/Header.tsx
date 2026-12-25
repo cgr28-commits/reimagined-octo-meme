@@ -7,6 +7,7 @@ import Logo from "./Logo";
 import QuoteNavLink from "./QuoteNavLink";
 import SiteNavLink from "./SiteNavLink";
 import { SITE } from "@/lib/data";
+import { withBasePath } from "@/lib/paths";
 import { PUBLIC_MENU_LINKS as NAV_LINKS } from "@/lib/public-nav";
 
 /** Desktop bar keeps the main pages; homepage shortcuts go under "More" so the bar fits laptops. */
@@ -250,10 +251,13 @@ export default function Header() {
               }
             }}
           >
-            {/* Mobile: slightly larger mark without growing the bar; md+ unchanged */}
-            <Logo className="quote-header-logo h-[3.25rem] sm:h-16 md:h-20" priority />
-            {/* Phones (mobile design): wider, larger logo lockup. A CSS background, so other screens never download it. */}
+            {/* The compact mark: only the previous mobile design shows it (globals.css hides it on phones,
+                tablets and desktop), so it loads on demand and is no longer preloaded on every page (23 Dec 2026). */}
+            <Logo className="quote-header-logo h-[3.25rem] sm:h-16 md:h-20" />
+            {/* The logo customers see: the wide lockup, a CSS background (globals.css). Preloaded just below
+                so it is ready for the first paint, not fetched after the stylesheet. */}
             <span className="quote-header-logo-wide hidden" aria-hidden="true" />
+            <link rel="preload" as="image" href={withBasePath("/logo-wide.svg")} type="image/svg+xml" />
           </Link>
 
           <nav
