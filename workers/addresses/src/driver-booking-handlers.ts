@@ -36,6 +36,8 @@ import {
 } from "./tracking-store";
 import { publicTrackPayload } from "./tracking-handlers";
 import { corsHeaders } from "../shared/google-places";
+import { driverTerminalAccessVisitNote } from "../shared/terminal-access-config";
+import { belfastTerminalAccessAlwaysIncluded } from "./belfast-collection";
 import {
   ownerAuthorized,
   sanitizeDriverJobForRole,
@@ -208,6 +210,16 @@ export async function enrichDriverJob(
     paidRecord?.customerReference?.trim() ||
     (role === "owner" ? job.paymentReference : undefined);
 
+  // Belfast airport visits of this leg, for the driver's notes. Owner, 25 Dec 2026: everyone is picked
+  // up and dropped off at the express lanes, so a visit booked with the free option names the express
+  // lane while the switch is on. The switch is only read for a leg that has such a visit.
+  const legAccessVisits = (paidRecord?.terminalAccessVisits ?? []).filter(
+    visit => visit.leg === (job.journeyLeg === "return" ? "return" : "outbound"),
+  );
+  const terminalAccessAlwaysIncluded = legAccessVisits.some(visit => visit.option === "free")
+    ? await belfastTerminalAccessAlwaysIncluded(env.TRACKING_STORE)
+    : false;
+
   return sanitizeDriverJobForRole(
     {
       ...publicTrackPayload(job, origin, { includeCustomerLocation: true }),
@@ -243,8 +255,7 @@ export async function enrichDriverJob(
       bookedVehicle: paidRecord?.vehicle || bookingJob?.vehicle || undefined,
       notes:
         [paidRecord?.notes, paidRecord?.childSeatNotes, bookingJob?.message,
-          paidRecord?.terminalAccessVisits?.filter(visit => visit.leg === (job.journeyLeg === "return" ? "return" : "outbound"))
-            .map(visit => `${visit.airportCode} ${visit.service}: ${visit.option === "meet-greet" ? "Meet & Greet" : visit.option === "express" ? "Terminal Access" : "Free Airport Access — Long Stay car park"} (£${visit.chargeGbp.toFixed(2)})`).join("; ")]
+          legAccessVisits.map(visit => driverTerminalAccessVisitNote(visit, terminalAccessAlwaysIncluded)).join("; ")]
           .map((part) => part?.trim())
           .filter(Boolean)
           .join("\n") || undefined,
