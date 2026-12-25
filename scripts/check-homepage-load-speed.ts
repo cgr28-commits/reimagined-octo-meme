@@ -29,6 +29,8 @@ const failures: string[] = [];
 const check = (ok: unknown, message: string) => {
   if (!ok) failures.push(message);
 };
+/** Parts that can only be judged a moment later; the result is reported once they have all finished. */
+const laterChecks: Promise<void>[] = [];
 
 function walk(dir: string, out: string[] = []): string[] {
   for (const name of readdirSync(dir)) {
@@ -146,19 +148,13 @@ const code = (path: string) => read(path).replace(/\/\*[\s\S]*?\*\//g, "").repla
   check(image && image.src === undefined && image.fetchPriority === "low", "warmVehicleQuoteArt must fetch at low priority and never the plain fallback file (no src on its <img>)");
   // A moment later: nothing is added to the page when the browser chose a source off it; otherwise the
   // pictures go into the page inside one hidden holder.
-  setTimeout(() => {
-    const late: string[] = [];
-    if (offPage.page.body.children.length !== 0) late.push("warmVehicleQuoteArt added to the page although the browser had already chosen a source");
+  laterChecks.push(new Promise<void>((resolve) => setTimeout(() => {
+    check(offPage.page.body.children.length === 0, "warmVehicleQuoteArt added to the page although the browser had already chosen a source");
     const holder = intoPage.page.body.children[0];
-    if (!(intoPage.page.body.children.length === 1 && holder.tag === "div" && holder.hidden === true && holder["attr:aria-hidden"] === "true" && holder.children[0] === intoPage.pictures[0])) {
-      late.push("warmVehicleQuoteArt must move pictures no source was chosen for into one hidden holder in the page");
-    }
-    if (late.length) {
-      console.error("Homepage loading check failed:\n");
-      for (const failure of late) console.error(`- ${failure}`);
-      process.exit(1);
-    }
-  }, 400);
+    check(intoPage.page.body.children.length === 1 && holder.tag === "div" && holder.hidden === true && holder["attr:aria-hidden"] === "true" && holder.children[0] === intoPage.pictures[0],
+      "warmVehicleQuoteArt must move pictures no source was chosen for into one hidden holder in the page");
+    resolve();
+  }, 400)));
 }
 
 // 3. Header logo.
@@ -214,9 +210,13 @@ if (existsSync(built)) {
   console.log("Built homepage checked as well (out/index.html).");
 }
 
-if (failures.length) {
-  console.error("Homepage loading check failed:\n");
-  for (const failure of failures) console.error(`- ${failure}`);
-  process.exit(1);
-}
-console.log("Homepage loading checks passed.");
+// The result is printed only after the delayed parts above have run (independent review of #1324, 25 Dec 2026:
+// "passed" used to be printed before they could fail).
+void Promise.all(laterChecks).then(() => {
+  if (failures.length) {
+    console.error("Homepage loading check failed:\n");
+    for (const failure of failures) console.error(`- ${failure}`);
+    process.exit(1);
+  }
+  console.log("Homepage loading checks passed.");
+});

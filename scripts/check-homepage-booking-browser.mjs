@@ -114,9 +114,14 @@ try {
     const writes = [];
     // Vehicle photos (owner, 25 Dec 2026: "slow at loading vehicles"): when each picture file is first fetched.
     const vehicleArtFetched = new Map();
+    // Every request for a vehicle picture file, in order: a file can be asked for more than once, and a
+    // browser may ask for a picture's plain fallback file as well as the file it shows.
+    const vehicleArtRequests = [];
     context.on('request', request => {
       const url = request.url();
-      if (url.includes('/images/vehicles/') && !vehicleArtFetched.has(url)) vehicleArtFetched.set(url, Date.now());
+      if (!url.includes('/images/vehicles/')) return;
+      vehicleArtRequests.push({ url, at: Date.now() });
+      if (!vehicleArtFetched.has(url)) vehicleArtFetched.set(url, Date.now());
     });
     await context.route('**/*', async route => {
       const req = route.request(), url = new URL(req.url());
@@ -214,6 +219,13 @@ try {
         `${width}px: ${new URL(src).pathname} was fetched ${vehicleArtFetched.get(src) - fareAskedAt}ms after the fare was asked for; it must be fetched while the journey is filled in`);
     }
     pass(`${width}px: the ${new Set(shownArt).size} vehicle picture files on the Vehicle step were fetched before the fare was asked for`);
+    // Independent review of #1324 (25 Dec 2026): the pictures on screen are ready, but a browser could still
+    // fetch other vehicle picture files once the cards are drawn, such as a card's plain fallback file, which
+    // nobody sees. Reported for each engine so the data used after the tap is known; it is not a failure.
+    await page.waitForTimeout(600);
+    const lateArt = vehicleArtRequests.filter(entry => entry.at >= fareAskedAt).map(entry => new URL(entry.url).pathname);
+    console.log('INFO', `${width}px ${engine}: ${lateArt.length} vehicle picture request(s) after the fare was asked for`
+      + (lateArt.length ? `: ${lateArt.join(', ')}` : ''));
     // Desktop (≥1024) hides the minibus when a car fits (data-vehicle-not-needed).
     const vehicles = [];
     for (const vehicle of ['saloon','estate','executive','minibus']) {
