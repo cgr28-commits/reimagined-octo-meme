@@ -77,8 +77,8 @@
     content: "" !important;
     display: block !important;
     position: absolute !important;
-    /* Owner's AI-generated Dublin Airport dusk image, kept at its own 3:2 shape (no stretching).
-       Tower and aircraft sit on the right; navy gradients blend every edge into the background. */
+    /* Belfast International behind Dublin Airport Terminal 2 (owner request, 25 Dec 2026), at its own 3:2 shape
+       (no stretching). Both buildings sit on the right; navy gradients blend every edge into the background. */
     top: 3.75rem;
     right: 0;
     width: 78%;
@@ -91,7 +91,7 @@
       linear-gradient(90deg, #011930 0%, rgba(1, 25, 48, 0.94) 20%, rgba(1, 25, 48, 0.62) 40%, rgba(1, 25, 48, 0.18) 55%, rgba(1, 25, 48, 0) 64%),
       linear-gradient(0deg, #00182f 0%, rgba(0, 24, 47, 0.6) 14%, rgba(0, 24, 47, 0) 36%),
       linear-gradient(180deg, #011930 0%, rgba(1, 25, 48, 0) 12%),
-      image-set(url("/images/hero/mobile-dublin-airport-dusk.avif") type("image/avif"), url("/images/hero/mobile-dublin-airport-dusk.webp") type("image/webp"), url("/images/hero/mobile-dublin-airport-dusk.jpg") type("image/jpeg")) center / 100% 100% no-repeat !important;
+      image-set(url("/images/hero/mobile-belfast-dublin-airports-dusk.avif") type("image/avif"), url("/images/hero/mobile-belfast-dublin-airports-dusk.webp") type("image/webp"), url("/images/hero/mobile-belfast-dublin-airports-dusk.jpg") type("image/jpeg")) center / 100% 100% no-repeat !important;
   }
   html:root:root:root:root:root:root:root:root[data-mobile-d3] main > section.homepage-hero[data-desktop-roomy]:not(:has([data-quote-results], [data-checkout-aside])) .homepage-hero-layout {
     position: relative;
