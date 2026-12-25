@@ -35,7 +35,9 @@ assert.match(card, /lockedJourney=\{Boolean\(returnOfferToken\)\}\s*lockedAddres
 assert.match(card, /const lockReturnOfferAddresses =\s*Boolean\(returnOfferToken\) &&\s*isQuoteReadyPlace\(pickupPlace\) &&\s*isQuoteReadyPlace\(dropoffPlace\)/);
 assert.match(card, /!isIncompletePickupAddress &&\s*!isIncompleteDropoffAddress &&\s*!pickupPlaceError &&\s*!dropoffPlaceError;/);
 // Save my quote drops the offer token, so it is not offered on a return offer (review should-fix 4).
-assert.match(card, /mobileDesign3 &&\s*liveQuote &&\s*!returnOfferToken &&/);
+// (25 Dec 2026: the row is now kept in place while there is no price to save, so `liveQuote` moved out of
+// this condition into stickySaveQuoteUsable. A return offer still never renders the row.)
+assert.match(card, /mobileDesign3 &&\s*!returnOfferToken &&\s*!appliedPersonalQuote &&\s*saveQuoteSettings\.enabled &&/);
 assert.match(card, /: returnOfferToken\s*\? "Get Your Fixed Quote"/);
 
 console.log("Return-offer phone design checks passed.");
