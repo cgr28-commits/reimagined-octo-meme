@@ -112,6 +112,12 @@ try {
     });
     await skipCookieConsent(context);
     const writes = [];
+    // Vehicle photos (owner, 25 Dec 2026: "slow at loading vehicles"): when each picture file is first fetched.
+    const vehicleArtFetched = new Map();
+    context.on('request', request => {
+      const url = request.url();
+      if (url.includes('/images/vehicles/') && !vehicleArtFetched.has(url)) vehicleArtFetched.set(url, Date.now());
+    });
     await context.route('**/*', async route => {
       const req = route.request(), url = new URL(req.url());
       if (url.origin === new URL(base).origin) return route.continue();
@@ -191,10 +197,23 @@ try {
     // Reset the underlying native controls after the displayed validation error.
     await page.locator('#date').fill('', {force: true});
     await page.locator('#time').fill('', {force: true});
+    // The journey has been filled in by now; a customer takes far longer over it than this pause.
+    await page.waitForTimeout(500);
+    const fareAskedAt = Date.now();
     await requestFixedPrice(page);
     await page.getByRole('button',{name:/BOOK THIS TRANSFER|Continue (?:with|to booking)/i}).waitFor();
     assert.match(await page.locator('[data-quote-results="ready"]').innerText(), /0 suitcases/);
     pass(`${width}px: missing either selection prevents quote; None accepted as numeric 0`);
+    // The pictures the Vehicle step shows are fetched while the journey is filled in, so they are already
+    // there when the step opens. Each file on screen must have been fetched before the fare was asked for.
+    const shownArt = await page.locator('.quote-flow [data-vehicle-art] img').evaluateAll(images =>
+      images.filter(image => image.getClientRects().length).map(image => image.currentSrc));
+    assert.ok(shownArt.length >= 3 && shownArt.every(Boolean), `${width}px: the Vehicle step shows its pictures: ${JSON.stringify(shownArt)}`);
+    for (const src of new Set(shownArt)) {
+      assert.ok(vehicleArtFetched.get(src) < fareAskedAt,
+        `${width}px: ${new URL(src).pathname} was fetched ${vehicleArtFetched.get(src) - fareAskedAt}ms after the fare was asked for; it must be fetched while the journey is filled in`);
+    }
+    pass(`${width}px: the ${new Set(shownArt).size} vehicle picture files on the Vehicle step were fetched before the fare was asked for`);
     // Desktop (≥1024) hides the minibus when a car fits (data-vehicle-not-needed).
     const vehicles = [];
     for (const vehicle of ['saloon','estate','executive','minibus']) {
