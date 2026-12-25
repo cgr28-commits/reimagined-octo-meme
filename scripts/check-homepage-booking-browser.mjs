@@ -176,6 +176,8 @@ try {
     await page.screenshot({path:`${output}/${width}-fresh.png`});
     pass(`${width}px: fresh Select defaults, exact options, disabled CTA, side-by-side layout`);
 
+    // The page under test starts here. Pictures the first page fetched are reported apart from this page's.
+    const pageUnderTestAt = Date.now();
     await page.goto(`${base}/?previewJourney=bfs&previewMinibus=1`);
     await page.locator('#pickup').waitFor();
     await page.waitForFunction(()=> document.getElementById('pickup')?.value.includes('City Hall'));
@@ -223,9 +225,11 @@ try {
     // fetch other vehicle picture files once the cards are drawn, such as a card's plain fallback file, which
     // nobody sees. Reported for each engine so the data used after the tap is known; it is not a failure.
     await page.waitForTimeout(600);
-    const lateArt = vehicleArtRequests.filter(entry => entry.at >= fareAskedAt).map(entry => new URL(entry.url).pathname);
-    console.log('INFO', `${width}px ${engine}: ${lateArt.length} vehicle picture request(s) after the fare was asked for`
-      + (lateArt.length ? `: ${lateArt.join(', ')}` : ''));
+    const onThisPage = vehicleArtRequests.filter(entry => entry.at >= pageUnderTestAt);
+    const when = entry => `${new URL(entry.url).pathname.split('/').pop()} ${entry.at < fareAskedAt ? `${fareAskedAt - entry.at}ms before` : `${entry.at - fareAskedAt}ms after`}`;
+    const lateArt = onThisPage.filter(entry => entry.at >= fareAskedAt);
+    console.log('INFO', `${width}px ${engine}: on the page under test, ${onThisPage.length - lateArt.length} vehicle picture request(s) before the fare was asked for and ${lateArt.length} after`
+      + (onThisPage.length ? `: ${onThisPage.map(when).join(', ')}` : ''));
     // Desktop (≥1024) hides the minibus when a car fits (data-vehicle-not-needed).
     const vehicles = [];
     for (const vehicle of ['saloon','estate','executive','minibus']) {
