@@ -4,11 +4,11 @@
  * Christmas: a Santa hat on the header logo only (fairy lights and snow were removed 21 Nov 2026). Purely decorative — no effect on quotes, pricing, booking or
  * payments (the Christmas surcharge lives in the pricing settings, not here).
  *
- * To switch off after Christmas: set `enabled` to false. Everything is drawn from
+ * Switched off at the owner's request, 25 Dec 2026. To bring it back, set `enabled` to true. Everything is drawn from
  * src/app/seasonal-christmas.css and public/seasonal/, so it can also be deleted outright.
  */
 export const CHRISTMAS_DECORATIONS = {
-  enabled: true,
+  enabled: false, // hat removed from the site at the owner's request, 25 Dec 2026
 } as const;
 
 /**

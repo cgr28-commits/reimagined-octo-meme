@@ -1,13 +1,13 @@
-import { withBasePath } from '@/lib/paths';
+import { desktopVehicleSources, type VehicleArtId } from '@/lib/vehicle-art-sources';
 
 /** Picture sources apply at desktop widths only; existing mobile fallbacks stay untouched. */
 export default function DesktopVehicleSources({ vehicle, sizes = '100vw' }: {
-  vehicle: 'saloon' | 'estate' | 'executive' | 'minibus';
+  vehicle: VehicleArtId;
   sizes?: string;
 }) {
-  const asset = vehicle === 'executive' ? 'business-class' : vehicle;
-  return <>{(['avif', 'webp'] as const).map(format => (
-    <source key={format} media="(min-width: 1024px)" type={`image/${format}`} sizes={sizes}
-      srcSet={[640, 960, 1600].map(width => `${withBasePath(`/images/vehicles/desktop/${asset}-${width}.${format}`)} ${width}w`).join(', ')} />
+  // Keys stay "avif" and "webp", as before, so the pages built ahead of time come out byte for byte the same.
+  return <>{desktopVehicleSources(vehicle, sizes).map(source => (
+    <source key={source.type.replace('image/', '')} media={source.media} type={source.type} sizes={source.sizes}
+      srcSet={source.srcSet} />
   ))}</>;
 }

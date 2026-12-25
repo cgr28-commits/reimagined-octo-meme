@@ -2,6 +2,7 @@
 
 import Image from "next/image";
 import DesktopVehicleSources from "./DesktopVehicleSources";
+import { quoteArtDesktopSizes, vehicleQuoteArtSources, type VehicleArtSize } from "@/lib/vehicle-art-sources";
 
 /**
  * Source canvases are all 1400×700, but the cars occupy different fractions
@@ -30,8 +31,10 @@ export function VehicleQuoteArt({
   vehicle: VehicleArtId;
   src: string;
   alt: string;
-  size: "option" | "result";
+  size: VehicleArtSize;
 }) {
+  // The same list warmVehicleQuoteArt() fetches from, so the files fetched ahead are the files shown.
+  const [cardSource] = vehicleQuoteArtSources(vehicle, src, size);
   const frame =
     size === "option"
       ? "relative h-[3.35rem] w-[6.4rem] shrink-0"
@@ -45,12 +48,12 @@ export function VehicleQuoteArt({
       <picture className="contents">
         {/* Phones and tablets: tightly cropped, higher-resolution transparent pictures (14 Nov 2026). */}
         <source
-          media="(max-width: 1199px)"
-          srcSet={`${src.replace(/\.webp$/, "-card-600.webp")} 600w, ${src.replace(/\.webp$/, "-card-1200.webp")} 1200w`}
-          sizes="(max-width: 1199px) 22rem"
-          type="image/webp"
+          media={cardSource.media}
+          srcSet={cardSource.srcSet}
+          sizes={cardSource.sizes}
+          type={cardSource.type}
         />
-        <DesktopVehicleSources vehicle={vehicle} sizes={size === "option" ? "256px" : "(min-width: 1440px) 672px, 65vw"} />
+        <DesktopVehicleSources vehicle={vehicle} sizes={quoteArtDesktopSizes(size)} />
         <Image
           src={src}
           alt={alt}
@@ -58,8 +61,9 @@ export function VehicleQuoteArt({
           height={700}
           className={`h-full w-full max-w-none object-contain object-center ${VEHICLE_ART_SCALE[vehicle]} lg:scale-100 lg:translate-y-0`}
           sizes={size === "option" ? "184px" : "184px"}
-          priority={size === "result"}
-          loading={size === "option" ? "eager" : undefined}
+          // Not `priority`: that preloads `src`, the plain fallback file, which no current browser shows here.
+          loading="eager"
+          fetchPriority={size === "result" ? "high" : undefined}
         />
       </picture>
     </span>

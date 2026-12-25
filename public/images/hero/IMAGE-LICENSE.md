@@ -26,3 +26,7 @@ Other files in this folder have no recorded source; see the photography review b
   under the same licence): the credited photos in their own daylight and sky, reframed and colour-graded (the -960 files more strongly: deeper blue sky, warm light). The
   Newry sky/left edge and the Big Fish left edge/paving are extended from the photo itself. Credited at /photo-credits/.
   -960 is 3:2 for phones and tablets; -1280 (the desktop name HeroSlideshow asks for) is 1920x1080.
+
+- mobile-belfast-dublin-airports-dusk.* (phone homepage hero, 25 December 2026): a composite made at the owner's request
+  from d3-concept-belfast-international.jpg and d3-concept-dublin-airport.jpg, both already used on the airport pages.
+  Toned down for a more natural look. The two source images have no recorded origin (see above).
