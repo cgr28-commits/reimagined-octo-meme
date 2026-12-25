@@ -11,6 +11,34 @@ export const MEET_GREET_DRIVER_NOTE =
 
 export type MeetGreetAirportCode = "BFS" | "BHD" | "DUB";
 
+/**
+ * How a paid Meet & Greet pickup is priced while the Belfast terminal charge is part of every
+ * standard fare (owner switch "Always include Belfast airport access charges"):
+ * - "on-top": the terminal charge stays and the Meet & Greet price is added to the standard quoted
+ *   fare (owner, 25 Dec 2026).
+ * - "replaces-terminal-access": Meet & Greet takes the place of that pickup's terminal charge
+ *   (owner, 19 Dec 2026).
+ * With the switch off, and at Dublin, the two rules give the same amounts.
+ */
+export type MeetGreetPricingRule = "on-top" | "replaces-terminal-access";
+
+/**
+ * The rule a price follows when none is named. The payment handler always names one (below), so
+ * this is what the website shows and what saved quotes and the owner's quote tools work out.
+ * Step 1 of the 25 Dec 2026 change leaves it as it was: no price changes until the website
+ * switches in step 2 (docs/meet-greet-on-top.md).
+ */
+export const MEET_GREET_PRICING_RULE: MeetGreetPricingRule = "replaces-terminal-access";
+
+/**
+ * Sent with a payment request by a page that totals Meet & Greet on top of the terminal charge.
+ * The payment handler then works the amount out by that rule. A page that does not send it is
+ * charged by the rule it totalled with, "replaces-terminal-access", so a page that was open
+ * across a release is charged the price it showed instead of being refused.
+ * The marker selects a rule. It never carries an amount.
+ */
+export const MEET_GREET_PRICING_ON_TOP = "on-top-of-terminal-access-v1";
+
 export type AirportAccessChoice = "express" | "free" | "meet-greet";
 
 export type TerminalAccessChoices = Partial<Record<string, AirportAccessChoice>>;
@@ -191,8 +219,13 @@ export type QuotedAirportAccessLeg = {
   service: "pick-up" | "drop-off";
   airportCode: string;
   option: AirportAccessChoice;
+  /**
+   * Terminal access charged on this visit. On a Meet & Greet pickup priced "on-top" it is the
+   * always-included terminal charge, which stays in the fare; under the earlier rule it is 0.
+   */
   expressFeeGbp: number;
   meetGreetFeeGbp: number;
+  /** Terminal access plus Meet & Greet for this visit. */
   chargeGbp: number;
 };
 
@@ -237,11 +270,19 @@ export function quoteAirportAccessCharges(input: {
   /** Owner Terminal Access settings; alwaysIncluded adds the charge to every Belfast visit. */
   terminalAccessFees?: { bfsGbp: number; bhdGbp: number; alwaysIncluded?: boolean };
   visitChoices?: TerminalAccessChoices;
+  /**
+   * Named only by the payment handler, from the paying page's marker (MEET_GREET_PRICING_ON_TOP).
+   * Left out everywhere else, which gives MEET_GREET_PRICING_RULE.
+   */
+  meetGreetRule?: MeetGreetPricingRule;
 }): QuotedAirportAccess {
   // Owner switch (19 Dec 2026): no free Long Stay option, so the terminal charge is always added.
-  // Meet & Greet stays an optional pickup upgrade (terminal access is part of it).
+  // Meet & Greet stays an optional pickup upgrade. Under "replaces-terminal-access" it takes the
+  // place of that pickup's terminal charge; under "on-top" (owner, 25 Dec 2026) the terminal charge
+  // stays and the Meet & Greet price is added to the standard quoted fare.
   // Business Class (meetGreetIncluded) already includes terminal access in its fare: never added.
   const alwaysIncluded = input.terminalAccessFees?.alwaysIncluded === true && !input.meetGreetIncluded;
+  const meetGreetOnTop = (input.meetGreetRule ?? MEET_GREET_PRICING_RULE) === "on-top";
   const expressLegs: ExpressLegChargeSnapshot[] = listTerminalAccessVisits(input).map(visit => {
     const prior = input.expressLegs?.find(row => airportVisitKey(row) === airportVisitKey(visit));
     return prior ?? { ...visit, selected: false, chargedFeeGbp: 0, feeGbp: visit.airportCode === "BFS" ? DEFAULT_TERMINAL_ACCESS_FEES.bfsGbp : DEFAULT_TERMINAL_ACCESS_FEES.bhdGbp };
@@ -259,7 +300,9 @@ export function quoteAirportAccessCharges(input: {
     const configured = visit.airportCode === "BFS"
       ? input.terminalAccessFees?.bfsGbp : input.terminalAccessFees?.bhdGbp;
     const terminalFee = configured == null ? mandatoryTerminalFeeGbp(visit) : roundGbp(Math.max(0, configured));
-    const expressFeeGbp = option === "express" ? terminalFee : 0;
+    // "on-top": the terminal charge that is part of every standard fare stays when Meet & Greet is added.
+    const terminalStaysWithMeetGreet = option === "meet-greet" && alwaysIncluded && meetGreetOnTop;
+    const expressFeeGbp = option === "express" || terminalStaysWithMeetGreet ? terminalFee : 0;
     const meetGreetFee = option === "meet-greet" && !input.meetGreetIncluded
       ? meetGreetFeeGbp(visit.airportCode, input.fees) : 0;
     legs.push({ leg: visit.leg, service: visit.service, airportCode: visit.airportCode, option, expressFeeGbp, meetGreetFeeGbp: meetGreetFee,
