@@ -462,9 +462,23 @@ export const MEET_GREET_BENEFITS = ["Your driver meets you inside arrivals", "A 
 
 /** Checkout choice: short, premium-arrival wording. Flight monitoring is included with every transfer, so it is not listed here. */
 export const MEET_GREET_CHECKOUT_BENEFITS = ["Your driver waiting inside arrivals", "Personalised name board", "Assistance with your luggage", "Escort directly to your vehicle"];
-/** What a standard (no Meet & Greet) airport pickup involves, per airport. */
-export function standardPickupExplanation(airportCode: string | null | undefined): string {
+/**
+ * What a standard (no Meet & Greet) airport pickup involves, per airport.
+ *
+ * Owner, 25 Dec 2026: "All collections now are from the paid locations not long stay". While the
+ * Belfast terminal charge is always part of the fare (owner switch "Always include Belfast airport
+ * access charges"), the standard pickup is the paid pickup area close to the terminal, in the words
+ * the checkout already uses for it. The Long Stay collection point is named only while the free
+ * option is still offered (switch off).
+ */
+export function standardPickupExplanation(
+  airportCode: string | null | undefined,
+  options: { terminalIncluded?: boolean } = {},
+): string {
   const tail = "Flight monitoring and up to 60 minutes’ free waiting are included either way.";
+  if (options.terminalIncluded === true && (airportCode === "BFS" || airportCode === "BHD")) {
+    return `Standard pickup: meet your driver at the designated pickup area, close to the terminal. ${tail}`;
+  }
   if (airportCode === "BFS") return `Standard pickup: meet your driver at the Long Stay collection point, about a 4 minute walk from the terminal. ${tail}`;
   if (airportCode === "BHD") return `Standard pickup: meet your driver at the Long Stay collection point, about a 5–10 minute walk from the terminal. ${tail}`;
   // Dublin: the existing standard collection instruction (airport-pickup-reminder.ts) is to wait in

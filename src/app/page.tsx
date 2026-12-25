@@ -18,6 +18,7 @@ import ChauffeurSection from "@/components/ChauffeurSection";
 import EmergePromoCard from "@/components/EmergePromoCard";
 import Footer from "@/components/Footer";
 import { HOMEPAGE_SEO_DESCRIPTION, HOMEPAGE_SEO_TITLE, SERVICE_FLAGS, SITE } from "@/lib/data";
+import { HOMEPAGE_DESKTOP_HERO } from "@/lib/homepage-desktop-hero";
 import { HOMEPAGE_PHONE_HERO_PRELOAD } from "@/lib/homepage-hero-preload";
 import { absoluteSiteUrl, withBasePath } from "@/lib/paths";
 import { isChristmasVideoLive } from "@/lib/seasonal";
@@ -67,8 +68,10 @@ export default function Home() {
       <Header />
       <main className="overflow-x-clip">
         {/* Desktop (1200px+): no rotating boxes; the wording has more room and the quote tool
-            sits lower and bigger (owner, 17 Nov 2026). Phones and tablets are unchanged. */}
-        <HeroSlideshow homepageQuickPicks desktopRoomy />
+            sits lower and bigger (owner, 17 Nov 2026). Phones and tablets are unchanged.
+            The desktop photograph is the home page's own (owner, 25 Dec 2026): Belfast International with
+            Dublin Airport. Other pages keep the shared default. See src/lib/homepage-desktop-hero.ts. */}
+        <HeroSlideshow homepageQuickPicks desktopRoomy heroBackground={HOMEPAGE_DESKTOP_HERO} />
         {/* "Book. Stay informed. Relax." driver updates showcase, directly below the quote
             calculator (owner, 12 Dec 2026). Replaces the Stay Connected card further down. */}
         <DriverUpdatesShowcase />

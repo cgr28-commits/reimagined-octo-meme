@@ -2158,7 +2158,11 @@ async function replyWithPickupInfo(
   }
 
   const next = upcomingAirportCollections(bookings)[0];
-  const info = next ? buildWhatsAppPickupInfo(next) : null;
+  // Owner, 25 Dec 2026: a Belfast pickup booked with the free option is collected from the paid
+  // pickup area while the switch is on, so the assistant says what the collection email says.
+  const info = next
+    ? buildWhatsAppPickupInfo({ ...next, terminalAccessAlwaysIncluded: await whatsAppBelfastTerminalAccessIncluded(store) })
+    : null;
   logEvent("whatsapp_pickup_info", phone, { byRef: Boolean(bookingRef), found: Boolean(info) });
   if (!info) {
     await reply(
