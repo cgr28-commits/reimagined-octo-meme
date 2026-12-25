@@ -7,7 +7,7 @@
  * that goes with it, and its phone breakpoint. scripts/check-homepage-load-speed.ts fails if they drift.
  */
 export const HOMEPAGE_PHONE_HERO_PRELOAD = {
-  href: "/images/hero/mobile-dublin-airport-dusk.avif",
+  href: "/images/hero/mobile-belfast-dublin-airports-dusk.avif",
   type: "image/avif",
   media: "(max-width: 767.98px)",
 } as const;
