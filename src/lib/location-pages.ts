@@ -132,12 +132,12 @@ const AIRPORT_PAGES_ALL: AirportPage[] = [
       {
         question: "Is the airport drop-off or pick-up charge included?",
         answer:
-          "Yes. Your fixed quote includes the applicable Express Drop-Off or Express Pick-Up charge at Belfast International. Where there is an area with no airport charge, the quote lets you choose that instead and the Express charge is removed from your total.",
+          "Yes. Your fixed quote includes the applicable Express Drop-Off or Express Pick-Up charge at Belfast International.",
       },
       {
         question: "Where will my driver meet me at Belfast International Airport?",
         answer:
-          "There is no airport pickup charge when your driver meets you at the Long Stay car park. If you would rather be collected right beside the terminal, choose the Express Pick-Up option in the quote and the airport's charge is included in your fixed price. Your booking confirmation gives the exact collection point and your driver contacts you on the day. Business Class pickups include Meet & Greet with a name board in arrivals. Please follow the instructions for your booking rather than heading to the public taxi rank.",
+          "Your driver meets you at the Express Pick-Up area beside the terminal, and the airport's charge for it is included in your fixed price. Your booking confirmation gives the exact collection point and your driver contacts you on the day. Business Class pickups include Meet & Greet with a name board in arrivals. Please follow the instructions for your booking rather than heading to the public taxi rank.",
       },
       {
         question: "Is Belfast International the same as Belfast Airport?",
@@ -241,7 +241,7 @@ const AIRPORT_PAGES_ALL: AirportPage[] = [
       {
         question: "Is the Express Drop-Off or Pick-Up charge included?",
         answer:
-          "Yes. Your fixed quote includes the applicable Express Drop-Off or Express Pick-Up charge at George Best Belfast City Airport. Where the airport offers a designated free drop-off or pick-up area, the quote lets you choose that instead and the Express charge is removed from your total.",
+          "Yes. Your fixed quote includes the applicable Express Drop-Off or Express Pick-Up charge at George Best Belfast City Airport.",
       },
       {
         question: "Where will my driver meet me at Belfast City Airport?",

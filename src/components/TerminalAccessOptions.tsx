@@ -68,7 +68,7 @@ export default function TerminalAccessOptions(props: Props) {
           <span className="col-span-2 font-semibold">No thanks, standard airport pickup</span>
         </label>
       </div>
-      <p className="text-[11px] leading-snug text-white/75">{standardPickupExplanation(airportCode)}</p>
+      <p className="text-[11px] leading-snug text-white/75" data-standard-pickup-note>{standardPickupExplanation(airportCode, { terminalIncluded })}</p>
       {decisionError && !decided && <p role="alert" className="text-xs text-red-300">Please choose an option to continue.</p>}
     </fieldset>}
     {pickup && !requireDecision && <label className={card(meetGreet)} data-access-option="meet-greet" data-offered-at-vehicle-step={meetGreetOfferedEarlier ? "true" : undefined}>

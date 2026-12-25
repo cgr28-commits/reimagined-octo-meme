@@ -24,6 +24,11 @@ type Props = {
    * Narrower screens keep the img as a transparent pixel.
    */
   loadFromMinWidth?: number;
+  /**
+   * How wide the photograph is drawn, for the browser to choose a file by. Defaults to the full window width
+   * ("100vw"), which is what every hero used before this option existed.
+   */
+  sizes?: string;
 };
 
 function srcSet(baseName: string, ext: "avif" | "webp" | "jpg", widths: readonly number[]): string {
@@ -41,6 +46,7 @@ export default function OptimizedHeroPicture({
   height = 1080,
   widths = DEFAULT_WIDTHS,
   loadFromMinWidth,
+  sizes = "100vw",
 }: Props) {
   const fallbackWidth = widths[widths.length - 1] ?? 1920;
   const set = (ext: "avif" | "webp" | "jpg") => srcSet(baseName, ext, widths);
@@ -49,16 +55,16 @@ export default function OptimizedHeroPicture({
 
   return (
     <picture>
-      <source {...(media ? { media } : {})} type="image/avif" srcSet={set("avif")} sizes="100vw" />
-      <source {...(media ? { media } : {})} type="image/webp" srcSet={set("webp")} sizes="100vw" />
-      {desktopOnly ? <source media={media} srcSet={set("jpg")} sizes="100vw" /> : null}
+      <source {...(media ? { media } : {})} type="image/avif" srcSet={set("avif")} sizes={sizes} />
+      <source {...(media ? { media } : {})} type="image/webp" srcSet={set("webp")} sizes={sizes} />
+      {desktopOnly ? <source media={media} srcSet={set("jpg")} sizes={sizes} /> : null}
       <img
         src={
           desktopOnly
             ? TRANSPARENT_PIXEL
             : withBasePath(`/images/hero/optimized/${baseName}-${fallbackWidth}.jpg`)
         }
-        {...(desktopOnly ? {} : { srcSet: set("jpg"), sizes: "100vw" })}
+        {...(desktopOnly ? {} : { srcSet: set("jpg"), sizes })}
         width={width}
         height={height}
         alt={alt}

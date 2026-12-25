@@ -91,6 +91,19 @@ Search Console. Quote-result wording C1/C2 (PR #1290) is a separate conversion c
   "Pre-booked private transfers to Belfast International, George Best Belfast City and Dublin Airport, across Northern
   Ireland and Ireland." Only that line changed. Homepage Search Console comparisons start from its live date.
 
+**Airport pickup wording (owner, 25 Dec 2026):** a limited exception to correct statements that stopped being true
+when Belfast airport access became part of every fare. Owner: "All collections now are from the paid locations not
+long stay" and, asked about the pages under the freeze, "Regardless of freeze I want it all corrected". Five passages
+only: two paragraphs of the Belfast International page's own section (`src/app/airports/[slug]/page.tsx`) and three
+FAQ answers in `src/lib/location-pages.ts` (two for Belfast International, one for Belfast City, the last also shown
+on `/airport-transfer-prices/`). Each loses the claim that a free Long Stay or free-area pickup can be chosen in the
+quote. No title, meta description, H1, H2, URL, canonical, internal link or FAQ question changes; the FAQ answers also
+appear in those pages' FAQ structured data. Exact before/after wording and the live date are recorded in the pull
+request (#1328), so the change can be measured in Search Console. These pages are static and do not follow the
+dashboard switch "Always include Belfast airport access charges": if the owner turns it off, a free pickup is offered
+again and these passages need his review. The wider freeze and the 7 January review stay in place for every other
+proposal.
+
 **Concerts & Events (owner, 7–8 Dec 2026):** the freeze is lifted only for (1) the artist / tour landing
 pages the owner publishes himself from Owner Dashboard → Tour pages, and (2) the `/events/` meta description
 used while the Events request pages are switched on (its title and H1 do not change). Both are off until the

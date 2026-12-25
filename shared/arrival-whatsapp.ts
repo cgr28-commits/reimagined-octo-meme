@@ -145,6 +145,8 @@ export function buildArrivedPickupWhatsAppMessage(options: {
   expressDropOffAirport?: string | null;
   expressDropOffFee?: number | null;
   dublinArrivalTerminal?: "T1" | "T2" | string | null;
+  /** Owner switch "Always include Belfast airport access charges" when the message is built. */
+  terminalAccessAlwaysIncluded?: boolean | null;
   /** Already resolved from the authenticated session. Request fields cannot set this. */
   authenticatedRole?: "owner" | "driver" | string | null;
   /** @deprecated Ignored. A request parameter must not switch the voice. */
@@ -165,6 +167,7 @@ export function buildArrivedPickupWhatsAppMessage(options: {
     expressDropOffAirport: options.expressDropOffAirport,
     expressDropOffFee: options.expressDropOffFee,
     dublinArrivalTerminal: options.dublinArrivalTerminal,
+    terminalAccessAlwaysIncluded: options.terminalAccessAlwaysIncluded,
   };
   if (resolvedWhatsAppVoice(options) === "driver") {
     return buildArrivedDriverVoiceWhatsAppMessage(booking);

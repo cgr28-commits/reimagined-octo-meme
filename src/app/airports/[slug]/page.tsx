@@ -272,8 +272,7 @@ export default async function AirportTransferPage({ params }: Props) {
               <div>
                 <h2 className="text-lg font-bold text-white">Aldergrove Airport pickups and where to meet your driver</h2>
                 <p className="mt-3 text-sm leading-relaxed text-white/70">
-                  There is no airport pickup charge when your driver meets you at the Long Stay car park. If you would
-                  rather be collected beside the terminal, choose Express Pick-Up in the quote and the airport&apos;s charge is included in your fixed price.
+                  Your driver meets you at the Express Pick-Up area beside the terminal, and the airport&apos;s charge for it is included in your fixed price.
                   Collect your luggage first, then follow the collection instructions in your booking confirmation.
                   Business Class airport pickups include Meet &amp; Greet with a name board in arrivals.
                 </p>
@@ -317,8 +316,7 @@ export default async function AirportTransferPage({ params }: Props) {
                 <p className="mt-3 text-sm leading-relaxed text-white/70">
                   Enter your pickup and destination, travel date, time, passengers and suitcases, then choose
                   “Get My Fixed Price”. You see the total for each suitable vehicle before you book. The breakdown shows
-                  any airport access charge separately, and it is already included in the total. Where the quote
-                  offers an area with no airport charge, choosing it removes the Express charge. Read more about{" "}
+                  any airport access charge separately, and it is already included in the total. Read more about{" "}
                   <Link href="/airport-transfer-prices/" className="text-emerald underline underline-offset-4">how airport transfer prices work</Link>.
                 </p>
               </div>
