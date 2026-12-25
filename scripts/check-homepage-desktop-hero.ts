@@ -13,7 +13,7 @@
  *    are separate pictures.
  * 6. The picture is recorded in IMAGE-LICENSE.md, and the two scripts that make it are present and agree on the widths.
  * 7. The width hint (`sizes`): the photograph is taken as window-wide only from the width where the desktop layout
- *    shows it, so a tablet, which fetches it without showing it, is never sent a copy wider than 1280, and a
+ *    shows it, so a tablet, which fetches it without showing it, is sent the smallest copy and no other, and a
  *    full-size monitor still gets the 1920 one. Pages that pass no hint keep "100vw".
  *
  * Run: npm run test:safe -- scripts/check-homepage-desktop-hero.ts
@@ -189,12 +189,12 @@ function chosen(windowWidth: number, pixelRatio: number, desktopFrom: number, be
       new RegExp(`@media \\(max-width: ${String(desktopFrom - 0.02).replace(".", "\\.")}px\\) \\{\\s*html\\[data-mobile-d3\\] \\.homepage-hero-media \\{ display: none !important; \\}`).test(code("src/app/globals.css")),
       `tablets below ${desktopFrom}px no longer hide the desktop photograph (globals.css): the small width hint assumes they do`,
     );
-    // Tablets fetch it without showing it: never more than the 1280 copy, at any width or pixel ratio up to 2.
-    for (const pixelRatio of [1, 1.5, 2]) {
+    // Tablets fetch it without showing it: the smallest copy and no other, at any width and any pixel ratio up to 3.
+    for (const pixelRatio of [1, 1.5, 2, 3]) {
       for (let windowWidth = 768; windowWidth < desktopFrom; windowWidth += 1) {
         const file = chosen(windowWidth, pixelRatio, desktopFrom, belowWidth);
-        if (file > 1280) {
-          check(false, `a ${windowWidth}px tablet at pixel ratio ${pixelRatio} would download the ${file} copy of a picture it does not show`);
+        if (file !== widths[0]) {
+          check(false, `a ${windowWidth}px tablet at pixel ratio ${pixelRatio} would download the ${file} copy of a picture it does not show, not the smallest (${widths[0]})`);
           break;
         }
       }
