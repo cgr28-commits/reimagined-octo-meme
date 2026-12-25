@@ -54,8 +54,12 @@ type Props = {
     dropoffPlace: SelectedPlace;
     dropoffHint?: string;
   };
-  /** Landing pages: this page's own hero background photo (768px+). Default: Belfast International. */
-  heroBackground?: { baseName: string; widths: readonly number[] };
+  /**
+   * Landing pages: this page's own hero background photo (768px+). Default: Belfast International.
+   * `sizes` (optional) tells the browser how wide the photo is drawn so it can choose a file; left out, the
+   * photo is taken to fill the window ("100vw"), as it always has.
+   */
+  heroBackground?: { baseName: string; widths: readonly number[]; sizes?: string };
   /**
    * Dev-only: absolute or site-root URL for a full-bleed hero photo (all viewports).
    * When set, replaces OptimizedHeroPicture so concept packs can be reviewed without
@@ -189,6 +193,7 @@ export default function HeroSlideshow({ heading, headingSubject, intro, introFro
             width={1280}
             height={720}
             loadFromMinWidth={photoAllViewports ? undefined : 768}
+            sizes={heroBackground?.sizes}
             className="homepage-hero-photo hero-photo absolute inset-0 h-full w-full object-cover"
           />
         )}
