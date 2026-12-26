@@ -99,6 +99,8 @@ type Scenario = {
   pricingFails?: boolean;
   /** The time on the clock. Usual: 10:48. */
   now?: Date;
+  /** His minimum notice in hours. Usual: 2. */
+  noticeHours?: number;
 };
 
 function pricingFor(scenario: Scenario) {
@@ -120,6 +122,20 @@ export const SCENARIOS: Scenario[] = [
     title: "“Rest of today” pressed, with a saved block at noon",
     rules: [restOfToday],
     periods: [period("own-noon", `${TODAY}T12:00`, `${TODAY}T12:30`, { note: "Unavailable" })],
+  },
+  {
+    id: "overlapping",
+    title: "Two overlapping blocks and a saved block across their end",
+    rules: [ownerRule("overlap-a", `${TODAY}T09:00`, `${TODAY}T12:00`, "unavailable"), ownerRule("overlap-b", `${TODAY}T11:30`, `${TODAY}T14:00`, "unavailable")],
+    periods: [period("overlap-saved", `${TODAY}T12:20`, `${TODAY}T18:00`, { note: "Unavailable" })],
+  },
+  {
+    id: "across-midnight",
+    title: "Blocked at 23:30 until noon tomorrow, 12 hours’ notice",
+    rules: [ownerRule("across-midnight", `${TODAY}T23:30`, `${TOMORROW}T12:00`, "unavailable")],
+    periods: [],
+    now: parseLondonLocalDateTime(TODAY, "23:30")!,
+    noticeHours: 12,
   },
   { id: "request-only", title: "Saloon and Estate on request only", rules: [requestOnlyUntilThree], periods: [] },
   {
@@ -154,18 +170,24 @@ function expected(scenario: Scenario) {
     rules: scenario.rules,
     periods: scenario.fails ? null : scenario.periods,
     selling: scenario.pricingFails ? null : ownerVehiclesSelling(pricingFor(scenario)),
-    notice: { noticeHours: 2, leadHours: 1 },
+    notice: { noticeHours: scenario.noticeHours ?? 2, leadHours: 1 },
     settled: true,
     now: scenario.now ?? NOW,
   });
+  const rows = overview.vehicles.map((vehicle) => ({ key: vehicle.key, label: vehicle.label, state: vehicle.offered ? vehicle.state : "not_offered",
+    text: vehicle.offered ? [vehicle.label, vehicle.sellingLabel, vehicle.statusText].filter(Boolean).join(" ") : `${vehicle.label} ${vehicle.sellingLabel}`,
+  }));
+  const exceptions = overview.requests.length
+    ? ["🟡 Exceptions requiring your approval Saloon and Estate pickups", ...overview.requests.map((line) => `${line.times} — ${line.need}`)].join(" ")
+    : "";
   return {
     overall: overview.overall,
     headline: overview.headline,
-    detail: overview.detail,
-    requestNote: overview.requestNote ?? "",
-    rows: overview.vehicles.map((vehicle) => ({ key: vehicle.key, label: vehicle.label, state: vehicle.offered ? vehicle.state : "not_offered",
-      text: vehicle.offered ? [vehicle.label, vehicle.sellingLabel, vehicle.statusText].filter(Boolean).join(" ") : `${vehicle.label} ${vehicle.sellingLabel}`,
-    })),
+    note: overview.note ?? "",
+    exceptions,
+    /** Every word of the summary, in order: the page and the Jobs card must both show exactly this. */
+    text: [overview.headline, overview.note, ...rows.map((row) => row.text), exceptions].filter(Boolean).join(" "),
+    rows,
     vehicleOnlyRestriction: overview.vehicleOnlyRestriction,
     ownerDiaryState: overview.ownerDiaryState,
   };
@@ -189,7 +211,7 @@ function answer(pathname: string, scenario: Scenario): unknown {
         unavailablePeriods: scenario.periods,
         activeUnavailablePeriods: scenario.periods,
         activeCount: scenario.periods.length,
-        minimumBookingNoticeHours: 2,
+        minimumBookingNoticeHours: scenario.noticeHours ?? 2,
         minibusMinimumBookingNoticeHours: 12,
         minimumShortNoticeLeadHours: 1,
         shortNoticeConfirmationWindowHours: 4,
@@ -266,6 +288,8 @@ function page(): string {
   return `<!doctype html><html lang="en-GB"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Availability by vehicle (isolated harness)</title>
+<script>/* Below 1200 px the site switches to its light phone and tablet design (src/app/layout.tsx). */
+(()=>{const q=matchMedia("(max-width: 1199.98px)"),on=()=>{for(const n of ["data-mobile-light","data-mobile-d3"])document.documentElement.toggleAttribute(n,q.matches)};on();q.addEventListener("change",on)})()</script>
 <style>${font}:root{--font-manrope:"Manrope"}</style>
 <link rel="stylesheet" href="/harness/site.css">
 </head><body class="overflow-x-clip antialiased">

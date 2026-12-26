@@ -7,10 +7,11 @@ const DOT: Record<CurrentAvailabilityState, string> = {
   unavailable: "bg-red-400",
 };
 
+/* The second colour is for the pale boxes phones and tablets use (html[data-mobile-light]). */
 const TONE: Record<CurrentAvailabilityState, string> = {
-  available: "text-emerald",
-  request_only: "text-amber-200",
-  unavailable: "text-red-200",
+  available: "text-emerald [html[data-mobile-light]_&]:!text-[#17692a]",
+  request_only: "text-amber-200 [html[data-mobile-light]_&]:!text-[#7a4b00]",
+  unavailable: "text-red-200 [html[data-mobile-light]_&]:!text-[#b42318]",
 };
 
 /**

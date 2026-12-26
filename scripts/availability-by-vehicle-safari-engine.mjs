@@ -62,8 +62,7 @@ const CARD = "[data-owner-live-availability]";
 const READ = `const box = document.querySelector(arguments[0]);
   const lines = [...box.querySelectorAll("p")].map((p) => p.innerText);
   return { state: box.getAttribute("data-availability-state"), lines, text: box.innerText,
-    detail: box.querySelector("[data-owner-availability-detail]")?.innerText ?? "",
-    requests: [...box.querySelectorAll("[data-owner-availability-requests]")].map((p) => p.innerText).join(" "),
+    exceptions: [...box.querySelectorAll("[data-owner-availability-exceptions]")].map((p) => p.innerText).join(" "),
     rows: [...document.querySelectorAll("[data-owner-vehicle-availability] li")].map((li) => ({ text: li.innerText, state: li.getAttribute("data-vehicle-state"), over: li.scrollWidth - li.clientWidth })),
     over: document.documentElement.scrollWidth - innerWidth, width: innerWidth, right: box.getBoundingClientRect().right,
     errors: window.pageErrors, outside: performance.getEntriesByType("resource").map((r) => r.name).filter((n) => !n.startsWith(location.origin) && !n.startsWith("data:")) };`;
@@ -97,14 +96,14 @@ try {
   session = created.sessionId;
   console.log(`Engine: ${created.capabilities.browserName} ${created.capabilities.browserVersion}; ${await run("return navigator.userAgent")}`);
 
-  for (const device of [{ name: "phone", width: 390, height: 844 }, { name: "laptop", width: 1280, height: 900 }]) {
+  for (const device of [{ name: "phone", width: 390, height: 844 }, { name: "tablet", width: 820, height: 1000 }, { name: "laptop", width: 1280, height: 900 }]) {
     phone = device.name === "phone";
     // The window has its own border: ask, measure the page, and correct once.
-    await call("POST", at("/window/rect"), { width: 1280, height: 900 });
+    await call("POST", at("/window/rect"), { width: phone ? 1280 : device.width, height: phone ? 900 : device.height });
     await call("POST", at("/url"), { url: `${PAGE}/?clock=fixed` });
     await wait(300);
     const first = await run("return [innerWidth, innerHeight]");
-    await call("POST", at("/window/rect"), { width: 1280 * 2 - first[0], height: 900 * 2 - first[1] });
+    await call("POST", at("/window/rect"), { width: (phone ? 1280 : device.width) * 2 - first[0], height: (phone ? 900 : device.height) * 2 - first[1] });
     await wait(300);
     await show("scenario=all-available");
     const width = await run("return innerWidth");
@@ -115,16 +114,15 @@ try {
       const tag = `${device.name} · ${scenario.title}`;
       const page = await open(`scenario=${scenario.id}`, STATUS);
       check(`${tag}: state and headline`, page.state === want.overall && squash(page.lines[0]) === `${ICON[want.overall]} ${want.headline}`, squash(page.lines[0]));
-      check(`${tag}: the line under it`, squash(page.detail) === want.detail, squash(page.detail));
-      check(`${tag}: the exception line`, squash(page.requests) === want.requestNote, page.requests || "none");
+      check(`${tag}: the words are exactly the status, the vehicles and any exceptions`, squash(page.text).startsWith(`Availability ${ICON[want.overall]} ${want.text}`), squash(page.text));
+      check(`${tag}: the exceptions section`, squash(page.exceptions) === want.exceptions, squash(page.exceptions) || "none");
       check(`${tag}: the vehicle rows`, page.rows.length === want.rows.length && page.rows.every((r, i) => squash(r.text) === want.rows[i].text && r.state === want.rows[i].state && r.over <= 1));
       check(`${tag}: nothing runs off the screen`, page.over <= 1 && page.right <= page.width + 1, `${page.over}px`);
       check(`${tag}: no page errors, nothing outside contacted`, !page.errors.length && !page.outside.length, [...page.errors, ...page.outside].join(" "));
       await picture(`${device.name}-${scenario.id}`);
 
       const card = await open(`scenario=${scenario.id}&view=card`, CARD);
-      check(`${tag}: the Jobs card says the same`, card.state === want.overall && squash(card.text).includes(want.detail) && squash(card.text).includes(want.headline)
-        && (want.requestNote ? squash(card.text).includes(want.requestNote) : !card.text.includes("can still be requested")) && card.over <= 1);
+      check(`${tag}: the Jobs card says the same`, card.state === want.overall && squash(card.text).replace(/^booking status/i, "Booking status") === `Booking status ${ICON[want.overall]} ${want.text} Open availability` && card.over <= 1);
       await picture(`${device.name}-${scenario.id}-card`);
     }
 
@@ -139,7 +137,7 @@ try {
     await wait(400);
     const jobs = await run(READ, CARD);
     check(`${device.name}: pressing “Rest of today” shows the block and the exception line on both tabs`,
-      squash(pressed.requests) === want.requestNote && jobs.state === "partial" && squash(jobs.text).includes(want.requestNote), jobs.state);
+      squash(pressed.exceptions) === want.exceptions && jobs.state === "partial" && squash(jobs.text).includes(want.text), jobs.state);
   }
 } finally {
   if (session) await call("DELETE", `/session/${session}`).catch(() => undefined);

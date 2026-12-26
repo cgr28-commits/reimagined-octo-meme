@@ -71,9 +71,19 @@ export function useOwnerAvailabilityStatus(ownerKey: string) {
     };
   }, [ownerKey, refresh]);
 
-  /** The dashboard's own save came back: show it at once, on both screens. */
-  const applySmart = useCallback((smart: SmartOpsState) => store.merge(ownerKey, { smart }, Date.now(), false), [ownerKey]);
-  const applySettings = useCallback((settings: BookingSettings) => store.merge(ownerKey, { settings }, Date.now(), false), [ownerKey]);
+  /**
+   * The dashboard's own save came back: show it at once, on both screens. The clock is read again too:
+   * a block pressed just after the minute changed starts in the new minute, and against the time of
+   * the last tick it would still look like a block that has not begun.
+   */
+  const applySmart = useCallback((smart: SmartOpsState) => {
+    store.merge(ownerKey, { smart }, Date.now(), false);
+    setNowMs(Date.now());
+  }, [ownerKey]);
+  const applySettings = useCallback((settings: BookingSettings) => {
+    store.merge(ownerKey, { settings }, Date.now(), false);
+    setNowMs(Date.now());
+  }, [ownerKey]);
 
   const now = useMemo(() => new Date(nowMs), [nowMs]);
   const fresh = isRecentlyLoaded(known.loadedAt, nowMs);
