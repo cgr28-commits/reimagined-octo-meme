@@ -135,6 +135,7 @@ async function main() {
     { name: "4 hours, pressed at 13:00", at: "2027-02-10T13:00:00Z", press: { kind: "hours", hours: 4 }, step: 15, after: "2027-02-10T17:15" },
     { name: "1 hour, pressed at 13:00", at: "2027-02-10T13:00:00Z", press: { kind: "hours", hours: 1 }, step: 15, after: "2027-02-10T15:15" },
     { name: "Rest of today, pressed overnight at 01:00", at: "2027-02-10T01:00:00Z", press: { kind: "rest_of_today" }, step: 60, after: null },
+    { name: "Until 07:45, pressed overnight at 01:00", at: "2027-02-10T01:00:00Z", press: { kind: "until", endLocal: "2027-02-10T07:45" }, step: 13, after: "2027-02-10T09:15", also: ["07:29", "07:30", "07:44"] },
     { name: "Until 12:00 tomorrow, pressed at 23:30", at: "2027-02-10T23:30:00Z", press: { kind: "until", endLocal: "2027-02-11T12:00" }, step: 60, after: "2027-02-11T14:00" },
     { name: "Rest of today in British Summer Time, pressed at 10:48", at: "2027-07-14T09:48:00Z", press: { kind: "rest_of_today" }, step: 60, after: "2027-07-15T09:00" },
   ];
@@ -168,6 +169,7 @@ async function main() {
         if (local >= end) break;
         pickups.push(local);
       }
+      for (const time of c.also ?? []) pickups.push(`${c.at.slice(0, 10)}T${time}`);
       // The minutes on either side of the lead time and of the notice.
       for (const minutes of [59, 60, 119, 120]) {
         const local = formatLondonLocalFromInstant(new RealDate(now + minutes * 60_000));

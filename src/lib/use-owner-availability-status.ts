@@ -86,7 +86,7 @@ export function useOwnerAvailabilityStatus(ownerKey: string) {
         periods: fresh && known.settings ? known.settings.unavailablePeriods || [] : null,
         selling: pricing ? ownerVehiclesSelling(pricing) : null,
         notice: known.settings?.minimumBookingNoticeHours && known.settings.minimumShortNoticeLeadHours
-          ? { noticeHours: known.settings.minimumBookingNoticeHours, leadHours: known.settings.minimumShortNoticeLeadHours }
+          ? { noticeHours: known.settings.minimumBookingNoticeHours, leadHours: known.settings.minimumShortNoticeLeadHours, morningStart: known.settings.ownerMorningStartTime }
           : null,
         settled,
         now,

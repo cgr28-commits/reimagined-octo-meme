@@ -26,7 +26,7 @@ import {
   filterUnavailablePeriodsForResource,
   type AvailabilityResource,
 } from "../../shared/availability-resource";
-import { classifyPickupLeadWindow, parseLondonLocalStored, type UnavailablePeriod } from "../../shared/booking-notice";
+import { classifyPickupLeadWindow, normalizeUnavailablePeriodMode, parseLondonLocalStored, type UnavailablePeriod } from "../../shared/booking-notice";
 import {
   describeUnavailableDate,
   formatLondonLocalFromInstant,
@@ -36,6 +36,7 @@ import {
   type SmartAvailabilityRule,
 } from "../../shared/smart-availability";
 import { businessClassInstantFromMiles, type OwnerPricingSettings } from "../../shared/owner-pricing-config";
+import { ownerMorningStartMinutes, setOwnerMorningStart } from "../../shared/owner-morning-start";
 import { addDaysYmd } from "../../shared/upcoming-jobs";
 
 export type OwnerVehicleKey = "saloon" | "estate" | "minibus" | "executive";
@@ -326,13 +327,26 @@ export function resolveCurrentAvailabilityStatusByVehicle(input: {
 
 const MINUTE_MS = 60_000;
 
+/** Longer than any journey offered online: a saved block starting later than this cannot affect one. */
+const LONGEST_JOURNEY_MS = 6 * 60 * MINUTE_MS;
+
+/** Pickups from `from` (included) to `to` (not). `finishBy`: when the next saved block starts, if a journey could run into it. */
+export type OwnerRequestWindow = { from: string; to: string; finishBy: string | null };
+
 /**
  * A quick block or rule does not stop a short-notice Saloon or Estate request: inside the owner's
  * minimum notice the website sends it to him to approve (`decideCustomerSmartAvailabilityGate`). A
  * saved "no availability" period does stop it, and so does a pickup that is too soon. Returns the
- * pickup times that get through the block now running, as runs: `from` included, `to` not.
- * Overnight the run is longer than the notice, so it is worked out with the website's own rule
- * instead of being written as a number of hours. Reads only; nothing here changes what is allowed.
+ * pickup times that get through the block now running.
+ *
+ * Worked out with the website's own rule, to the minute, because customers can choose any minute.
+ * Asking about every minute is slow on a phone, so the block is cut at every moment the answer can
+ * change: each whole hour from now (the lead time, the notice and the steps in how long the owner has
+ * to answer are all whole hours), midnight, and the start and end of each saved period. Inside a piece
+ * only one thing can still change it, once: the overnight rule, which turns pickups away until the
+ * owner has had time to answer in the morning. So the first and last minute of a piece say whether it
+ * changes, and halving finds the minute. A window of any length is found, however short.
+ * Reads only; nothing here changes what is allowed.
  */
 export function shortNoticeRequestsDuringBlock(input: {
   rules: SmartAvailabilityRule[];
@@ -340,13 +354,18 @@ export function shortNoticeRequestsDuringBlock(input: {
   legacyPeriods?: OwnerAvailabilityPeriod[] | null;
   noticeHours: number;
   leadHours: number;
+  /** When the owner starts approving in the morning, "HH:MM". Missing: 07:00, as on the website. */
+  morningStart?: string | null;
   now: Date;
-}): Array<{ from: string; to: string }> {
+}): OwnerRequestWindow[] {
   const periods = filterUnavailablePeriodsForResource(input.legacyPeriods, "owner");
   const ownerRules = { rules: input.rules, exceptions: input.exceptions ?? [], legacyPeriods: [] };
   const block = resolveCurrentAvailabilityStatus({ ...ownerRules, now: input.now });
   if (block.state !== "unavailable") return [];
-  const end = Math.min(block.untilLocal ? instantOf(block.untilLocal) : Infinity, input.now.getTime() + 36 * 3_600_000);
+  const nowMs = input.now.getTime();
+  const start = Math.ceil(nowMs / MINUTE_MS) * MINUTE_MS;
+  // Nothing later than the notice (48 hours at most) is a short-notice request.
+  const end = Math.min(block.untilLocal ? instantOf(block.untilLocal) : Infinity, start + 49 * 60 * MINUTE_MS);
 
   const requested = (at: number): boolean => {
     const pickup = new Date(at);
@@ -357,41 +376,53 @@ export function shortNoticeRequestsDuringBlock(input: {
     );
   };
 
-  // Customers can choose any minute, but asking about every minute is slow on a phone. Ask at each
-  // moment the answer can change and every hour between, then find the exact minute it changed.
-  const start = Math.ceil(input.now.getTime() / MINUTE_MS) * MINUTE_MS;
-  const moments = new Set<number>([start]);
-  for (let at = start; at < end; at += 60 * MINUTE_MS) moments.add(at);
-  for (const hours of [input.leadHours, input.noticeHours]) moments.add(start + hours * 60 * MINUTE_MS);
-  for (const period of periods) for (const local of [period.startLocal, period.endLocal]) moments.add(instantOf(local));
-  const ordered = [...moments].filter((at) => at >= start && at < end).sort((a, b) => a - b);
+  const cuts = new Set<number>([start, end]);
+  for (let at = start; at < end; at += 60 * MINUTE_MS) cuts.add(at);
+  const today = formatLondonLocalFromInstant(input.now).slice(0, 10);
+  for (let day = 1; day <= 3; day += 1) cuts.add(instantOf(`${addDaysYmd(today, day)}T00:00`));
+  for (const period of periods) for (const local of [period.startLocal, period.endLocal]) cuts.add(instantOf(local));
+  const ordered = [...cuts].filter((at) => at >= start && at <= end).sort((a, b) => a - b);
 
-  const runs: Array<{ from: string; to: string }> = [];
-  let from: number | null = null;
-  let previous: { at: number; open: boolean } | null = null;
-  const close = (to: number) => {
-    if (from !== null) runs.push({ from: formatLondonLocalFromInstant(new Date(from)), to: formatLondonLocalFromInstant(new Date(to)) });
-    from = null;
-  };
-  for (const at of ordered) {
-    const open = requested(at);
-    if (previous && open !== previous.open) {
-      let before = previous.at;
-      let after = at;
-      while (after - before > MINUTE_MS) {
-        const middle = before + Math.floor((after - before) / (2 * MINUTE_MS)) * MINUTE_MS;
-        if (requested(middle) === open) after = middle;
-        else before = middle;
+  // The morning start is one shared setting for every overnight rule: use his, then put it back.
+  const previousMorningStart = ownerMorningStartMinutes();
+  setOwnerMorningStart(input.morningStart);
+  const open: Array<{ from: number; to: number }> = [];
+  try {
+    const add = (from: number, to: number) => {
+      const last = open[open.length - 1];
+      if (last && last.to === from) last.to = to;
+      else open.push({ from, to });
+    };
+    for (let i = 0; i + 1 < ordered.length; i += 1) {
+      const from = ordered[i]!;
+      const to = ordered[i + 1]!;
+      const atFirst = requested(from);
+      const atLast = requested(to - MINUTE_MS);
+      if (atFirst && atLast) add(from, to);
+      if (atFirst === atLast) continue;
+      let same = from;
+      let changed = to - MINUTE_MS;
+      while (changed - same > MINUTE_MS) {
+        const middle = same + Math.floor((changed - same) / (2 * MINUTE_MS)) * MINUTE_MS;
+        if (requested(middle) === atFirst) same = middle;
+        else changed = middle;
       }
-      if (open) from = after;
-      else close(after);
-    } else if (!previous && open) {
-      from = at;
+      if (atFirst) add(from, changed);
+      else add(changed, to);
     }
-    previous = { at, open };
+  } finally {
+    setOwnerMorningStart(previousMorningStart);
   }
-  close(end);
-  return runs;
+
+  // The website refuses a journey that would still be running when a saved block starts.
+  const savedStarts = periods
+    .filter((period) => normalizeUnavailablePeriodMode(period.mode) === "no_availability")
+    .map((period) => period.startLocal);
+  return open.map((run) => ({
+    from: formatLondonLocalFromInstant(new Date(run.from)),
+    to: formatLondonLocalFromInstant(new Date(run.to)),
+    finishBy: savedStarts.filter((local) => instantOf(local) > run.from && instantOf(local) < run.to - MINUTE_MS + LONGEST_JOURNEY_MS).sort()[0] ?? null,
+  }));
 }
 
 /**
@@ -404,7 +435,7 @@ export function resolveOwnerAvailabilityView(input: {
   periods: OwnerAvailabilityPeriod[] | null;
   selling: OwnerVehiclesSelling | null;
   /** The owner's short-notice settings, from the same saved settings as the periods. */
-  notice?: { noticeHours: number; leadHours: number } | null;
+  notice?: { noticeHours: number; leadHours: number; morningStart?: string | null } | null;
   /** The first load has finished, whether it worked or not. */
   settled: boolean;
   now: Date;
@@ -432,10 +463,14 @@ export function resolveOwnerAvailabilityView(input: {
     : [];
   if (!requests.length) return overview;
   const today = formatLondonLocalFromInstant(input.now).slice(0, 10);
+  const times = joinNames(
+    requests.map((run) => {
+      const finish = run.finishBy ? ` (if the journey ends by ${untilLabel(run.finishBy, today)})` : "";
+      return `from ${untilLabel(run.from, today)} until ${untilLabel(run.to, today)}${finish}`;
+    }),
+  );
   return {
     ...overview,
-    requestNote: `Exception: Saloon and Estate pickups ${joinNames(
-      requests.map((run) => `from ${untilLabel(run.from, today)} until ${untilLabel(run.to, today)}`),
-    )} can still be requested, for you to approve.`,
+    requestNote: `Exception: Saloon and Estate pickups ${times} can still be requested, for you to approve.`,
   };
 }

@@ -83,6 +83,7 @@ const restOfToday = buildQuickBlockRule("rest_of_today", 0, NOW)!;
 /** Overnight the website takes a request for any time later the same day, so the exception line is longer. */
 const OVERNIGHT = parseLondonLocalDateTime(TODAY, "01:00")!;
 const restOfTodayOvernight = buildQuickBlockRule("rest_of_today", 0, OVERNIGHT)!;
+const untilQuarterToEight = ownerRule("until-quarter-to-eight", `${TODAY}T01:00`, `${TODAY}T07:45`, "unavailable");
 const requestOnlyUntilThree = ownerRule("request-until-three", `${TODAY}T09:00`, `${TODAY}T15:00`, "request_only");
 
 type Scenario = {
@@ -113,6 +114,13 @@ export const SCENARIOS: Scenario[] = [
   { id: "seven-seater-day", title: "7-Seater blocked for the day", rules: [], periods: [sevenSeaterDay] },
   { id: "rest-of-today", title: "“Rest of today” pressed", rules: [restOfToday], periods: [] },
   { id: "rest-of-today-overnight", title: "“Rest of today” pressed at 01:00", rules: [restOfTodayOvernight], periods: [], now: OVERNIGHT },
+  { id: "short-overnight", title: "Blocked from 01:00 until 07:45", rules: [untilQuarterToEight], periods: [], now: OVERNIGHT },
+  {
+    id: "saved-block-inside",
+    title: "“Rest of today” pressed, with a saved block at noon",
+    rules: [restOfToday],
+    periods: [period("own-noon", `${TODAY}T12:00`, `${TODAY}T12:30`, { note: "Unavailable" })],
+  },
   { id: "request-only", title: "Saloon and Estate on request only", rules: [requestOnlyUntilThree], periods: [] },
   {
     id: "mixed",

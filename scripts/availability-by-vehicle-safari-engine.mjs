@@ -70,8 +70,12 @@ const READ = `const box = document.querySelector(arguments[0]);
 // The browser's own window cannot be made as narrow as a phone, so the phone page is shown in a 390 px frame.
 let phone = false;
 const show = async (query) => {
+  await call("POST", at("/frame"), { id: null });
   await call("POST", at("/url"), { url: `${PAGE}/${phone ? "harness/phone" : ""}?clock=fixed&${query}` });
-  if (phone) await call("POST", at("/frame"), { id: 0 });
+  if (!phone) return;
+  // The frame can take a moment to exist after its page has loaded.
+  await until("return document.querySelector('iframe')?.contentDocument?.readyState === 'complete'", "the phone frame");
+  await call("POST", at("/frame"), { id: 0 });
 };
 const open = async (query, selector) => {
   await show(query);
