@@ -227,11 +227,68 @@ function OwnerGoogleAdsUploadSection({ ownerKey }: { ownerKey: string }) {
   );
 }
 
+type MultisourceInfo = {
+  url: string;
+  username: string;
+  password: string;
+  startDate: string | null;
+  lookbackDays: number;
+  rows: { transactionId: string; conversionTime: string; value: number; currency: string }[];
+  lastFetchedAt: string | null;
+};
+
+/**
+ * Second file for multi-source conversions on "Paid Booking" (owner decision, 5 Dec 2026).
+ * Read-only here: it is switched on only when the owner approves the migration plan.
+ */
+function OwnerMultisourceUploadSection({ ownerKey }: { ownerKey: string }) {
+  const [info, setInfo] = useState<MultisourceInfo | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    ownerInboxFetch<MultisourceInfo>(ownerKey, "/owner/ads-msc-feed")
+      .then(setInfo)
+      .catch((err) => setError(err instanceof Error ? err.message : "Could not load the multi-source file"));
+  }, [ownerKey]);
+
+  return (
+    <section
+      data-ads-multisource-feed="true"
+      className="space-y-3 rounded-2xl border border-white/10 bg-navy-light/40 p-4 text-white sm:p-5"
+    >
+      <div>
+        <h2 className="text-lg font-bold">Paid Booking: extra data source (not connected)</h2>
+        <p className="mt-1 text-sm leading-relaxed text-white/75">
+          A second daily file for Google&apos;s multi-source conversions on <strong>Paid Booking</strong>. It is kept
+          separate from the upload above and stays empty until it is switched on with a start date.
+        </p>
+      </div>
+      {error ? <p className="rounded-xl bg-red-500/15 p-3 text-sm text-red-200">{error}</p> : null}
+      {info ? (
+        <>
+          <CopyRow label="File address (HTTPS)" value={info.url} />
+          <CopyRow label="Username" value={info.username} />
+          <CopyRow label="Password" value={info.password} secret />
+          <p className="text-sm text-white/75">
+            {info.startDate
+              ? `On since ${paidAtLabel(info.startDate)} · bookings in the file now: ${info.rows.length} (last ${info.lookbackDays} days).`
+              : "Off: no start date set, so the file has no bookings in it."}{" "}
+            {info.lastFetchedAt ? `Last collected ${paidAtLabel(info.lastFetchedAt)}.` : "Not collected yet."}
+          </p>
+        </>
+      ) : !error ? (
+        <p className="text-sm text-white/70">Loading…</p>
+      ) : null}
+    </section>
+  );
+}
+
 export default function OwnerGoogleAdsFeedPanel({ ownerKey }: { ownerKey: string }) {
   return (
     <div className="space-y-4">
       <AdSpendSetup ownerKey={ownerKey} />
       <OwnerGoogleAdsUploadSection ownerKey={ownerKey} />
+      <OwnerMultisourceUploadSection ownerKey={ownerKey} />
     </div>
   );
 }
