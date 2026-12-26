@@ -4,6 +4,7 @@ import Footer from "@/components/Footer";
 import LandingBreadcrumbs from "@/components/LandingBreadcrumbs";
 import { LandingPageQuoteCta } from "@/components/LandingPageQuoteCta";
 import HeroSlideshow from "@/components/HeroSlideshow";
+import DriverUpdatesShowcase from "@/components/DriverUpdatesShowcase";
 import FromAirportText from "@/components/FromAirportText";
 import { SITE } from "@/lib/data";
 import { firstSentence, LANDING_PAGE_MAIN_WITH_QUOTE_HERO_CLASS } from "@/lib/landing-page-layout";
@@ -35,6 +36,8 @@ export default function DerryTransferLanding() {
           quoteCardTitle="Get Your Fixed Price"
           benefits="city"
         />
+        {/* Homepage "Book. Stay informed. Relax." showcase, once per page, directly under the quote tool (owner, 23 Dec 2026). */}
+        <DriverUpdatesShowcase />
         <div className="mx-auto max-w-4xl px-4 pb-12 sm:px-6 lg:px-8">
           <LandingBreadcrumbs items={[{ name: "Home", href: "/" }, { name: "Long-distance transfers", href: "/long-distance-transfers/" }, { name: page.title }]} />
           <header className="mt-6">

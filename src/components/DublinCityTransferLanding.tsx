@@ -5,6 +5,7 @@ import LandingBreadcrumbs from "@/components/LandingBreadcrumbs";
 import LandingHeroMedia from "@/components/LandingHeroMedia";
 import { LandingPageQuoteCta } from "@/components/LandingPageQuoteCta";
 import HeroSlideshow from "@/components/HeroSlideshow";
+import DriverUpdatesShowcase from "@/components/DriverUpdatesShowcase";
 import FromAirportText from "@/components/FromAirportText";
 import OptimizedHeroPicture from "@/components/OptimizedHeroPicture";
 import { SITE } from "@/lib/data";
@@ -165,6 +166,8 @@ export default function DublinCityTransferLanding({
             journeyLinks={path === DUBLIN_CITY_TRANSFER_PATH ? DUBLIN_JOURNEY_LINKS["belfast-to-dublin-city"] : undefined}
           />
         )}
+        {/* Homepage "Book. Stay informed. Relax." showcase, once per page, directly under the quote tool (owner, 23 Dec 2026). */}
+        <DriverUpdatesShowcase />
         <LandingHeroMedia baseName={heroImage.base} alt={heroImage.alt} />
         <div className="mx-auto max-w-4xl px-4 pb-12 sm:px-6 lg:px-8">
           <LandingBreadcrumbs

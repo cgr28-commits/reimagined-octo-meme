@@ -119,6 +119,9 @@ export default async function TownHubPage({ params }: Props) {
               }
             : {})}
         />
+        {/* Homepage "Book. Stay informed. Relax." showcase, once per hub, directly under the quote tool
+            (owner, 18 Dec 2026; above the photo strip since 23 Dec 2026). */}
+        <DriverUpdatesShowcase />
         {/* Design 3 batch: photograph lives in the quote hero — no separate photo card.
             Other towns keep the existing desktop/tablet strip until approved. */}
         {!design3Hero ? (
@@ -126,8 +129,6 @@ export default async function TownHubPage({ params }: Props) {
             <LandingHeroMedia baseName={page.heroBase} alt={page.heroAlt} />
           </div>
         ) : null}
-        {/* Homepage "Book. Stay informed. Relax." showcase, once per hub, below the quote area (owner, 18 Dec 2026). */}
-        <DriverUpdatesShowcase />
 
         <div className="mx-auto max-w-3xl px-4 sm:px-6 lg:px-8">
           <LandingBreadcrumbs

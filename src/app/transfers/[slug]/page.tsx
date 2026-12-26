@@ -10,6 +10,7 @@ import LandingCtaRow from "@/components/LandingCtaRow";
 import GoogleReviewsBadge from "@/components/GoogleReviewsBadge";
 import LandingHeroMedia from "@/components/LandingHeroMedia";
 import HeroSlideshow from "@/components/HeroSlideshow";
+import DriverUpdatesShowcase from "@/components/DriverUpdatesShowcase";
 import FromAirportText from "@/components/FromAirportText";
 import { LandingPageQuoteCta } from "@/components/LandingPageQuoteCta";
 import { LANDING_WHY_BOOK } from "@/lib/landing-why-book";
@@ -239,6 +240,8 @@ export default async function TransferRoutePage({ params }: Props) {
             // starts empty so it never looks filled in while the price button is still locked.
           }}
         />
+        {/* Homepage "Book. Stay informed. Relax." showcase, once per page, directly under the quote tool (owner, 23 Dec 2026). */}
+        <DriverUpdatesShowcase />
         {identity ? (
           // Prototype: the page photo shows on phones too, with its own short caption.
           <LandingHeroMedia baseName={page.airport.heroBase} alt={page.airport.heroAlt} caption={identity.photoCaption} />
