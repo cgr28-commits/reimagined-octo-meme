@@ -5,10 +5,9 @@
 # contacts nothing live: each job uses the repository's test shell, and the script answers or refuses
 # every request that is not for the local servers.
 #
-# Second run: two jobs side by side.
-#   address     the address step, on the site as it is and on a copy built with the candidate change in
-#               scripts/safari-diagnosis-address-box.patch (the copy exists only on the runner).
-#   navigation  opening page after page in one tab, three ways.
+# Third run: one job. It tries the proposed new check (scripts/check-address-early-typing-browser.mjs) on the
+# site as it is and on a copy built with the candidate change in scripts/safari-diagnosis-address-box.patch
+# (the copy exists only on the runner): the check must fail on the first and pass on the second.
 name: Safari diagnosis (investigation only, not for main)
 
 on:
@@ -57,7 +56,7 @@ jobs:
           exit 1
       - run: npm install --no-save --package-lock=false playwright@1.58.2
       - run: npx playwright install --with-deps chromium webkit
-      - name: The address step under watch
+      - name: The new address check, tried on both copies
         run: |
           python3 -m http.server 3000 --directory "$RUNNER_TEMP/site-a" > "$RUNNER_TEMP/site-a.log" 2>&1 &
           python3 -m http.server 3001 --directory "$RUNNER_TEMP/site-b" > "$RUNNER_TEMP/site-b.log" 2>&1 &
@@ -69,40 +68,20 @@ jobs:
             curl --silent --fail "http://127.0.0.1:${port}/" > /dev/null
           done
           nproc
-          export BASE_A=http://127.0.0.1:3000 BASE_B=http://127.0.0.1:3001
-          PLAYWRIGHT_BROWSER=webkit DIAGNOSE_PARTS=G,B,A node --import tsx scripts/diagnose-safari-failures.mjs
-          PLAYWRIGHT_BROWSER=chromium DIAGNOSE_PARTS=G,B LOADS_G=30 TRIALS_B=10 node --import tsx scripts/diagnose-safari-failures.mjs
-
-  navigation:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 55
-    defaults:
-      run:
-        shell: bash ${{ github.workspace }}/scripts/ci/test-shell.sh {0}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
-      - name: Build static export
-        run: |
-          for attempt in 1 2 3; do
-            GITHUB_PAGES=true npm run build && exit 0
-            echo "build attempt ${attempt} failed; retrying..."
-            sleep $((attempt * 5))
+          # The new check, tried on both copies. It must FAIL on the site as it is (every scenario, each run
+          # alone, since the check stops at its first failure) and PASS on the copy with the change (six times).
+          for i in 0 1 2 3; do
+            sed "s/for (const scenario of SCENARIOS) {/for (const scenario of SCENARIOS.slice($i, $i + 1)) {/" scripts/check-address-early-typing-browser.mjs > "scripts/tmp-early-typing-$i.mjs"
           done
-          exit 1
-      - run: npm install --no-save --package-lock=false playwright@1.58.2
-      - run: npx playwright install --with-deps webkit
-      - name: Opening page after page under watch
-        run: |
-          python3 -m http.server 3000 --directory out > "$RUNNER_TEMP/site-server.log" 2>&1 &
-          for attempt in {1..30}; do
-            if curl --silent --fail http://127.0.0.1:3000/ > /dev/null; then break; fi
-            sleep 1
+          for engine in webkit chromium; do
+            export PLAYWRIGHT_BROWSER="$engine"
+            for i in 0 1 2 3; do
+              if TEST_BASE_URL=http://127.0.0.1:3000 node --import tsx "scripts/tmp-early-typing-$i.mjs" > "$RUNNER_TEMP/a-$engine-$i.log" 2>&1; then verdict="PASSED (unexpected: the check does not catch the fault here)"; else verdict="failed, as it should"; fi
+              echo "VALIDATE $engine site as it is, scenario $((i + 1)): $verdict | $(grep -E '^(AssertionError|PASS)' "$RUNNER_TEMP/a-$engine-$i.log" | head -1 | cut -c1-330)"
+            done
+            for run in 1 2 3 4 5 6; do
+              if TEST_BASE_URL=http://127.0.0.1:3001 node --import tsx scripts/check-address-early-typing-browser.mjs > "$RUNNER_TEMP/b-$engine-$run.log" 2>&1; then verdict="passed"; else verdict="FAILED (unexpected)"; fi
+              echo "VALIDATE $engine copy with the change, run $run: $verdict | tries needed to set the order up: $(grep -o -E 'set up at try [0-9]' "$RUNNER_TEMP/b-$engine-$run.log" | tr '\n' ' ') $(grep -E '^AssertionError' "$RUNNER_TEMP/b-$engine-$run.log" | head -1 | cut -c1-600)"
+            done
           done
-          curl --silent --fail http://127.0.0.1:3000/ > /dev/null
-          nproc
-          BASE_A=http://127.0.0.1:3000 PLAYWRIGHT_BROWSER=webkit DIAGNOSE_PARTS=C node --import tsx scripts/diagnose-safari-failures.mjs
+          rm -f scripts/tmp-early-typing-*.mjs
