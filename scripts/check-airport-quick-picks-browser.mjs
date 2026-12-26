@@ -35,6 +35,7 @@ import { defaultOwnerPricingSettings, toPublicOwnerPricingConfig } from '../shar
 import { fictionalCustomer } from './fixtures/fictional-customers';
 import { standardFareTestDate } from './lib/standard-fare-date';
 import { skipCookieConsent } from './playwright-cookie-consent.mjs';
+import { gotoWhenQuiet } from './playwright-open-when-quiet.mjs';
 import { setQuoteCount } from './playwright-quote-count.mjs';
 
 const base = (process.env.TEST_BASE_URL || 'http://localhost:3000').replace(/\/$/, '');
@@ -182,8 +183,9 @@ function watchErrors(page, errors) {
 async function open(page, pagePath) {
   // The pointer stays where it last tapped: move it away, or the button under it shows its hover colours.
   await page.mouse.move(0, 0);
-  const go = () => page.goto(base + pagePath, { waitUntil: 'load' });
-  // WebKit's own test browser sometimes fails a navigation made while the last page is still loading: try once more.
+  // Safari's test browser sometimes loses a navigation made while the last page is still fetching, so the next
+  // page is opened once the tab is quiet (playwright-open-when-quiet.mjs). The second try below stays as well.
+  const go = () => gotoWhenQuiet(page, base + pagePath, { waitUntil: 'load' });
   await go().catch((error) => {
     if (!/WebKit encountered an internal error/.test(error.message)) throw error;
     console.warn(`WARN ${engine} ${pagePath}: the test browser failed to open the page, trying once more`);

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import { chromium, webkit } from 'playwright';
 import { skipCookieConsent } from './playwright-cookie-consent.mjs';
+import { gotoWhenQuiet } from './playwright-open-when-quiet.mjs';
 const engine=process.env.PLAYWRIGHT_BROWSER || 'chromium';
 const base=process.env.TEST_BASE_URL||'http://localhost:3000';
 const output=`test-results/homepage-booking/${engine}`;
@@ -25,7 +26,7 @@ try {
    return route.abort();
   });
   const page=await context.newPage();
-  await page.goto(`${base}/booking-confirmed/`);
+  await gotoWhenQuiet(page, `${base}/booking-confirmed/`);
   await page.getByRole('heading',{name:'Checking your payment',exact:true}).waitFor();
   assert.equal(await page.locator('[data-confirmed-booking-number]').count(),0);
   assert.equal(calls,0);
@@ -33,7 +34,7 @@ try {
    state=test;
    let releaseConfirmation;
    confirmationGate=new Promise(resolve=>{releaseConfirmation=resolve;});
-   await page.goto(`${base}/booking-confirmed/?payment=return&checkout_id=test-${width}-${test}`);
+   await gotoWhenQuiet(page, `${base}/booking-confirmed/?payment=return&checkout_id=test-${width}-${test}`);
    await page.getByRole('heading',{name:'Confirming your payment…',exact:true}).waitFor();
    assert.equal(await page.locator('[data-confirmed-booking-number]').count(),0);
    releaseConfirmation();
