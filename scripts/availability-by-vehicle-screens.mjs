@@ -166,6 +166,58 @@ try {
         before.startsWith("available") && jobs.startsWith("partial") && jobs.includes(line) && back === line, jobs);
     }
 
+    if (EXPECT) {
+      /* Review, point 1: the Availability page's refresh is still waiting when a block is saved and the Jobs tab opened. */
+      const state = (selector) => page.locator(selector).getAttribute("data-availability-state");
+      const card = "[data-owner-live-availability]", status = "[data-owner-availability-status]";
+      await page.goto(`${PAGE}/?scenario=all-available&view=tabs`, { waitUntil: "networkidle" });
+      let release, holding;
+      const gate = new Promise((resolve) => { release = resolve; });
+      const held = new Promise((resolve) => { holding = resolve; });
+      let first = true;
+      await page.route("**/owner/smart-ops", async (route) => {
+        if (route.request().method() !== "GET" || !first) return route.continue();
+        first = false;
+        const answer = await route.fetch({ url: `${BASE}/owner/smart-ops` }); // the copy from before the block
+        holding();
+        await gate;
+        return route.fulfill({ response: answer });
+      });
+      await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+      await held;
+      await page.getByRole("button", { name: "Rest of today", exact: true }).click();
+      await page.locator(`${status}[data-availability-state="partial"]`).waitFor();
+      await page.getByRole("button", { name: "Switch tab" }).click();
+      await page.locator(card).waitFor();
+      release();
+      await page.waitForLoadState("networkidle");
+      await page.waitForTimeout(300);
+      const onJobs = await state(card);
+      await page.getByRole("button", { name: "Switch tab" }).click();
+      const onReturn = await state(status);
+      await page.waitForLoadState("networkidle");
+      check(`${device.name}: an old answer that arrives after a save and a tab change undoes nothing`,
+        onJobs === "partial" && onReturn === "partial" && (await state(status)) === "partial", `${onJobs}, ${onReturn}`);
+      await page.unroute("**/owner/smart-ops");
+
+      /* Point 2: Fares & pricing stops answering after a good load; the rest carries on. */
+      await page.goto(`${PAGE}/?scenario=seven-not-offered`, { waitUntil: "networkidle" });
+      await page.route("**/owner/pricing", (route) => route.fulfill({ status: 503, contentType: "application/json", body: "{}" }));
+      const labels = async (minutes) => {
+        await page.clock.setFixedTime(new Date(Date.parse(info.now) + minutes * 60_000));
+        await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+        await page.waitForLoadState("networkidle");
+        await page.waitForTimeout(300);
+        const text = squash(await page.locator(status).innerText());
+        return { on: /Not offered online/.test(text), note: /Could not load which vehicles/.test(text), state: await state(status) };
+      };
+      const soon = await labels(5), late = await labels(11);
+      check(`${device.name}: labels go, with a note, once Fares & pricing has not answered for ten minutes`,
+        soon.on && !soon.note && !late.on && late.note && late.state === "available", JSON.stringify({ soon, late }));
+      await page.unroute("**/owner/pricing");
+      await page.clock.setFixedTime(new Date(info.now));
+    }
+
     check(`${device.name}: nothing outside the harness was contacted`, outside.length === 0, outside.slice(0, 3).join(" "));
     check(`${device.name}: no page errors`, errors.length === 0, errors.slice(0, 2).join(" | "));
     await context.close();

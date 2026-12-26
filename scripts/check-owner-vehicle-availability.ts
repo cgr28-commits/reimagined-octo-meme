@@ -55,7 +55,13 @@ import {
   type OwnerAvailabilityPeriod,
   type OwnerVehicleKey,
 } from "../src/lib/owner-vehicle-availability";
-import { newerByUpdatedAt } from "../src/lib/use-owner-availability-status";
+import {
+  OWNER_AVAILABILITY_STALE_MS,
+  createOwnerAvailabilityStore,
+  isRecentlyLoaded,
+  newerByUpdatedAt,
+  type OwnerAvailabilityLoad,
+} from "../src/lib/owner-availability-store";
 import { enabledVehicleTypesForQuote } from "../src/lib/vehicle-selection";
 import {
   businessClassShortJourneyNeedsQuote,
@@ -626,6 +632,43 @@ console.log("\n=== Nothing is claimed until it is loaded ===");
   assert.equal(newerByUpdatedAt(null, older), older);
   assert.equal(newerByUpdatedAt(older, null), older);
   console.log("OK  checking, not loaded, and newest copy wins");
+
+  // Review, 26 Dec 2026, point 1: a request from the screen just left comes back after a save.
+  const T = NOW.getTime();
+  const smart = (updatedAt: string, rules: SmartAvailabilityRule[]) => ({ rules, exceptions: [], links: [], updatedAt }) as unknown as NonNullable<OwnerAvailabilityLoad["smart"]>;
+  const saved = (updatedAt: string, unavailablePeriods: UnavailablePeriod[]) => ({ unavailablePeriods, updatedAt }) as unknown as NonNullable<OwnerAvailabilityLoad["settings"]>;
+  const pricingAt = (version: number) => ({ ...defaultOwnerPricingSettings(), version });
+  const store = createOwnerAvailabilityStore();
+  store.open("key-a");
+  const beforeSave = { smart: smart("2027-02-10T10:00:00.000Z", []), settings: saved("2027-02-10T10:00:00.000Z", []), pricing: pricingAt(7) };
+  store.merge("key-a", beforeSave, T, true);
+  const afterSave = smart("2027-02-10T10:47:00.000Z", [ownerRule("late-block", `${TODAY}T09:00`, `${TODAY}T18:00`)]);
+  const newPeriods = saved("2027-02-10T10:47:30.000Z", [day]);
+  store.merge("key-a", { smart: afterSave }, T + 1_000, false);
+  store.merge("key-a", { settings: newPeriods, pricing: pricingAt(8) }, T + 2_000, false);
+  store.merge("key-a", beforeSave, T + 9_000, true);
+  const held = store.get("key-a");
+  assert.equal(held.smart, afterSave, "the late older answer does not undo the quick block");
+  assert.equal(held.settings, newPeriods, "nor a newer saved period");
+  assert.equal(held.pricing?.version, 8, "nor newer pricing switches");
+  store.open("key-b");
+  store.merge("key-a", beforeSave, T + 10_000, true);
+  assert.equal(store.get("key-b").smart, null, "an answer for another owner key is dropped");
+  assert.equal(store.get("key-a").smart, null);
+  console.log("OK  a late older answer from the previous screen changes nothing");
+
+  // Point 2: the pricing read keeps failing while the others carry on.
+  const pricingFails = createOwnerAvailabilityStore();
+  pricingFails.open("key");
+  pricingFails.merge("key", beforeSave, T, true);
+  for (let at = T + 120_000; at <= T + OWNER_AVAILABILITY_STALE_MS; at += 120_000) {
+    pricingFails.merge("key", { smart: beforeSave.smart, settings: beforeSave.settings }, at, true);
+  }
+  const later = T + OWNER_AVAILABILITY_STALE_MS;
+  assert.equal(isRecentlyLoaded(pricingFails.get("key").pricingLoadedAt, later - 1), true, "kept through a short failure");
+  assert.equal(isRecentlyLoaded(pricingFails.get("key").pricingLoadedAt, later), false, "then the labels are no longer trusted");
+  assert.equal(isRecentlyLoaded(pricingFails.get("key").loadedAt, later), true, "while the status itself stays current");
+  console.log("OK  labels are timed separately and expire if Fares & pricing cannot be read");
 }
 
 /* ------------------------------------------------------------------ 9. agreement with the website */
@@ -837,6 +880,8 @@ function thePage() {
     }
     const loader = read("src/lib/use-owner-availability-status.ts");
     assert.doesNotMatch(loader, /\bsave[A-Z]\w*\(|method:/, "the shared loader only reads");
+    assert.match(loader, /isRecentlyLoaded\(known\.pricingLoadedAt, nowMs\) \? known\.pricing : null/);
+    assert.match(loader, /sellingUnknown: settled && !pricing\b/);
     assert.doesNotMatch(card, /resolveCurrentAvailabilityStatus\(\{/);
     assert.match(card, /data-availability-state=\{status\.overall\}/);
     assert.doesNotMatch(card, /filterUnavailablePeriodsForResource/, "the card names a vehicle's block instead of leaving it out");
@@ -851,7 +896,7 @@ function thePage() {
         if (entry.name === "node_modules" || entry.name.startsWith(".")) continue;
         const rel = `${dir}/${entry.name}`;
         if (entry.isDirectory()) walk(rel);
-        else if (/\.(ts|tsx|mts|mjs|cjs|js)$/.test(entry.name) && /owner-vehicle-availability|OwnerVehicleAvailabilityRows|use-owner-availability-status/.test(read(rel))) users.push(rel);
+        else if (/\.(ts|tsx|mts|mjs|cjs|js)$/.test(entry.name) && /owner-vehicle-availability|OwnerVehicleAvailabilityRows|use-owner-availability-status|owner-availability-store/.test(read(rel))) users.push(rel);
       }
     };
     for (const dir of ["shared", "workers", "src"]) walk(dir);
