@@ -11,7 +11,7 @@
  * uses a Playwright installed elsewhere. AVAILABILITY_EXPECT=0 only takes the pictures (for a "before" run
  * against another checkout, which has no rows to check). AVAILABILITY_BEFORE=/dir/of/a/before/run adds the
  * before-and-after sheet. Prints one line per check and exits non-zero if any fails.
- * Chromium only: Safari on a real iPhone is not covered by this script.
+ * Chromium only. The engine behind Safari has its own script: availability-by-vehicle-safari-engine.mjs.
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -76,6 +76,7 @@ try {
     for (const scenario of info.scenarios) {
       const tag = `${device.name} · ${scenario.title}`;
       const want = scenario.expected;
+      await page.clock.setFixedTime(new Date(scenario.now));
 
       /* The Availability page. */
       await page.goto(`${PAGE}/?scenario=${scenario.id}`, { waitUntil: "networkidle" });
@@ -102,6 +103,8 @@ try {
         check(`${tag}: the page is ${want.overall}`, state === want.overall, `data-availability-state="${state}"`);
         check(`${tag}: headline`, headline === `${ICON[want.overall]} ${want.headline}`, headline);
         check(`${tag}: the line under it names what is restricted`, detail === want.detail, detail);
+        const requests = await statusCard.locator("[data-owner-availability-requests]").allInnerTexts();
+        check(`${tag}: the exception line shows only when a pickup can be requested`, squash(requests.join(" ")) === want.requestNote, requests.join(" ") || "none");
         check(
           want.rows.length ? `${tag}: four rows, each vehicle with its own status and label` : `${tag}: no rows, because nothing is known`,
           rows.length === want.rows.length && rows.every((r, i) => r.key === want.rows[i].key && r.state === want.rows[i].state && r.text === want.rows[i].text),
@@ -138,12 +141,15 @@ try {
           (await card.getAttribute("data-availability-state")) === want.overall && cardHeadline === `${ICON[want.overall]} ${want.headline}` && cardDetail === want.detail,
           `${cardHeadline} / ${cardDetail}`,
         );
+        const cardText = squash(await card.innerText());
+        check(`${tag}: the Home card has the same exception line`, want.requestNote ? cardText.includes(want.requestNote) : !cardText.includes("can still be requested"));
       }
       const cardOver = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       check(`${tag}: Home card, no sideways scrolling`, cardOver <= 1, `overflow ${cardOver}px`);
       await card.screenshot({ path: `${OUT}/raw/${device.name}-${scenario.id}-card.png` });
     }
 
+    await page.clock.setFixedTime(new Date(info.now));
     if (EXPECT) {
       /* A change on the Availability page, then the Jobs tab, while the store still returns the copy from before. */
       const read = async (selector) => {
