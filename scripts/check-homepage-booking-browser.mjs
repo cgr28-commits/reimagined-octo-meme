@@ -17,10 +17,17 @@ await fs.mkdir(output, { recursive: true });
 const results = [];
 const browser = await ({ chromium, webkit }[engine]).launch();
 function pass(label) { results.push(label); console.log('PASS', label); }
+// Worked out once per run. This check types a date and later compares the box with the date it typed; a run
+// that passes midnight between the two must not expect a different day (26 Dec 2026: typed 30 Dec at 23:59,
+// expected 31 Dec at 00:00:03, and failed with the page showing the right date).
+const futureDates = new Map();
 function futureDate(days = 5) {
-  const date = new Date();
-  date.setDate(date.getDate() + days);
-  return date.toISOString().slice(0, 10);
+  if (!futureDates.has(days)) {
+    const date = new Date();
+    date.setDate(date.getDate() + days);
+    futureDates.set(days, date.toISOString().slice(0, 10));
+  }
+  return futureDates.get(days);
 }
 async function disabled(page) {
   const buttons = page.locator('[data-get-fixed-price]');
