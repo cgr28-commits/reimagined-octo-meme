@@ -31,6 +31,16 @@ Use the pull request as the shared record for every development session in this 
   deployments triggered by merging. A review comment or passing check does not grant approval.
   Keep all existing hosting, SEO and other safeguards in force.
 
+## Release queue (owner approval 19 Dec 2026)
+
+Production deploys (`deploy-pages.yml`, `deploy-worker.yml`) share the `production-release`
+concurrency group with `queue: max`: they run one at a time and later merges wait instead of
+cancelling each other. A failed release holds the queue until a recovery release succeeds; status
+and alerts are posted on #1208 automatically. Never add `cancel-in-progress: true` to a production
+deploy, never deploy production from another workflow or branch, and add any new production
+workflow to the queue (see `docs/release-queue.md`). Merging and recovery still need Colin's
+explicit approval.
+
 ## CI minutes (owner instruction, 19 Dec 2026)
 
 The heavy pull-request checks (the browser reviews, `check-scripts`, booking approval and events
