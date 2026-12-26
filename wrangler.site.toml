@@ -1,0 +1,15 @@
+# Cloudflare PRODUCTION copy of the website (main account), serving the exact files GitHub Pages serves.
+# Before the switch it has NO route or custom domain: only its *.workers.dev address exists, and the Worker
+# keeps that owner-only and noindex. Adding the domain is the live switch and needs Colin's approval.
+name = "matni-site"
+main = "workers/site/src/index.ts"
+compatibility_date = "2025-08-01"
+account_id = "36c5c88df4c1f0259413d555f2679f3c"
+workers_dev = true
+
+[assets]
+directory = "./out"
+binding = "ASSETS"
+html_handling = "auto-trailing-slash"
+not_found_handling = "404-page"
+run_worker_first = true
