@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/PageLink";
 import Logo from "./Logo";
 import CookieSettingsLink from "./CookieSettingsLink";
 import FooterContact from "./FooterContact";
