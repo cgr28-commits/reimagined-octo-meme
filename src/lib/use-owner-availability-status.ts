@@ -16,7 +16,7 @@ import type { SmartShadowRecord } from "../../shared/smart-shadow";
  *   - An older answer never replaces a newer one, whichever screen asked for it and however late it is.
  *   - Checked again every two minutes while on screen, and when the owner comes back to the page.
  *   - If it cannot be loaded, or not for a while, the status says so instead of showing green. The
- *     labels from Fares & pricing are timed separately, and are dropped with a note in the same way.
+ *     switches in Fares & pricing are timed separately: without them only the diaries are described.
  */
 const TICK_MS = 30_000;
 const REFRESH_MS = 2 * 60_000;
@@ -34,15 +34,16 @@ export function useOwnerAvailabilityStatus(ownerKey: string) {
   const refresh = useCallback(async () => {
     if (loading.current) return;
     loading.current = true;
+    const askedAt = Date.now();
     // Nothing recent to show (first load, or back after a while): say "checking", not "not loaded".
-    if (!isRecentlyLoaded(store.get(ownerKey).loadedAt, Date.now())) setSettled(false);
+    if (!isRecentlyLoaded(store.get(ownerKey).loadedAt, askedAt)) setSettled(false);
     const [smart, settings, pricing] = await Promise.allSettled([
       fetchSmartOpsState(ownerKey),
       fetchBookingSettings(ownerKey),
       fetchOwnerPricing(ownerKey),
     ]);
     loading.current = false;
-    store.merge(ownerKey, { smart: valueOf(smart)?.state, settings: valueOf(settings), pricing: valueOf(pricing)?.settings }, Date.now(), true);
+    store.merge(ownerKey, { smart: valueOf(smart)?.state, settings: valueOf(settings), pricing: valueOf(pricing)?.settings }, askedAt, true);
     if (smart.status === "fulfilled") setShadow(smart.value.shadow || []);
     const failed = smart.status === "rejected" ? smart.reason : settings.status === "rejected" ? settings.reason : null;
     setLoadError(failed ? (failed instanceof Error ? failed.message : "Could not load") : "");
@@ -90,5 +91,5 @@ export function useOwnerAvailabilityStatus(ownerKey: string) {
     [fresh, known, pricing, settled, now],
   );
 
-  return { smart: known.smart, shadow, view, now, loadError, sellingUnknown: settled && !pricing, applySmart, applySettings };
+  return { smart: known.smart, shadow, view, now, loadError, applySmart, applySettings };
 }

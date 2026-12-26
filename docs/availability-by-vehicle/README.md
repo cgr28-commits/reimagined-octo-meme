@@ -27,6 +27,8 @@ Chromium only. Safari on a real iPhone could not be tested in this environment.
   comes back.
 
 White means nothing is claimed: "CHECKING…" while loading, "STATUS NOT LOADED" if it fails.
+"ONLINE STATUS NOT CONFIRMED" means the blocks are known but the switches in Fares & pricing could
+not be read: each diary is described ("Not blocked"), and nothing is said about what customers can book.
 
 "On request" beside a vehicle, and "Not offered online", come from the switches in Fares & pricing.
 They say how the vehicle is sold, not whether a block is running. A vehicle that is not offered

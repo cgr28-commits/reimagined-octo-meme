@@ -26,6 +26,10 @@ export default function OwnerVehicleAvailabilityRows({
   className?: string;
 }) {
   if (!overview.vehicles.length) return null;
+  // Not known which vehicles are offered online: an open diary is stated, not shown as green.
+  const unconfirmed = overview.overall === "unconfirmed";
+  const tone = (state: CurrentAvailabilityState) => (unconfirmed && state === "available" ? "text-white/80" : TONE[state]);
+  const dot = (state: CurrentAvailabilityState) => (unconfirmed && state === "available" ? "bg-white/40" : DOT[state]);
   return (
     <ul
       className={`divide-y divide-white/10 rounded-xl border border-white/10 bg-navy/60 ${className}`}
@@ -48,8 +52,8 @@ export default function OwnerVehicleAvailabilityRows({
           {/* Phones: the status over its end time, both to the right, so every row lines up whatever
               its length. From 640px: one line. */}
           <span className="flex min-w-0 flex-col items-end text-right sm:flex-row sm:items-baseline sm:gap-x-1.5">
-            <span className={`inline-flex items-center gap-2 text-sm font-semibold ${vehicle.offered ? TONE[vehicle.state] : "text-white/65"}`}>
-              <span aria-hidden="true" className={`h-2 w-2 shrink-0 rounded-full ${vehicle.offered ? DOT[vehicle.state] : "bg-white/40"}`} />
+            <span className={`inline-flex items-center gap-2 text-sm font-semibold ${vehicle.offered ? tone(vehicle.state) : "text-white/65"}`}>
+              <span aria-hidden="true" className={`h-2 w-2 shrink-0 rounded-full ${vehicle.offered ? dot(vehicle.state) : "bg-white/40"}`} />
               {vehicle.offered ? vehicle.stateLabel : vehicle.sellingLabel}
             </span>
             {vehicle.offered && vehicle.untilText ? (

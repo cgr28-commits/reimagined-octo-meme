@@ -31,7 +31,6 @@ import OwnerShortNoticePanel from "@/components/OwnerShortNoticePanel";
 import OwnerVehicleAvailabilityRows from "@/components/OwnerVehicleAvailabilityRows";
 import {
   OWNER_AVAILABILITY_SCOPE_NOTE,
-  OWNER_AVAILABILITY_SELLING_UNKNOWN_NOTE,
   OWNER_AVAILABILITY_VEHICLE_BLOCKS_NOTE,
 } from "@/lib/owner-vehicle-availability";
 import { useOwnerAvailabilityStatus } from "@/lib/use-owner-availability-status";
@@ -95,7 +94,6 @@ export default function OwnerSmartAvailabilityPanel({ ownerKey }: OwnerSmartAvai
     view: availability,
     now,
     loadError,
-    sellingUnknown,
     applySmart: setState,
     applySettings: onLegacySettings,
   } = useOwnerAvailabilityStatus(ownerKey);
@@ -279,11 +277,10 @@ export default function OwnerSmartAvailabilityPanel({ ownerKey }: OwnerSmartAvai
           {availability.detail}
         </p>
         <OwnerVehicleAvailabilityRows overview={availability} className="mt-4" />
-        {availability.vehicles.length ? (
+        {availability.vehicles.length && availability.overall !== "unconfirmed" ? (
           <p className="mt-2 text-xs text-white/55 text-pretty">
             {OWNER_AVAILABILITY_SCOPE_NOTE}
             {availability.vehicleOnlyRestriction ? ` ${OWNER_AVAILABILITY_VEHICLE_BLOCKS_NOTE}` : ""}
-            {sellingUnknown ? ` ${OWNER_AVAILABILITY_SELLING_UNKNOWN_NOTE}` : ""}
           </p>
         ) : null}
         {error || loadError ? (

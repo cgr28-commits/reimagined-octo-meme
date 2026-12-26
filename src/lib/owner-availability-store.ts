@@ -14,9 +14,9 @@ export type OwnerAvailabilityKnown = {
   smart: SmartOpsState | null;
   settings: BookingSettings | null;
   pricing: OwnerPricingSettings | null;
-  /** When the rules and the saved periods were last both read. 0: never. */
+  /** When the held rules and saved periods were last confirmed: the time a refresh that agreed with them was ASKED for. 0: never. */
   loadedAt: number;
-  /** When the switches in Fares & pricing were last read. 0: never. */
+  /** The same for the switches in Fares & pricing. 0: never. */
   pricingLoadedAt: number;
 };
 
@@ -34,6 +34,11 @@ export function newerByUpdatedAt<T extends { updatedAt?: string }>(held: T | nul
   const before = Date.parse(held.updatedAt ?? "");
   const after = Date.parse(incoming.updatedAt ?? "");
   return Number.isFinite(before) && Number.isFinite(after) && after <= before ? held : incoming;
+}
+
+/** True when the answer is older than the copy held: it is not used, and it confirms nothing about that copy. */
+export function isOlderCopy(held: { updatedAt?: string } | null, incoming: { updatedAt?: string }): boolean {
+  return Date.parse(incoming.updatedAt ?? "") < Date.parse(held?.updatedAt ?? "");
 }
 
 export function isRecentlyLoaded(loadedAt: number, nowMs: number): boolean {
@@ -60,15 +65,21 @@ export function createOwnerAvailabilityStore() {
       key = ownerKey;
       change(NOTHING_KNOWN);
     },
-    /** Answers from a refresh, or from the dashboard's own save (`refreshed` false). */
-    merge(ownerKey: string, load: OwnerAvailabilityLoad, nowMs: number, refreshed: boolean) {
+    /**
+     * Answers from a refresh asked for at `askedAt`, or from the dashboard's own save (`refreshed` false).
+     * An answer older than the copy held is dropped and does not make that copy look newly checked.
+     */
+    merge(ownerKey: string, load: OwnerAvailabilityLoad, askedAt: number, refreshed: boolean) {
       if (ownerKey !== key) return;
+      const confirmed =
+        refreshed && load.smart && load.settings && !isOlderCopy(known.smart, load.smart) && !isOlderCopy(known.settings, load.settings);
+      const pricingConfirmed = load.pricing && !(known.pricing && load.pricing.version < known.pricing.version);
       change({
         smart: newerByUpdatedAt(known.smart, load.smart ?? null),
         settings: newerByUpdatedAt(known.settings, load.settings ?? null),
         pricing: load.pricing && !(known.pricing && load.pricing.version <= known.pricing.version) ? load.pricing : known.pricing,
-        loadedAt: refreshed && load.smart && load.settings ? Math.max(known.loadedAt, nowMs) : known.loadedAt,
-        pricingLoadedAt: load.pricing ? Math.max(known.pricingLoadedAt, nowMs) : known.pricingLoadedAt,
+        loadedAt: confirmed ? Math.max(known.loadedAt, askedAt) : known.loadedAt,
+        pricingLoadedAt: pricingConfirmed ? Math.max(known.pricingLoadedAt, askedAt) : known.pricingLoadedAt,
       });
     },
   };

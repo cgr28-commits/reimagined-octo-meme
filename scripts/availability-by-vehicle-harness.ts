@@ -91,6 +91,8 @@ type Scenario = {
   sold?: "seven-off" | "both-off" | "instant";
   /** The dashboard's request for the saved periods fails. */
   fails?: boolean;
+  /** Its request for Fares & pricing fails. */
+  pricingFails?: boolean;
 };
 
 function pricingFor(scenario: Scenario) {
@@ -125,6 +127,8 @@ export const SCENARIOS: Scenario[] = [
   { id: "seven-not-offered", title: "7-Seater switched off online", rules: [], periods: [], sold: "seven-off" },
   { id: "instant-prices", title: "Business Class on request under 50 miles", rules: [], periods: [sevenSeaterDay], sold: "instant" },
   { id: "all-offered-blocked", title: "Only Saloon and Estate offered, both blocked", rules: [restOfToday], periods: [], sold: "both-off" },
+  { id: "pricing-not-loaded", title: "Fares & pricing not loaded, nothing blocked", rules: [], periods: [], pricingFails: true },
+  { id: "pricing-not-loaded-own-closed", title: "Fares & pricing not loaded, Saloon and Estate closed", rules: [restOfToday], periods: [], sold: "both-off", pricingFails: true },
   { id: "not-loaded", title: "Settings could not be loaded", rules: [], periods: [], fails: true },
 ];
 
@@ -135,7 +139,7 @@ function expected(scenario: Scenario) {
   const overview = resolveOwnerAvailabilityView({
     rules: scenario.rules,
     periods: scenario.fails ? null : scenario.periods,
-    selling: ownerVehiclesSelling(pricingFor(scenario)),
+    selling: scenario.pricingFails ? null : ownerVehiclesSelling(pricingFor(scenario)),
     settled: true,
     now: NOW,
   });
@@ -288,6 +292,7 @@ async function main() {
     if (req.method === "POST" && url.pathname === "/owner/smart-ops") {
       return json(200, { ok: true, state: { config: DEFAULT_SMART_OPS_CONFIG, rules: [restOfToday], exceptions: [], links: [], updatedAt: NOW.toISOString() } });
     }
+    if (scenarioFor(key).pricingFails && url.pathname === "/owner/pricing") return json(503, { error: "Not answering (isolated harness)" });
     const body = answer(url.pathname, scenarioFor(key));
     if (body) return json(200, body);
     unanswered.add(`${req.method} ${url.pathname}`);

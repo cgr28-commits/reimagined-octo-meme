@@ -33,7 +33,7 @@ const check = (name, ok, detail = "") => {
 };
 
 const info = await (await fetch(`${BASE}/harness/scenarios`)).json();
-const ICON = { available: "🟢", partial: "🟠", unavailable: "🔴", unknown: "⚪" };
+const ICON = { available: "🟢", partial: "🟠", unavailable: "🔴", unknown: "⚪", unconfirmed: "⚪" };
 const DEVICES = [
   {
     name: "phone",
@@ -110,7 +110,7 @@ try {
         check(`${tag}: no row is clipped`, rows.every((r) => r.overflow <= 1), rows.map((r) => r.overflow).join(","));
         check(
           `${tag}: Fares & pricing is pointed to only while a 7-Seater or Business Class block runs`,
-          /blocks are set in Fares & pricing/.test(note) === want.vehicleOnlyRestriction,
+          /blocks are set in Fares & pricing/.test(note) === (want.vehicleOnlyRestriction && want.overall !== "unconfirmed"),
         );
         check(
           `${tag}: “Available now” is picked out only when his own diary is closed`,
@@ -212,8 +212,8 @@ try {
         return { on: /Not offered online/.test(text), note: /Could not load which vehicles/.test(text), state: await state(status) };
       };
       const soon = await labels(5), late = await labels(11);
-      check(`${device.name}: labels go, with a note, once Fares & pricing has not answered for ten minutes`,
-        soon.on && !soon.note && !late.on && late.note && late.state === "available", JSON.stringify({ soon, late }));
+      check(`${device.name}: labels and any claim about online booking go once Fares & pricing has not answered for ten minutes`,
+        soon.on && !soon.note && !late.on && late.note && late.state === "unconfirmed", JSON.stringify({ soon, late }));
       await page.unroute("**/owner/pricing");
       await page.clock.setFixedTime(new Date(info.now));
     }

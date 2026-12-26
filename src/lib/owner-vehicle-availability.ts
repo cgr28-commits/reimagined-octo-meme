@@ -114,8 +114,11 @@ export type OwnerVehicleAvailability = {
   statusText: string;
 };
 
-/** checking: not loaded yet. unknown: could not be loaded, so nothing is claimed either way. */
-export type OwnerAvailabilityOverall = "available" | "partial" | "unavailable" | "checking" | "unknown";
+/**
+ * checking: not loaded yet. unknown: could not be loaded, so nothing is claimed either way.
+ * unconfirmed: the diaries are known, but not which vehicles are offered online.
+ */
+export type OwnerAvailabilityOverall = "available" | "partial" | "unavailable" | "unconfirmed" | "checking" | "unknown";
 
 export type OwnerAvailabilityOverview = {
   /**
@@ -148,9 +151,10 @@ export const OWNER_AVAILABILITY_VEHICLE_BLOCKS_NOTE =
 export const OWNER_AVAILABILITY_CHECKING_HEADLINE = "CHECKING…";
 export const OWNER_AVAILABILITY_UNKNOWN_HEADLINE = "STATUS NOT LOADED";
 
-/** Shown when the switches in Fares & pricing could not be read, so the labels are missing. */
+/** The switches in Fares & pricing could not be read: the diaries are shown, what customers can book is not claimed. */
+export const OWNER_AVAILABILITY_UNCONFIRMED_HEADLINE = "ONLINE STATUS NOT CONFIRMED";
 export const OWNER_AVAILABILITY_SELLING_UNKNOWN_NOTE =
-  "Could not load which vehicles are on request or not offered online.";
+  "Could not load which vehicles are on request or not offered online, so this does not say what customers can book.";
 
 const RESOURCES: AvailabilityResource[] = ["owner", "minibus", "executive"];
 
@@ -211,7 +215,7 @@ export function resolveCurrentAvailabilityStatusByVehicle(input: {
   rules: SmartAvailabilityRule[];
   exceptions?: SmartAvailabilityException[];
   legacyPeriods?: OwnerAvailabilityPeriod[] | null;
-  /** From `ownerVehiclesSelling`. Left out: no labels, and every vehicle counts. */
+  /** From `ownerVehiclesSelling`. Null: could not be read, so only the diaries are described. Left out: every vehicle counts. */
   selling?: OwnerVehiclesSelling | null;
   now?: Date;
 }): OwnerAvailabilityOverview {
@@ -236,7 +240,7 @@ export function resolveCurrentAvailabilityStatusByVehicle(input: {
     const resource = availabilityResourceForVehicle(vehicle.vehicleType);
     const status = byResource.get(resource) ?? { state: "available" as const, untilLocal: null };
     const untilLocal = status.state === "available" ? null : status.untilLocal;
-    const stateLabel = STATE_LABEL[status.state];
+    const stateLabel = input.selling === null && status.state === "available" ? "Not blocked" : STATE_LABEL[status.state];
     const untilText = untilLocal ? `until ${untilLabel(untilLocal, todayYmd)}` : null;
     const selling = input.selling?.[vehicle.key] ?? BOOKED_ONLINE;
     return {
@@ -261,6 +265,22 @@ export function resolveCurrentAvailabilityStatusByVehicle(input: {
   const notOffered = vehicles.filter((vehicle) => !vehicle.offered).map((vehicle) => vehicle.label);
   const notOfferedText = notOffered.length ? ` ${joinNames(notOffered)} not offered online.` : "";
   const shared = { vehicles, ownerDiaryState, vehicleOnlyRestriction };
+
+  if (input.selling === null) {
+    // Every vehicle's diary is closed: nothing can be booked, whatever is offered. No time is given,
+    // because the first to come back may be one that is not offered.
+    const allBlocked = vehicles.every((vehicle) => vehicle.state === "unavailable");
+    const diaries = groupNames(vehicles.filter((vehicle) => vehicle.state !== "available"), (vehicle) => lowerFirst(vehicle.statusText))
+      .map((group) => `${joinNames(group.names)} ${group.text}.`);
+    const open = vehicles.filter((vehicle) => vehicle.state === "available").map((vehicle) => vehicle.label);
+    if (open.length) diaries.push(`${joinNames(open)} not blocked.`);
+    return {
+      overall: allBlocked ? "unavailable" : "unconfirmed",
+      headline: allBlocked ? "UNAVAILABLE" : OWNER_AVAILABILITY_UNCONFIRMED_HEADLINE,
+      detail: [...diaries, allBlocked ? "Customers cannot book any vehicle now." : OWNER_AVAILABILITY_SELLING_UNKNOWN_NOTE].join(" "),
+      ...shared,
+    };
+  }
 
   if (offered.every((vehicle) => vehicle.state === "available")) {
     const labelled = groupNames(offered.filter((vehicle) => vehicle.sellingLabel), (vehicle) => lowerFirst(vehicle.sellingLabel ?? ""));

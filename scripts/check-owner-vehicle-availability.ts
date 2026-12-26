@@ -622,7 +622,30 @@ console.log("\n=== Nothing is claimed until it is loaded ===");
     assert.equal(view.headline, "STATUS NOT LOADED");
     assert.equal(view.vehicles.length, 0);
   }
-  assert.deepEqual(resolveOwnerAvailabilityView({ ...base, rules: [], periods: [day], settled: true }), status({ periods: [day] }));
+  assert.deepEqual(resolveOwnerAvailabilityView({ ...base, rules: [], periods: [day], selling: ownerVehiclesSelling(defaultOwnerPricingSettings()), settled: true }),
+    resolveCurrentAvailabilityStatusByVehicle({ rules: [], legacyPeriods: [day], selling: ownerVehiclesSelling(defaultOwnerPricingSettings()), now: NOW }));
+
+  // Second review, 26 Dec 2026: Fares & pricing cannot be read, so what customers can book is not claimed.
+  const outage = (rules: SmartAvailabilityRule[], periods: UnavailablePeriod[]) => resolveOwnerAvailabilityView({ ...base, rules, periods, settled: true });
+  const NOTE = "Could not load which vehicles are on request or not offered online, so this does not say what customers can book.";
+  const closed = ownerRule("outage-own", `${TODAY}T09:00`, `${TODAY}T18:00`);
+  // The 7-Seater and Business Class may be switched off with their diaries open: nothing would be offered.
+  const ownClosed = outage([closed], []);
+  assert.equal(ownClosed.overall, "unconfirmed", "not PARTIALLY AVAILABLE");
+  assert.equal(ownClosed.headline, "ONLINE STATUS NOT CONFIRMED");
+  assert.equal(ownClosed.detail, `Saloon and Estate unavailable until 18:00. 7-Seater and Business Class not blocked. ${NOTE}`);
+  const allOpen = outage([], []);
+  assert.equal(allOpen.overall, "unconfirmed", "not AVAILABLE NOW");
+  assert.equal(allOpen.detail, `Saloon, Estate, 7-Seater and Business Class not blocked. ${NOTE}`);
+  for (const view of [ownClosed, allOpen]) {
+    assert.doesNotMatch(`${view.headline} ${view.detail} ${view.vehicles.map((v) => v.statusText).join(" ")}`, /\bavailable\b|book normally/i);
+  }
+  assert.equal(allOpen.vehicles.every((vehicle) => vehicle.statusText === "Not blocked"), true);
+  const allClosed = outage([closed], [day, period("outage-exec", `${TODAY}T00:00`, `${TODAY}T12:00`, { resource: "executive" })]);
+  assert.equal(allClosed.overall, "unavailable", "every diary closed: nothing can be booked whatever is offered");
+  assert.equal(allClosed.headline, "UNAVAILABLE", "no time: the first back may be a vehicle that is not offered");
+  assert.match(allClosed.detail, /Customers cannot book any vehicle now\.$/);
+  console.log("OK  Fares & pricing not read: diaries described, nothing claimed about online booking");
 
   const older = { updatedAt: "2027-02-10T10:00:00.000Z", n: 1 };
   const newer = { updatedAt: "2027-02-10T10:05:00.000Z", n: 2 };
@@ -651,6 +674,13 @@ console.log("\n=== Nothing is claimed until it is loaded ===");
   assert.equal(held.smart, afterSave, "the late older answer does not undo the quick block");
   assert.equal(held.settings, newPeriods, "nor a newer saved period");
   assert.equal(held.pricing?.version, 8, "nor newer pricing switches");
+  assert.equal(held.loadedAt, T, "a rejected older answer does not make the held copy look newly checked");
+  store.merge("key-a", { smart: afterSave, settings: beforeSave.settings }, T + 9_500, true);
+  assert.equal(store.get("key-a").loadedAt, T, "nor one that is older in part");
+  assert.equal(held.pricingLoadedAt, T + 2_000, "nor older pricing");
+  store.merge("key-a", { smart: afterSave, settings: newPeriods, pricing: pricingAt(8) }, T + 9_900, true);
+  assert.equal(store.get("key-a").loadedAt, T + 9_900, "the same copy read again does confirm it");
+  assert.equal(store.get("key-a").pricingLoadedAt, T + 9_900);
   store.open("key-b");
   store.merge("key-a", beforeSave, T + 10_000, true);
   assert.equal(store.get("key-b").smart, null, "an answer for another owner key is dropped");
@@ -881,7 +911,8 @@ function thePage() {
     const loader = read("src/lib/use-owner-availability-status.ts");
     assert.doesNotMatch(loader, /\bsave[A-Z]\w*\(|method:/, "the shared loader only reads");
     assert.match(loader, /isRecentlyLoaded\(known\.pricingLoadedAt, nowMs\) \? known\.pricing : null/);
-    assert.match(loader, /sellingUnknown: settled && !pricing\b/);
+    assert.match(loader, /selling: pricing \? ownerVehiclesSelling\(pricing\) : null/);
+    assert.match(loader, /askedAt, true\);/, "timed from when it was asked for, not when it arrived");
     assert.doesNotMatch(card, /resolveCurrentAvailabilityStatus\(\{/);
     assert.match(card, /data-availability-state=\{status\.overall\}/);
     assert.doesNotMatch(card, /filterUnavailablePeriodsForResource/, "the card names a vehicle's block instead of leaving it out");
