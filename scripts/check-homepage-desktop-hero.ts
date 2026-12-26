@@ -2,12 +2,13 @@
  * Regression guard: the desktop home page photograph (owner, 25 Dec 2026: "It should be desktop also").
  *
  * The home page shows Belfast International with Dublin Airport Terminal 2 on desktop. This check keeps that
- * picture wired to the home page only, with a real file for every size the page asks for. It reads source files
+ * picture wired to the home page and the two Belfast and Dublin Airport pages only, with a real file for every size the page asks for. It reads source files
  * and picture headers; when a built site is present (out/index.html) it also reads the built pages.
  *
  * 1. src/lib/homepage-desktop-hero.ts names the picture and its widths, 1920 included.
  * 2. Every width exists as AVIF, WebP and JPG, exactly that many pixels wide and 16:9. The master is 1920 x 1080.
- * 3. The home page, and no other page, hands that picture to HeroSlideshow.
+ * 3. The home page hands that picture to HeroSlideshow, and so do the Belfast to Dublin Airport and Dublin Airport
+ *    to Belfast pages (owner, 25 Dec 2026). No other page does.
  * 4. The shared default photograph, used by every page that passes none of its own, is unchanged.
  * 5. No stylesheet draws the desktop picture, and the phone and tablet picture's files are still there: the two
  *    are separate pictures.
@@ -21,6 +22,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { HOMEPAGE_DESKTOP_HERO } from "../src/lib/homepage-desktop-hero";
+import { getLandingIdentity } from "../src/lib/landing-identity";
 
 const root = join(__dirname, "..");
 const read = (path: string) => readFileSync(join(root, path), "utf8");
@@ -116,15 +118,21 @@ for (const width of widths) {
   }
 }
 
-// 3. The home page, and only the home page, hands it to HeroSlideshow.
+// 3. The home page and the two Belfast and Dublin Airport pages hand it to HeroSlideshow; nothing else does.
 {
   const home = code("src/app/page.tsx");
   check(/import \{ HOMEPAGE_DESKTOP_HERO \} from "@\/lib\/homepage-desktop-hero";/.test(home), "src/app/page.tsx no longer imports HOMEPAGE_DESKTOP_HERO");
   check(/<HeroSlideshow\b[^>]*\bheroBackground=\{HOMEPAGE_DESKTOP_HERO\}[^>]*\/>/.test(home), "the home page no longer hands HeroSlideshow its own desktop picture (heroBackground={HOMEPAGE_DESKTOP_HERO})");
-  const others = walk(join(root, "src")).filter((file) => file !== "src/app/page.tsx" && file !== "src/lib/homepage-desktop-hero.ts");
+  const others = walk(join(root, "src")).filter((file) => file !== "src/app/page.tsx" && file !== "src/lib/homepage-desktop-hero.ts" && file !== "src/lib/landing-identity.ts");
+  // Two uses in landing-identity.ts, one in each of those two pages' entries.
+  const identity = code("src/lib/landing-identity.ts");
+  check(identity.split("heroBackground: HOMEPAGE_DESKTOP_HERO").length === 3 && !identity.includes(baseName), "landing-identity.ts must give the home page's desktop picture to exactly two pages, by its shared name");
+  for (const slug of ["belfast-to-dublin-airport", "dublin-airport-to-belfast"]) {
+    check(getLandingIdentity(slug)?.heroBackground === HOMEPAGE_DESKTOP_HERO, `${slug} no longer shows the home page's desktop picture`);
+  }
   for (const file of others) {
     const text = code(file);
-    check(!text.includes("HOMEPAGE_DESKTOP_HERO") && !text.includes(baseName), `${file} uses the home page's desktop picture: it is for the home page only`);
+    check(!text.includes("HOMEPAGE_DESKTOP_HERO") && !text.includes(baseName), `${file} uses the home page's desktop picture: it is for the home page and the two Belfast and Dublin Airport pages only`);
   }
 }
 
@@ -133,7 +141,7 @@ for (const width of widths) {
   const hero = read("src/components/HeroSlideshow.tsx");
   check(/baseName=\{heroBackground\?\.baseName \?\? "belfast-international-homepage"\}/.test(hero), "HeroSlideshow's default photograph has changed: every page that passes none of its own would change with it");
   check(/widths=\{heroBackground\?\.widths \?\? \[960, 1280\]\}/.test(hero), "HeroSlideshow's default widths have changed");
-  check(/loadFromMinWidth=\{photoAllViewports \? undefined : 768\}/.test(hero), "HeroSlideshow no longer loads the photograph from 768px up: section 7 of this check assumes it does");
+  check(/heroBackgroundFrom = 768,/.test(hero) && /loadFromMinWidth=\{photoAllViewports \? undefined : heroBackgroundFrom\}/.test(hero) && !/heroBackgroundFrom/.test(read("src/app/page.tsx")), "HeroSlideshow no longer loads the photograph from 768px up: section 7 of this check assumes it does");
   for (const width of [960, 1280]) {
     for (const ext of ["avif", "webp", "jpg"]) {
       const file = `public/images/hero/optimized/belfast-international-homepage-${width}.${ext}`;
@@ -243,4 +251,4 @@ if (failures.length) {
   for (const failure of failures) console.error(`  - ${failure}`);
   process.exit(1);
 }
-console.log(`Homepage desktop hero check passed: ${baseName} at ${widths.join(", ")} pixels, width hint "${sizes}", home page only${existsSync(builtHome) ? ", built pages included" : ""}.`);
+console.log(`Homepage desktop hero check passed: ${baseName} at ${widths.join(", ")} pixels, width hint "${sizes}", home page and the two Dublin Airport pages${existsSync(builtHome) ? ", built pages included" : ""}.`);
