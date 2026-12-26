@@ -19,6 +19,8 @@ import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.AVAILABILITY_PLAYWRIGHT || "playwright");
 const BASE = (process.env.AVAILABILITY_URL || "http://127.0.0.1:8795").replace(/\/+$/, "");
+// The browser is told this name is the harness (nothing is looked up outside).
+const PAGE = `http://availability-harness.test:${new URL(BASE).port}`;
 const OUT = process.env.AVAILABILITY_OUT || "/tmp/availability-by-vehicle";
 const EXPECT = process.env.AVAILABILITY_EXPECT !== "0";
 const BEFORE = process.env.AVAILABILITY_BEFORE || "";
@@ -31,7 +33,7 @@ const check = (name, ok, detail = "") => {
 };
 
 const info = await (await fetch(`${BASE}/harness/scenarios`)).json();
-const ICON = { available: "🟢", partial: "🟠", unavailable: "🔴" };
+const ICON = { available: "🟢", partial: "🟠", unavailable: "🔴", unknown: "⚪" };
 const DEVICES = [
   {
     name: "phone",
@@ -51,7 +53,7 @@ const squash = (text) => String(text ?? "").replace(/\s+/g, " ").trim();
 // The browser's own background calls (updates, sign-in checks) are switched off: only the page is under test.
 const browser = await chromium.launch({
   ...(process.env.AVAILABILITY_CHROME ? { executablePath: process.env.AVAILABILITY_CHROME } : {}),
-  args: ["--disable-background-networking", "--disable-component-update", "--disable-sync", "--no-first-run"],
+  args: [`--host-resolver-rules=MAP availability-harness.test ${new URL(BASE).hostname}`, "--disable-background-networking", "--disable-component-update", "--disable-sync", "--no-first-run"],
 });
 const seen = [];
 try {
@@ -64,7 +66,7 @@ try {
     page.on("pageerror", (error) => errors.push(String(error)));
     await page.route("**/*", (route) => {
       const url = route.request().url();
-      if (url.startsWith(BASE) || url.startsWith("data:") || url.startsWith("blob:")) return route.continue();
+      if (url.startsWith(PAGE) || url.startsWith("data:") || url.startsWith("blob:")) return route.continue();
       outside.push(url);
       return route.abort();
     });
@@ -76,7 +78,7 @@ try {
       const want = scenario.expected;
 
       /* The Availability page. */
-      await page.goto(`${BASE}/?scenario=${scenario.id}`, { waitUntil: "networkidle" });
+      await page.goto(`${PAGE}/?scenario=${scenario.id}`, { waitUntil: "networkidle" });
       const statusCard = page.locator("[data-owner-availability-status]");
       await statusCard.waitFor();
       await page.waitForFunction(() => document.fonts.status === "loaded");
@@ -101,8 +103,8 @@ try {
         check(`${tag}: headline`, headline === `${ICON[want.overall]} ${want.headline}`, headline);
         check(`${tag}: the line under it names what is restricted`, detail === want.detail, detail);
         check(
-          `${tag}: four rows, each vehicle with its own status`,
-          rows.length === 4 && rows.every((r, i) => r.key === want.rows[i].key && r.state === want.rows[i].state && r.text === `${want.rows[i].label} ${want.rows[i].statusText}`),
+          want.rows.length ? `${tag}: four rows, each vehicle with its own status and label` : `${tag}: no rows, because nothing is known`,
+          rows.length === want.rows.length && rows.every((r, i) => r.key === want.rows[i].key && r.state === want.rows[i].state && r.text === want.rows[i].text),
           rows.map((r) => r.text).join(" | "),
         );
         check(`${tag}: no row is clipped`, rows.every((r) => r.overflow <= 1), rows.map((r) => r.overflow).join(","));
@@ -124,7 +126,7 @@ try {
       await page.screenshot({ path: `${OUT}/raw/${device.name}-${scenario.id}-page.png` });
 
       /* The Home status card. */
-      await page.goto(`${BASE}/?scenario=${scenario.id}&view=card`, { waitUntil: "networkidle" });
+      await page.goto(`${PAGE}/?scenario=${scenario.id}&view=card`, { waitUntil: "networkidle" });
       const card = page.locator("[data-owner-live-availability]");
       await card.waitFor();
       await page.waitForFunction(() => document.fonts.status === "loaded");
@@ -140,6 +142,28 @@ try {
       const cardOver = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       check(`${tag}: Home card, no sideways scrolling`, cardOver <= 1, `overflow ${cardOver}px`);
       await card.screenshot({ path: `${OUT}/raw/${device.name}-${scenario.id}-card.png` });
+    }
+
+    if (EXPECT) {
+      /* A change on the Availability page, then the Jobs tab, while the store still returns the copy from before. */
+      const read = async (selector) => {
+        const box = page.locator(selector);
+        await box.waitFor();
+        return `${await box.getAttribute("data-availability-state")}: ${squash(await box.innerText()).replace("Booking status ", "").replace("Availability ", "")}`;
+      };
+      await page.goto(`${PAGE}/?scenario=all-available&view=tabs`, { waitUntil: "networkidle" });
+      const before = await read("[data-owner-availability-status]");
+      await page.getByRole("button", { name: "Rest of today", exact: true }).click();
+      await page.locator('[data-owner-availability-status][data-availability-state="partial"]').waitFor();
+      const line = squash(await page.locator("[data-owner-availability-detail]").innerText());
+      await page.getByRole("button", { name: "Switch tab" }).click();
+      await page.waitForLoadState("networkidle");
+      const jobs = await read("[data-owner-live-availability]");
+      await page.getByRole("button", { name: "Switch tab" }).click();
+      await page.waitForLoadState("networkidle");
+      const back = squash(await page.locator("[data-owner-availability-detail]").innerText());
+      check(`${device.name}: a quick block shows on both tabs at once and is not undone by an older copy`,
+        before.startsWith("available") && jobs.startsWith("partial") && jobs.includes(line) && back === line, jobs);
     }
 
     check(`${device.name}: nothing outside the harness was contacted`, outside.length === 0, outside.slice(0, 3).join(" "));
@@ -184,7 +208,7 @@ try {
       [
         { caption: "7-Seater blocked for the day", file: `${OUT}/raw/phone-seven-seater-day-page.png` },
         { caption: "Every vehicle blocked", file: `${OUT}/raw/phone-all-blocked-page.png` },
-        { caption: "Nothing blocked", file: `${OUT}/raw/phone-all-available-page.png` },
+        { caption: "7-Seater switched off online", file: `${OUT}/raw/phone-seven-not-offered-page.png` },
       ],
       { columns: 3, itemWidth: 390 },
     );

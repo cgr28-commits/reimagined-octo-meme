@@ -14,6 +14,10 @@
  *     short-notice-handlers.ts) refuses it inside a period of either kind, so either kind shows
  *     here as unavailable.
  *
+ * How each vehicle is sold (the switches in Fares & pricing) is a label beside its status: "On
+ * request" or "Not offered online". It is never treated as a block. A vehicle that is not offered
+ * online is left out of the headline, because no customer can pick it whatever its diary says.
+ *
  * Nothing here decides a booking, a price or a payment. It reads the saved rules and periods
  * and describes them; the engine's own functions do the working out.
  */
@@ -31,6 +35,7 @@ import {
   type SmartAvailabilityException,
   type SmartAvailabilityRule,
 } from "../../shared/smart-availability";
+import { businessClassInstantFromMiles, type OwnerPricingSettings } from "../../shared/owner-pricing-config";
 import { addDaysYmd } from "../../shared/upcoming-jobs";
 
 export type OwnerVehicleKey = "saloon" | "estate" | "minibus" | "executive";
@@ -56,9 +61,46 @@ export type OwnerAvailabilityPeriod = Pick<UnavailablePeriod, "id" | "startLocal
   resource?: string | null;
 };
 
+/** How a vehicle is sold on the website. `label` is null when it is simply booked online. */
+export type OwnerVehicleSelling = { offered: boolean; label: string | null };
+export type OwnerVehiclesSelling = Record<OwnerVehicleKey, OwnerVehicleSelling>;
+
+export const OWNER_VEHICLE_ON_REQUEST_LABEL = "On request";
+export const OWNER_VEHICLE_NOT_OFFERED_LABEL = "Not offered online";
+
+const BOOKED_ONLINE: OwnerVehicleSelling = { offered: true, label: null };
+
+/**
+ * The switches in Fares & pricing, read as the website reads them: the 7-Seater is offered only when
+ * switched on, Business Class unless switched off, and Business Class can be on request below a
+ * distance. Saloon and Estate are always booked online.
+ */
+export function ownerVehiclesSelling(settings: Pick<OwnerPricingSettings, "minibus" | "executive">): OwnerVehiclesSelling {
+  const notOffered: OwnerVehicleSelling = { offered: false, label: OWNER_VEHICLE_NOT_OFFERED_LABEL };
+  const onRequest: OwnerVehicleSelling = { offered: true, label: OWNER_VEHICLE_ON_REQUEST_LABEL };
+  const miles = businessClassInstantFromMiles(settings);
+  return {
+    saloon: BOOKED_ONLINE,
+    estate: BOOKED_ONLINE,
+    minibus: settings.minibus.publicEnabled !== true ? notOffered : settings.minibus.requestQuote === true ? onRequest : BOOKED_ONLINE,
+    executive:
+      settings.executive.publicEnabled === false
+        ? notOffered
+        : settings.executive.requestQuote === true
+          ? onRequest
+          : miles > 0
+            ? { offered: true, label: `${OWNER_VEHICLE_ON_REQUEST_LABEL} under ${miles} miles` }
+            : BOOKED_ONLINE,
+  };
+}
+
 export type OwnerVehicleAvailability = {
   key: OwnerVehicleKey;
   label: string;
+  /** False when the vehicle is switched off in Fares & pricing: it is left out of the headline. */
+  offered: boolean;
+  /** "On request", "On request under 50 miles" or "Not offered online". Null when booked online. */
+  sellingLabel: string | null;
   /** The diary this vehicle is booked against. */
   resource: AvailabilityResource;
   state: CurrentAvailabilityState;
@@ -72,10 +114,12 @@ export type OwnerVehicleAvailability = {
   statusText: string;
 };
 
-export type OwnerAvailabilityOverall = "available" | "partial" | "unavailable";
+/** checking: not loaded yet. unknown: could not be loaded, so nothing is claimed either way. */
+export type OwnerAvailabilityOverall = "available" | "partial" | "unavailable" | "checking" | "unknown";
 
 export type OwnerAvailabilityOverview = {
   /**
+   * Vehicles not offered online are not counted.
    * available: every vehicle is available.
    * unavailable: every vehicle is blocked. Nothing can be booked for a pickup now.
    * partial: anything in between, a request-only vehicle included.
@@ -101,6 +145,13 @@ export const OWNER_AVAILABILITY_SCOPE_NOTE =
 export const OWNER_AVAILABILITY_VEHICLE_BLOCKS_NOTE =
   "7-Seater and Business Class blocks are set in Fares & pricing.";
 
+export const OWNER_AVAILABILITY_CHECKING_HEADLINE = "CHECKING…";
+export const OWNER_AVAILABILITY_UNKNOWN_HEADLINE = "STATUS NOT LOADED";
+
+/** Shown when the switches in Fares & pricing could not be read, so the labels are missing. */
+export const OWNER_AVAILABILITY_SELLING_UNKNOWN_NOTE =
+  "Could not load which vehicles are on request or not offered online.";
+
 const RESOURCES: AvailabilityResource[] = ["owner", "minibus", "executive"];
 
 function untilLabel(untilLocal: string, todayYmd: string): string {
@@ -114,6 +165,29 @@ function untilLabel(untilLocal: string, todayYmd: string): string {
 function joinNames(names: string[]): string {
   if (names.length <= 1) return names[0] ?? "";
   return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+
+function lowerFirst(text: string): string {
+  return text.charAt(0).toLowerCase() + text.slice(1);
+}
+
+/** "available", "available on request" or "available, on request under 50 miles". */
+function openText(vehicle: OwnerVehicleAvailability): string {
+  if (!vehicle.sellingLabel) return "available";
+  const joiner = vehicle.sellingLabel === OWNER_VEHICLE_ON_REQUEST_LABEL ? " " : ", ";
+  return `available${joiner}${lowerFirst(vehicle.sellingLabel)}`;
+}
+
+/** Vehicles that share the same words are named together, in the order they are shown. */
+function groupNames(vehicles: OwnerVehicleAvailability[], textOf: (vehicle: OwnerVehicleAvailability) => string) {
+  const groups: Array<{ text: string; names: string[] }> = [];
+  for (const vehicle of vehicles) {
+    const text = textOf(vehicle);
+    const existing = groups.find((group) => group.text === text);
+    if (existing) existing.names.push(vehicle.label);
+    else groups.push({ text, names: [vehicle.label] });
+  }
+  return groups;
 }
 
 const STATE_LABEL: Record<CurrentAvailabilityState, string> = {
@@ -137,6 +211,8 @@ export function resolveCurrentAvailabilityStatusByVehicle(input: {
   rules: SmartAvailabilityRule[];
   exceptions?: SmartAvailabilityException[];
   legacyPeriods?: OwnerAvailabilityPeriod[] | null;
+  /** From `ownerVehiclesSelling`. Left out: no labels, and every vehicle counts. */
+  selling?: OwnerVehiclesSelling | null;
   now?: Date;
 }): OwnerAvailabilityOverview {
   const now = input.now ?? new Date();
@@ -162,9 +238,12 @@ export function resolveCurrentAvailabilityStatusByVehicle(input: {
     const untilLocal = status.state === "available" ? null : status.untilLocal;
     const stateLabel = STATE_LABEL[status.state];
     const untilText = untilLocal ? `until ${untilLabel(untilLocal, todayYmd)}` : null;
+    const selling = input.selling?.[vehicle.key] ?? BOOKED_ONLINE;
     return {
       key: vehicle.key,
       label: vehicle.label,
+      offered: selling.offered,
+      sellingLabel: selling.label,
       resource,
       state: status.state,
       untilLocal,
@@ -176,22 +255,28 @@ export function resolveCurrentAvailabilityStatusByVehicle(input: {
 
   const ownerDiaryState = byResource.get("owner")?.state ?? "available";
   const vehicleOnlyRestriction = vehicles.some(
-    (vehicle) => vehicle.resource !== "owner" && vehicle.state !== "available",
+    (vehicle) => vehicle.offered && vehicle.resource !== "owner" && vehicle.state !== "available",
   );
+  const offered = vehicles.filter((vehicle) => vehicle.offered);
+  const notOffered = vehicles.filter((vehicle) => !vehicle.offered).map((vehicle) => vehicle.label);
+  const notOfferedText = notOffered.length ? ` ${joinNames(notOffered)} not offered online.` : "";
   const shared = { vehicles, ownerDiaryState, vehicleOnlyRestriction };
 
-  if (vehicles.every((vehicle) => vehicle.state === "available")) {
+  if (offered.every((vehicle) => vehicle.state === "available")) {
+    const labelled = groupNames(offered.filter((vehicle) => vehicle.sellingLabel), (vehicle) => lowerFirst(vehicle.sellingLabel ?? ""));
+    const everything = notOffered.length ? "All vehicles you offer online are available." : "All vehicles available.";
+    const sold = labelled.map((group) => ` ${joinNames(group.names)} ${group.text}.`).join("");
     return {
       overall: "available",
       headline: OWNER_AVAILABILITY_ALL_AVAILABLE_HEADLINE,
-      detail: "All vehicles available. Customers can book normally.",
+      detail: sold || notOfferedText ? `${everything}${sold}${notOfferedText}` : `${everything} Customers can book normally.`,
       ...shared,
     };
   }
 
-  if (vehicles.every((vehicle) => vehicle.state === "unavailable")) {
+  if (offered.every((vehicle) => vehicle.state === "unavailable")) {
     // Red lasts until the first vehicle comes back, not until the last one does.
-    const firstBack = vehicles
+    const firstBack = offered
       .map((vehicle) => vehicle.untilLocal)
       .filter((value): value is string => Boolean(value))
       .sort((a, b) => instantOf(a) - instantOf(b) || a.localeCompare(b))[0];
@@ -199,29 +284,52 @@ export function resolveCurrentAvailabilityStatusByVehicle(input: {
     return {
       overall: "unavailable",
       headline: until ? `UNAVAILABLE UNTIL ${until.toUpperCase()}` : "UNAVAILABLE",
-      detail: until
-        ? `Customers cannot book any vehicle until ${until}.`
-        : "Customers cannot book any vehicle.",
+      detail: `Customers cannot book any vehicle${until ? ` until ${until}` : ""}.${notOfferedText}`,
       ...shared,
     };
   }
 
   // Partly available: name what is restricted and until when, then what is still open.
-  const groups: Array<{ text: string; names: string[] }> = [];
-  for (const vehicle of vehicles) {
-    if (vehicle.state === "available") continue;
-    const text = vehicle.statusText.charAt(0).toLowerCase() + vehicle.statusText.slice(1);
-    const existing = groups.find((group) => group.text === text);
-    if (existing) existing.names.push(vehicle.label);
-    else groups.push({ text, names: [vehicle.label] });
-  }
-  const open = vehicles.filter((vehicle) => vehicle.state === "available").map((vehicle) => vehicle.label);
-  const sentences = groups.map((group) => `${joinNames(group.names)} ${group.text}.`);
-  if (open.length) sentences.push(`${joinNames(open)} available.`);
+  const groups = groupNames(offered.filter((vehicle) => vehicle.state !== "available"), (vehicle) => lowerFirst(vehicle.statusText));
+  const open = groupNames(offered.filter((vehicle) => vehicle.state === "available"), openText);
+  const sentences = [...groups, ...open].map((group) => `${joinNames(group.names)} ${group.text}.`);
   return {
     overall: "partial",
     headline: OWNER_AVAILABILITY_PARTIAL_HEADLINE,
-    detail: sentences.join(" "),
+    detail: `${sentences.join(" ")}${notOfferedText}`,
     ...shared,
   };
+}
+
+/**
+ * What the Availability page and the Jobs card both show. Until the rules AND the saved periods are
+ * loaded nothing is claimed: a failed load used to read as "AVAILABLE NOW" with nothing behind it.
+ */
+export function resolveOwnerAvailabilityView(input: {
+  rules: SmartAvailabilityRule[] | null;
+  exceptions?: SmartAvailabilityException[];
+  periods: OwnerAvailabilityPeriod[] | null;
+  selling: OwnerVehiclesSelling | null;
+  /** The first load has finished, whether it worked or not. */
+  settled: boolean;
+  now: Date;
+}): OwnerAvailabilityOverview {
+  if (!input.rules || !input.periods) {
+    const base = { vehicles: [], ownerDiaryState: "available" as const, vehicleOnlyRestriction: false };
+    return input.settled
+      ? {
+          overall: "unknown",
+          headline: OWNER_AVAILABILITY_UNKNOWN_HEADLINE,
+          detail: "Your availability could not be loaded, so nothing is shown. This does not mean bookings are blocked. It will try again by itself.",
+          ...base,
+        }
+      : { overall: "checking", headline: OWNER_AVAILABILITY_CHECKING_HEADLINE, detail: "Loading your availability.", ...base };
+  }
+  return resolveCurrentAvailabilityStatusByVehicle({
+    rules: input.rules,
+    exceptions: input.exceptions,
+    legacyPeriods: input.periods,
+    selling: input.selling,
+    now: input.now,
+  });
 }

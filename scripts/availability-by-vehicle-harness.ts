@@ -33,10 +33,13 @@ import {
 } from "../shared/smart-availability";
 import { DEFAULT_SMART_OPS_CONFIG } from "../shared/smart-ops-config";
 import { parseLondonLocalDateTime } from "../shared/uk-time";
-import { resolveCurrentAvailabilityStatusByVehicle } from "../src/lib/owner-vehicle-availability";
+import { defaultOwnerPricingSettings } from "../shared/owner-pricing-config";
+import { ownerVehiclesSelling, resolveOwnerAvailabilityView } from "../src/lib/owner-vehicle-availability";
 
 const PORT = Number(process.env.AVAILABILITY_HARNESS_PORT || 8795);
 const BASE = `http://127.0.0.1:${PORT}`;
+/** The name the browser uses for this harness. On 127.0.0.1 itself the dashboard reads demo prices kept in the browser. */
+const PAGE_BASE = `http://availability-harness.test:${PORT}`;
 const REPO = process.cwd();
 const COMPONENT_ROOT = path.resolve(process.env.AVAILABILITY_HARNESS_ROOT || REPO);
 const FONT = process.env.AVAILABILITY_HARNESS_FONT || "";
@@ -79,7 +82,24 @@ const executiveDay = period("executive-day", `${TODAY}T00:00`, `${TOMORROW}T00:0
 const restOfToday = buildQuickBlockRule("rest_of_today", 0, NOW)!;
 const requestOnlyUntilThree = ownerRule("request-until-three", `${TODAY}T09:00`, `${TODAY}T15:00`, "request_only");
 
-type Scenario = { id: string; title: string; rules: SmartAvailabilityRule[]; periods: UnavailablePeriod[] };
+type Scenario = {
+  id: string;
+  title: string;
+  rules: SmartAvailabilityRule[];
+  periods: UnavailablePeriod[];
+  /** Fares & pricing. Usual: both the 7-Seater and Business Class offered, on request. */
+  sold?: "seven-off" | "both-off" | "instant";
+  /** The dashboard's request for the saved periods fails. */
+  fails?: boolean;
+};
+
+function pricingFor(scenario: Scenario) {
+  const settings = defaultOwnerPricingSettings();
+  const request = scenario.sold !== "instant";
+  settings.minibus = { ...settings.minibus, publicEnabled: scenario.sold !== "seven-off" && scenario.sold !== "both-off", requestQuote: request };
+  settings.executive = { ...settings.executive, publicEnabled: scenario.sold !== "both-off", requestQuote: request, instantFromMiles: 50 };
+  return settings;
+}
 
 export const SCENARIOS: Scenario[] = [
   { id: "all-available", title: "Nothing blocked", rules: [], periods: [] },
@@ -102,18 +122,30 @@ export const SCENARIOS: Scenario[] = [
     rules: [ownerRule("own-until-six", `${TODAY}T09:00`, `${TODAY}T18:00`, "unavailable")],
     periods: [sevenSeaterDay, period("executive-evening", `${TODAY}T09:00`, `${TODAY}T20:00`, { resource: "executive", note: "Executive unavailable" })],
   },
+  { id: "seven-not-offered", title: "7-Seater switched off online", rules: [], periods: [], sold: "seven-off" },
+  { id: "instant-prices", title: "Business Class on request under 50 miles", rules: [], periods: [sevenSeaterDay], sold: "instant" },
+  { id: "all-offered-blocked", title: "Only Saloon and Estate offered, both blocked", rules: [restOfToday], periods: [], sold: "both-off" },
+  { id: "not-loaded", title: "Settings could not be loaded", rules: [], periods: [], fails: true },
 ];
 
 const scenarioFor = (key: string | undefined) => SCENARIOS.find((scenario) => scenario.id === key) ?? SCENARIOS[0]!;
 
 /** What this branch's own working-out says each state should show. The screenshot script compares the page with it. */
 function expected(scenario: Scenario) {
-  const overview = resolveCurrentAvailabilityStatusByVehicle({ rules: scenario.rules, legacyPeriods: scenario.periods, now: NOW });
+  const overview = resolveOwnerAvailabilityView({
+    rules: scenario.rules,
+    periods: scenario.fails ? null : scenario.periods,
+    selling: ownerVehiclesSelling(pricingFor(scenario)),
+    settled: true,
+    now: NOW,
+  });
   return {
     overall: overview.overall,
     headline: overview.headline,
     detail: overview.detail,
-    rows: overview.vehicles.map((vehicle) => ({ key: vehicle.key, label: vehicle.label, state: vehicle.state, statusText: vehicle.statusText })),
+    rows: overview.vehicles.map((vehicle) => ({ key: vehicle.key, label: vehicle.label, state: vehicle.offered ? vehicle.state : "not_offered",
+      text: vehicle.offered ? [vehicle.label, vehicle.sellingLabel, vehicle.statusText].filter(Boolean).join(" ") : `${vehicle.label} ${vehicle.sellingLabel}`,
+    })),
     vehicleOnlyRestriction: overview.vehicleOnlyRestriction,
     ownerDiaryState: overview.ownerDiaryState,
   };
@@ -129,6 +161,7 @@ function answer(pathname: string, scenario: Scenario): unknown {
       shadow: [],
     };
   }
+  if (pathname === "/owner/pricing") return { settings: pricingFor(scenario), defaults: defaultOwnerPricingSettings(), audit: [] };
   if (pathname === "/owner/smart-ops/calendar") return { ok: true, bookings: [], unavailable: [] };
   if (pathname === "/owner/booking-settings") {
     return {
@@ -156,14 +189,23 @@ function answer(pathname: string, scenario: Scenario): unknown {
 
 async function bundleComponents(): Promise<string> {
   const entry = `
-    import { createElement } from "react";
+    import { createElement, useState } from "react";
     import { createRoot } from "react-dom/client";
     import OwnerSmartAvailabilityPanel from "./src/components/OwnerSmartAvailabilityPanel";
     import OwnerLiveAvailabilityCard from "./src/components/OwnerLiveAvailabilityCard";
     const query = new URLSearchParams(window.location.search);
     const scenario = query.get("scenario") || "all-available";
+    // The dashboard's own tab switch: only the open tab is on the page.
+    function Tabs() {
+      const [tab, setTab] = useState("availability");
+      return createElement("div", null,
+        createElement("button", { onClick: () => setTab(tab === "jobs" ? "availability" : "jobs") }, "Switch tab"),
+        tab === "jobs"
+          ? createElement(OwnerLiveAvailabilityCard, { ownerKey: scenario, onOpenAvailability: () => setTab("availability") })
+          : createElement(OwnerSmartAvailabilityPanel, { ownerKey: scenario }));
+    }
     createRoot(document.getElementById("root")).render(
-      query.get("view") === "card"
+      query.get("view") === "tabs" ? createElement(Tabs) : query.get("view") === "card"
         ? createElement(OwnerLiveAvailabilityCard, { ownerKey: scenario, onOpenAvailability: () => undefined })
         : createElement(OwnerSmartAvailabilityPanel, { ownerKey: scenario }),
     );
@@ -180,11 +222,11 @@ async function bundleComponents(): Promise<string> {
     tsconfig: path.join(COMPONENT_ROOT, "tsconfig.json"),
     nodePaths: [path.join(REPO, "node_modules")],
     // The dashboard's API address: this harness, never the live Worker.
-    define: { "process.env": JSON.stringify({ NODE_ENV: "production", NEXT_PUBLIC_BOOKINGS_API_URL: `${BASE}/bookings` }) },
+    define: { "process.env": JSON.stringify({ NODE_ENV: "production", NEXT_PUBLIC_BOOKINGS_API_URL: `${PAGE_BASE}/bookings` }) },
     logLevel: "error",
   });
   const js = out.outputFiles.find((file) => file.path.endsWith(".js"))?.text ?? "";
-  if (!js.includes(`${BASE}/bookings`)) throw new Error("The dashboard was not bundled against this harness. Nothing was served.");
+  if (!js.includes(`${PAGE_BASE}/bookings`)) throw new Error("The dashboard was not bundled against this harness. Nothing was served.");
   if (js.includes("workers.dev/owner")) throw new Error("The bundle names a live owner address. Nothing was served.");
   return js;
 }
@@ -241,6 +283,11 @@ async function main() {
     if (url.pathname === "/harness/unanswered") return json(200, { paths: [...unanswered].sort() });
     // The dashboard's own requests. The owner key it sends is the name of the set of blocks to show.
     const key = typeof req.headers["x-owner-key"] === "string" ? req.headers["x-owner-key"] : undefined;
+    if (scenarioFor(key).fails && url.pathname === "/owner/booking-settings") return json(503, { error: "Not answering (isolated harness)" });
+    // "Rest of today" is saved, but later reads still return the copy from before it, as the live store can for a while.
+    if (req.method === "POST" && url.pathname === "/owner/smart-ops") {
+      return json(200, { ok: true, state: { config: DEFAULT_SMART_OPS_CONFIG, rules: [restOfToday], exceptions: [], links: [], updatedAt: NOW.toISOString() } });
+    }
     const body = answer(url.pathname, scenarioFor(key));
     if (body) return json(200, body);
     unanswered.add(`${req.method} ${url.pathname}`);

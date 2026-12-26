@@ -12,7 +12,10 @@
  *     restrictions, midnight and the two clock changes
  *   - the status of each vehicle agrees with what the website itself decides for that vehicle
  *     (the customer gate and the Worker's short-notice gate, both run here over invented storage)
- *   - the page and the Home card both use it, and nothing in the booking code does
+ *   - the "On request" and "Not offered online" labels follow the switches in Fares & pricing, agree
+ *     with the vehicles the website offers, and are never counted as a block
+ *   - before anything is loaded, or if it cannot be, no status is claimed
+ *   - the page and the Home card both use it, from one loader, and nothing in the booking code does
  *
  * Every date is invented. No customer, booking or live setting is read.
  * Run: npm run test:safe -- scripts/check-owner-vehicle-availability.ts
@@ -45,11 +48,20 @@ import {
   OWNER_AVAILABILITY_ALL_AVAILABLE_HEADLINE,
   OWNER_AVAILABILITY_PARTIAL_HEADLINE,
   OWNER_AVAILABILITY_VEHICLES,
+  ownerVehiclesSelling,
   resolveCurrentAvailabilityStatusByVehicle,
+  resolveOwnerAvailabilityView,
   type OwnerAvailabilityOverview,
   type OwnerAvailabilityPeriod,
   type OwnerVehicleKey,
 } from "../src/lib/owner-vehicle-availability";
+import { newerByUpdatedAt } from "../src/lib/use-owner-availability-status";
+import { enabledVehicleTypesForQuote } from "../src/lib/vehicle-selection";
+import {
+  businessClassShortJourneyNeedsQuote,
+  defaultOwnerPricingSettings,
+  ownerPricingEngineOptions,
+} from "../shared/owner-pricing-config";
 import { shouldForceShortNotice } from "../workers/addresses/src/short-notice-handlers";
 import { defaultSmartOpsState, saveSmartOpsState } from "../workers/addresses/src/smart-ops-store";
 import { fictionalCustomer } from "./fixtures/fictional-customers";
@@ -516,6 +528,106 @@ console.log("\n=== The clock changes ===");
   console.log("OK  the 23-hour day in March and the 25-hour day in October");
 }
 
+/* ------------------------------------------------------------------ how each vehicle is sold */
+
+console.log("\n=== On request and Not offered online ===");
+{
+  const sold = (seven: { on: boolean; request: boolean }, business: { on: boolean; request: boolean; miles: number }) => {
+    const settings = defaultOwnerPricingSettings();
+    settings.minibus = { ...settings.minibus, publicEnabled: seven.on, requestQuote: seven.request };
+    settings.executive = { ...settings.executive, publicEnabled: business.on, requestQuote: business.request, instantFromMiles: business.miles };
+    return settings;
+  };
+  let compared = 0;
+  for (const sevenOn of [true, false]) for (const sevenRequest of [true, false])
+    for (const businessOn of [true, false]) for (const businessRequest of [true, false]) for (const miles of [0, 50]) {
+      const settings = sold({ on: sevenOn, request: sevenRequest }, { on: businessOn, request: businessRequest, miles });
+      const selling = ownerVehiclesSelling(settings);
+      const offered = enabledVehicleTypesForQuote(ownerPricingEngineOptions(settings)) as string[];
+      for (const vehicle of OWNER_AVAILABILITY_VEHICLES) {
+        assert.equal(selling[vehicle.key].offered, offered.includes(vehicle.vehicleType), `${vehicle.label}: offered as the website offers it`);
+        compared += 1;
+      }
+      assert.equal(selling.saloon.label, null);
+      assert.equal(selling.estate.label, null);
+      assert.equal(selling.minibus.label, !sevenOn ? "Not offered online" : sevenRequest ? "On request" : null);
+      const shortNeedsQuote = businessRequest || businessClassShortJourneyNeedsQuote(settings, 10);
+      const longNeedsQuote = businessRequest || businessClassShortJourneyNeedsQuote(settings, 200);
+      assert.equal(
+        selling.executive.label,
+        !businessOn ? "Not offered online" : longNeedsQuote ? "On request" : shortNeedsQuote ? `On request under ${miles} miles` : null,
+      );
+    }
+  console.log(`OK  ${compared} vehicle and switch combinations, each the same as the website's own choice of vehicles`);
+
+  const view = (settings: ReturnType<typeof sold>, input: { rules?: SmartAvailabilityRule[]; periods?: OwnerAvailabilityPeriod[] }) =>
+    resolveCurrentAvailabilityStatusByVehicle({ rules: input.rules ?? [], legacyPeriods: input.periods ?? [], selling: ownerVehiclesSelling(settings), now: NOW });
+  const both = sold({ on: true, request: true }, { on: true, request: true, miles: 50 });
+  const own = ownerRule("sold-own", `${TODAY}T09:00`, `${TODAY}T18:00`);
+  const seven = period("sold-seven", `${TODAY}T00:00`, `${TOMORROW}T00:00`, { resource: "minibus" });
+  const business = period("sold-business", `${TODAY}T09:00`, `${TODAY}T20:00`, { resource: "executive" });
+
+  const clear = view(both, {});
+  assert.equal(clear.overall, "available", "being sold on request is not a restriction");
+  assert.equal(clear.detail, "All vehicles available. 7-Seater and Business Class on request.");
+  const sevenBlocked = view(both, { periods: [seven] });
+  assert.equal(sevenBlocked.detail, "7-Seater unavailable until tomorrow 00:00. Saloon and Estate available. Business Class available on request.");
+  const ownBlocked = view(both, { rules: [own] });
+  assert.equal(ownBlocked.overall, "partial", "a quick block or rule still closes Saloon and Estate only");
+  assert.equal(ownBlocked.detail, "Saloon and Estate unavailable until 18:00. 7-Seater and Business Class available on request.");
+  assert.equal(view(sold({ on: true, request: false }, { on: true, request: false, miles: 50 }), { rules: [own] }).detail,
+    "Saloon and Estate unavailable until 18:00. 7-Seater available. Business Class available, on request under 50 miles.");
+  assert.equal(view(sold({ on: true, request: false }, { on: true, request: false, miles: 0 }), {}).detail, "All vehicles available. Customers can book normally.");
+
+  const noSeven = sold({ on: false, request: true }, { on: true, request: true, miles: 50 });
+  const noSevenBlocked = view(noSeven, { periods: [seven] });
+  assert.equal(noSevenBlocked.overall, "available", "a block on a vehicle nobody can pick changes nothing for customers");
+  assert.equal(noSevenBlocked.vehicleOnlyRestriction, false);
+  assert.equal(noSevenBlocked.detail, "All vehicles you offer online are available. Business Class on request. 7-Seater not offered online.");
+  const neither = sold({ on: false, request: false }, { on: false, request: false, miles: 50 });
+  const red = view(neither, { rules: [own] });
+  assert.equal(red.overall, "unavailable", "red when every vehicle offered is blocked");
+  assert.equal(red.headline, "UNAVAILABLE UNTIL 18:00");
+  assert.equal(red.detail, "Customers cannot book any vehicle until 18:00. 7-Seater and Business Class not offered online.");
+  const notOfferedEndsFirst = view(noSeven, { rules: [own], periods: [period("early", `${TODAY}T00:00`, `${TODAY}T12:00`, { resource: "minibus" }), business] });
+  assert.equal(notOfferedEndsFirst.headline, "UNAVAILABLE UNTIL 18:00", "a vehicle not offered never sets the time");
+
+  const html = renderToStaticMarkup(React.createElement(OwnerVehicleAvailabilityRows, { overview: noSevenBlocked }));
+  const text = html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+  assert.equal(text, "Saloon Available Estate Available 7-Seater Not offered online Business Class On request Available");
+  assert.match(html, /data-vehicle="minibus" data-vehicle-state="not_offered"/);
+
+  // The labels never change a vehicle's own status or time.
+  for (const settings of [both, noSeven, neither]) {
+    const input = { rules: [own], periods: [seven, business] };
+    assert.equal(rows(view(settings, input)), rows(status(input)));
+  }
+  console.log("OK  labels, headline and wording; a label is never a block, a switched-off vehicle is never counted");
+}
+
+console.log("\n=== Nothing is claimed until it is loaded ===");
+{
+  const base = { selling: null, now: NOW };
+  const day = period("load-day", `${TODAY}T00:00`, `${TOMORROW}T00:00`, { resource: "minibus" });
+  assert.equal(resolveOwnerAvailabilityView({ ...base, rules: null, periods: null, settled: false }).overall, "checking");
+  for (const missing of [{ rules: null, periods: [] }, { rules: [], periods: null }, { rules: null, periods: null }]) {
+    const view = resolveOwnerAvailabilityView({ ...base, ...missing, settled: true });
+    assert.equal(view.overall, "unknown", "a failed load is never green");
+    assert.equal(view.headline, "STATUS NOT LOADED");
+    assert.equal(view.vehicles.length, 0);
+  }
+  assert.deepEqual(resolveOwnerAvailabilityView({ ...base, rules: [], periods: [day], settled: true }), status({ periods: [day] }));
+
+  const older = { updatedAt: "2027-02-10T10:00:00.000Z", n: 1 };
+  const newer = { updatedAt: "2027-02-10T10:05:00.000Z", n: 2 };
+  assert.equal(newerByUpdatedAt(newer, older), newer, "an older copy never replaces a newer one");
+  assert.equal(newerByUpdatedAt(older, newer), newer);
+  assert.equal(newerByUpdatedAt(older, { ...older }), older, "the same copy is kept, so nothing is redrawn");
+  assert.equal(newerByUpdatedAt(null, older), older);
+  assert.equal(newerByUpdatedAt(older, null), older);
+  console.log("OK  checking, not loaded, and newest copy wins");
+}
+
 /* ------------------------------------------------------------------ 9. agreement with the website */
 
 /** Invented storage for the Worker's own gate. Nothing outside this script is read or written. */
@@ -705,7 +817,7 @@ function thePage() {
   console.log("\n=== The page and the Home card use it; the booking code does not ===");
   {
     const panel = read("src/components/OwnerSmartAvailabilityPanel.tsx");
-    assert.match(panel, /resolveCurrentAvailabilityStatusByVehicle\(\{/);
+    assert.match(panel, /useOwnerAvailabilityStatus\(ownerKey\)/);
     assert.doesNotMatch(panel, /resolveCurrentAvailabilityStatus\(\{/, "the page no longer hands every period to the one status");
     assert.match(panel, /<OwnerVehicleAvailabilityRows overview=\{availability\}/);
     assert.match(panel, /data-availability-state=\{availability\.overall\}/);
@@ -719,7 +831,12 @@ function thePage() {
     assert.match(panel, /emphasize: availability\.ownerDiaryState === "unavailable"/);
 
     const card = read("src/components/OwnerLiveAvailabilityCard.tsx");
-    assert.match(card, /resolveCurrentAvailabilityStatusByVehicle\(\{/);
+    assert.match(card, /useOwnerAvailabilityStatus\(ownerKey\)/);
+    for (const [name, source] of [["page", panel], ["card", card]] as const) {
+      assert.doesNotMatch(source, /fetchBookingSettings|fetchSmartOpsState|fetchOwnerPricing/, `the ${name} has no loader of its own`);
+    }
+    const loader = read("src/lib/use-owner-availability-status.ts");
+    assert.doesNotMatch(loader, /\bsave[A-Z]\w*\(|method:/, "the shared loader only reads");
     assert.doesNotMatch(card, /resolveCurrentAvailabilityStatus\(\{/);
     assert.match(card, /data-availability-state=\{status\.overall\}/);
     assert.doesNotMatch(card, /filterUnavailablePeriodsForResource/, "the card names a vehicle's block instead of leaving it out");
@@ -734,7 +851,7 @@ function thePage() {
         if (entry.name === "node_modules" || entry.name.startsWith(".")) continue;
         const rel = `${dir}/${entry.name}`;
         if (entry.isDirectory()) walk(rel);
-        else if (/\.(ts|tsx|mts|mjs|cjs|js)$/.test(entry.name) && /owner-vehicle-availability|OwnerVehicleAvailabilityRows/.test(read(rel))) users.push(rel);
+        else if (/\.(ts|tsx|mts|mjs|cjs|js)$/.test(entry.name) && /owner-vehicle-availability|OwnerVehicleAvailabilityRows|use-owner-availability-status/.test(read(rel))) users.push(rel);
       }
     };
     for (const dir of ["shared", "workers", "src"]) walk(dir);
@@ -742,8 +859,9 @@ function thePage() {
       "src/components/OwnerLiveAvailabilityCard.tsx",
       "src/components/OwnerSmartAvailabilityPanel.tsx",
       "src/components/OwnerVehicleAvailabilityRows.tsx",
+      "src/lib/use-owner-availability-status.ts",
     ]);
-    console.log("OK  named only by the two dashboard components and the rows: nothing in shared/ or the Worker");
+    console.log("OK  named only by the two dashboard components, their loader and the rows: nothing in shared/ or the Worker");
   }
 }
 

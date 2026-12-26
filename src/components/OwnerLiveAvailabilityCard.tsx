@@ -1,65 +1,27 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { fetchSmartOpsState } from "@/lib/smart-ops-api";
-import { fetchBookingSettings } from "@/lib/short-notice-api";
-import { resolveCurrentAvailabilityStatusByVehicle } from "@/lib/owner-vehicle-availability";
-import type { UnavailablePeriodSummary } from "@/lib/short-notice-api";
-import type { SmartAvailabilityException, SmartAvailabilityRule } from "../../shared/smart-availability";
+import { useOwnerAvailabilityStatus } from "@/lib/use-owner-availability-status";
 
 type OwnerLiveAvailabilityCardProps = {
   ownerKey: string;
   onOpenAvailability: () => void;
 };
 
+const LOOK = {
+  available: { icon: "🟢", tone: "border-emerald/40 bg-emerald/10 text-emerald" },
+  partial: { icon: "🟠", tone: "border-amber-300/40 bg-amber-500/10 text-amber-100" },
+  unavailable: { icon: "🔴", tone: "border-red-400/40 bg-red-500/10 text-red-100" },
+  checking: { icon: "⚪", tone: "border-white/15 bg-navy/70 text-white" },
+  unknown: { icon: "⚪", tone: "border-white/15 bg-navy/70 text-white" },
+} as const;
+
+/** The same status as the Availability page, from the same loader: the two cannot disagree. */
 export default function OwnerLiveAvailabilityCard({
   ownerKey,
   onOpenAvailability,
 }: OwnerLiveAvailabilityCardProps) {
-  const [rules, setRules] = useState<SmartAvailabilityRule[]>([]);
-  const [exceptions, setExceptions] = useState<SmartAvailabilityException[]>([]);
-  const [periods, setPeriods] = useState<UnavailablePeriodSummary[]>([]);
-  const [nowMs, setNowMs] = useState(() => Date.now());
-
-  useEffect(() => {
-    let cancelled = false;
-    void Promise.all([
-      fetchSmartOpsState(ownerKey),
-      fetchBookingSettings(ownerKey).catch(() => null),
-    ]).then(([smart, settings]) => {
-      if (cancelled) return;
-      setRules(smart.state.rules || []);
-      setExceptions(smart.state.exceptions || []);
-      // Every period is kept: the status below gives each vehicle only its own.
-      setPeriods(settings?.unavailablePeriods || []);
-    }).catch(() => undefined);
-    const timer = window.setInterval(() => setNowMs(Date.now()), 30_000);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
-  }, [ownerKey]);
-
-  // The same status as the Availability page. A 7-Seater or Business Class block is named as that
-  // vehicle's own; it is never shown as the owner being unavailable.
-  const status = useMemo(
-    () =>
-      resolveCurrentAvailabilityStatusByVehicle({
-        rules,
-        exceptions,
-        legacyPeriods: periods,
-        now: new Date(nowMs),
-      }),
-    [rules, exceptions, periods, nowMs],
-  );
-
-  const tone =
-    status.overall === "partial"
-      ? "border-amber-300/40 bg-amber-500/10 text-amber-100"
-      : status.overall === "unavailable"
-        ? "border-red-400/40 bg-red-500/10 text-red-100"
-        : "border-emerald/40 bg-emerald/10 text-emerald";
-  const icon = status.overall === "partial" ? "🟠" : status.overall === "unavailable" ? "🔴" : "🟢";
+  const { view: status } = useOwnerAvailabilityStatus(ownerKey);
+  const { icon, tone } = LOOK[status.overall];
 
   return (
     <button

@@ -11,7 +11,7 @@ Chromium only. Safari on a real iPhone could not be tested in this environment.
 | Picture | What it shows |
 | --- | --- |
 | `1-before-and-after-phone.webp` | The fault and the fix on a phone: the 7-Seater blocked for the day while Saloon and Estate are open. Before, the page read "UNAVAILABLE UNTIL TOMORROW 00:00. Customers cannot book" and picked out "Available now", which cannot lift that block. After, it reads "PARTIALLY AVAILABLE", names the 7-Seater and shows the other three as available. |
-| `2-phone-all-states.webp` | Every state on a phone (390 px): nothing blocked, 7-Seater blocked, "Rest of today" pressed, request only, three different restrictions at once, and every vehicle blocked (to one time, and to different times). |
+| `2-phone-all-states.webp` | Every state on a phone (390 px): nothing blocked, 7-Seater blocked, "Rest of today" pressed, request only, three different restrictions at once, every vehicle blocked (to one time, and to different times), a vehicle switched off online, Business Class on request under a distance, and settings that could not be loaded. |
 | `3-desktop-all-states.webp` | The same states on a laptop (1280 px). |
 | `4-phone-page.webp` | The top of the Availability page on a phone in three states, with the quick controls under it. |
 | `5-desktop-page.webp` | The top of the Availability page on a laptop. |
@@ -23,8 +23,17 @@ Chromium only. Safari on a real iPhone could not be tested in this environment.
 - **Amber, "PARTIALLY AVAILABLE":** at least one vehicle is unavailable or on request only, and at
   least one can still be booked or requested. The line under it names each restricted vehicle and
   the time its restriction ends.
-- **Red, "UNAVAILABLE UNTIL …":** all four vehicles are blocked. The time is when the first of them
+- **Red, "UNAVAILABLE UNTIL …":** every vehicle offered online is blocked. The time is when the first of them
   comes back.
+
+White means nothing is claimed: "CHECKING…" while loading, "STATUS NOT LOADED" if it fails.
+
+"On request" beside a vehicle, and "Not offered online", come from the switches in Fares & pricing.
+They say how the vehicle is sold, not whether a block is running. A vehicle that is not offered
+online is left out of the headline.
+
+The Availability page and the Jobs card share one loader (`src/lib/use-owner-availability-status.ts`),
+so they show the same answer.
 
 Each vehicle has its own row. Saloon and Estate always match, because they share the owner's own
 diary: his availability rules, the quick controls and any unavailable period saved without a

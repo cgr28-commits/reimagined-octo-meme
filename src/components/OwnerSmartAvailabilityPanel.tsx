@@ -27,22 +27,19 @@ import {
 } from "../../shared/smart-conflict";
 import { addDaysYmd, londonYmd } from "../../shared/upcoming-jobs";
 import { fetchOwnerPaidBookings } from "@/lib/paid-bookings-api";
-import { fetchBookingSettings, type BookingSettings, type UnavailablePeriodSummary } from "@/lib/short-notice-api";
 import OwnerShortNoticePanel from "@/components/OwnerShortNoticePanel";
 import OwnerVehicleAvailabilityRows from "@/components/OwnerVehicleAvailabilityRows";
 import {
   OWNER_AVAILABILITY_SCOPE_NOTE,
+  OWNER_AVAILABILITY_SELLING_UNKNOWN_NOTE,
   OWNER_AVAILABILITY_VEHICLE_BLOCKS_NOTE,
-  resolveCurrentAvailabilityStatusByVehicle,
 } from "@/lib/owner-vehicle-availability";
+import { useOwnerAvailabilityStatus } from "@/lib/use-owner-availability-status";
 import {
   evaluateSmartOpsTest,
   fetchSmartOpsCalendar,
-  fetchSmartOpsState,
   saveSmartOpsAction,
-  type SmartOpsState,
 } from "@/lib/smart-ops-api";
-import type { SmartShadowRecord } from "../../shared/smart-shadow";
 
 type OwnerSmartAvailabilityPanelProps = {
   ownerKey: string;
@@ -91,8 +88,17 @@ function ruleById(rules: SmartAvailabilityRule[] | undefined, id?: string) {
 
 export default function OwnerSmartAvailabilityPanel({ ownerKey }: OwnerSmartAvailabilityPanelProps) {
   const today = londonYmd();
-  const [state, setState] = useState<SmartOpsState | null>(null);
-  const [shadow, setShadow] = useState<SmartShadowRecord[]>([]);
+  // Loaded, refreshed and worked out in one place, shared with the "Booking status" card on the Jobs tab.
+  const {
+    smart: state,
+    shadow,
+    view: availability,
+    now,
+    loadError,
+    sellingUnknown,
+    applySmart: setState,
+    applySettings: onLegacySettings,
+  } = useOwnerAvailabilityStatus(ownerKey);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
@@ -100,7 +106,6 @@ export default function OwnerSmartAvailabilityPanel({ ownerKey }: OwnerSmartAvai
   const [focusDay, setFocusDay] = useState(today);
   const [calendar, setCalendar] = useState<CalendarState | null>(null);
   const [form, setForm] = useState<UnavailableTimeForm>(() => emptyForm(today));
-  const [legacyPeriods, setLegacyPeriods] = useState<UnavailablePeriodSummary[]>([]);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [scheduleOpen, setScheduleOpen] = useState(false);
   const [untilOpen, setUntilOpen] = useState(false);
@@ -119,24 +124,6 @@ export default function OwnerSmartAvailabilityPanel({ ownerKey }: OwnerSmartAvai
   const config = state?.config || DEFAULT_SMART_OPS_CONFIG;
   const bookingClash = config.bookingClash ?? DEFAULT_SMART_OPS_CONFIG.bookingClash;
   const rules = state?.rules || [];
-  const [nowMs, setNowMs] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = window.setInterval(() => setNowMs(Date.now()), 30_000);
-    return () => window.clearInterval(timer);
-  }, []);
-  const now = useMemo(() => new Date(nowMs), [nowMs]);
-  // One status for each vehicle. A block on the 7-Seater or Business Class alone must not read as
-  // "customers cannot book" (26 Dec 2026): each has its own diary, as it does for a customer's booking.
-  const availability = useMemo(
-    () =>
-      resolveCurrentAvailabilityStatusByVehicle({
-        rules,
-        exceptions: state?.exceptions,
-        legacyPeriods,
-        now,
-      }),
-    [rules, state?.exceptions, legacyPeriods, now],
-  );
   const activeRules = useMemo(
     () =>
       selectActiveUnavailableRules(rules, now).sort((a, b) => {
@@ -166,20 +153,6 @@ export default function OwnerSmartAvailabilityPanel({ ownerKey }: OwnerSmartAvai
     return groups;
   }, [activeRules, today]);
 
-  const onLegacySettings = useCallback((settings: BookingSettings) => {
-    setLegacyPeriods(settings.unavailablePeriods || []);
-  }, []);
-
-  const load = useCallback(async () => {
-    const [result, settings] = await Promise.all([
-      fetchSmartOpsState(ownerKey),
-      fetchBookingSettings(ownerKey).catch(() => null),
-    ]);
-    setState(result.state);
-    setShadow(result.shadow || []);
-    setLegacyPeriods(settings?.unavailablePeriods || []);
-  }, [ownerKey]);
-
   const loadCalendar = useCallback(async () => {
     const from = focusDay;
     const to = view === "day" ? focusDay : addDaysYmd(focusDay, 6);
@@ -192,10 +165,6 @@ export default function OwnerSmartAvailabilityPanel({ ownerKey }: OwnerSmartAvai
       unavailable: result.unavailable || [],
     });
   }, [ownerKey, view, focusDay]);
-
-  useEffect(() => {
-    void load().catch((err) => setError(err instanceof Error ? err.message : "Could not load"));
-  }, [load]);
 
   useEffect(() => {
     if (!state) return;
@@ -278,7 +247,9 @@ export default function OwnerSmartAvailabilityPanel({ ownerKey }: OwnerSmartAvai
             ? "border-amber-300/40 bg-amber-500/10"
             : availability.overall === "available"
               ? "border-emerald/40 bg-emerald/10"
-              : "border-red-400/40 bg-red-500/10"
+              : availability.overall === "unavailable"
+                ? "border-red-400/40 bg-red-500/10"
+                : "border-white/15 bg-navy/70"
         }`}
         data-owner-availability-status
         data-availability-state={availability.overall}
@@ -290,7 +261,9 @@ export default function OwnerSmartAvailabilityPanel({ ownerKey }: OwnerSmartAvai
               ? "text-amber-100"
               : availability.overall === "available"
                 ? "text-emerald"
-                : "text-red-100"
+                : availability.overall === "unavailable"
+                  ? "text-red-100"
+                  : "text-white"
           }`}
           data-owner-availability-headline
         >
@@ -298,19 +271,24 @@ export default function OwnerSmartAvailabilityPanel({ ownerKey }: OwnerSmartAvai
             ? `🟠 ${availability.headline}`
             : availability.overall === "available"
               ? "🟢 AVAILABLE NOW"
-              : `🔴 ${availability.headline}`}
+              : availability.overall === "unavailable"
+                ? `🔴 ${availability.headline}`
+                : `⚪ ${availability.headline}`}
         </p>
         <p className="mt-1 text-sm text-white/70 text-pretty" data-owner-availability-detail>
           {availability.detail}
         </p>
         <OwnerVehicleAvailabilityRows overview={availability} className="mt-4" />
-        <p className="mt-2 text-xs text-white/55 text-pretty">
-          {OWNER_AVAILABILITY_SCOPE_NOTE}
-          {availability.vehicleOnlyRestriction ? ` ${OWNER_AVAILABILITY_VEHICLE_BLOCKS_NOTE}` : ""}
-        </p>
-        {error ? (
+        {availability.vehicles.length ? (
+          <p className="mt-2 text-xs text-white/55 text-pretty">
+            {OWNER_AVAILABILITY_SCOPE_NOTE}
+            {availability.vehicleOnlyRestriction ? ` ${OWNER_AVAILABILITY_VEHICLE_BLOCKS_NOTE}` : ""}
+            {sellingUnknown ? ` ${OWNER_AVAILABILITY_SELLING_UNKNOWN_NOTE}` : ""}
+          </p>
+        ) : null}
+        {error || loadError ? (
           <p className="mt-3 rounded-xl border border-red-400/30 bg-red-500/10 px-3 py-2 text-sm text-red-100">
-            {error}
+            {error || loadError}
           </p>
         ) : null}
         {message ? <p className="mt-3 text-sm text-emerald-light">{message}</p> : null}
