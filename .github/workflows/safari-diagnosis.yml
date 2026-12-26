@@ -2,8 +2,13 @@
 # (Owner, 26 Dec 2026: "investigate the Safari failures separately without weakening any tests".)
 # Runs once per push to that branch: builds the site with no secrets, serves it on the runner and repeats
 # the steps that fail in Safari's test browser under watch. It asserts nothing, deploys nothing and
-# contacts nothing live: the job uses the repository's test shell, and the script answers or refuses
-# every request that is not for the local server.
+# contacts nothing live: each job uses the repository's test shell, and the script answers or refuses
+# every request that is not for the local servers.
+#
+# Second run: two jobs side by side.
+#   address     the address step, on the site as it is and on a copy built with the candidate change in
+#               scripts/safari-diagnosis-address-box.patch (the copy exists only on the runner).
+#   navigation  opening page after page in one tab, three ways.
 name: Safari diagnosis (investigation only, not for main)
 
 on:
@@ -19,7 +24,56 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  diagnose:
+  address:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    defaults:
+      run:
+        shell: bash ${{ github.workspace }}/scripts/ci/test-shell.sh {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Build the site as it is
+        run: |
+          for attempt in 1 2 3; do
+            if GITHUB_PAGES=true npm run build; then mv out "$RUNNER_TEMP/site-a"; exit 0; fi
+            echo "build attempt ${attempt} failed; retrying..."
+            sleep $((attempt * 5))
+          done
+          exit 1
+      - name: Build a copy with the candidate change (runner only)
+        run: |
+          git apply scripts/safari-diagnosis-address-box.patch
+          git diff --stat
+          for attempt in 1 2 3; do
+            if GITHUB_PAGES=true npm run build; then mv out "$RUNNER_TEMP/site-b"; exit 0; fi
+            echo "build attempt ${attempt} failed; retrying..."
+            sleep $((attempt * 5))
+          done
+          exit 1
+      - run: npm install --no-save --package-lock=false playwright@1.58.2
+      - run: npx playwright install --with-deps chromium webkit
+      - name: The address step under watch
+        run: |
+          python3 -m http.server 3000 --directory "$RUNNER_TEMP/site-a" > "$RUNNER_TEMP/site-a.log" 2>&1 &
+          python3 -m http.server 3001 --directory "$RUNNER_TEMP/site-b" > "$RUNNER_TEMP/site-b.log" 2>&1 &
+          for port in 3000 3001; do
+            for attempt in {1..30}; do
+              if curl --silent --fail "http://127.0.0.1:${port}/" > /dev/null; then break; fi
+              sleep 1
+            done
+            curl --silent --fail "http://127.0.0.1:${port}/" > /dev/null
+          done
+          nproc
+          export BASE_A=http://127.0.0.1:3000 BASE_B=http://127.0.0.1:3001
+          PLAYWRIGHT_BROWSER=webkit DIAGNOSE_PARTS=G,B,A node --import tsx scripts/diagnose-safari-failures.mjs
+          PLAYWRIGHT_BROWSER=chromium DIAGNOSE_PARTS=G,B LOADS_G=30 TRIALS_B=10 node --import tsx scripts/diagnose-safari-failures.mjs
+
+  navigation:
     runs-on: ubuntu-24.04
     timeout-minutes: 55
     defaults:
@@ -41,8 +95,8 @@ jobs:
           done
           exit 1
       - run: npm install --no-save --package-lock=false playwright@1.58.2
-      - run: npx playwright install --with-deps chromium webkit
-      - name: Repeat the failing steps under watch
+      - run: npx playwright install --with-deps webkit
+      - name: Opening page after page under watch
         run: |
           python3 -m http.server 3000 --directory out > "$RUNNER_TEMP/site-server.log" 2>&1 &
           for attempt in {1..30}; do
@@ -51,5 +105,4 @@ jobs:
           done
           curl --silent --fail http://127.0.0.1:3000/ > /dev/null
           nproc
-          TEST_BASE_URL=http://127.0.0.1:3000 PLAYWRIGHT_BROWSER=webkit node --import tsx scripts/diagnose-safari-failures.mjs
-          TEST_BASE_URL=http://127.0.0.1:3000 PLAYWRIGHT_BROWSER=chromium ADDRESS_ROUNDS=9 DIAGNOSE_PARTS=1 node --import tsx scripts/diagnose-safari-failures.mjs
+          BASE_A=http://127.0.0.1:3000 PLAYWRIGHT_BROWSER=webkit DIAGNOSE_PARTS=C node --import tsx scripts/diagnose-safari-failures.mjs

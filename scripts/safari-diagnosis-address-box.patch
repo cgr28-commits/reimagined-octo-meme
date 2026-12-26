@@ -1,0 +1,20 @@
+diff --git a/src/components/AddressInput.tsx b/src/components/AddressInput.tsx
+index ba04c0e8..8397e707 100644
+--- a/src/components/AddressInput.tsx
++++ b/src/components/AddressInput.tsx
+@@ -219,7 +219,15 @@ export default function AddressInput({
+     };
+   }, [cancelSuggestionSearch]);
+ 
++  // Start again from scratch when the airport setting CHANGES. Not when the box first starts up: there is
++  // nothing to clear then, and anything typed in the box's first moments would have its search cancelled,
++  // so no suggestions came until another key was pressed.
++  const airportCodeSeenRef = useRef(airportCode);
+   useEffect(() => {
++    if (airportCodeSeenRef.current === airportCode) {
++      return;
++    }
++    airportCodeSeenRef.current = airportCode;
+     cancelSuggestionSearch();
+     setSuggestions([]);
+     setSuggestionsOpen(false);
