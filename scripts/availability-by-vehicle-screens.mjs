@@ -11,7 +11,7 @@
  * uses a Playwright installed elsewhere. AVAILABILITY_EXPECT=0 only takes the pictures (for a "before" run
  * against another checkout, which has no rows to check). AVAILABILITY_BEFORE=/dir/of/a/before/run adds the
  * before-and-after sheet. Prints one line per check and exits non-zero if any fails.
- * Chromium only: Safari on a real iPhone is not covered by this script.
+ * Chromium only. The engine behind Safari has its own script: availability-by-vehicle-safari-engine.mjs.
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -76,6 +76,7 @@ try {
     for (const scenario of info.scenarios) {
       const tag = `${device.name} · ${scenario.title}`;
       const want = scenario.expected;
+      await page.clock.setFixedTime(new Date(scenario.now));
 
       /* The Availability page. */
       await page.goto(`${PAGE}/?scenario=${scenario.id}`, { waitUntil: "networkidle" });
@@ -148,6 +149,7 @@ try {
       await card.screenshot({ path: `${OUT}/raw/${device.name}-${scenario.id}-card.png` });
     }
 
+    await page.clock.setFixedTime(new Date(info.now));
     if (EXPECT) {
       /* A change on the Availability page, then the Jobs tab, while the store still returns the copy from before. */
       const read = async (selector) => {

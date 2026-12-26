@@ -324,7 +324,7 @@ export function resolveCurrentAvailabilityStatusByVehicle(input: {
   };
 }
 
-const STEP_MS = 5 * 60_000;
+const MINUTE_MS = 60_000;
 
 /**
  * A quick block or rule does not stop a short-notice Saloon or Estate request: inside the owner's
@@ -348,21 +348,49 @@ export function shortNoticeRequestsDuringBlock(input: {
   if (block.state !== "unavailable") return [];
   const end = Math.min(block.untilLocal ? instantOf(block.untilLocal) : Infinity, input.now.getTime() + 36 * 3_600_000);
 
-  const runs: Array<{ from: string; to: string }> = [];
-  let from: string | null = null;
-  for (let at = Math.ceil(input.now.getTime() / STEP_MS) * STEP_MS; at < end; at += STEP_MS) {
+  const requested = (at: number): boolean => {
     const pickup = new Date(at);
     const local = formatLondonLocalFromInstant(pickup);
-    const requested =
+    return (
       classifyPickupLeadWindow(local.slice(0, 10), local.slice(11, 16), input.now, input.noticeHours, input.leadHours) === "short_notice" &&
-      resolveCurrentAvailabilityStatus({ rules: [], exceptions: [], legacyPeriods: periods, now: pickup }).state !== "unavailable";
-    if (requested) from ??= local;
-    else if (from) {
-      runs.push({ from, to: local });
-      from = null;
+      resolveCurrentAvailabilityStatus({ rules: [], exceptions: [], legacyPeriods: periods, now: pickup }).state !== "unavailable"
+    );
+  };
+
+  // Customers can choose any minute, but asking about every minute is slow on a phone. Ask at each
+  // moment the answer can change and every hour between, then find the exact minute it changed.
+  const start = Math.ceil(input.now.getTime() / MINUTE_MS) * MINUTE_MS;
+  const moments = new Set<number>([start]);
+  for (let at = start; at < end; at += 60 * MINUTE_MS) moments.add(at);
+  for (const hours of [input.leadHours, input.noticeHours]) moments.add(start + hours * 60 * MINUTE_MS);
+  for (const period of periods) for (const local of [period.startLocal, period.endLocal]) moments.add(instantOf(local));
+  const ordered = [...moments].filter((at) => at >= start && at < end).sort((a, b) => a - b);
+
+  const runs: Array<{ from: string; to: string }> = [];
+  let from: number | null = null;
+  let previous: { at: number; open: boolean } | null = null;
+  const close = (to: number) => {
+    if (from !== null) runs.push({ from: formatLondonLocalFromInstant(new Date(from)), to: formatLondonLocalFromInstant(new Date(to)) });
+    from = null;
+  };
+  for (const at of ordered) {
+    const open = requested(at);
+    if (previous && open !== previous.open) {
+      let before = previous.at;
+      let after = at;
+      while (after - before > MINUTE_MS) {
+        const middle = before + Math.floor((after - before) / (2 * MINUTE_MS)) * MINUTE_MS;
+        if (requested(middle) === open) after = middle;
+        else before = middle;
+      }
+      if (open) from = after;
+      else close(after);
+    } else if (!previous && open) {
+      from = at;
     }
+    previous = { at, open };
   }
-  if (from) runs.push({ from, to: formatLondonLocalFromInstant(new Date(end)) });
+  close(end);
   return runs;
 }
 

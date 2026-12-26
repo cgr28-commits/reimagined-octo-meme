@@ -80,6 +80,9 @@ function ownerRule(id: string, startLocal: string, endLocal: string, effect: "un
 const sevenSeaterDay = period("seven-seater-day", `${TODAY}T00:00`, `${TOMORROW}T00:00`, { resource: "minibus", note: "7-Seater unavailable" });
 const executiveDay = period("executive-day", `${TODAY}T00:00`, `${TOMORROW}T00:00`, { resource: "executive", note: "Executive unavailable" });
 const restOfToday = buildQuickBlockRule("rest_of_today", 0, NOW)!;
+/** Overnight the website takes a request for any time later the same day, so the exception line is longer. */
+const OVERNIGHT = parseLondonLocalDateTime(TODAY, "01:00")!;
+const restOfTodayOvernight = buildQuickBlockRule("rest_of_today", 0, OVERNIGHT)!;
 const requestOnlyUntilThree = ownerRule("request-until-three", `${TODAY}T09:00`, `${TODAY}T15:00`, "request_only");
 
 type Scenario = {
@@ -93,6 +96,8 @@ type Scenario = {
   fails?: boolean;
   /** Its request for Fares & pricing fails. */
   pricingFails?: boolean;
+  /** The time on the clock. Usual: 10:48. */
+  now?: Date;
 };
 
 function pricingFor(scenario: Scenario) {
@@ -107,6 +112,7 @@ export const SCENARIOS: Scenario[] = [
   { id: "all-available", title: "Nothing blocked", rules: [], periods: [] },
   { id: "seven-seater-day", title: "7-Seater blocked for the day", rules: [], periods: [sevenSeaterDay] },
   { id: "rest-of-today", title: "“Rest of today” pressed", rules: [restOfToday], periods: [] },
+  { id: "rest-of-today-overnight", title: "“Rest of today” pressed at 01:00", rules: [restOfTodayOvernight], periods: [], now: OVERNIGHT },
   { id: "request-only", title: "Saloon and Estate on request only", rules: [requestOnlyUntilThree], periods: [] },
   {
     id: "mixed",
@@ -142,7 +148,7 @@ function expected(scenario: Scenario) {
     selling: scenario.pricingFails ? null : ownerVehiclesSelling(pricingFor(scenario)),
     notice: { noticeHours: 2, leadHours: 1 },
     settled: true,
-    now: NOW,
+    now: scenario.now ?? NOW,
   });
   return {
     overall: overview.overall,
@@ -263,6 +269,9 @@ function page(): string {
 <script src="/harness/app.js"></script></body></html>`;
 }
 
+const fixedClock = (ms: number) =>
+  `(()=>{const R=Date;class D extends R{constructor(...a){a.length?super(...a):super(${ms})}static now(){return ${ms}}}window.Date=D;window.pageErrors=[];addEventListener("error",e=>pageErrors.push(String(e.message)));addEventListener("unhandledrejection",e=>pageErrors.push(String(e.reason)))})()`;
+
 async function main() {
   const [js, css] = await Promise.all([bundleComponents(), siteStylesheet()]);
   const html = page();
@@ -275,7 +284,17 @@ async function main() {
       res.end(body);
     };
     const json = (statusCode: number, body: unknown) => send(statusCode, JSON.stringify(body), "application/json");
-    if (url.pathname === "/") return send(200, html, "text/html; charset=utf-8");
+    if (url.pathname === "/") {
+      // For a browser whose clock cannot be set from outside (the Safari engine script): the page sets its own.
+      const clock = url.searchParams.get("clock") === "fixed" ? (scenarioFor(url.searchParams.get("scenario") ?? undefined).now ?? NOW).getTime() : null;
+      return send(200, clock === null ? html : html.replace("<head>", `<head><script>${fixedClock(clock)}</script>`), "text/html; charset=utf-8");
+    }
+    if (url.pathname === "/favicon.ico") return send(204, "", "image/x-icon");
+    // A phone-width frame, for a browser whose own window cannot be made that narrow.
+    if (url.pathname === "/harness/phone") {
+      const inner = url.search.replace(/[^\w=&?-]/g, "");
+      return send(200, `<!doctype html><html><body style="margin:0"><iframe src="/${inner}" style="display:block;border:0;width:390px;height:844px"></iframe></body></html>`, "text/html; charset=utf-8");
+    }
     if (url.pathname === "/harness/app.js") return send(200, js, "text/javascript; charset=utf-8");
     if (url.pathname === "/harness/site.css") return send(200, css, "text/css; charset=utf-8");
     if (url.pathname === "/harness/font.woff2" && FONT && existsSync(FONT)) return send(200, readFileSync(FONT), "font/woff2");
@@ -283,7 +302,7 @@ async function main() {
       return json(200, {
         now: NOW.toISOString(),
         componentRoot: path.relative(REPO, COMPONENT_ROOT) || ".",
-        scenarios: SCENARIOS.map((scenario) => ({ id: scenario.id, title: scenario.title, expected: expected(scenario) })),
+        scenarios: SCENARIOS.map((scenario) => ({ id: scenario.id, title: scenario.title, now: (scenario.now ?? NOW).toISOString(), expected: expected(scenario) })),
       });
     }
     if (url.pathname === "/harness/unanswered") return json(200, { paths: [...unanswered].sort() });

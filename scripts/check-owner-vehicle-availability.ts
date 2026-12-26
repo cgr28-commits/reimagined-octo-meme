@@ -806,15 +806,15 @@ async function requestsDuringABlock() {
   const N = "2027-02-18";
   const block = (from: string, to: string) => ownerRule("short", from, to);
   const cases: Array<{ name: string; asked: Date; rules: SmartAvailabilityRule[]; periods?: UnavailablePeriod[]; notice?: number; lead?: number; expect: string[] }> = [
-    { name: "block outlasts the notice", asked: at(D, "13:43"), rules: [block(`${D}T13:43`, `${D}T20:00`)], expect: ["14:45-15:45"] },
-    { name: "block ends inside the notice", asked: at(D, "18:13"), rules: [block(`${D}T13:43`, `${D}T20:00`)], expect: ["19:15-20:00"] },
+    { name: "block outlasts the notice", asked: at(D, "13:43"), rules: [block(`${D}T13:43`, `${D}T20:00`)], expect: ["14:43-15:43"] },
+    { name: "block ends inside the notice", asked: at(D, "18:13"), rules: [block(`${D}T13:43`, `${D}T20:00`)], expect: ["19:13-20:00"] },
     { name: "block ends before the lead time", asked: at(D, "19:10"), rules: [block(`${D}T13:43`, `${D}T20:00`)], expect: [] },
     { name: "longer notice and lead", asked: at(D, "08:00"), rules: [block(`${D}T07:00`, `${N}T00:00`)], notice: 12, lead: 3, expect: ["11:00-20:00"] },
     { name: "overnight, all of the same day", asked: at(D, "01:00"), rules: [block(`${D}T00:00`, `${N}T00:00`)], expect: ["07:30-00:00"] },
     { name: "late evening, into tomorrow", asked: at(D, "23:30"), rules: [block(`${D}T20:00`, `${N}T12:00`)], expect: [] },
     { name: "a saved full block stops requests", asked: at(D, "13:43"), rules: [block(`${D}T13:43`, `${D}T20:00`)], periods: [period("full", `${D}T00:00`, `${N}T00:00`)], expect: [] },
-    { name: "a saved full block in the middle", asked: at(D, "13:43"), rules: [block(`${D}T13:43`, `${D}T20:00`)], periods: [period("mid", `${D}T15:00`, `${D}T15:20`)], expect: ["14:45-15:00", "15:20-15:45"] },
-    { name: "a 7-Seater block changes nothing", asked: at(D, "13:43"), rules: [block(`${D}T13:43`, `${D}T20:00`)], periods: [period("seven", `${D}T00:00`, `${N}T00:00`, { resource: "minibus" })], expect: ["14:45-15:45"] },
+    { name: "a saved full block in the middle", asked: at(D, "13:43"), rules: [block(`${D}T13:43`, `${D}T20:00`)], periods: [period("mid", `${D}T15:00`, `${D}T15:20`)], expect: ["14:43-15:00", "15:20-15:43"] },
+    { name: "a 7-Seater block changes nothing", asked: at(D, "13:43"), rules: [block(`${D}T13:43`, `${D}T20:00`)], periods: [period("seven", `${D}T00:00`, `${N}T00:00`, { resource: "minibus" })], expect: ["14:43-15:43"] },
     { name: "request only, not a block", asked: at(D, "13:43"), rules: [ownerRule("ask", `${D}T13:00`, `${D}T20:00`, "request_only")], expect: [] },
     { name: "nothing running", asked: at(D, "13:43"), rules: [], expect: [] },
   ];
@@ -826,7 +826,7 @@ async function requestsDuringABlock() {
     const blockedNow = resolveCurrentAvailabilityStatus({ rules: c.rules, exceptions: [], legacyPeriods: [], now: c.asked });
     if (blockedNow.state === "unavailable") {
       const end = at(blockedNow.untilLocal!.slice(0, 10), blockedNow.untilLocal!.slice(11, 16)).getTime();
-      for (let t = Math.ceil(c.asked.getTime() / 300_000) * 300_000; t < end; t += 300_000) {
+      for (let t = Math.ceil(c.asked.getTime() / 60_000) * 60_000; t < end; t += (t - c.asked.getTime() < 3 * 3_600_000 ? 1 : 5) * 60_000) {
         const pickup = new Date(t);
         const local = formatLondonLocalFromInstant(pickup);
         const shown = runs.some((run) => local >= run.from && local < run.to);
@@ -845,7 +845,7 @@ async function requestsDuringABlock() {
     resolveOwnerAvailabilityView({ rules, periods: [], selling: ownerVehiclesSelling(defaultOwnerPricingSettings()), notice, settled: true, now });
   const rules = [block(`${D}T13:43`, `${D}T20:00`)];
   const shown = view(rules, at(D, "18:13"));
-  assert.equal(shown.requestNote, "Exception: Saloon and Estate pickups from 19:15 until 20:00 can still be requested, for you to approve.");
+  assert.equal(shown.requestNote, "Exception: Saloon and Estate pickups from 19:13 until 20:00 can still be requested, for you to approve.");
   const { requestNote: _note, ...rest } = shown;
   assert.deepEqual(rest, view(rules, at(D, "18:13"), null), "the line is added; nothing else on the page changes");
   assert.equal(view([], at(D, "18:13")).requestNote, undefined);
