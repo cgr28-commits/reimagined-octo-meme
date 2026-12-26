@@ -7,7 +7,6 @@ import {
   compactUnavailableRuleLabel,
   describeUnavailableDate,
   describeUntilEndLocal,
-  resolveCurrentAvailabilityStatus,
   selectActiveUnavailableRules,
   smartAvailabilityEffect,
   untilShortcutEndLocal,
@@ -30,6 +29,12 @@ import { addDaysYmd, londonYmd } from "../../shared/upcoming-jobs";
 import { fetchOwnerPaidBookings } from "@/lib/paid-bookings-api";
 import { fetchBookingSettings, type BookingSettings, type UnavailablePeriodSummary } from "@/lib/short-notice-api";
 import OwnerShortNoticePanel from "@/components/OwnerShortNoticePanel";
+import OwnerVehicleAvailabilityRows from "@/components/OwnerVehicleAvailabilityRows";
+import {
+  OWNER_AVAILABILITY_SCOPE_NOTE,
+  OWNER_AVAILABILITY_VEHICLE_BLOCKS_NOTE,
+  resolveCurrentAvailabilityStatusByVehicle,
+} from "@/lib/owner-vehicle-availability";
 import {
   evaluateSmartOpsTest,
   fetchSmartOpsCalendar,
@@ -120,9 +125,11 @@ export default function OwnerSmartAvailabilityPanel({ ownerKey }: OwnerSmartAvai
     return () => window.clearInterval(timer);
   }, []);
   const now = useMemo(() => new Date(nowMs), [nowMs]);
-  const currentStatus = useMemo(
+  // One status for each vehicle. A block on the 7-Seater or Business Class alone must not read as
+  // "customers cannot book" (26 Dec 2026): each has its own diary, as it does for a customer's booking.
+  const availability = useMemo(
     () =>
-      resolveCurrentAvailabilityStatus({
+      resolveCurrentAvailabilityStatusByVehicle({
         rules,
         exceptions: state?.exceptions,
         legacyPeriods,
@@ -267,32 +274,40 @@ export default function OwnerSmartAvailabilityPanel({ ownerKey }: OwnerSmartAvai
     <section className="mb-10 w-full min-w-0 max-w-full space-y-4" data-owner-smart-ops>
       <div
         className={`rounded-2xl border p-4 sm:p-5 ${
-          currentStatus.state === "request_only"
+          availability.overall === "partial"
             ? "border-amber-300/40 bg-amber-500/10"
-            : currentStatus.available
+            : availability.overall === "available"
               ? "border-emerald/40 bg-emerald/10"
               : "border-red-400/40 bg-red-500/10"
         }`}
         data-owner-availability-status
-        data-availability-state={currentStatus.state}
+        data-availability-state={availability.overall}
       >
         <h2 className="text-lg font-bold text-white">Availability</h2>
         <p
           className={`mt-3 text-xl font-extrabold tracking-tight sm:text-2xl ${
-            currentStatus.state === "request_only"
+            availability.overall === "partial"
               ? "text-amber-100"
-              : currentStatus.available
+              : availability.overall === "available"
                 ? "text-emerald"
                 : "text-red-100"
           }`}
+          data-owner-availability-headline
         >
-          {currentStatus.state === "request_only"
-            ? `🟠 ${currentStatus.headline}`
-            : currentStatus.available
+          {availability.overall === "partial"
+            ? `🟠 ${availability.headline}`
+            : availability.overall === "available"
               ? "🟢 AVAILABLE NOW"
-              : `🔴 ${currentStatus.headline}`}
+              : `🔴 ${availability.headline}`}
         </p>
-        <p className="mt-1 text-sm text-white/70">{currentStatus.detail}</p>
+        <p className="mt-1 text-sm text-white/70 text-pretty" data-owner-availability-detail>
+          {availability.detail}
+        </p>
+        <OwnerVehicleAvailabilityRows overview={availability} className="mt-4" />
+        <p className="mt-2 text-xs text-white/55 text-pretty">
+          {OWNER_AVAILABILITY_SCOPE_NOTE}
+          {availability.vehicleOnlyRestriction ? ` ${OWNER_AVAILABILITY_VEHICLE_BLOCKS_NOTE}` : ""}
+        </p>
         {error ? (
           <p className="mt-3 rounded-xl border border-red-400/30 bg-red-500/10 px-3 py-2 text-sm text-red-100">
             {error}
@@ -315,7 +330,9 @@ export default function OwnerSmartAvailabilityPanel({ ownerKey }: OwnerSmartAvai
               {
                 label: "Available now",
                 action: () => run("available_now"),
-                emphasize: currentStatus.state === "unavailable",
+                // "Available now" ends his own active blocks. It cannot lift a 7-Seater or Business
+                // Class block, so it is only picked out when his own diary is the one that is closed.
+                emphasize: availability.ownerDiaryState === "unavailable",
               },
             ] as const
           ).map((item) => (
