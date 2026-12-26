@@ -112,6 +112,7 @@ async function main() {
   assert.doesNotMatch(PAGE_RECOVERY_SCRIPT, /["'`(]\//, "a path starting with a slash would be rewritten in the built pages and blank them");
   assert.doesNotMatch(PAGE_RECOVERY_SCRIPT, /<\//);
   assert.ok(PAGE_RECOVERY_SCRIPT.length < 2600, "stays small: it is on every page");
+  assert.match(PAGE_RECOVERY_SCRIPT, /slice\(0,3\)==="pay"\|\|at\.slice\(0,17\)==="booking-confirmed"/, "never refreshes a payment page by itself");
   const layout = readFileSync("src/app/layout.tsx", "utf8");
   assert.ok(layout.indexOf("PAGE_RECOVERY_SCRIPT }}") < layout.indexOf('id="matni-mobile-design"'), "first in <head>");
   for (const file of ["src/components/QuoteJourneyMap.tsx", "src/components/TripMap.tsx", "src/app/track/TrackPageClient.tsx"]) {

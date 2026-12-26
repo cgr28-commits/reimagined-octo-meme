@@ -86,8 +86,28 @@ function fakeOutsideWorld() {
     if (url.pathname === "/pricing/public") return json(window.__pricing);
     if (url.pathname === "/quote/availability") return json({ blocked: false, available: true, alternativeTimes: [] });
     if (url.pathname === "/quote/calculate") return json({ ok: true, amount: 234, journeyFareGbp: 234, airportFixedCostsGbp: 0, nightWeekendSurchargeGbp: 0, vehicleType: JSON.parse(init.body || "{}").vehicleType, returnJourney: false, distanceKm: 160, durationMinutes: 110 });
+    // Payment, all invented: no Stripe, no booking, no email.
+    if (url.pathname === "/payments" && init.method === "POST") {
+      await window.__record("payment started", JSON.parse(init.body));
+      return json({ checkoutId: "cs_test_fictional1", paymentUrl: `${location.origin}/pay/card/?checkout=cs_test_fictional1`, checkoutReference: "TEST-1", bookingSaved: false });
+    }
+    if (url.pathname === "/payments/stripe-session") return json({ status: "open", clientSecret: "test", publishableKey: "pk_test_fictional", amount: 234, currency: "GBP", reference: "TEST-1", cardHold: false });
+    if (url.pathname.includes("confirm") && init.method === "POST") {
+      await window.__record("booking confirmed", {});
+      return json({ amountPaid: "£234.00", paymentReference: "TEST-PAYMENT", customerReference: "MAT-0000", customerEmailSent: true, ownerEmailSent: true, emailSent: true, calendarLogged: true });
+    }
+    if (init.method === "POST") void window.__record("other", url.pathname);
     throw new TypeError("Failed to fetch");
   };
+  const element = () => ({ on(event, run) { if (event === "ready") setTimeout(() => run({}), 50); }, mount(selector) { const box = document.createElement("iframe"); box.style.height = "60px"; document.querySelector(selector)?.append(box); } });
+  window.Stripe = () => ({ initCheckoutElementsSdk: () => ({
+    createExpressCheckoutElement: element, createPaymentElement: element,
+    loadActions: async () => ({ type: "success", actions: { confirm: async () => {
+      await window.__record("card charged", {});
+      location.assign("/booking-confirmed/?checkout_id=cs_test_fictional1");
+      return { type: "success" };
+    } } }),
+  }) });
 }
 const { defaultOwnerPricingSettings, toPublicOwnerPricingConfig } = await import("../shared/owner-pricing-config.ts");
 const pricing = { config: toPublicOwnerPricingConfig(defaultOwnerPricingSettings()) };
@@ -133,6 +153,17 @@ async function finishDetails(page) {
   const summary = await page.locator("#quote-price-summary").innerText();
   return /Belfast City Hall/.test(summary) && /Dublin Airport/.test(summary) && (await page.locator("#name").inputValue()) === "Preview Test";
 }
+/** From the filled in form to our payment page, pressing Pay twice as an impatient customer would. */
+async function goToPayment(page) {
+  await page.getByRole("checkbox", { name: /I agree to the/ }).check();
+  const full = page.getByRole("button", { name: /Pay in Full Online/ });
+  if (await full.count()) await full.first().click();
+  await page.locator("#step3-payment-actions .btn-pay").last().evaluate((button) => { button.click(); button.click(); });
+  await page.waitForURL(/\/pay\/card\//, { timeout: 20000 });
+  await page.locator('[data-stripe-pay="ready"]').waitFor({ timeout: 15000 });
+}
+const pay = (page) => page.locator("[data-stripe-pay]").getByRole("button", { name: /^Pay/ }).click({ timeout: 20000 });
+const bookingNumber = (page) => page.locator("[data-confirmed-booking-number]");
 const message = (page) => page.locator("#matni-page-recovery");
 
 /** Looks at the site, opens the route page a little later, leaves; the release goes out; comes back while
@@ -152,11 +183,15 @@ async function comesBack(page, before, after) {
 const results = [];
 const browser = await playwright[engine].launch({ executablePath: process.env.PLAYWRIGHT_EXECUTABLE || undefined });
 async function scenario(name, device, run) {
+  if (process.env.ONLY && !`${device} ${name}`.includes(process.env.ONLY)) return;
   const context = await browser.newContext({ ...DEVICES[device] });
+  const seen = [];
+  await context.exposeBinding("__record", (_source, what, detail) => { seen.push({ what, detail }); });
+  const count = (what) => seen.filter((row) => row.what === what).length;
   await context.addInitScript(`window.__pricing=${JSON.stringify(pricing)};(${fakeOutsideWorld})()`);
   const page = await context.newPage();
-  try { const note = await run(page); results.push([device, name, "pass", note ?? ""]); }
-  catch (error) { results.push([device, name, "FAIL", String(error.message).split("\n")[0].slice(0, 170)]); }
+  try { const note = await run(page, { seen, count }); results.push([device, name, "pass", note ?? ""]); }
+  catch (error) { if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${device}-${name.replace(/\W+/g, "-").slice(0, 40)}.png` }).catch(() => {}); results.push([device, name, "FAIL", String(error.message).replace(/\s+/g, " ").slice(0, 260)]); }
   finally { await context.close(); }
   console.log(results.at(-1).join(" | "));
 }
@@ -172,6 +207,10 @@ try {
   release(old);
   const first = await keepPreviousReleaseFiles({ site: base, out: kept });
   assert.ok(first.kept > 0, "earlier files must be kept");
+  const next = join(work, "next"); // and the release after that one
+  cpSync(oldSite, next, { recursive: true });
+  release(kept);
+  await keepPreviousReleaseFiles({ site: base, out: next });
   console.log(`${engine} ${browser.version()}`);
 
   const before = process.env.EXPECT === "before";
@@ -202,6 +241,38 @@ try {
       continue;
     }
 
+    await scenario("booking and payment carried across three releases", device, async (page, { seen, count }) => {
+      release(old); await page.goto(`${base}${PAGE}`, { waitUntil: "load" }); await getQuote(page);
+      release(target); assert.ok(await finishDetails(page), "journey or details lost");
+      release(next); await goToPayment(page);
+      assert.equal(count("payment started"), 1, "one payment started, though Pay was pressed twice");
+      const { booking, amount } = seen.find((row) => row.what === "payment started").detail;
+      assert.equal(amount, 238, "the £234 fare and the £4 Dublin Airport drop-off charge, as shown on the page");
+      assert.equal(booking.customerName, "Preview Test"); assert.equal(booking.customerEmail, "preview@example.invalid");
+      assert.match(booking.pickupLabel, /Belfast City Hall/); assert.match(booking.dropoffLabel, /Dublin Airport/);
+      assert.equal(booking.tripTime, "12:00");
+      release(kept); await pay(page);
+      await bookingNumber(page).waitFor({ timeout: 20000 });
+      assert.match(await bookingNumber(page).innerText(), /MAT-0000/);
+      await page.waitForTimeout(1500);
+      assert.deepEqual([count("payment started"), count("card charged"), count("booking confirmed")], [1, 1, 1], "nothing twice");
+      assert.deepEqual(live.missing, []); assert.equal(await message(page).count(), 0);
+    });
+    await scenario("back from the payment page after a release: details still there", device, async (page, { count }) => {
+      release(old); await page.goto(`${base}${PAGE}`, { waitUntil: "load" }); await getQuote(page);
+      assert.ok(await finishDetails(page)); await goToPayment(page);
+      release(target); await sleep(MAX_AGE * 1000);
+      await page.locator("[data-pay-back-to-booking]").click();
+      // The site brings the customer back to their journey and price; the details step is one tap on.
+      const onward = page.getByRole("button", { name: /^(BOOK THIS TRANSFER|Continue (with|to booking))/ }).locator("visible=true").first();
+      await onward.or(page.locator("#name")).first().waitFor({ timeout: 20000 });
+      if (!(await page.locator("#name").isVisible())) await onward.click();
+      await page.locator("#name").waitFor({ timeout: 15000 });
+      assert.equal(await page.locator("#name").inputValue(), "Preview Test"); assert.equal(await page.locator("#email").inputValue(), "preview@example.invalid");
+      assert.match(await page.locator("#quote-price-summary").innerText(), /Belfast City Hall/);
+      assert.equal(count("payment started"), 1); assert.equal(count("card charged"), 0);
+      assert.deepEqual(live.missing, []);
+    });
     if (process.env.EXPECT === "first") continue; // the old site is from before this change, so it has no safety net
 
     // The safety net, with no earlier files kept.
@@ -229,7 +300,7 @@ try {
       await page.locator("#pickup").fill("1 Example Street", { timeout: 10000 });
       await page.waitForTimeout(6000);
       assert.equal(live.pages, 1, "no automatic refresh");
-      assert.ok(await message(page).isVisible() || !(await isBroken(page)));
+      assert.ok(await message(page).isVisible(), "message with a Refresh button");
     });
     await scenario("safety net: storage blocked, never refreshes by itself", device, async (page) => {
       await page.addInitScript(() => { Storage.prototype.setItem = () => { throw new Error("blocked"); }; });
@@ -237,6 +308,23 @@ try {
       await page.goto(`${base}${PAGE}`, { waitUntil: "load" }); await page.waitForTimeout(3000);
       assert.equal(live.pages, 1);
       assert.ok(await message(page).isVisible());
+    });
+    await scenario("safety net: payment pages never refresh themselves, booking confirmed once", device, async (page, { count }) => {
+      release(old); await page.goto(`${base}/`, { waitUntil: "load" });
+      for (const [path, part] of [["/pay/card/?checkout=cs_test_fictional1", /\/chunks\/app\/pay\//], ["/booking-confirmed/?checkout_id=cs_test_fictional1", /\/chunks\/app\/booking-confirmed\//]]) {
+        release(old, { block: part });
+        let loads = 0; const counter = (request) => { if (request.isNavigationRequest() && request.frame() === page.mainFrame()) loads += 1; };
+        page.on("request", counter);
+        await page.goto(`${base}${path}`, { waitUntil: "load" }); await page.waitForTimeout(4000);
+        assert.equal(loads, 1, `${path} refreshed itself`);
+        assert.ok(await message(page).isVisible(), "message with a Refresh button");
+        assert.equal(count("booking confirmed") + count("card charged") + count("payment started"), 0);
+        page.off("request", counter);
+      }
+      release(old); await sleep(MAX_AGE * 1000);
+      await message(page).getByRole("button").click();
+      await bookingNumber(page).waitFor({ timeout: 20000 });
+      assert.equal(count("booking confirmed"), 1);
     });
     await scenario("map file missing: the booking carries on", device, async (page) => {
       release(old); await page.goto(`${base}${PAGE}`, { waitUntil: "load" }); await getQuote(page);
