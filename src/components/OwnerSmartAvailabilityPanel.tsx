@@ -253,11 +253,11 @@ export default function OwnerSmartAvailabilityPanel({ ownerKey }: OwnerSmartAvai
           </p>
         ) : null}
         {error || loadError ? (
-          <p className="mt-3 rounded-xl border border-red-400/30 bg-red-500/10 px-3 py-2 text-sm text-red-100">
+          <p className="mt-3 rounded-xl border border-red-400/30 bg-red-500/10 px-3 py-2 text-sm text-red-100 [html[data-mobile-light]_&]:!text-[#b42318]">
             {error || loadError}
           </p>
         ) : null}
-        {message ? <p className="mt-3 text-sm text-emerald-light">{message}</p> : null}
+        {message ? <p className="mt-3 text-sm text-emerald-light [html[data-mobile-light]_&]:!text-[#17692a]">{message}</p> : null}
       </div>
 
       <div className="rounded-2xl border border-white/10 bg-navy/70 p-4">

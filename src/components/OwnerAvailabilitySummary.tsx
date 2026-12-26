@@ -1,10 +1,14 @@
 import OwnerVehicleAvailabilityRows from "@/components/OwnerVehicleAvailabilityRows";
 import type { OwnerAvailabilityOverall, OwnerAvailabilityOverview } from "@/lib/owner-vehicle-availability";
 
+/*
+ * Phones and tablets draw the dashboard on pale boxes (html[data-mobile-light]). The pale amber, red
+ * and green made for the dark design cannot be read there, so each has a dark version for it.
+ */
 const HEADLINE: Record<OwnerAvailabilityOverall, { icon: string; tone: string }> = {
-  available: { icon: "🟢", tone: "text-emerald" },
-  partial: { icon: "🟠", tone: "text-amber-100" },
-  unavailable: { icon: "🔴", tone: "text-red-100" },
+  available: { icon: "🟢", tone: "text-emerald [html[data-mobile-light]_&]:!text-[#17692a]" },
+  partial: { icon: "🟠", tone: "text-amber-100 [html[data-mobile-light]_&]:!text-[#7a4b00]" },
+  unavailable: { icon: "🔴", tone: "text-red-100 [html[data-mobile-light]_&]:!text-[#b42318]" },
   unconfirmed: { icon: "⚪", tone: "text-white" },
   checking: { icon: "⚪", tone: "text-white" },
   unknown: { icon: "⚪", tone: "text-white" },
@@ -39,7 +43,7 @@ export default function OwnerAvailabilitySummary({ overview }: { overview: Owner
       <OwnerVehicleAvailabilityRows overview={overview} className="mt-3" />
       {overview.requests.length ? (
         <div className="mt-3 rounded-xl border border-amber-300/50 bg-amber-400/15 px-3 py-3" data-owner-availability-exceptions>
-          <p className="text-sm font-bold text-amber-100">🟡 Exceptions requiring your approval</p>
+          <p className="text-sm font-bold text-amber-100 [html[data-mobile-light]_&]:!text-[#7a4b00]">🟡 Exceptions requiring your approval</p>
           <p className="mt-2 text-sm font-semibold text-white">Saloon and Estate pickups</p>
           <ul className="mt-1 list-disc space-y-1 pl-5 text-sm text-white/85 marker:text-amber-300">
             {overview.requests.map((request, index) => (

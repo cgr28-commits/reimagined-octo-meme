@@ -6,7 +6,7 @@ site's own stylesheet, drawn locally from invented rules and blocks on an invent
 (Wednesday 10 February 2027, 10:48). No picture shows a customer, a booking or a live setting, and
 none was taken from the live Owner Dashboard.
 
-The pictures are from Chrome. The same states are also checked in WebKit, Safari's engine, by
+Phones and tablets use the site's light design, laptops the dark one. The pictures are from Chrome. The same states are also checked in WebKit, Safari's engine, by
 `scripts/availability-by-vehicle-safari-engine.mjs`. Safari on a real iPhone could not be tested here.
 
 | Picture | What it shows |

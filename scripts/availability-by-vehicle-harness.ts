@@ -288,6 +288,8 @@ function page(): string {
   return `<!doctype html><html lang="en-GB"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Availability by vehicle (isolated harness)</title>
+<script>/* Below 1200 px the site switches to its light phone and tablet design (src/app/layout.tsx). */
+(()=>{const q=matchMedia("(max-width: 1199.98px)"),on=()=>{for(const n of ["data-mobile-light","data-mobile-d3"])document.documentElement.toggleAttribute(n,q.matches)};on();q.addEventListener("change",on)})()</script>
 <style>${font}:root{--font-manrope:"Manrope"}</style>
 <link rel="stylesheet" href="/harness/site.css">
 </head><body class="overflow-x-clip antialiased">

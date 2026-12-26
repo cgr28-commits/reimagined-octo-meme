@@ -15,6 +15,7 @@
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { faintText } from "./readable-text.mjs";
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.AVAILABILITY_PLAYWRIGHT || "playwright");
@@ -121,6 +122,10 @@ try {
           pickedOut ? "picked out" : "plain",
         );
       }
+      if (EXPECT) {
+        const read = await page.evaluate(faintText, "[data-owner-availability-status]");
+        check(`${tag}: every word can be read against what is behind it`, read.looked >= 3 && !read.faint.length, read.faint.join(", "));
+      }
       const over = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       check(`${tag}: no sideways scrolling`, over <= 1, `overflow ${over}px`);
       const box = await statusCard.boundingBox();
@@ -140,6 +145,8 @@ try {
           (await card.getAttribute("data-availability-state")) === want.overall && cardText === `Booking status ${ICON[want.overall]} ${want.text} Open availability`,
           cardText,
         );
+        const read = await page.evaluate(faintText, "[data-owner-live-availability]");
+        check(`${tag}: every word on the Jobs card can be read`, read.looked >= 3 && !read.faint.length, read.faint.join(", "));
       }
       const cardOver = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       check(`${tag}: Home card, no sideways scrolling`, cardOver <= 1, `overflow ${cardOver}px`);
@@ -177,6 +184,18 @@ try {
     }
 
     if (EXPECT) {
+      /* The minute changes while the page is open, then a block is pressed. It starts in the new minute, so the page must look at the clock again. */
+      const start = Date.parse(info.now);
+      await page.clock.setFixedTime(new Date(start - 10_000));
+      await page.goto(`${PAGE}/?scenario=all-available&view=tabs`, { waitUntil: "networkidle" });
+      await page.clock.setFixedTime(new Date(start + 5_000));
+      await page.getByRole("button", { name: "Rest of today", exact: true }).click();
+      await page.waitForLoadState("networkidle");
+      await page.waitForTimeout(300);
+      const atOnce = await page.locator("[data-owner-availability-status]").getAttribute("data-availability-state");
+      check(`${device.name}: a block pressed just after the minute changes shows at once`, atOnce === "partial", atOnce);
+      await page.clock.setFixedTime(new Date(info.now));
+
       /* Review, point 1: the Availability page's refresh is still waiting when a block is saved and the Jobs tab opened. */
       const state = (selector) => page.locator(selector).getAttribute("data-availability-state");
       const card = "[data-owner-live-availability]", status = "[data-owner-availability-status]";
