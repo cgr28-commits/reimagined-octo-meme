@@ -22,8 +22,7 @@ The pictures are from Chrome. The same states are also checked in WebKit, Safari
 
 - **Green, "AVAILABLE NOW":** every vehicle is available.
 - **Amber, "PARTIALLY AVAILABLE":** at least one vehicle is unavailable or on request only, and at
-  least one can still be booked or requested. The line under it names each restricted vehicle and
-  the time its restriction ends.
+  least one can still be booked or requested. Each vehicle's row says which and until when.
 - **Red, "UNAVAILABLE UNTIL …":** every vehicle offered online is blocked. The time is when the first of them
   comes back.
 
@@ -36,21 +35,22 @@ They say how the vehicle is sold, not whether a block is running. A vehicle that
 online is left out of the headline.
 
 The Availability page and the Jobs card share one loader (`src/lib/use-owner-availability-status.ts`),
-so they show the same answer.
+and draw it with one component (`src/components/OwnerAvailabilitySummary.tsx`), so they show the same answer.
 
 Each vehicle has its own row. Saloon and Estate always match, because they share the owner's own
 diary: his availability rules, the quick controls and any unavailable period saved without a
 vehicle. The 7-Seater and Business Class each have their own diary and follow only the blocks
 saved for them in Fares & pricing ("Block 7-Seater only", "Block Executive only").
 
-## The "Exception" line
+## Exceptions requiring your approval
 
 A quick block or availability rule does not stop a short-notice Saloon or Estate request: the
-website still sends it to the owner to approve. While such a block runs, one line gives the pickup
-times this applies to. They come from the website's own rule and the owner's notice settings, to the
-minute, and the line is not shown when there are none. A saved "no availability" period
-does stop these requests, and so does a journey that would run into one, which the line says. The line
-does not look at jobs already in the diary.
+website still sends it to the owner to approve. While that is possible the two vehicles read
+"Instant bookings blocked" instead of "Unavailable", and an amber section under the vehicles lists
+the pickup times. "Journey must finish by 12:00" means a saved block starts then, and the website
+refuses a journey that would run into it. The times come from the website's own rule and the owner's
+settings, to the minute. With nothing to list, the section is not there. It does not look at jobs
+already in the diary.
 
 ## How the pictures are made
 
@@ -60,6 +60,6 @@ AVAILABILITY_OUT=/tmp/availability node scripts/availability-by-vehicle-screens.
 ```
 
 The second command also checks every state in the browser against what the working-out says it
-should show (headline, the line under it, the four rows, no clipped text, no sideways scrolling,
+should show (every word on both screens, the four rows, no clipped text, no sideways scrolling,
 and that nothing outside the harness was contacted). The "before" picture comes from the same
 harness pointed at a checkout of `main` (`AVAILABILITY_HARNESS_ROOT`).
