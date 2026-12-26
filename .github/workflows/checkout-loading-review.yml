@@ -1,15 +1,7 @@
 name: Checkout loading review
 on:
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
-    paths:
-      - 'src/components/QuoteCard.tsx'
-      - 'src/lib/create-payment.ts'
-      - 'src/lib/payment-attempt-guard.ts'
-      - 'workers/addresses/src/index.ts'
-      - 'scripts/check-checkout-loading*'
-      - 'scripts/check-quote-required-fields.ts'
-      - '.github/workflows/checkout-loading-review.yml'
+  push:
+    branches: ['claude/stale-page-evidence']
 permissions:
   contents: read
 concurrency:

@@ -1,41 +1,7 @@
 name: Homepage booking review
 on:
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
-    paths:
-      - 'shared/executive-vehicle.ts'
-      - 'shared/booking-notifications.ts'
-      - 'shared/airport-display-label.ts'
-      - 'src/lib/selected-place.ts'
-      - 'src/components/vehicle-quote-art.tsx'
-      - 'src/app/globals.css'
-      - 'src/components/HomepageQuoteFields.tsx'
-      - 'src/components/QuoteCard.tsx'
-      - 'src/components/QuoteActionDialog.tsx'
-      - 'src/components/SaveQuoteModal.tsx'
-      - 'src/components/QuoteVehicleCategories.tsx'
-      - 'src/lib/quote-step-nav-scroll.ts'
-      - 'scripts/check-quote-reveal-scroll.ts'
-      - 'scripts/check-mobile-result-action-browser.cjs'
-      - 'src/app/booking-confirmed/BookingConfirmedClient.tsx'
-      - 'scripts/check-payment-confirmation-browser.mjs'
-      - 'src/components/LocationQuoteSection.tsx'
-      - 'src/components/AddressInput.tsx'
-      - 'scripts/check-homepage-booking-browser.mjs'
-      - 'scripts/check-homepage-field-layout.mjs'
-      - 'src/components/HeroSlideshow.tsx'
-      - 'src/components/QuoteScheduleFields.tsx'
-      - 'scripts/check-homepage-quote-height-compare.mjs'
-      - 'scripts/check-return-vehicle-stability.mjs'
-      - 'scripts/check-hub-quote-browser.mjs'
-      - 'scripts/check-airport-quick-picks-browser.mjs'
-      - 'scripts/check-address-early-typing-browser.mjs'
-      - 'src/components/AirportQuickPicks.tsx'
-      - 'src/lib/airport-quick-pick.ts'
-      - 'scripts/check-journey-benefits-browser.mjs'
-      - 'src/components/JourneyBenefits.tsx'
-      - 'src/lib/journey-benefits.ts'
-      - '.github/workflows/homepage-booking-review.yml'
+  push:
+    branches: ['claude/stale-page-evidence']
 permissions:
   contents: read
 

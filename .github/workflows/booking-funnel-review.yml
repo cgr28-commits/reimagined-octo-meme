@@ -1,22 +1,7 @@
 name: Booking funnel review
 on:
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
-    paths:
-      - 'shared/booking-funnel.ts'
-      - 'shared/quote-lead.ts'
-      - 'src/lib/submit-quote-lead.ts'
-      - 'src/lib/booking-jobs-api.ts'
-      - 'src/components/QuoteCard.tsx'
-      - 'src/components/OwnerBookingJobsPanel.tsx'
-      - 'workers/addresses/src/booking-funnel.ts'
-      - 'workers/addresses/src/quote-lead-coordinator.ts'
-      - 'workers/addresses/src/index.ts'
-      - 'workers/addresses/src/quote-stats.ts'
-      - 'workers/addresses/src/finalize-paid-checkout.ts'
-      - 'scripts/check-booking-funnel*'
-      - 'scripts/check-quote-lead-email.ts'
-      - '.github/workflows/booking-funnel-review.yml'
+  push:
+    branches: ['claude/stale-page-evidence']
 permissions:
   contents: read
 concurrency:

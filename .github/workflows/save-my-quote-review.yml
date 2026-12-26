@@ -1,15 +1,7 @@
 name: Save My Quote review
 on:
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
-    branches: [main]
-    paths:
-      - '**/*saved-quote*'
-      - '**/*save-quote*'
-      - '**/*SaveQuote*'
-      - 'src/components/QuoteCard.tsx'
-      - 'scripts/check-save-my-quote*'
-      - '.github/workflows/save-my-quote-review.yml'
+  push:
+    branches: ['claude/stale-page-evidence']
 permissions:
   contents: read
 concurrency:

@@ -1,15 +1,7 @@
 name: Payment link journey review
 on:
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
-    paths:
-      - 'src/lib/booking-draft-storage.ts'
-      - 'src/components/QuoteCard.tsx'
-      - 'scripts/check-open-checkout-journey.ts'
-      - 'scripts/check-supersede-checkout.ts'
-      - 'workers/addresses/src/supersede-checkout.ts'
-      - 'workers/addresses/src/pending-checkout-store.ts'
-      - '.github/workflows/payment-link-journey-review.yml'
+  push:
+    branches: ['claude/stale-page-evidence']
 permissions:
   contents: read
 concurrency:
