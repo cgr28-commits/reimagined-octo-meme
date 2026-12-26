@@ -59,6 +59,7 @@ const AUDIT_LABEL: Record<string, string> = {
   "driver.signed_in": "Signed in",
   "driver.signed_out": "Signed out",
   "driver.sign_in_link_created": "Sign-in link created",
+  "driver.invite_link_created": "New invitation link created",
   "driver.office_message": "Messaged the office",
   "driver.urgent_report": "Sent an urgent report",
   "message.handled": "Urgent report marked handled",
@@ -601,7 +602,7 @@ function DriverDetail({ ownerKey, driverId, onBack, onToast, onOpenBooking }: Pr
   const [busy, setBusy] = useState(false);
   const [rejecting, setRejecting] = useState<string | null>(null);
   const [rejectNote, setRejectNote] = useState("");
-  const [link, setLink] = useState<{ link: string; expiresAt: string } | null>(null);
+  const [link, setLink] = useState<{ link: string; expiresAt: string; invite?: boolean } | null>(null);
   const [showAudit, setShowAudit] = useState(false);
 
   const load = useCallback(async () => {
@@ -624,9 +625,9 @@ function DriverDetail({ ownerKey, driverId, onBack, onToast, onOpenBooking }: Pr
   if (link) {
     return (
       <>
-        <SubHeader title="Sign-in link" back="Driver" onBack={() => setLink(null)} />
+        <SubHeader title={link.invite ? "Invitation link" : "Sign-in link"} back="Driver" onBack={() => setLink(null)} />
         <main className={styles.main}>
-          <LinkResult title="Sign-in link ready" link={link.link} expiresAt={link.expiresAt} onDone={() => setLink(null)} />
+          <LinkResult title={link.invite ? "New invitation ready" : "Sign-in link ready"} link={link.link} expiresAt={link.expiresAt} onDone={() => setLink(null)} />
         </main>
       </>
     );
@@ -845,6 +846,33 @@ function DriverDetail({ ownerKey, driverId, onBack, onToast, onOpenBooking }: Pr
                         Create sign-in link
                       </span>
                       <span className={styles.rowDetail}>Single use · works for 30 minutes</span>
+                    </span>
+                    <ChevronIcon size={18} />
+                  </button>
+                ) : null}
+                {d.status === "invited" ? (
+                  // A fresh link for a driver who hasn't signed up yet; the old one stops working (23 Dec 2026).
+                  <button
+                    type="button"
+                    className={styles.row}
+                    disabled={busy}
+                    onClick={async () => {
+                      setBusy(true);
+                      try {
+                        const res = await ownerDrivers.inviteLink(ownerKey, d.id);
+                        setLink({ link: driverPortalLink("invite", res.inviteToken), expiresAt: res.expiresAt, invite: true });
+                      } catch (e) {
+                        setError(e instanceof Error ? e.message : "Could not create a link.");
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                  >
+                    <span className={styles.rowBody}>
+                      <span className={styles.rowTitle} style={{ fontWeight: 700 }}>
+                        New invitation link
+                      </span>
+                      <span className={styles.rowDetail}>Works for 7 days · the old link stops working</span>
                     </span>
                     <ChevronIcon size={18} />
                   </button>
