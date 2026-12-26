@@ -120,6 +120,10 @@ console.log("\n=== Private transfer, coach or train ===");
     assert.doesNotMatch(text, /24\s?\/\s?7|24 hours/i);
     assert.match(text, /whole vehicle/);
     assert.match(text, /M1 tolls/);
+    // Owner's choice after Dot's review (26 Dec 2026): say how each is priced (per person, or for the whole
+    // vehicle) and make no claim about which costs more or less.
+    assert.match(text, /per person/, "the comparison says a coach is priced per person");
+    assert.doesNotMatch(text, /cheap|costs? (?:more|less)|less expensive|more expensive|save money/i, "no claim about which is cheaper");
   }
   assert.equal(toAirport.comparison!.title, "Private transfer, coach or train to Dublin Airport?");
   assert.equal(fromAirport.comparison!.title, "Private transfer, coach or train from Dublin Airport?");

@@ -118,6 +118,8 @@ existing H2, URL or canonical changes. Three things only:
 - Private transfer, coach or train: a short factual section on the two airport pages (`comparison` in the route content: no
   operator names, fares or timetables) and one comparison question in the FAQs of the two airport pages and the
   Dublin → Belfast page. Those questions and the changed FAQ answer also appear in the pages' FAQ structured data.
+  The owner chose the wording Dot's review recommended (26 Dec 2026): the comparison says how each is priced (a coach per
+  person, a private transfer for the whole vehicle) and makes no claim about which costs more or less.
 `scripts/check-dublin-route-structure.ts` holds the unchanged titles, meta descriptions and H1s and the new structure. Exact
 before/after wording and the live date are recorded in pull request #1345, so the change can be measured in Search Console.
 The plan the owner sent with his decision: one controlled release, independent review and testing before publication, then

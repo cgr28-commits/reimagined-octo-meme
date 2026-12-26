@@ -1543,7 +1543,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
       options: [
         {
           name: "Coach",
-          text: "Direct coaches to Belfast city centre call at both terminals. You buy a seat, wait for the next departure and then make your own way from the Belfast stop to your address. If you are on your own with one bag, it is usually the cheapest option.",
+          text: "Direct coaches to Belfast city centre call at both terminals. You buy a seat, wait for the next departure and then make your own way from the Belfast stop to your address. A coach ticket is priced per person, and a private transfer has one price for the whole vehicle.",
         },
         {
           name: "Train",
@@ -1551,7 +1551,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
         },
         {
           name: "Private transfer",
-          text: "Your driver is booked for your flight, meets you in Arrivals and takes your party straight to your Belfast door, with no second journey at the other end. The fixed price covers the whole vehicle, with M1 tolls and up to 60 minutes' free waiting included, so it costs more than one coach seat and suits families, groups, late arrivals and heavy luggage.",
+          text: "Your driver is booked for your flight, meets you in Arrivals and takes your party straight to your Belfast door, with no second journey at the other end. The fixed price covers the whole vehicle, with M1 tolls and up to 60 minutes' free waiting included, so a family or group can compare the full door-to-door cost. It also suits late arrivals and heavy luggage.",
         },
       ],
     },

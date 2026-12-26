@@ -132,7 +132,7 @@ export const TRANSFER_ROUTE_BELFAST: TransferRouteContent[] = [
       options: [
         {
           name: "Coach",
-          text: "Direct coaches run from Belfast city centre to both Dublin Airport terminals. You buy a seat, travel to their timetable and make your own way to the coach stop with your bags. For one person travelling light it is usually the cheapest way to go.",
+          text: "Direct coaches run from Belfast city centre to both Dublin Airport terminals. You buy a seat, travel to their timetable and make your own way to the coach stop with your bags. Coach fares are per person, while a private transfer is priced for the whole vehicle.",
         },
         {
           name: "Train",
@@ -140,7 +140,7 @@ export const TRANSFER_ROUTE_BELFAST: TransferRouteContent[] = [
         },
         {
           name: "Private transfer",
-          text: "One vehicle for your party only, collected from your Belfast door at the time you choose and driven straight to your terminal. The fixed price covers the whole vehicle, with M1 tolls included, so it costs more than a single coach seat and suits families, groups, early flights and heavy luggage.",
+          text: "One vehicle for your party only, collected from your Belfast door at the time you choose and driven straight to your terminal. The fixed price covers the whole vehicle, with M1 tolls included, which is useful when a family or group compares door-to-door costs. It also suits early flights and heavy luggage.",
         },
       ],
     },
