@@ -104,6 +104,27 @@ dashboard switch "Always include Belfast airport access charges": if the owner t
 again and these passages need his review. The wider freeze and the 7 January review stay in place for every other
 proposal.
 
+**Belfast ⇄ Dublin route pages (owner, 26 Dec 2026):** a limited exception for one release on the four Belfast ⇄ Dublin
+pages (`/transfers/belfast-to-dublin-airport/`, `/transfers/dublin-airport-to-belfast/`, `/transfers/belfast-to-dublin-city/`,
+`/transfers/dublin-to-belfast/`). Asked whether to lift the freeze for this one release and build the fixes as a draft pull
+request, with nothing going live until he says so, the owner answered "Yes, build the draft". No title, meta description, H1,
+existing H2, URL or canonical changes. Three things only:
+- Internal links: a "Belfast ⇄ Dublin transfers" row in the footer of every page, one link to each of the four pages
+  (`DUBLIN_FOOTER_LINKS` in `src/lib/dublin-journey-links.ts`). The Dublin Airport → Belfast page's closing links now name
+  the Dublin city → Belfast page first.
+- One direction per page: the arrivals page's booking advice and summary line, and the departures page's Business Class note,
+  read for their own direction. The Belfast → Dublin city page no longer presents itself as both directions (eyebrow, intro,
+  first highlight, its "Dublin city to Belfast" paragraph with a link to that page, and one FAQ answer).
+- Private transfer, coach or train: a short factual section on the two airport pages (`comparison` in the route content: no
+  operator names, fares or timetables) and one comparison question in the FAQs of the two airport pages and the
+  Dublin → Belfast page. Those questions and the changed FAQ answer also appear in the pages' FAQ structured data.
+`scripts/check-dublin-route-structure.ts` holds the unchanged titles, meta descriptions and H1s and the new structure. Exact
+before/after wording and the live date are recorded in the pull request, so the change can be measured in Search Console.
+The plan the owner sent with his decision: one controlled release, independent review and testing before publication, then
+four weeks without SEO changes to these four pages so the result can be measured. Site-wide template wording, policy
+statements and every other page's content are unchanged. The wider freeze and the 7 January review stay in place for every
+other proposal, and #1116 stays on hold.
+
 **Concerts & Events (owner, 7–8 Dec 2026):** the freeze is lifted only for (1) the artist / tour landing
 pages the owner publishes himself from Owner Dashboard → Tour pages, and (2) the `/events/` meta description
 used while the Events request pages are switched on (its title and H1 do not change). Both are off until the
