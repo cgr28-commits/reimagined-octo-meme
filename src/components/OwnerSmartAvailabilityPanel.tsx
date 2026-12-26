@@ -28,7 +28,7 @@ import {
 import { addDaysYmd, londonYmd } from "../../shared/upcoming-jobs";
 import { fetchOwnerPaidBookings } from "@/lib/paid-bookings-api";
 import OwnerShortNoticePanel from "@/components/OwnerShortNoticePanel";
-import OwnerVehicleAvailabilityRows from "@/components/OwnerVehicleAvailabilityRows";
+import OwnerAvailabilitySummary, { OWNER_AVAILABILITY_CARD_TONE } from "@/components/OwnerAvailabilitySummary";
 import {
   OWNER_AVAILABILITY_SCOPE_NOTE,
   OWNER_AVAILABILITY_VEHICLE_BLOCKS_NOTE,
@@ -240,48 +240,12 @@ export default function OwnerSmartAvailabilityPanel({ ownerKey }: OwnerSmartAvai
   return (
     <section className="mb-10 w-full min-w-0 max-w-full space-y-4" data-owner-smart-ops>
       <div
-        className={`rounded-2xl border p-4 sm:p-5 ${
-          availability.overall === "partial"
-            ? "border-amber-300/40 bg-amber-500/10"
-            : availability.overall === "available"
-              ? "border-emerald/40 bg-emerald/10"
-              : availability.overall === "unavailable"
-                ? "border-red-400/40 bg-red-500/10"
-                : "border-white/15 bg-navy/70"
-        }`}
+        className={`rounded-2xl border p-4 sm:p-5 ${OWNER_AVAILABILITY_CARD_TONE[availability.overall]}`}
         data-owner-availability-status
         data-availability-state={availability.overall}
       >
-        <h2 className="text-lg font-bold text-white">Availability</h2>
-        <p
-          className={`mt-3 text-xl font-extrabold tracking-tight sm:text-2xl ${
-            availability.overall === "partial"
-              ? "text-amber-100"
-              : availability.overall === "available"
-                ? "text-emerald"
-                : availability.overall === "unavailable"
-                  ? "text-red-100"
-                  : "text-white"
-          }`}
-          data-owner-availability-headline
-        >
-          {availability.overall === "partial"
-            ? `🟠 ${availability.headline}`
-            : availability.overall === "available"
-              ? "🟢 AVAILABLE NOW"
-              : availability.overall === "unavailable"
-                ? `🔴 ${availability.headline}`
-                : `⚪ ${availability.headline}`}
-        </p>
-        <p className="mt-1 text-sm text-white/70 text-pretty" data-owner-availability-detail>
-          {availability.detail}
-        </p>
-        {availability.requestNote ? (
-          <p className="mt-1 text-sm text-white/70 text-pretty" data-owner-availability-requests>
-            {availability.requestNote}
-          </p>
-        ) : null}
-        <OwnerVehicleAvailabilityRows overview={availability} className="mt-4" />
+        <h2 className="mb-3 text-lg font-bold text-white">Availability</h2>
+        <OwnerAvailabilitySummary overview={availability} />
         {availability.vehicles.length && availability.overall !== "unconfirmed" ? (
           <p className="mt-2 text-xs text-white/55 text-pretty">
             {OWNER_AVAILABILITY_SCOPE_NOTE}
@@ -289,11 +253,11 @@ export default function OwnerSmartAvailabilityPanel({ ownerKey }: OwnerSmartAvai
           </p>
         ) : null}
         {error || loadError ? (
-          <p className="mt-3 rounded-xl border border-red-400/30 bg-red-500/10 px-3 py-2 text-sm text-red-100">
+          <p className="mt-3 rounded-xl border border-red-400/30 bg-red-500/10 px-3 py-2 text-sm text-red-100 [html[data-mobile-light]_&]:!text-[#b42318]">
             {error || loadError}
           </p>
         ) : null}
-        {message ? <p className="mt-3 text-sm text-emerald-light">{message}</p> : null}
+        {message ? <p className="mt-3 text-sm text-emerald-light [html[data-mobile-light]_&]:!text-[#17692a]">{message}</p> : null}
       </div>
 
       <div className="rounded-2xl border border-white/10 bg-navy/70 p-4">

@@ -15,6 +15,7 @@
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { faintText } from "./readable-text.mjs";
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.AVAILABILITY_PLAYWRIGHT || "playwright");
@@ -46,6 +47,7 @@ const DEVICES = [
       userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1",
     },
   },
+  { name: "tablet", label: "Tablet screen (820 px)", context: { viewport: { width: 820, height: 1180 }, deviceScaleFactor: 1, isMobile: true, hasTouch: true } },
   { name: "desktop", label: "Laptop screen (1280 px)", context: { viewport: { width: 1280, height: 900 }, deviceScaleFactor: 1 } },
 ];
 const squash = (text) => String(text ?? "").replace(/\s+/g, " ").trim();
@@ -85,7 +87,6 @@ try {
       await page.waitForFunction(() => document.fonts.status === "loaded");
       const state = await statusCard.getAttribute("data-availability-state");
       const headline = squash(await statusCard.locator("p").nth(0).innerText());
-      const detail = squash(await statusCard.locator("p").nth(1).innerText());
       const rows = await page.locator("[data-owner-vehicle-availability] li").evaluateAll((items) =>
         items.map((item) => ({
           key: item.getAttribute("data-vehicle"),
@@ -97,14 +98,14 @@ try {
       const note = squash(await statusCard.innerText());
       const availableNow = page.getByRole("button", { name: "Available now", exact: true });
       const pickedOut = /\bbg-emerald\b/.test((await availableNow.getAttribute("class")) || "");
-      seen.push({ device: device.name, scenario: scenario.id, state, headline, detail, rows: rows.map((r) => r.text), availableNowPickedOut: pickedOut });
+      seen.push({ device: device.name, scenario: scenario.id, state, headline, rows: rows.map((r) => r.text), availableNowPickedOut: pickedOut });
 
       if (EXPECT) {
         check(`${tag}: the page is ${want.overall}`, state === want.overall, `data-availability-state="${state}"`);
         check(`${tag}: headline`, headline === `${ICON[want.overall]} ${want.headline}`, headline);
-        check(`${tag}: the line under it names what is restricted`, detail === want.detail, detail);
-        const requests = await statusCard.locator("[data-owner-availability-requests]").allInnerTexts();
-        check(`${tag}: the exception line shows only when a pickup can be requested`, squash(requests.join(" ")) === want.requestNote, requests.join(" ") || "none");
+        check(`${tag}: the words are exactly the status, the vehicles and any exceptions`, note.startsWith(`Availability ${ICON[want.overall]} ${want.text}`), note);
+        const exceptions = await statusCard.locator("[data-owner-availability-exceptions]").allInnerTexts();
+        check(`${tag}: the exceptions section is there only when a pickup can be requested`, squash(exceptions.join(" ")) === want.exceptions && exceptions.length === (want.exceptions ? 1 : 0), squash(exceptions.join(" ")) || "none");
         check(
           want.rows.length ? `${tag}: four rows, each vehicle with its own status and label` : `${tag}: no rows, because nothing is known`,
           rows.length === want.rows.length && rows.every((r, i) => r.key === want.rows[i].key && r.state === want.rows[i].state && r.text === want.rows[i].text),
@@ -121,6 +122,10 @@ try {
           pickedOut ? "picked out" : "plain",
         );
       }
+      if (EXPECT) {
+        const read = await page.evaluate(faintText, "[data-owner-availability-status]");
+        check(`${tag}: every word can be read against what is behind it`, read.looked >= 3 && !read.faint.length, read.faint.join(", "));
+      }
       const over = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       check(`${tag}: no sideways scrolling`, over <= 1, `overflow ${over}px`);
       const box = await statusCard.boundingBox();
@@ -133,16 +138,15 @@ try {
       const card = page.locator("[data-owner-live-availability]");
       await card.waitFor();
       await page.waitForFunction(() => document.fonts.status === "loaded");
-      const cardHeadline = squash(await card.locator("p").nth(1).innerText());
-      const cardDetail = squash(await card.locator("p").nth(2).innerText());
       if (EXPECT) {
+        const cardText = squash(await card.innerText()).replace(/^booking status/i, "Booking status");
         check(
-          `${tag}: the Home card says the same`,
-          (await card.getAttribute("data-availability-state")) === want.overall && cardHeadline === `${ICON[want.overall]} ${want.headline}` && cardDetail === want.detail,
-          `${cardHeadline} / ${cardDetail}`,
+          `${tag}: the Jobs card says exactly the same`,
+          (await card.getAttribute("data-availability-state")) === want.overall && cardText === `Booking status ${ICON[want.overall]} ${want.text} Open availability`,
+          cardText,
         );
-        const cardText = squash(await card.innerText());
-        check(`${tag}: the Home card has the same exception line`, want.requestNote ? cardText.includes(want.requestNote) : !cardText.includes("can still be requested"));
+        const read = await page.evaluate(faintText, "[data-owner-live-availability]");
+        check(`${tag}: every word on the Jobs card can be read`, read.looked >= 3 && !read.faint.length, read.faint.join(", "));
       }
       const cardOver = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       check(`${tag}: Home card, no sideways scrolling`, cardOver <= 1, `overflow ${cardOver}px`);
@@ -161,18 +165,37 @@ try {
       const before = await read("[data-owner-availability-status]");
       await page.getByRole("button", { name: "Rest of today", exact: true }).click();
       await page.locator('[data-owner-availability-status][data-availability-state="partial"]').waitFor();
-      const line = squash(await page.locator("[data-owner-availability-detail]").innerText());
+      const pressed = info.scenarios.find((scenario) => scenario.id === "rest-of-today").expected.text;
       await page.getByRole("button", { name: "Switch tab" }).click();
       await page.waitForLoadState("networkidle");
       const jobs = await read("[data-owner-live-availability]");
       await page.getByRole("button", { name: "Switch tab" }).click();
       await page.waitForLoadState("networkidle");
-      const back = squash(await page.locator("[data-owner-availability-detail]").innerText());
+      const back = squash(await page.locator("[data-owner-availability-status]").innerText());
       check(`${device.name}: a quick block shows on both tabs at once and is not undone by an older copy`,
-        before.startsWith("available") && jobs.startsWith("partial") && jobs.includes(line) && back === line, jobs);
+        before.startsWith("available") && jobs.startsWith("partial") && jobs.includes(pressed) && back.includes(pressed), jobs);
+      // The whole card is still one tap: here on a vehicle's row, not on the words "Open availability".
+      await page.getByRole("button", { name: "Switch tab" }).click();
+      await page.locator("[data-owner-live-availability]").waitFor();
+      const target = await page.locator('[data-owner-live-availability] [data-vehicle="minibus"]').boundingBox();
+      await page.mouse.click(target.x + 20, target.y + target.height / 2);
+      await page.locator("[data-owner-availability-status]").waitFor();
+      check(`${device.name}: a tap anywhere on the Jobs card opens Availability`, true);
     }
 
     if (EXPECT) {
+      /* The minute changes while the page is open, then a block is pressed. It starts in the new minute, so the page must look at the clock again. */
+      const start = Date.parse(info.now);
+      await page.clock.setFixedTime(new Date(start - 10_000));
+      await page.goto(`${PAGE}/?scenario=all-available&view=tabs`, { waitUntil: "networkidle" });
+      await page.clock.setFixedTime(new Date(start + 5_000));
+      await page.getByRole("button", { name: "Rest of today", exact: true }).click();
+      await page.waitForLoadState("networkidle");
+      await page.waitForTimeout(300);
+      const atOnce = await page.locator("[data-owner-availability-status]").getAttribute("data-availability-state");
+      check(`${device.name}: a block pressed just after the minute changes shows at once`, atOnce === "partial", atOnce);
+      await page.clock.setFixedTime(new Date(info.now));
+
       /* Review, point 1: the Availability page's refresh is still waiting when a block is saved and the Jobs tab opened. */
       const state = (selector) => page.locator(selector).getAttribute("data-availability-state");
       const card = "[data-owner-live-availability]", status = "[data-owner-availability-status]";
@@ -271,16 +294,21 @@ try {
       { columns: 3, itemWidth: 390 },
     );
     if (BEFORE) {
-      await sheet(
-        "before-and-after-phone.png",
-        "Before and after: the 7-Seater blocked for the day, Saloon and Estate open",
-        standIn,
-        [
-          { caption: "Before", sub: "A 7-Seater block read as nobody being able to book", file: `${BEFORE}/raw/phone-seven-seater-day-page.png` },
-          { caption: "After", sub: "The 7-Seater is named; the other three show as available", file: `${OUT}/raw/phone-seven-seater-day-page.png` },
-        ],
-        { columns: 2, itemWidth: 390 },
-      );
+      const pairs = [["rest-of-today", "“Rest of today” pressed"], ["saved-block-inside", "With a saved block at noon"], ["all-blocked", "Every vehicle blocked"]];
+      for (const [device, name, itemWidth] of [["phone", "a phone", 358], ["tablet", "a tablet", 640], ["desktop", "a laptop", 720]]) {
+        for (const [kind, what] of [["status", "Availability page"], ["card", "Jobs status card"]]) {
+          await sheet(
+            `before-and-after-${kind === "card" ? "jobs-card" : "availability"}-${device}.png`,
+            `${what} on ${name}: before and after`,
+            standIn,
+            pairs.flatMap(([id, title]) => [
+              { caption: "Before", sub: title, file: `${BEFORE}/raw/${device}-${id}-${kind}.png` },
+              { caption: "After", sub: title, file: `${OUT}/raw/${device}-${id}-${kind}.png` },
+            ]),
+            { columns: 2, itemWidth },
+          );
+        }
+      }
     }
   }
 } finally {

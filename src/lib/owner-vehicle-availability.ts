@@ -107,11 +107,11 @@ export type OwnerVehicleAvailability = {
   state: CurrentAvailabilityState;
   /** Europe/London `YYYY-MM-DDTHH:mm` when the current restriction ends. Null when available. */
   untilLocal: string | null;
-  /** "Available", "Request only" or "Unavailable". */
+  /** "Available", "Request only", "Unavailable", or "Instant bookings blocked" when some pickups can still be requested. */
   stateLabel: string;
-  /** "until 15:00", "until tomorrow 00:00", "until Fri 12 Feb 08:00". Null when available. */
+  /** "until 15:00", "until midnight tonight", "until Fri 12 Feb 08:00". Null when available. */
   untilText: string | null;
-  /** The two together: "Available", "Request only until 15:00", "Unavailable until tomorrow 00:00". */
+  /** The two together: "Available", "Request only until 15:00", "Unavailable until midnight tonight". */
   statusText: string;
 };
 
@@ -120,6 +120,9 @@ export type OwnerVehicleAvailability = {
  * unconfirmed: the diaries are known, but not which vehicles are offered online.
  */
 export type OwnerAvailabilityOverall = "available" | "partial" | "unavailable" | "unconfirmed" | "checking" | "unknown";
+
+/** "11:48–12:00" and "Journey must finish by 12:00." or "Approval required." */
+export type OwnerRequestLine = { times: string; need: string };
 
 export type OwnerAvailabilityOverview = {
   /**
@@ -130,12 +133,13 @@ export type OwnerAvailabilityOverview = {
    */
   overall: OwnerAvailabilityOverall;
   headline: string;
-  detail: string;
+  /** Only what the vehicle rows cannot say: still loading, not loaded, or online status not known. Usually null. */
+  note: string | null;
   vehicles: OwnerVehicleAvailability[];
   /** Saloon and Estate: the diary the quick controls and "Available now" act on. */
   ownerDiaryState: CurrentAvailabilityState;
-  /** Saloon and Estate pickups the website still takes as a request while they are blocked. Null when there are none. */
-  requestNote?: string | null;
+  /** Saloon and Estate pickups the website still takes as a request while they are blocked. Usually empty. */
+  requests: OwnerRequestLine[];
   /** A block or request-only period saved for the 7-Seater or Business Class alone is running. */
   vehicleOnlyRestriction: boolean;
 };
@@ -165,37 +169,26 @@ function untilLabel(untilLocal: string, todayYmd: string): string {
   const ymd = untilLocal.slice(0, 10);
   const time = untilLocal.slice(11, 16);
   if (ymd === todayYmd) return time;
+  if (untilLocal.slice(0, 16) === `${addDaysYmd(todayYmd, 1)}T00:00`) return "midnight tonight";
   if (ymd === addDaysYmd(todayYmd, 1)) return `tomorrow ${time}`;
   return `${describeUnavailableDate(ymd, todayYmd)} ${time}`;
 }
 
-function joinNames(names: string[]): string {
-  if (names.length <= 1) return names[0] ?? "";
-  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+/** "11:48–12:00", "18:00–midnight", "23:30–tomorrow 00:30", "tomorrow 07:30–11:30", with a capital first letter. */
+function windowLabel(run: { from: string; to: string }, todayYmd: string): string {
+  const day = run.from.slice(0, 10);
+  const from = day === todayYmd ? run.from.slice(11, 16) : untilLabel(run.from, todayYmd).replace("midnight tonight", "tomorrow 00:00");
+  const to =
+    run.to.slice(0, 16) === `${addDaysYmd(day, 1)}T00:00`
+      ? "midnight"
+      : run.to.slice(0, 10) === day
+        ? run.to.slice(11, 16)
+        : untilLabel(run.to, todayYmd);
+  const label = `${from}–${to}`;
+  return label.charAt(0).toUpperCase() + label.slice(1);
 }
 
-function lowerFirst(text: string): string {
-  return text.charAt(0).toLowerCase() + text.slice(1);
-}
-
-/** "available", "available on request" or "available, on request under 50 miles". */
-function openText(vehicle: OwnerVehicleAvailability): string {
-  if (!vehicle.sellingLabel) return "available";
-  const joiner = vehicle.sellingLabel === OWNER_VEHICLE_ON_REQUEST_LABEL ? " " : ", ";
-  return `available${joiner}${lowerFirst(vehicle.sellingLabel)}`;
-}
-
-/** Vehicles that share the same words are named together, in the order they are shown. */
-function groupNames(vehicles: OwnerVehicleAvailability[], textOf: (vehicle: OwnerVehicleAvailability) => string) {
-  const groups: Array<{ text: string; names: string[] }> = [];
-  for (const vehicle of vehicles) {
-    const text = textOf(vehicle);
-    const existing = groups.find((group) => group.text === text);
-    if (existing) existing.names.push(vehicle.label);
-    else groups.push({ text, names: [vehicle.label] });
-  }
-  return groups;
-}
+const INSTANT_BOOKINGS_BLOCKED_LABEL = "Instant bookings blocked";
 
 const STATE_LABEL: Record<CurrentAvailabilityState, string> = {
   available: "Available",
@@ -266,36 +259,17 @@ export function resolveCurrentAvailabilityStatusByVehicle(input: {
     (vehicle) => vehicle.offered && vehicle.resource !== "owner" && vehicle.state !== "available",
   );
   const offered = vehicles.filter((vehicle) => vehicle.offered);
-  const notOffered = vehicles.filter((vehicle) => !vehicle.offered).map((vehicle) => vehicle.label);
-  const notOfferedText = notOffered.length ? ` ${joinNames(notOffered)} not offered online.` : "";
-  const shared = { vehicles, ownerDiaryState, vehicleOnlyRestriction };
+  const shared = { vehicles, ownerDiaryState, vehicleOnlyRestriction, note: null, requests: [] };
 
   if (input.selling === null) {
     // Every vehicle's diary is closed: nothing can be booked, whatever is offered. No time is given,
     // because the first to come back may be one that is not offered.
-    const allBlocked = vehicles.every((vehicle) => vehicle.state === "unavailable");
-    const diaries = groupNames(vehicles.filter((vehicle) => vehicle.state !== "available"), (vehicle) => lowerFirst(vehicle.statusText))
-      .map((group) => `${joinNames(group.names)} ${group.text}.`);
-    const open = vehicles.filter((vehicle) => vehicle.state === "available").map((vehicle) => vehicle.label);
-    if (open.length) diaries.push(`${joinNames(open)} not blocked.`);
-    return {
-      overall: allBlocked ? "unavailable" : "unconfirmed",
-      headline: allBlocked ? "UNAVAILABLE" : OWNER_AVAILABILITY_UNCONFIRMED_HEADLINE,
-      detail: [...diaries, allBlocked ? "Customers cannot book any vehicle now." : OWNER_AVAILABILITY_SELLING_UNKNOWN_NOTE].join(" "),
-      ...shared,
-    };
+    if (vehicles.every((vehicle) => vehicle.state === "unavailable")) return { ...shared, overall: "unavailable", headline: "UNAVAILABLE" };
+    return { ...shared, overall: "unconfirmed", headline: OWNER_AVAILABILITY_UNCONFIRMED_HEADLINE, note: OWNER_AVAILABILITY_SELLING_UNKNOWN_NOTE };
   }
 
   if (offered.every((vehicle) => vehicle.state === "available")) {
-    const labelled = groupNames(offered.filter((vehicle) => vehicle.sellingLabel), (vehicle) => lowerFirst(vehicle.sellingLabel ?? ""));
-    const everything = notOffered.length ? "All vehicles you offer online are available." : "All vehicles available.";
-    const sold = labelled.map((group) => ` ${joinNames(group.names)} ${group.text}.`).join("");
-    return {
-      overall: "available",
-      headline: OWNER_AVAILABILITY_ALL_AVAILABLE_HEADLINE,
-      detail: sold || notOfferedText ? `${everything}${sold}${notOfferedText}` : `${everything} Customers can book normally.`,
-      ...shared,
-    };
+    return { ...shared, overall: "available", headline: OWNER_AVAILABILITY_ALL_AVAILABLE_HEADLINE };
   }
 
   if (offered.every((vehicle) => vehicle.state === "unavailable")) {
@@ -305,24 +279,10 @@ export function resolveCurrentAvailabilityStatusByVehicle(input: {
       .filter((value): value is string => Boolean(value))
       .sort((a, b) => instantOf(a) - instantOf(b) || a.localeCompare(b))[0];
     const until = firstBack ? untilLabel(firstBack, todayYmd) : "";
-    return {
-      overall: "unavailable",
-      headline: until ? `UNAVAILABLE UNTIL ${until.toUpperCase()}` : "UNAVAILABLE",
-      detail: `Customers cannot book any vehicle${until ? ` until ${until}` : ""}.${notOfferedText}`,
-      ...shared,
-    };
+    return { ...shared, overall: "unavailable", headline: until ? `UNAVAILABLE UNTIL ${until.toUpperCase()}` : "UNAVAILABLE" };
   }
 
-  // Partly available: name what is restricted and until when, then what is still open.
-  const groups = groupNames(offered.filter((vehicle) => vehicle.state !== "available"), (vehicle) => lowerFirst(vehicle.statusText));
-  const open = groupNames(offered.filter((vehicle) => vehicle.state === "available"), openText);
-  const sentences = [...groups, ...open].map((group) => `${joinNames(group.names)} ${group.text}.`);
-  return {
-    overall: "partial",
-    headline: OWNER_AVAILABILITY_PARTIAL_HEADLINE,
-    detail: `${sentences.join(" ")}${notOfferedText}`,
-    ...shared,
-  };
+  return { ...shared, overall: "partial", headline: OWNER_AVAILABILITY_PARTIAL_HEADLINE };
 }
 
 const MINUTE_MS = 60_000;
@@ -441,15 +401,15 @@ export function resolveOwnerAvailabilityView(input: {
   now: Date;
 }): OwnerAvailabilityOverview {
   if (!input.rules || !input.periods) {
-    const base = { vehicles: [], ownerDiaryState: "available" as const, vehicleOnlyRestriction: false };
+    const base = { vehicles: [], ownerDiaryState: "available" as const, vehicleOnlyRestriction: false, requests: [] };
     return input.settled
       ? {
           overall: "unknown",
           headline: OWNER_AVAILABILITY_UNKNOWN_HEADLINE,
-          detail: "Your availability could not be loaded, so nothing is shown. This does not mean bookings are blocked. It will try again by itself.",
+          note: "Your availability could not be loaded, so nothing is shown. This does not mean bookings are blocked. It will try again by itself.",
           ...base,
         }
-      : { overall: "checking", headline: OWNER_AVAILABILITY_CHECKING_HEADLINE, detail: "Loading your availability.", ...base };
+      : { overall: "checking", headline: OWNER_AVAILABILITY_CHECKING_HEADLINE, note: "Loading your availability.", ...base };
   }
   const overview = resolveCurrentAvailabilityStatusByVehicle({
     rules: input.rules,
@@ -463,14 +423,18 @@ export function resolveOwnerAvailabilityView(input: {
     : [];
   if (!requests.length) return overview;
   const today = formatLondonLocalFromInstant(input.now).slice(0, 10);
-  const times = joinNames(
-    requests.map((run) => {
-      const finish = run.finishBy ? ` (if the journey ends by ${untilLabel(run.finishBy, today)})` : "";
-      return `from ${untilLabel(run.from, today)} until ${untilLabel(run.to, today)}${finish}`;
-    }),
-  );
   return {
     ...overview,
-    requestNote: `Exception: Saloon and Estate pickups ${times} can still be requested, for you to approve.`,
+    // Not "Unavailable" while a pickup can still be requested.
+    headline: overview.headline.replace(/^UNAVAILABLE\b/, INSTANT_BOOKINGS_BLOCKED_LABEL.toUpperCase()),
+    vehicles: overview.vehicles.map((vehicle) =>
+      vehicle.resource === "owner" && vehicle.state === "unavailable"
+        ? { ...vehicle, stateLabel: INSTANT_BOOKINGS_BLOCKED_LABEL, statusText: [INSTANT_BOOKINGS_BLOCKED_LABEL, vehicle.untilText].filter(Boolean).join(" ") }
+        : vehicle,
+    ),
+    requests: requests.map((run) => ({
+      times: windowLabel(run, today),
+      need: run.finishBy ? `Journey must finish by ${untilLabel(run.finishBy, today)}.` : "Approval required.",
+    })),
   };
 }
