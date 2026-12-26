@@ -2,8 +2,9 @@
  * The desktop home page photograph: Belfast International with Dublin Airport Terminal 2
  * (owner, 25 Dec 2026: "It should be desktop also", after the phone and tablet picture of the same two airports).
  *
- * Only the home page uses it. The home page hands it to HeroSlideshow as `heroBackground`, so every other page
- * that passes no picture of its own keeps the shared default (belfast-international-homepage).
+ * The home page hands it to HeroSlideshow as `heroBackground`. The Belfast to Dublin Airport and Dublin Airport to
+ * Belfast pages show it too (owner, 25 Dec 2026), through src/lib/landing-identity.ts. Every other page that
+ * passes no picture of its own keeps the shared default (belfast-international-homepage).
  *
  * Files: public/images/hero/optimized/{baseName}-{width}.{avif,webp,jpg}, one set per width listed here, each
  * that many pixels wide. The 1920 copy is there so a full-size monitor is not shown a stretched 1280 one, and

@@ -112,6 +112,12 @@
     margin-top: 0.06em;
     color: #2fbf4a !important;
   }
+  /* A page with the home page's hero but its own longer heading (Belfast and Dublin Airport pages): it wraps beside the picture. */
+  html:root:root:root:root:root:root:root:root[data-mobile-d3] main > section.homepage-hero[data-desktop-roomy][data-own-heading]:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > h1 {
+    max-width: 13.6rem;
+    font-size: clamp(1.4rem, 6.4vw, 1.7rem) !important;
+    white-space: normal !important;
+  }
   html:root:root:root:root:root:root:root:root[data-mobile-d3] main > section.homepage-hero[data-desktop-roomy]:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > p {
     max-width: 13.6rem !important;
     margin-top: 0.45rem !important;

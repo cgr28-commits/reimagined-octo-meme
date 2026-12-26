@@ -11,6 +11,7 @@ import type { JourneyLink } from "@/lib/dublin-journey-links";
 import type { JourneyBenefitType } from "@/lib/journey-benefits";
 import HomepageHeroSideRails from "./HomepageHeroSideRails";
 import OptimizedHeroPicture from "./OptimizedHeroPicture";
+import PageLink from "./PageLink";
 import QuoteCard from "./QuoteCard";
 import QuoteHelpContact from "./QuoteHelpContact";
 import styles from "./HeroSlideshow.module.css";
@@ -60,6 +61,11 @@ type Props = {
    * photo is taken to fill the window ("100vw"), as it always has.
    */
   heroBackground?: { baseName: string; widths: readonly number[]; sizes?: string };
+  /**
+   * Fetch that background photo only from this window width up. Default 768. Pages whose phones and tablets
+   * show the home page's corner picture instead pass 1200, so each device fetches one picture.
+   */
+  heroBackgroundFrom?: number;
   /**
    * Dev-only: absolute or site-root URL for a full-bleed hero photo (all viewports).
    * When set, replaces OptimizedHeroPicture so concept packs can be reviewed without
@@ -138,7 +144,7 @@ const HOMEPAGE_INTRO =
  * Tablet keeps the Belfast International photograph. Desktop uses a static navy
  * gradient; phones retain their existing navy background.
  */
-export default function HeroSlideshow({ heading, headingSubject, intro, introFromAirport, introFromValue, journey, eventChoices, navId, restore, belowIntro, homepageQuickPicks = false, airportQuickPicks = false, heroBackground, heroImageSrc, design3TownHero = false, design3HeroImageUrl, morePhoto = false, photoFocus, showRotatingCards = false, desktopRoomy = false, quoteCardTitle, benefits, journeyLinks }: Props = {}) {
+export default function HeroSlideshow({ heading, headingSubject, intro, introFromAirport, introFromValue, journey, eventChoices, navId, restore, belowIntro, homepageQuickPicks = false, airportQuickPicks = false, heroBackground, heroBackgroundFrom = 768, heroImageSrc, design3TownHero = false, design3HeroImageUrl, morePhoto = false, photoFocus, showRotatingCards = false, desktopRoomy = false, quoteCardTitle, benefits, journeyLinks }: Props = {}) {
   const introText = intro ?? HOMEPAGE_INTRO;
   const benefitType: JourneyBenefitType =
     benefits ?? (!journey?.airportCode ? "general" : journey.direction === "from-airport" ? "airport-collection" : "airport-departure");
@@ -168,6 +174,8 @@ export default function HeroSlideshow({ heading, headingSubject, intro, introFro
       data-more-photo={design3TownHero && morePhoto ? (morePhoto === "day" ? "day" : "") : undefined}
       // Airport landing pages with the homepage's airport buttons (styling hook only).
       data-airport-quick-picks={airportQuickPicks ? "" : undefined}
+      // The home page's hero under a page's own, longer heading: phones let it wrap (mobile-home-mockup.css).
+      data-own-heading={desktopRoomy && !design3TownHero && heading ? "" : undefined}
       style={design3ImageStyle}
       className="homepage-hero relative max-w-full overflow-x-clip overflow-y-hidden bg-navy pt-16 md:pt-28"
     >
@@ -192,7 +200,7 @@ export default function HeroSlideshow({ heading, headingSubject, intro, introFro
             widths={heroBackground?.widths ?? [960, 1280]}
             width={1280}
             height={720}
-            loadFromMinWidth={photoAllViewports ? undefined : 768}
+            loadFromMinWidth={photoAllViewports ? undefined : heroBackgroundFrom}
             sizes={heroBackground?.sizes}
             className="homepage-hero-photo hero-photo absolute inset-0 h-full w-full object-cover"
           />
@@ -259,10 +267,10 @@ export default function HeroSlideshow({ heading, headingSubject, intro, introFro
           {journeyLinks?.length ? (
             <nav aria-label="Other Belfast and Dublin journeys" data-journey-switch className={styles.journeyLinks}>
               {journeyLinks.map((link) => (
-                <Link key={link.href} href={link.href} aria-label={link.label}>
+                <PageLink key={link.href} href={link.href} aria-label={link.label}>
                   <span className={link.shortLabel ? "hidden md:inline" : undefined}>{link.label}</span>
                   {link.shortLabel ? <span className="md:hidden">{link.shortLabel}</span> : null}
-                </Link>
+                </PageLink>
               ))}
             </nav>
           ) : null}
