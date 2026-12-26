@@ -29,6 +29,7 @@ on:
       - 'scripts/check-return-vehicle-stability.mjs'
       - 'scripts/check-hub-quote-browser.mjs'
       - 'scripts/check-airport-quick-picks-browser.mjs'
+      - 'scripts/check-address-early-typing-browser.mjs'
       - 'src/components/AirportQuickPicks.tsx'
       - 'src/lib/airport-quick-pick.ts'
       - 'scripts/check-journey-benefits-browser.mjs'
@@ -185,6 +186,7 @@ jobs:
             node --import tsx scripts/check-return-vehicle-stability.mjs || status=1
             node --import tsx scripts/check-hub-quote-browser.mjs || status=1
             node --import tsx scripts/check-airport-quick-picks-browser.mjs || status=1
+            node --import tsx scripts/check-address-early-typing-browser.mjs || status=1
             node --import tsx scripts/check-journey-benefits-browser.mjs || status=1
             node --import tsx scripts/check-email-logo-browser.mjs || status=1
             node --import tsx scripts/check-payment-confirmation-browser.mjs || status=1
@@ -198,3 +200,4 @@ jobs:
             test-results/mobile-result/
             test-results/homepage-booking/
             test-results/greater-belfast-ireland/
+            test-results/address-early-typing/

@@ -219,7 +219,15 @@ export default function AddressInput({
     };
   }, [cancelSuggestionSearch]);
 
+  // Start again from scratch when the airport setting CHANGES. Not when the box first starts up: there is
+  // nothing to clear then, and anything typed in the box's first moments would have its search cancelled,
+  // so no suggestions came until another key was pressed.
+  const airportCodeSeenRef = useRef(airportCode);
   useEffect(() => {
+    if (airportCodeSeenRef.current === airportCode) {
+      return;
+    }
+    airportCodeSeenRef.current = airportCode;
     cancelSuggestionSearch();
     setSuggestions([]);
     setSuggestionsOpen(false);
