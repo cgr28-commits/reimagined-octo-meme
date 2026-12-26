@@ -8,6 +8,7 @@ import fs from 'node:fs/promises';
 import { chromium, webkit } from 'playwright';
 import { defaultOwnerPricingSettings, toPublicOwnerPricingConfig } from '../shared/owner-pricing-config';
 import { skipCookieConsent } from './playwright-cookie-consent.mjs';
+import { gotoWhenQuiet, whenQuiet } from './playwright-open-when-quiet.mjs';
 
 const base = process.env.TEST_BASE_URL || 'http://localhost:3000';
 const engine = process.env.PLAYWRIGHT_BROWSER || 'chromium';
@@ -152,7 +153,7 @@ try {
       return route.abort(); // prevent Google, live quotes, payment and booking writes
     });
     const page = await context.newPage();
-    await page.goto(base);
+    await gotoWhenQuiet(page, base);
     await page.locator('#quote-section-passengers').waitFor();
     await checkQuoteCountDefaults(page);
     const counters = await page.locator('#quote-section-passengers').evaluate(el=>el.tagName==='OUTPUT');
@@ -176,7 +177,9 @@ try {
     await page.screenshot({path:`${output}/${width}-fresh.png`});
     pass(`${width}px: fresh Select defaults, exact options, disabled CTA, side-by-side layout`);
 
-    // The page under test starts here. Pictures the first page fetched are reported apart from this page's.
+    // The page under test starts here. Pictures the first page fetched are reported apart from this page's,
+    // so the first page is left to finish fetching before the clock is read and the next page is opened.
+    await whenQuiet(page);
     const pageUnderTestAt = Date.now();
     await page.goto(`${base}/?previewJourney=bfs&previewMinibus=1`);
     await page.locator('#pickup').waitFor();
@@ -299,13 +302,13 @@ try {
     await page.screenshot({path:`${output}/${width}-return.png`});
     pass(`${width}px: return fields visible; invalid return ordering fails validation and no payment is initiated`);
 
-    await page.goto(`${base}/?previewJourney=bfs&previewMinibus=0`);
+    await gotoWhenQuiet(page, `${base}/?previewJourney=bfs&previewMinibus=0`);
     await setQuoteCount(page,'passengers',7);
     await setQuoteCount(page,'suitcases',0);
     await disabled(page);
     assert.match(await page.locator('#homepage-quote-requirements').innerText(),/unavailable/);
     pass(`${width}px: 7-Seater unavailable blocks 5–7 passenger quote without removing options`);
-    await page.goto(`${base}/?previewJourney=bfs&previewMinibus=1`);
+    await gotoWhenQuiet(page, `${base}/?previewJourney=bfs&previewMinibus=1`);
     await setQuoteCount(page,'passengers',7);
     await setQuoteCount(page,'suitcases',5); await disabled(page);
     await page.getByRole('checkbox',{name:/My Airport Taxi NI has confirmed/}).check();
@@ -314,7 +317,7 @@ try {
     pass(`${width}px: 5+ requires explicit prior capacity confirmation; party edits reset it`);
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth));
     pass(`${width}px: no horizontal overflow`);
-    await page.goto(`${base}/?previewJourney=bfs&previewMinibus=1`);
+    await gotoWhenQuiet(page, `${base}/?previewJourney=bfs&previewMinibus=1`);
     await page.waitForFunction(()=> document.getElementById('pickup')?.value.includes('City Hall'));
     for (const field of ['dropoff','pickup']) {
       const input=page.locator(`#${field}`);
