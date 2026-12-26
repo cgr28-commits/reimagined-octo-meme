@@ -6,7 +6,8 @@ site's own stylesheet, drawn locally from invented rules and blocks on an invent
 (Wednesday 10 February 2027, 10:48). No picture shows a customer, a booking or a live setting, and
 none was taken from the live Owner Dashboard.
 
-Chromium only. Safari on a real iPhone could not be tested in this environment.
+The pictures are from Chrome. The same states are also checked in WebKit, Safari's engine, by
+`scripts/availability-by-vehicle-safari-engine.mjs`. Safari on a real iPhone could not be tested here.
 
 | Picture | What it shows |
 | --- | --- |
@@ -41,6 +42,15 @@ Each vehicle has its own row. Saloon and Estate always match, because they share
 diary: his availability rules, the quick controls and any unavailable period saved without a
 vehicle. The 7-Seater and Business Class each have their own diary and follow only the blocks
 saved for them in Fares & pricing ("Block 7-Seater only", "Block Executive only").
+
+## The "Exception" line
+
+A quick block or availability rule does not stop a short-notice Saloon or Estate request: the
+website still sends it to the owner to approve. While such a block runs, one line gives the pickup
+times this applies to. They come from the website's own rule and the owner's notice settings, to the
+minute, and the line is not shown when there are none. A saved "no availability" period
+does stop these requests, and so does a journey that would run into one, which the line says. The line
+does not look at jobs already in the diary.
 
 ## How the pictures are made
 

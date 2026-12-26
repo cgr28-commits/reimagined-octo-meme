@@ -37,6 +37,7 @@ export default function OwnerLiveAvailabilityCard({
         {icon} {status.headline}
       </p>
       <p className="mt-1 text-sm text-white/75 text-pretty">{status.detail}</p>
+      {status.requestNote ? <p className="mt-1 text-sm text-white/75 text-pretty">{status.requestNote}</p> : null}
       <p className="mt-2 text-sm font-semibold text-white/80">Open availability</p>
     </button>
   );

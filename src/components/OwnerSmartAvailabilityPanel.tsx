@@ -276,6 +276,11 @@ export default function OwnerSmartAvailabilityPanel({ ownerKey }: OwnerSmartAvai
         <p className="mt-1 text-sm text-white/70 text-pretty" data-owner-availability-detail>
           {availability.detail}
         </p>
+        {availability.requestNote ? (
+          <p className="mt-1 text-sm text-white/70 text-pretty" data-owner-availability-requests>
+            {availability.requestNote}
+          </p>
+        ) : null}
         <OwnerVehicleAvailabilityRows overview={availability} className="mt-4" />
         {availability.vehicles.length && availability.overall !== "unconfirmed" ? (
           <p className="mt-2 text-xs text-white/55 text-pretty">
