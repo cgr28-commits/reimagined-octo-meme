@@ -31,6 +31,7 @@ import { getGoogleAdsConfig } from "@/lib/google-ads";
 import { absoluteSiteUrl } from "@/lib/paths";
 import { resolveWorkerBaseUrl } from "@/lib/worker-api";
 import { getLocalBusinessJsonLd, getWebSiteJsonLd } from "@/lib/structured-data";
+import { PAGE_RECOVERY_SCRIPT } from "@/lib/page-recovery";
 import { TIP_TOKEN_STRIP_SCRIPT } from "../../shared/journey-tip";
 import { TAP_TIP_TOKEN_STRIP_SCRIPT } from "../../shared/tap-page";
 
@@ -174,6 +175,8 @@ export default function RootLayout({
   return (
     <html lang="en-GB" className={`${manrope.variable} ${cormorant.variable}`} suppressHydrationWarning>
 <head>
+        {/* First in <head>, so it hears about any page file that fails to load. See src/lib/page-recovery.ts. */}
+        <script id="matni-page-recovery-script" dangerouslySetInnerHTML={{ __html: PAGE_RECOVERY_SCRIPT }} />
         {/* Runs before the page is first painted, so phones never flash the previous design. */}
         <script id="matni-mobile-design" dangerouslySetInnerHTML={{ __html: `try{var k="matni-mobile-design",live=/myairporttaxini\.co\.uk$/i.test(location.hostname),q=new URLSearchParams(location.search).get("mobile");if(q==="classic"||q==="d3"||(!live&&q==="light"))localStorage.setItem(k,q);var m=localStorage.getItem(k);if(m!=="classic"&&(live||m!=="light"))m="d3";if(m!=="classic"&&window.CSS&&CSS.supports("color","color-mix(in oklab, red, red)")&&CSS.supports("selector(:has(a))")){var d=document.documentElement,mq=window.matchMedia("(max-width: 1199.98px)"),on=function(){if(mq.matches){if(!d.hasAttribute("data-mobile-light"))d.setAttribute("data-mobile-light","");if(m==="d3"&&!d.hasAttribute("data-mobile-d3"))d.setAttribute("data-mobile-d3","")}else{if(d.hasAttribute("data-mobile-light"))d.removeAttribute("data-mobile-light");if(d.hasAttribute("data-mobile-d3"))d.removeAttribute("data-mobile-d3")}};on();if(mq.addEventListener)mq.addEventListener("change",on);new MutationObserver(on).observe(d,{attributes:true,attributeFilter:["data-mobile-light","data-mobile-d3"]})}}catch(e){}` }} />
       </head>

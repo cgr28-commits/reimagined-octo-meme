@@ -124,6 +124,11 @@ jobs:
             echo "::notice::No Google Ads purchase label — purchase remains available via dataLayer for GTM/GA4."
           fi
       - run: node scripts/fix-github-pages-paths.mjs
+      # Customers may still hold a page from an earlier release: keep the files it needs. Never stops a release.
+      - name: Keep earlier releases' page files
+        timeout-minutes: 5
+        continue-on-error: true
+        run: node scripts/keep-previous-release-files.mjs
       - uses: actions/upload-pages-artifact@v3
         with:
           path: out

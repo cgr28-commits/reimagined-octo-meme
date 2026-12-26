@@ -1,0 +1,60 @@
+name: Release recovery review
+# A customer using the site while a release goes out must keep a working page and their journey.
+# Runs on drafts too: it is the only place this is tried in Safari's test browser.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - 'scripts/keep-previous-release-files.mjs'
+      - 'scripts/check-release-recovery*'
+      - 'scripts/fix-github-pages-paths.mjs'
+      - 'src/lib/page-recovery.ts'
+      - 'src/app/layout.tsx'
+      - 'src/components/MapUnavailable.tsx'
+      - 'src/components/QuoteJourneyMap.tsx'
+      - 'src/components/TripMap.tsx'
+      - 'next.config.ts'
+      - '.github/workflows/deploy-pages.yml'
+      - '.github/workflows/release-recovery-review.yml'
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  release-recovery:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        shell: bash ${{ github.workspace }}/scripts/ci/test-shell.sh {0}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: node --import tsx scripts/check-release-recovery.ts
+      - name: Build the site as a release does
+        run: |
+          for attempt in 1 2 3; do
+            GITHUB_PAGES=true npm run build && node scripts/fix-github-pages-paths.mjs && exit 0
+            echo "build attempt ${attempt} failed; retrying..."
+            sleep $((attempt * 5))
+          done
+          exit 1
+      - run: npm install --no-save --package-lock=false playwright@1.58.2
+      - name: Reuse the test browsers downloaded by earlier runs
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-ms-playwright-${{ github.workflow }}-${{ hashFiles('package-lock.json') }}
+      - run: npx playwright install --with-deps chromium webkit
+      - name: A release goes out while customers use the site (Chrome and Safari test browsers)
+        run: |
+          status=0
+          for engine in chromium webkit; do
+            PLAYWRIGHT_BROWSER="$engine" node --import tsx scripts/check-release-recovery-browser.mjs || status=1
+          done
+          exit "$status"

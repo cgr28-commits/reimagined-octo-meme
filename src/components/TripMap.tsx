@@ -2,6 +2,7 @@
 
 import dynamic from "next/dynamic";
 import { useEffect, useMemo, useState } from "react";
+import MapUnavailable from "@/components/MapUnavailable";
 import { AIRPORTS } from "@/lib/data";
 import { isGooglePlacesEnabled } from "@/lib/google-maps";
 import { resolveRoutePoint } from "@/lib/route-point-resolver";
@@ -12,7 +13,7 @@ import {
   type TripRouteMetrics,
 } from "@/lib/trip-route";
 
-const TripMapView = dynamic(() => import("@/components/TripMapView"), {
+const TripMapView = dynamic(() => import("@/components/TripMapView").catch(() => MapUnavailable), {
   ssr: false,
   loading: () => (
     <div className="flex h-48 items-center justify-center bg-white/5 sm:h-56">
