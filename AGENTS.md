@@ -119,7 +119,7 @@ existing H2, URL or canonical changes. Three things only:
   operator names, fares or timetables) and one comparison question in the FAQs of the two airport pages and the
   Dublin → Belfast page. Those questions and the changed FAQ answer also appear in the pages' FAQ structured data.
 `scripts/check-dublin-route-structure.ts` holds the unchanged titles, meta descriptions and H1s and the new structure. Exact
-before/after wording and the live date are recorded in the pull request, so the change can be measured in Search Console.
+before/after wording and the live date are recorded in pull request #1345, so the change can be measured in Search Console.
 The plan the owner sent with his decision: one controlled release, independent review and testing before publication, then
 four weeks without SEO changes to these four pages so the result can be measured. Site-wide template wording, policy
 statements and every other page's content are unchanged. The wider freeze and the 7 January review stay in place for every
