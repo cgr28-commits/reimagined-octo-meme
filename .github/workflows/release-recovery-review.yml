@@ -1,21 +1,9 @@
-name: Release recovery review
+name: Evidence only (live version as it is)
 # A customer using the site while a release goes out must keep a working page and their journey.
 # Runs on drafts too: it is the only place this is tried in Safari's test browser.
 on:
-  pull_request:
-    types: [opened, synchronize, reopened]
-    paths:
-      - 'scripts/keep-previous-release-files.mjs'
-      - 'scripts/check-release-recovery*'
-      - 'scripts/fix-github-pages-paths.mjs'
-      - 'src/lib/page-recovery.ts'
-      - 'src/app/layout.tsx'
-      - 'src/components/MapUnavailable.tsx'
-      - 'src/components/QuoteJourneyMap.tsx'
-      - 'src/components/TripMap.tsx'
-      - 'next.config.ts'
-      - '.github/workflows/deploy-pages.yml'
-      - '.github/workflows/release-recovery-review.yml'
+  push:
+    branches: ['claude/stale-page-evidence']
 permissions:
   contents: read
 concurrency:
@@ -35,11 +23,12 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: node --import tsx scripts/check-release-recovery.ts
+      - uses: actions/checkout@v4
+        with: { ref: 79854315fc990e77f95a2eb70410add739c4cc40, path: livever }
       - name: Build the site as a release does
         run: |
           for attempt in 1 2 3; do
-            GITHUB_PAGES=true npm run build && node scripts/fix-github-pages-paths.mjs && exit 0
+            (cd livever && npm ci && GITHUB_PAGES=true npm run build && node scripts/fix-github-pages-paths.mjs) && exit 0
             echo "build attempt ${attempt} failed; retrying..."
             sleep $((attempt * 5))
           done
@@ -55,6 +44,6 @@ jobs:
         run: |
           status=0
           for engine in chromium webkit; do
-            PLAYWRIGHT_BROWSER="$engine" node --import tsx scripts/check-release-recovery-browser.mjs || status=1
+            EXPECT=before OLD_SITE=livever/out PLAYWRIGHT_BROWSER="$engine" node --import tsx scripts/check-release-recovery-browser.mjs || status=1
           done
           exit "$status"
