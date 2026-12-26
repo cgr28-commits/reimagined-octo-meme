@@ -262,4 +262,26 @@ check("The glide cannot scroll past the document", () => {
   assert.equal(nextTop, 1040);
 });
 
+check("No automatic keyboard: opening the booking step never focuses name, phone or email", () => {
+  // Colin, 16 Dec 2026 (kept from closed #1210, without its layout changes): on a phone a focused
+  // contact field opens the keyboard and scrolls the date and time away. The booking glide must
+  // clear any focus, and nothing may focus a contact field except a validation error or a tap.
+  const lib = fs.readFileSync(path.join(root, "src/lib/quote-step-nav-scroll.ts"), "utf8");
+  const glideAt = lib.indexOf("export function scheduleBookTransferGlide");
+  assert.ok(glideAt > 0);
+  assert.match(lib.slice(glideAt, glideAt + 900), /document\.activeElement\.blur\(\)/, "the glide clears focus first");
+  const card = fs.readFileSync(path.join(root, "src/components/QuoteCard.tsx"), "utf8");
+  for (const id of ["name", "mobile", "email"]) {
+    const field = new RegExp(`id="${id}"[^>]*autoFocus|autoFocus[^>]*id="${id}"`);
+    assert.doesNotMatch(card, field, `#${id} must not autofocus`);
+    assert.doesNotMatch(card, new RegExp(`getElementById\\(["']${id}["']\\)[^;]*\\.focus\\(`), `#${id} must not be focused in code`);
+  }
+  // The only programmatic focus on form fields is the first invalid field after a failed submit.
+  const focusCalls = [...card.matchAll(/(\w+)\.focus\(/g)].map((m) => m[1]);
+  for (const who of focusCalls) assert.ok(!/name|mobile|email|phone|customer/i.test(who), `unexpected focus on ${who}`);
+  // Headings are focused without scrolling, and given tabindex -1 so they never raise a keyboard.
+  assert.match(lib, /heading\.tabIndex = -1/);
+  assert.match(lib, /heading\.focus\(\{ preventScroll: true \}\)/);
+});
+
 console.log("OK  quote reveal scroll");
