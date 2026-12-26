@@ -225,6 +225,18 @@ console.log("\n=== A block on one vehicle is that vehicle's alone ===");
   assert.equal(own.vehicleOnlyRestriction, false);
   console.log("OK  a period with no vehicle named closes Saloon and Estate only");
 
+  // A weekly rule ("every Wednesday 09:00 to 17:00") is his own diary too. TODAY is a Wednesday.
+  const everyWednesday = buildUnavailableTimeRule(
+    { id: "every-wednesday", repeat: "recurring", effect: "unavailable", weekdays: [3], startTime: "09:00", endTime: "17:00" },
+    new Date(SAVED),
+  );
+  assert.ok(everyWednesday);
+  const weekly = status({ rules: [everyWednesday] });
+  assert.equal(weekly.detail, "Saloon and Estate unavailable until 17:00. 7-Seater and Business Class available.");
+  assert.equal(status({ rules: [everyWednesday] }, at(TOMORROW, "10:48")).overall, "available", "Thursday is not a Wednesday");
+  assert.equal(status({ rules: [everyWednesday] }, at(TODAY, "17:00")).overall, "available");
+  console.log("OK  a weekly rule closes Saloon and Estate on its day only");
+
   const both = status({ periods: [sevenSeaterDay, executiveBlock] });
   assert.equal(
     both.detail,
@@ -621,6 +633,12 @@ async function agreementWithTheWebsite() {
       name: "all four blocked",
       rules: [ownerRule("s9", ...window)],
       periods: [period("s9-seven", ...window, { resource: "minibus" }), period("s9-executive", ...window, { resource: "executive" })],
+      times: [],
+    },
+    {
+      name: "a weekly rule on his own diary, with Business Class blocked",
+      rules: [buildUnavailableTimeRule({ id: "s11", repeat: "recurring", effect: "unavailable", weekdays: [3], startTime: "09:00", endTime: "13:00" }, new Date(SAVED))!],
+      periods: [period("s11-executive", ...window, { resource: "executive" })],
       times: [],
     },
     {
