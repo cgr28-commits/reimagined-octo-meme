@@ -1,7 +1,7 @@
 "use client";
 
 import type { AirportAccessChoice } from "../../shared/meet-greet";
-import { formatMeetGreetGbp, MEET_GREET_CHECKOUT_BENEFITS, standardPickupExplanation } from "../../shared/meet-greet";
+import { formatMeetGreetGbp, MEET_GREET_CHECKOUT_BENEFITS, MEET_GREET_PRICING_RULE, standardPickupExplanation } from "../../shared/meet-greet";
 
 type Props = {
   leg: "outbound" | "return";
@@ -33,6 +33,8 @@ export default function TerminalAccessOptions(props: Props) {
     requireDecision = false, decided = true, decisionError = false, onDecide, terminalIncluded = false } = props;
   const id = `${leg}-${airportCode}-${service}`;
   const meetGreet = choice === "meet-greet" || meetGreetIncluded;
+  /** Paid Meet & Greet while the terminal charge is always part of the fare: added on top of it (25 Dec 2026). */
+  const meetGreetOnTop = terminalIncluded && !meetGreetIncluded && MEET_GREET_PRICING_RULE === "on-top";
   const pickup = service === "pick-up";
   const direction = pickup ? "Pickup" : "Drop-off";
   const name = airportCode === "BFS" ? "Belfast International" : "Belfast City";
@@ -66,7 +68,7 @@ export default function TerminalAccessOptions(props: Props) {
           <span className="col-span-2 font-semibold">No thanks, standard airport pickup</span>
         </label>
       </div>
-      <p className="text-[11px] leading-snug text-white/75">{standardPickupExplanation(airportCode)}</p>
+      <p className="text-[11px] leading-snug text-white/75" data-standard-pickup-note>{standardPickupExplanation(airportCode, { terminalIncluded })}</p>
       {decisionError && !decided && <p role="alert" className="text-xs text-red-300">Please choose an option to continue.</p>}
     </fieldset>}
     {pickup && !requireDecision && <label className={card(meetGreet)} data-access-option="meet-greet" data-offered-at-vehicle-step={meetGreetOfferedEarlier ? "true" : undefined}>
@@ -75,12 +77,15 @@ export default function TerminalAccessOptions(props: Props) {
         className="mt-0.5 h-4 w-4 accent-emerald" />
       <span className="font-semibold">Meet &amp; Greet</span>
       <span className="whitespace-nowrap font-semibold text-emerald">{meetGreetIncluded ? "Included" : price(meetGreetFee)}</span>
-      <span className="col-start-2 col-end-4 text-xs leading-relaxed text-white/70">Your driver meets you inside Arrivals with a name board and helps with your luggage. Parking and terminal access included.</span>
+      <span className="col-start-2 col-end-4 text-xs leading-relaxed text-white/70">Your driver meets you inside Arrivals with a name board and helps with your luggage.{meetGreetOnTop ? "" : " Parking and terminal access included."}</span>
     </label>}
     {(!pickup || !requireDecision || decided) && <fieldset className="min-w-0 space-y-2" disabled={meetGreet}>
       {/* With Meet & Greet there is nothing to choose, so no "Choose…" heading over the note. */}
       <legend className={meetGreet || terminalIncluded ? "sr-only" : "mb-1.5 text-sm font-semibold text-white"}>{meetGreet || terminalIncluded ? `${direction} location` : `Choose Your ${direction} Location`}</legend>
-      {meetGreet ? <p className="rounded-xl border border-emerald/30 bg-emerald/5 px-3 py-2 text-xs leading-relaxed text-white/80" role="status">Terminal pickup included with Meet &amp; Greet. No separate access charge.</p> : terminalIncluded ? <div className="rounded-xl border border-emerald/30 bg-emerald/5 px-3 py-2.5 text-sm text-white" role="status" data-access-option="terminal-included">
+      {meetGreet ? <p className="rounded-xl border border-emerald/30 bg-emerald/5 px-3 py-2 text-xs leading-relaxed text-white/80" role="status" data-meet-greet-access-note>{meetGreetOnTop
+        /* Owner, 25 Dec 2026: Meet & Greet is charged on top of the standard fare, which keeps its airport access charge. */
+        ? <>Meet &amp; Greet is added to your price. The airport access charge is still included.</>
+        : <>Terminal pickup included with Meet &amp; Greet. No separate access charge.</>}</p> : terminalIncluded ? <div className="rounded-xl border border-emerald/30 bg-emerald/5 px-3 py-2.5 text-sm text-white" role="status" data-access-option="terminal-included">
         <p className="flex items-start gap-1.5 font-semibold"><span aria-hidden className="font-bold text-emerald">✓</span><span>Terminal {direction} included</span></p>
         <p className="mt-0.5 pl-[1.125rem] text-xs leading-relaxed text-white/75">{pickup ? "Meet your driver at the designated pickup area, close to the terminal." : "Your driver uses the designated drop-off area, close to the terminal."} The airport access charge is included in your price.</p>
       </div> : <>

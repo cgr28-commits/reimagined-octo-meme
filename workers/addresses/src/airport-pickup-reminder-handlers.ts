@@ -23,6 +23,7 @@ import { AIRPORT_COLLECTION_EMAIL_TYPE, buildAirportCollectionBrandedEmail } fro
 import { parseLondonLocalDateTime } from "../shared/uk-time";
 import type { EmailCentreDeps } from "./email-centre";
 import { journeyEmailLive, sendJourneyEmailViaCentre } from "./journey-email-centre";
+import { belfastTerminalAccessAlwaysIncluded } from "./belfast-collection";
 
 export const AIRPORT_COLLECTION_RELEVANCE = "airport_collection_current";
 
@@ -39,7 +40,9 @@ export async function airportCollectionStillCurrent(store: KVNamespace, ref: str
   const job = await getTrackingJob(store, token);
   if (!job) return { ok: false, reason: "journey not found" };
   const paid = job.paymentReference?.trim() ? await getPaidBookingRecord(store, job.paymentReference.trim()) : null;
-  const decision = evaluateAirportPickupReminder({ ...airportPickupReminderInput(job, paid), reminderSentAt: undefined }, now);
+  // The owner's switch is part of what the email says, so a held copy is compared like for like.
+  const alwaysIncluded = await belfastTerminalAccessAlwaysIncluded(store);
+  const decision = evaluateAirportPickupReminder({ ...airportPickupReminderInput(job, paid, alwaysIncluded), reminderSentAt: undefined }, now);
   if (!decision.eligible) return { ok: false, reason: `no longer due (${decision.reason})` };
   if ((await airportCollectionFingerprint(decision)) !== fingerprint) return { ok: false, reason: "collection details changed since the email was prepared" };
   return { ok: true };
@@ -107,6 +110,8 @@ export function airportPickupContext(input: AirportPickupReminderInput): Airport
 export function airportPickupReminderInput(
   job: TrackingJobRecord,
   paid: PaidBookingRecord | null,
+  /** The owner's switch "Always include Belfast airport access charges" (belfastTerminalAccessAlwaysIncluded). */
+  terminalAccessAlwaysIncluded = false,
 ): AirportPickupReminderInput {
   const leg = job.journeyLeg === "return" ? "return" : "outbound";
   // Build from the paid booking at send time so a changed pickup, airport,
@@ -169,6 +174,8 @@ export function airportPickupReminderInput(
     bookingType: paid?.bookingType ?? job.bookingType,
     assignedDriverMobile: job.assignedDriverMobile,
     customerReference: paid?.customerReference,
+    // Only set when on, so the input is unchanged while the switch is off.
+    ...(terminalAccessAlwaysIncluded ? { terminalAccessAlwaysIncluded: true } : {}),
   };
 }
 
@@ -191,9 +198,11 @@ export async function processDueAirportPickupReminders(
 
   const jobs = await listUpcomingTrackingJobs(env.TRACKING_STORE, 1);
   result.scanned = jobs.length;
+  // Read once per run: where a Belfast pickup booked with the free option is collected.
+  const alwaysIncluded = jobs.length > 0 ? await belfastTerminalAccessAlwaysIncluded(env.TRACKING_STORE) : false;
 
   for (const job of jobs) {
-    const outcome = await maybeSendAirportPickupReminder(env, job, now, deps);
+    const outcome = await maybeSendAirportPickupReminder(env, job, now, deps, alwaysIncluded);
     if (outcome === "sent") {
       result.sent += 1;
       result.eligible += 1;
@@ -217,6 +226,7 @@ async function maybeSendAirportPickupReminder(
   job: TrackingJobRecord,
   now: Date,
   deps: EmailCentreDeps = {},
+  terminalAccessAlwaysIncluded = false,
 ): Promise<"not_eligible" | "eligible_skipped" | "sent" | "held" | "eligible_error"> {
   if (job.airportCollectionInfoSentAt?.trim() || job.airportPickupReminderSentAt?.trim()) {
     return "not_eligible";
@@ -226,12 +236,14 @@ async function maybeSendAirportPickupReminder(
   const paid = paymentReference
     ? await getPaidBookingRecord(env.TRACKING_STORE!, paymentReference)
     : null;
-  const reminderInput = airportPickupReminderInput(job, paid);
+  const reminderInput = airportPickupReminderInput(job, paid, terminalAccessAlwaysIncluded);
   const decision = evaluateAirportPickupReminder(reminderInput, now);
   if (!decision.eligible) {
     return "not_eligible";
   }
 
+  // The WhatsApp below goes by what the booking stores (pickup.access), so the owner's October hold on
+  // free pick-ups still covers one that is now collected from the paid area. Lifting it is his decision.
   // WhatsApp copy: where to meet the driver + map button (approved template only; once per job).
   const pickup = airportPickupContext(reminderInput);
   // Free Long Stay pick-ups: on hold (owner, Oct 2026) until the free pick-up maps are agreed.

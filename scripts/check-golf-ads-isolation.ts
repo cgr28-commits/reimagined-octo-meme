@@ -84,7 +84,11 @@ const PROTECTED: Array<[string, string]> = [
   // place, invisible and switched off, while there is no price to save. Display only: the same fares, requests and
   // save-quote handler; no tracking, attribution, conversion, pricing, payment or golf changes;
   // scripts/check-quote-vehicle-fare-refresh.ts asserts it.
-  ["src/components/QuoteCard.tsx", "c664585654034b4d971bace63affe7807e18ebdd238d8e97daa35f6a3b81f05a"],
+  // Owner instruction 25 Dec 2026 (Meet & Greet charged on top of the standard quoted fare; prepared for review, merge
+  // needs Colin's approval): the checkout summary shows the airport charge and Meet & Greet on a line each, and the
+  // access summary text names both amounts. Display only: the amounts come from the shared calculator
+  // (shared/meet-greet.ts). No Ads, golf, tracking or payment code changed; scripts/check-meet-greet-on-top.ts asserts it.
+  ["src/components/QuoteCard.tsx", "380a869606df5f3bdc7e251b5440ba14699d4952b7675440bbf499a3d26d0e83"],
   // Email migration stage 3 (owner order, 8 Dec 2026: branded paid confirmations): one routing hook
   // around the existing customer confirmation send, plus two imports. No tracking, pricing,
   // payment or Ads code changed; scripts/check-paid-confirmation.ts asserts the hook.

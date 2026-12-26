@@ -740,6 +740,8 @@ type StoredAccessRow = {
   airportCode: string;
   option: AirportAccessOption;
   feeGbp: number;
+  /** The terminal charge of a pickup that also has Meet & Greet (its own row follows). */
+  withMeetGreet?: boolean;
 };
 
 function storedAccessRows(input: StoredAccessLineInput): StoredAccessRow[] {
@@ -752,7 +754,18 @@ function storedAccessRows(input: StoredAccessLineInput): StoredAccessRow[] {
     returnSelected: input.returnExpressDropOffSelected,
   });
   const rows: StoredAccessRow[] = input.terminalAccessVisits
-    ? input.terminalAccessVisits.map(row => ({ ...row, feeGbp: row.chargeGbp }))
+    ? input.terminalAccessVisits.flatMap((row): StoredAccessRow[] => {
+        // Owner, 25 Dec 2026: a Meet & Greet pickup keeps the always-included terminal charge and
+        // adds the Meet & Greet price, so each is shown at its own amount. Bookings made before
+        // that carry no terminal charge on a Meet & Greet visit and read exactly as they did.
+        const terminalGbp = row.option === "meet-greet" ? roundGbp(Math.max(0, Number(row.expressFeeGbp) || 0)) : 0;
+        if (!(terminalGbp > 0)) return [{ ...row, feeGbp: row.chargeGbp }];
+        const visit = { leg: row.leg, service: row.service, airportCode: row.airportCode };
+        return [
+          { ...visit, option: "express", feeGbp: terminalGbp, withMeetGreet: true },
+          { ...visit, option: "meet-greet", feeGbp: roundGbp(Math.max(0, row.chargeGbp - terminalGbp)) },
+        ];
+      })
     : selection.legs.map((leg) => {
     const explicit =
       leg.leg === "return" ? input.returnAirportAccessOption : input.outboundAirportAccessOption;
@@ -859,6 +872,9 @@ function formatAirportAccessOptionCustomerLinesRaw(input: StoredAccessLineInput)
     });
     return one ? [one] : [];
   }
+  // One pickup with its terminal charge and Meet & Greet: the same two lines a customer would see
+  // for each on its own, with no "Outbound" label on a single journey.
+  const oneVisit = storedRowsAreOneVisit(rows);
   return rows.map((row) => {
     const value = formatAirportAccessLegCustomerValue({
       option: row.option,
@@ -866,9 +882,17 @@ function formatAirportAccessOptionCustomerLinesRaw(input: StoredAccessLineInput)
       service: row.service,
       feeGbp: row.feeGbp,
     });
+    if (oneVisit) return row.option === "meet-greet" ? `Airport access option: ${value}` : `Airport access: ${value}`;
     const prefix = row.leg === "outbound" ? "Outbound" : "Return";
     return `${prefix} airport access: ${value}`;
   });
+}
+
+/** Every row belongs to the same airport visit (a pickup's terminal charge plus its Meet & Greet). */
+function storedRowsAreOneVisit(rows: StoredAccessRow[]): boolean {
+  const first = rows[0];
+  return Boolean(first) && rows.length > 1 &&
+    rows.every((row) => row.leg === first!.leg && row.service === first!.service && row.airportCode === first!.airportCode);
 }
 
 function formatStoredAccessOwnerValue(row: StoredAccessRow, prefixed: boolean): string {
@@ -877,7 +901,8 @@ function formatStoredAccessOwnerValue(row: StoredAccessRow, prefixed: boolean): 
     return `${prefix}AIRPORT ACCESS: ${meetGreetOwnerValue(row.feeGbp)}`;
   }
   if (row.option === "express") {
-    return `${prefix}AIRPORT ACCESS: EXPRESS — ${formatExpressDropOffGbp(row.feeGbp)} PAID`;
+    // With Meet & Greet the driver is in arrivals, not at the Express area: name the charge only.
+    return `${prefix}AIRPORT ACCESS: ${row.withMeetGreet ? "TERMINAL ACCESS" : "EXPRESS"} — ${formatExpressDropOffGbp(row.feeGbp)} PAID`;
   }
   return row.service === "pick-up"
     ? `${prefix}AIRPORT ACCESS: FREE PICK-UP AREA`
@@ -887,7 +912,8 @@ function formatStoredAccessOwnerValue(row: StoredAccessRow, prefixed: boolean): 
 export function formatAirportAccessOptionOwnerLines(input: StoredAccessLineInput): string[] {
   const rows = storedAccessRows(input);
   if (rows.length === 0) return [];
-  return rows.map((row) => formatStoredAccessOwnerValue(row, rows.length > 1));
+  const prefixed = rows.length > 1 && !storedRowsAreOneVisit(rows);
+  return rows.map((row) => formatStoredAccessOwnerValue(row, prefixed));
 }
 
 /**
@@ -948,7 +974,7 @@ export function formatAirportAccessOptionDashboardValue(input: StoredAccessLineI
             : row.service === "pick-up"
               ? "Free pick-up area"
               : "Free drop-off area";
-        return rows.length > 1
+        return rows.length > 1 && !storedRowsAreOneVisit(rows)
           ? `${row.leg === "outbound" ? "Outbound" : "Return"} ${row.airportCode} ${row.service}: ${label}`
           : label;
       })

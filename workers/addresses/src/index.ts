@@ -630,7 +630,7 @@ import {
 import { businessClassPassengerLimitError } from "../shared/business-class-capacity";
 import { isExecutiveVehicle } from "../shared/executive-vehicle";
 import { quoteLegacyAirportAccessCharges } from "../shared/legacy-airport-access";
-import { parseTerminalAccessChoices, quoteAirportAccessCharges } from "../shared/meet-greet";
+import { MEET_GREET_PRICING_ON_TOP, parseTerminalAccessChoices, quoteAirportAccessCharges } from "../shared/meet-greet";
 import {
   formatHoursUntilPickupLabel,
   isWithinMinimumBookingNotice,
@@ -3620,6 +3620,12 @@ async function handlePaymentRequest(
       terminalAccessFees: pricing.terminalAccess,
       visitChoices: booking.terminalAccessChoices,
       meetGreetIncluded: isExecutiveVehicle(vehicleType),
+      // Owner, 25 Dec 2026: Meet & Greet is to be charged on top of the always-included terminal
+      // charge. The paying page says which rule its total follows, and the amount is worked out
+      // here by that rule: a page that sends no marker totalled the earlier way and is charged the
+      // price it showed, never refused and never a different amount. The rule is always named
+      // here, so this handler does not move when the rule for new prices does.
+      meetGreetRule: body.meetGreetPricing === MEET_GREET_PRICING_ON_TOP ? "on-top" : "replaces-terminal-access",
     });
     const persisted = {
       ...expressPersisted,
