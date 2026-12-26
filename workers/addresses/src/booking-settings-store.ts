@@ -44,6 +44,7 @@ import {
   parseDepositCashSettingsInput,
   type DepositCashSettings,
 } from "../shared/deposit-cash";
+import { readAvailabilityRecord, saveAvailabilityRecord } from "./availability-settings-read";
 
 export type BookingSettings = {
   saveQuote: SaveQuoteSettings;
@@ -161,7 +162,8 @@ export function normalizeBookingSettings(
 }
 
 export async function getBookingSettings(store: KVNamespace): Promise<BookingSettings> {
-  const raw = await store.get(BOOKING_SETTINGS_KEY, "json");
+  // Throws when it cannot be read: that is never the same as "no saved periods".
+  const raw = await readAvailabilityRecord(store, BOOKING_SETTINGS_KEY);
   if (!raw) return defaultBookingSettings();
   return normalizeBookingSettings(raw as Partial<BookingSettings>);
 }
@@ -181,9 +183,7 @@ async function putBookingSettings(
     ownerMorningStartTime: settings.ownerMorningStartTime ?? previous.ownerMorningStartTime,
     updatedAt: new Date().toISOString(),
   });
-  await store.put(BOOKING_SETTINGS_KEY, JSON.stringify(normalized), {
-    expirationTtl: TTL,
-  });
+  await saveAvailabilityRecord(store, BOOKING_SETTINGS_KEY, normalized, { expirationTtl: TTL });
   return normalized;
 }
 

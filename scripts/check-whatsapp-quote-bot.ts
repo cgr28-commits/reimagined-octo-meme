@@ -270,11 +270,10 @@ async function main() {
     const fine = await checkWhatsAppAvailability(ready.draft, emptyKv, now);
     assert.deepEqual(fine, { ok: true, requestOnly: false });
     const failing = { async get() { throw new Error("kv down"); } } as unknown as KVNamespace;
-    assert.deepEqual(
-      await checkWhatsAppAvailability(ready.draft, failing, now),
-      { ok: true, requestOnly: false },
-      "fails open",
-    );
+    // Changed 26 Dec 2026 (issue #1343): a time he may have closed is never quoted as free.
+    const unread = await checkWhatsAppAvailability(ready.draft, failing, now);
+    assert.equal(!unread.ok && unread.reason, "unchecked", "settings that cannot be read are not taken as available");
+    assert.match(unread.ok ? "" : unread.text, /try again|again in a few minutes/);
 
     const requestReply = buildWhatsAppQuoteReply({ amountLabel: "£40", bookingUrl: "https://x", requestOnly: true });
     // Short notice: the customer books and pays (card held); we confirm shortly after.

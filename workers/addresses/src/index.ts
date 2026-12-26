@@ -641,6 +641,13 @@ import {
   MINIBUS_RESOURCE_UNAVAILABLE_MESSAGE,
 } from "../shared/availability-resource";
 import { applyOwnerMorningStart, getBookingSettings } from "./booking-settings-store";
+import {
+  AVAILABILITY_UNCHECKED_CODE,
+  AVAILABILITY_UNCHECKED_MESSAGE,
+  AvailabilitySettingsUnreadableError,
+  hasAvailabilityProblems,
+  reportAvailabilityProblems,
+} from "./availability-settings-read";
 import { composeWebsiteFareBreakdown } from "../shared/website-fare-breakdown";
 import { postcodeFareHasPence } from "../shared/postcode-pricing";
 import {
@@ -2272,6 +2279,16 @@ async function handleCalendarStatusRequest(
   }
 }
 
+/**
+ * A definite "no", not a server error: the payment page shows the words, keeps what the customer
+ * typed and lets them try again. A 5xx here would read as "a payment may have been taken".
+ */
+const AVAILABILITY_UNCHECKED_BODY = {
+  error: AVAILABILITY_UNCHECKED_MESSAGE,
+  code: AVAILABILITY_UNCHECKED_CODE,
+  available: false,
+};
+
 async function blockedCustomerSmartAvailabilityResponse(
   request: Request,
   env: Env,
@@ -2307,6 +2324,7 @@ async function blockedCustomerSmartAvailabilityResponse(
     previewWorkerEnforce: env.CUSTOMER_SMART_AVAILABILITY_PREVIEW_ENFORCE === "1",
     booking,
   });
+  if (availabilityGate.unchecked) return json(AVAILABILITY_UNCHECKED_BODY, 409, origin);
   if (!availabilityGate.blocked) return null;
   // Minibus conflicts stay hard blocks, including inside the 7-Seater notice window.
   const availabilityResource = availabilityResourceForVehicle(booking.vehicle);
@@ -2369,7 +2387,20 @@ async function blockedOwnerNoAvailabilityResponse(
   );
 }
 
-async function handlePaymentRequest(
+async function handlePaymentRequest(...args: Parameters<typeof preparePaymentRequest>): Promise<Response> {
+  const [, env, origin, ctx] = args;
+  try {
+    return await preparePaymentRequest(...args);
+  } catch (error) {
+    // Every read of these settings comes before a payment page or card hold is made.
+    if (error instanceof AvailabilitySettingsUnreadableError) return json(AVAILABILITY_UNCHECKED_BODY, 409, origin);
+    throw error;
+  } finally {
+    if (hasAvailabilityProblems()) ctx?.waitUntil(reportAvailabilityProblems(env));
+  }
+}
+
+async function preparePaymentRequest(
   request: Request,
   env: Env,
   origin: string | null,

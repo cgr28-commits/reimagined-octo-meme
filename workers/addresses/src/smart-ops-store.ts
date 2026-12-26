@@ -26,6 +26,7 @@ import {
   listUpcomingPaidBookings,
   savePaidBookingRecord,
 } from "./paid-booking-store";
+import { readAvailabilityRecord, saveAvailabilityRecord } from "./availability-settings-read";
 
 export type SmartOpsState = {
   config: SmartOpsConfig;
@@ -74,7 +75,8 @@ export function normalizeSmartOpsState(raw: unknown): SmartOpsState {
 }
 
 export async function getSmartOpsState(store: KVNamespace): Promise<SmartOpsState> {
-  const raw = await store.get(STATE_KEY, "json");
+  // Throws when it cannot be read: that is never the same as "no blocks".
+  const raw = await readAvailabilityRecord(store, STATE_KEY);
   const state = raw ? normalizeSmartOpsState(raw) : defaultSmartOpsState();
   if (customerSmartOpsFlagsMatchSignedOff(state.config.flags)) {
     return state;
@@ -93,7 +95,7 @@ export async function saveSmartOpsState(
     ...state,
     updatedAt: new Date().toISOString(),
   });
-  await store.put(STATE_KEY, JSON.stringify(normalized), { expirationTtl: TTL });
+  await saveAvailabilityRecord(store, STATE_KEY, normalized, { expirationTtl: TTL });
   return normalized;
 }
 

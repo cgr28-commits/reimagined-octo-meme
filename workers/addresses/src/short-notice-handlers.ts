@@ -73,6 +73,7 @@ import {
 } from "../shared/availability-resource";
 import { findRequestOnlySmartBlock } from "../shared/smart-availability";
 import { getSmartOpsState } from "./smart-ops-store";
+import { keepAvailabilityCopy } from "./availability-settings-read";
 import { bookingClashNeedsRequest } from "./smart-ops-handlers";
 
 /** blockingPeriodId used when a booking is held because it clashes with bookings already taken. */
@@ -2434,6 +2435,7 @@ export async function handleOwnerGetBookingSettings(
   if (!ownerAuthorized(request, env)) {
     return { error: "Unauthorized — owner access required.", status: 401 };
   }
+  await keepAvailabilityCopy(env.TRACKING_STORE, "booking:settings");
   const settings = await getBookingSettings(env.TRACKING_STORE);
   return { ok: true, settings: bookingSettingsPublicView(settings) };
 }

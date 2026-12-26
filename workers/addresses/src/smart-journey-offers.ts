@@ -382,7 +382,7 @@ async function customerTimeBookable(env: SjOffersEnv, store: KVNamespace | undef
     shouldForceShortNotice(store, booking as never, now),
   ]);
   // A clash taken as a request is in "held", which leaves out jobs another driver has accepted, as the checkout does.
-  return !closed.blocked && !gate.blocked && !held.shortNotice && !held.noAvailability;
+  return !closed.blocked && !gate.blocked && !gate.unchecked && !held.shortNotice && !held.noAvailability;
 }
 
 export async function findSmartJourneyOffer(env: SjOffersEnv, quoteReceipt: unknown, deps: OfferDeps = {}, request: SjOfferRequest = {}): Promise<{ offer: SjCustomerOffer | null; reason: string; timing?: SjOfferTiming }> {

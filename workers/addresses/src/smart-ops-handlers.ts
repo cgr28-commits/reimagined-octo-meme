@@ -3,6 +3,7 @@
  * Customer quote responses are never rewritten here.
  */
 
+import { AvailabilitySettingsUnreadableError, keepAvailabilityCopy } from "./availability-settings-read";
 import { withSingleDriverJobs } from "../shared/event-instant-booking";
 import { filterUnavailablePeriodsForResource } from "../shared/availability-resource";
 import { ownerPricingEngineOptions } from "../shared/owner-pricing-config";
@@ -215,6 +216,8 @@ async function reservationsFit(env: object, days: string[], gapMinutes: number):
 
 /**
  * Customer payment/quote gate. Flag OFF and non-preview → allow.
+ * If the owner's rules or saved periods cannot be read, the answer is `unchecked`: the payment step refuses,
+ * the quote page still shows the price. If only the diary cannot be read, his blocks still apply.
  * Fail-open on unexpected errors so quoting/payment cannot break.
  */
 export async function enforceCustomerSmartAvailabilityGate(input: {
@@ -251,6 +254,9 @@ export async function enforceCustomerSmartAvailabilityGate(input: {
     const { occupied } = await loadOccupied(input.store, {
       fromYmd: addDaysYmd(tripDate || londonYmd(), -3),
       toYmd: addDaysYmd(tripDate || londonYmd(), 3),
+    }).catch((error: unknown) => {
+      console.warn(JSON.stringify({ event: "availability_diary_read_failed", error: error instanceof Error ? error.message : String(error) }));
+      return { occupied: [] as SmartOccupiedJob[] };
     });
     const decide = (more: Pick<Parameters<typeof decideCustomerSmartAvailabilityGate>[0], "findNextTime" | "fitsReservations"> = {}) => decideCustomerSmartAvailabilityGate({
       enforce: true,
@@ -283,7 +289,9 @@ export async function enforceCustomerSmartAvailabilityGate(input: {
     } catch {
       return gate;
     }
-  } catch {
+  } catch (error) {
+    if (error instanceof AvailabilitySettingsUnreadableError) return { ...allow, unchecked: true };
+    console.warn(JSON.stringify({ event: "availability_check_failed", error: error instanceof Error ? error.message : String(error) }));
     return allow;
   }
 }
@@ -356,7 +364,9 @@ export async function bookingClashNeedsRequest(
       now,
     });
     return gate.requestOnly === true;
-  } catch {
+  } catch (error) {
+    // Not knowing his settings is not "no": the caller stops instead of booking without asking him.
+    if (error instanceof AvailabilitySettingsUnreadableError) throw error;
     return false;
   }
 }
@@ -385,6 +395,7 @@ export function isOwnerSmartOpsPath(pathname: string): boolean {
 
 export async function handleOwnerGetSmartOps(request: Request, env: SmartOpsEnv) {
   if (!ownerAuthorized(request, env)) return unauthorized();
+  await keepAvailabilityCopy(env.TRACKING_STORE, "smart-ops:state");
   const state = await getSmartOpsState(env.TRACKING_STORE);
   const shadow = await listSmartShadowRecords(env.TRACKING_STORE);
   return { ok: true, state, shadow };

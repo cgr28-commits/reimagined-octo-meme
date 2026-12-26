@@ -404,7 +404,9 @@ console.log("\n=== Fail-open + refund-test skip + no alternative search ===");
   assert.match(gate, /previewWorkerEnforce: input.previewWorkerEnforce === true/);
   assert.match(gate, /shouldOfferCustomerAlternativeTimes/);
   assert.match(gate, /offerAlternatives:/);
-  assert.match(gate, /catch \{\n    return allow;/);
+  // His rules or saved periods could not be read: not known is not available (26 Dec 2026, issue #1343).
+  // Every other unexpected error still fails open. What each does is run in check-availability-settings-failsafe.ts.
+  assert.match(gate, /if \(error instanceof AvailabilitySettingsUnreadableError\) return \{ \.\.\.allow, unchecked: true \};\n[^\n]*\n    return allow;/);
   assert.match(gate, /Fail-open on unexpected errors/);
 
   const shadow = read("workers/addresses/src/smart-ops-handlers.ts");
