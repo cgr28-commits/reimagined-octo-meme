@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { calculateAuthoritativeWebsiteQuote } from "../src/lib/quote-service";
+import { standardFareTestDate } from "./lib/standard-fare-date";
 
 const cityBfsMetrics = { distanceKm: 14 / 0.621371, durationMinutes: 25 };
 
@@ -39,12 +40,11 @@ assert.ok(fs.existsSync(path.join(root, ".github/workflows/seed-amendment-test-f
 console.log("OK  handler + isolation wiring");
 
 console.log("\n=== Live pricing for fixture route ===");
-const tripDate = new Intl.DateTimeFormat("en-CA", {
-  timeZone: "Europe/London",
-  year: "numeric",
-  month: "2-digit",
-  day: "2-digit",
-}).format(new Date(Date.now() + 5 * 864e5));
+// This section expects the route's STANDARD fare, so it prices a standard-fare date: the first one at least
+// five days ahead with no special-date fare, premium window, weekend or bank holiday (owner instruction,
+// 20 Dec 2026). "Five days from today" on its own failed on 26 and 27 Dec 2026: it reached New Year's Eve
+// and New Year's Day, where the New Year fare rightly applies and the price is outside the range below.
+const tripDate = standardFareTestDate(5, AMENDMENT_TEST_TIME);
 
 const quote = calculateAuthoritativeWebsiteQuote({
   airportCode: "BFS",
