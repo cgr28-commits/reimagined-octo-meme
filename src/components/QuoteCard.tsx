@@ -7955,9 +7955,14 @@ function QuoteCard({
       if (notices.length === 0) return null;
       return notices.map((notice) => notice!.body).join(" ");
     }
-    return airportAccessQuote.legs.map((leg) =>
-      `${leg.leg === "return" ? "Return" : "Outbound"} ${leg.airportCode} ${leg.service}: ${leg.option === "meet-greet" ? "Meet & Greet (access included)" : leg.option === "express" ? "Terminal Access" : "Free Airport Access"} — ${formatQuote(leg.chargeGbp)}`
-    ).join(" · ");
+    return airportAccessQuote.legs.map((leg) => {
+      const where = `${leg.leg === "return" ? "Return" : "Outbound"} ${leg.airportCode} ${leg.service}`;
+      // Owner, 25 Dec 2026: Meet & Greet on top of the always-included terminal charge, each at its own price.
+      if (leg.option === "meet-greet" && leg.expressFeeGbp > 0) {
+        return `${where}: Terminal Access — ${formatQuote(leg.expressFeeGbp)} + Meet & Greet — ${formatQuote(leg.meetGreetFeeGbp)}`;
+      }
+      return `${where}: ${leg.option === "meet-greet" ? "Meet & Greet (access included)" : leg.option === "express" ? "Terminal Access" : "Free Airport Access"} — ${formatQuote(leg.chargeGbp)}`;
+    }).join(" · ");
   }
 
   function renderCheckoutPage() {
@@ -8054,7 +8059,9 @@ function QuoteCard({
     const design2AccessGbp = Number.isFinite(airportAccessQuote.airportAccessChargeGbp)
       ? airportAccessQuote.airportAccessChargeGbp
       : 0;
-    const design2AccessIsMeetGreet = Object.values(terminalAccessChoices).includes("meet-greet");
+    // Owner, 25 Dec 2026: Meet & Greet is charged on top of the airport access charge, so each has its own line.
+    const design2MeetGreetGbp = Math.min(design2AccessGbp, Math.max(0, airportAccessQuote.meetGreetFeeGbp || 0));
+    const design2OtherAccessGbp = Math.round((design2AccessGbp - design2MeetGreetGbp) * 100) / 100;
     const design2When =
       tripDate && tripTime ? `${formatBookingDate(tripDate)}, ${formatCustomerClock(tripTime) || tripTime}` : "";
     return (
@@ -8090,10 +8097,16 @@ function QuoteCard({
                         : amountLabel ?? "TBC"}
                     </dd>
                   </div>
-                  {design2AccessGbp > 0 ? (
-                    <div>
-                      <dt>{design2AccessIsMeetGreet ? "Meet & Greet" : "Airport pickup / drop-off option"}</dt>
-                      <dd>{formatQuote(design2AccessGbp)}</dd>
+                  {design2OtherAccessGbp > 0 ? (
+                    <div data-d2-pay-access>
+                      <dt>Airport pickup / drop-off option</dt>
+                      <dd>{formatQuote(design2OtherAccessGbp)}</dd>
+                    </div>
+                  ) : null}
+                  {design2MeetGreetGbp > 0 ? (
+                    <div data-d2-pay-meet-greet>
+                      <dt>Meet &amp; Greet</dt>
+                      <dd>{formatQuote(design2MeetGreetGbp)}</dd>
                     </div>
                   ) : null}
                   {bookingMeetGreetEligible ? (

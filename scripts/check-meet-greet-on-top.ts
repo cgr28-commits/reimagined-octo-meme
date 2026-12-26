@@ -1,30 +1,31 @@
 /**
- * Meet & Greet charged on top of the standard quoted fare (owner rule, 25 Dec 2026). Step 1 of 2.
+ * Meet & Greet is charged on top of the standard quoted fare (owner rule, 25 Dec 2026). Step 2 of 2.
  *
  * Colin, 25 Dec 2026: "The £15 upgrade should be additional to the standard quoted fare at all three
  * airports. Existing airport access, parking and toll charges must remain applicable. The Meet &
  * Greet price must remain dashboard-configurable."
  *
- * Until now (19 Dec 2026, #1247) Meet & Greet took the place of the Belfast terminal charge. With the
- * owner switch "Always include Belfast airport access charges" on (the live setting), the standard
- * fare carries that charge; choosing Meet & Greet removes it, so the amount to pay rises by the Meet
- * & Greet price less the terminal charge.
+ * This replaces the 19 Dec 2026 rule (#1247) under which Meet & Greet took the place of the Belfast
+ * terminal charge. With the owner switch "Always include Belfast airport access charges" on (the
+ * live setting), the standard fare carries that charge; choosing Meet & Greet used to remove it, so
+ * the amount to pay rose by the Meet & Greet price less the terminal charge.
  *
  * The website totals the fare and the payment handler checks it, and the two are released
- * separately. So the change is made in two steps (docs/meet-greet-on-top.md):
- *   Step 1 (this one): the payment handler can work to either rule and is told which by the paying
- *     page. Nothing sends the marker yet, so no price changes.
- *   Step 2: the website totals Meet & Greet on top and sends the marker.
+ * separately. So the change was made in two steps (docs/meet-greet-on-top.md):
+ *   Step 1: the payment handler works to either rule and is told which by the paying page.
+ *   Step 2 (this one): the website totals Meet & Greet on top and sends the marker, and saved
+ *     quotes, the owner's quote tools and the emailed offer follow the same rule.
  *
  * A. The "on-top" rule: every Belfast visit keeps its terminal charge and a Meet & Greet pickup adds
- *    exactly the dashboard Meet & Greet price. Dublin is already charged this way.
- * B. This step changes no price: the rule for new prices is the earlier one, exactly as on main.
+ *    exactly the dashboard Meet & Greet price. Dublin was already charged this way.
+ * B. The rule for new prices is "on-top"; the earlier rule is reachable only when it is named.
  * C. Switch off: the two rules give the same amounts.
  * D. Real quote → payment → paid booking → emails at all three airports with dashboard prices:
- *    today's website is charged what it shows; a page that totals on top is charged that; neither
- *    can be charged the other amount.
+ *    the website is charged the standard quoted fare plus Meet & Greet; a page that was open before
+ *    the release is charged what it showed; neither can be charged the other amount.
  * E. Stored bookings: customer, owner and dashboard lines; earlier bookings read exactly as before.
- * F. Wiring.
+ * F. Wiring and wording.
+ * G. The emailed Meet & Greet offer.
  *
  * Reviewed route fixtures and the real quote / payment / final-booking handlers. No live writes.
  * Run: npm run test:safe -- scripts/check-meet-greet-on-top.ts
@@ -61,6 +62,7 @@ import {
   type MeetGreetPricingRule,
   type QuotedAirportAccessLeg,
 } from "../shared/meet-greet";
+import { buildMeetGreetOfferEmail, meetGreetUpgradePrice, type MeetGreetUpgrade } from "../shared/meet-greet-upgrade";
 import { formatCustomerPromoPricingHtmlRows } from "../shared/website-promo-pricing";
 import { getPendingCheckout } from "../workers/addresses/src/pending-checkout-store";
 import { finalizePaidCheckout } from "../workers/addresses/src/finalize-paid-checkout";
@@ -92,8 +94,8 @@ for (const [pickupAirportCode, dropoffAirportCode] of [["BFS", "BHD"], ["BHD", "
   contexts.push({ name: `airport-to-airport ${pickupAirportCode}→${dropoffAirportCode}${returnJourney ? " + return" : ""}`, ctx: { isAirportToAirport: true, pickupAirportCode, dropoffAirportCode, returnJourney } });
 }
 
-/** The rule this release's website totals by, and so the one a request without the marker is charged by. */
-const WEBSITE_RULE: MeetGreetPricingRule = "replaces-terminal-access";
+/** The rule this release's website totals by. It sends the marker, so a request without one comes from a page that was open before. */
+const WEBSITE_RULE: MeetGreetPricingRule = "on-top";
 const ON_TOP = { meetGreetRule: "on-top" as const };
 const EARLIER = { meetGreetRule: "replaces-terminal-access" as const };
 
@@ -156,17 +158,17 @@ const EARLIER = { meetGreetRule: "replaces-terminal-access" as const };
 
 // ---------- B. The rule for new prices ----------
 {
-  assert.equal(MEET_GREET_PRICING_RULE, WEBSITE_RULE, "Step 1 changes no price: the rule for new prices stays the earlier one until the website switches");
+  assert.equal(MEET_GREET_PRICING_RULE, WEBSITE_RULE, "The rule for new prices is on top of the standard quoted fare (owner, 25 Dec 2026)");
   for (const { name, ctx } of contexts) {
     const visits = listTerminalAccessVisits(ctx);
     const base = { ...ctx, fees: DASHBOARD.meetGreet, terminalAccessFees: DASHBOARD.terminalOn };
-    // With no rule named, every price is the one main gives today.
+    // With no rule named, every price follows the rule for new prices.
     assert.deepEqual(quoteAirportAccessCharges(base), quoteAirportAccessCharges({ ...base, meetGreetRule: WEBSITE_RULE }), name);
     for (const v of visits.filter((visit) => visit.service === "pick-up")) {
       const visitChoices = { [airportVisitKey(v)]: "meet-greet" as AirportAccessChoice };
       const unnamed = quoteAirportAccessCharges({ ...base, visitChoices });
       assert.deepEqual(unnamed, quoteAirportAccessCharges({ ...base, visitChoices, meetGreetRule: WEBSITE_RULE }), `${name}: no rule named means the rule for new prices`);
-      // The earlier rule, exactly as on main: Meet & Greet in place of that pickup's terminal charge.
+      // The earlier rule, exactly as it was: Meet & Greet in place of that pickup's terminal charge.
       const earlier = quoteAirportAccessCharges({ ...base, ...EARLIER, visitChoices });
       const standardExpected = round(visits.reduce((sum, visit) => sum + terminalPrice(visit.airportCode), 0));
       assert.equal(earlier.airportAccessChargeGbp, round(standardExpected - terminalPrice(v.airportCode) + meetGreetPrice(v.airportCode)), `${name}: the earlier rule leaves out that pickup's terminal charge`);
@@ -255,7 +257,7 @@ const EARLIER = { meetGreetRule: "replaces-terminal-access" as const };
 // ---------- F. Wiring ----------
 {
   const read = (file: string) => readFileSync(file, "utf8");
-  for (const file of ["meet-greet.ts", "express-drop-off.ts"]) {
+  for (const file of ["meet-greet.ts", "meet-greet-upgrade.ts", "express-drop-off.ts"]) {
     assert.equal(read(`shared/${file}`), read(`workers/addresses/shared/${file}`), `${file}: the Worker's copy is in step`);
   }
   // The payment handler always names the rule, from the paying page's marker. A marker selects a rule, never an amount.
@@ -277,7 +279,37 @@ const EARLIER = { meetGreetRule: "replaces-terminal-access" as const };
   const rule = read("shared/meet-greet.ts").split("export function quoteAirportAccessCharges")[1]!.split("export function meetGreetCustomerValue")[0]!;
   assert.doesNotMatch(rule, /[^.\w](15|5|4)(\.0+)?\s*[;,)+]/, "No Meet & Greet or terminal amount is hard-coded in the rule");
   assert.match(rule, /meetGreetFeeGbp\(visit\.airportCode, input\.fees\)/);
-  ok("F. One calculator, read from the dashboard prices; the payment handler names the rule from the page's marker and nothing else names one");
+  // Customer wording: with the charge on top, never "No separate access charge" or "terminal access included" in the Meet & Greet price.
+  const options = read("src/components/TerminalAccessOptions.tsx");
+  assert.match(options, /const meetGreetOnTop = terminalIncluded && !meetGreetIncluded && MEET_GREET_PRICING_RULE === "on-top";/, "The checkout wording follows the rule the total follows");
+  assert.match(options, /meetGreetOnTop[\s\S]{0,260}Meet &amp; Greet is added to your price\. The airport access charge is still included\./);
+  assert.match(options, /\{meetGreetOnTop \? "" : " Parking and terminal access included\."\}/);
+  assert.match(options, /Yes, upgrade my arrival \(\+\{formatMeetGreetGbp\(meetGreetFee\)\}\)/, "The button names the dashboard price");
+  // Checkout summary: one line for the airport charge, one for Meet & Greet.
+  const card = read("src/components/QuoteCard.tsx");
+  assert.match(card, /const design2MeetGreetGbp = Math\.min\(design2AccessGbp, Math\.max\(0, airportAccessQuote\.meetGreetFeeGbp \|\| 0\)\);/);
+  assert.match(card, /data-d2-pay-access>[\s\S]{0,160}formatQuote\(design2OtherAccessGbp\)/);
+  assert.match(card, /data-d2-pay-meet-greet>[\s\S]{0,160}formatQuote\(design2MeetGreetGbp\)/);
+  assert.match(read("src/components/OwnerPricingPanel.tsx"), /Meet & Greet is still an optional upgrade, charged on top of this charge\./);
+  ok("F. One calculator, read from the dashboard prices; the payment handler names the rule from the page's marker and nothing else names one; the website sends the marker; wording matches");
+}
+
+// ---------- G. The emailed Meet & Greet offer ----------
+{
+  const visit = (option: AirportAccessChoice, expressFeeGbp: number): QuotedAirportAccessLeg => ({ leg: "outbound", service: "pick-up", airportCode: "BFS", option, expressFeeGbp, meetGreetFeeGbp: 0, chargeGbp: expressFeeGbp });
+  const paidTerminal = { terminalAccessVisits: [visit("express", 6.5)], outboundAirportAccessOption: "express" as const, outboundAirportAccessChargeGbp: 6.5 };
+  const paidNothing = { terminalAccessVisits: [visit("free", 0)], outboundAirportAccessOption: "free" as const, outboundAirportAccessChargeGbp: 0 };
+  // Switch on: the full dashboard price, on top of the terminal charge already in the fare.
+  assert.deepEqual(meetGreetUpgradePrice(paidTerminal, "outbound", "BFS", { meetGreet: DASHBOARD.meetGreet, terminalAccess: DASHBOARD.terminalOn }), { amount: 17.25, terminalAccessCreditGbp: 0 });
+  assert.deepEqual(meetGreetUpgradePrice(paidNothing, "outbound", "BFS", { meetGreet: DASHBOARD.meetGreet, terminalAccess: DASHBOARD.terminalOn }), { amount: 17.25, terminalAccessCreditGbp: 0 });
+  // Switch off: unchanged (19 Dec 2026), a customer who chose and paid for Terminal Access has it taken off.
+  assert.deepEqual(meetGreetUpgradePrice(paidTerminal, "outbound", "BFS", { meetGreet: DASHBOARD.meetGreet, terminalAccess: DASHBOARD.terminalOff }), { amount: 10.75, terminalAccessCreditGbp: 6.5 });
+  assert.deepEqual(meetGreetUpgradePrice(paidTerminal, "outbound", "BFS", { meetGreet: DASHBOARD.meetGreet }), { amount: 10.75, terminalAccessCreditGbp: 6.5 });
+  const offer: MeetGreetUpgrade = { token: "test-token-0000000000", paymentReference: "TEST-PAYMENT", customerReference: customer.bookingReference, leg: "outbound", airport: "BFS", amount: 17.25, pickupDate: "2027-01-15", pickupTime: "12:00", pickupLabel: "Belfast International Airport", dropoffLabel: "Belfast City Hall" };
+  const mail = buildMeetGreetOfferEmail(offer, customer.name);
+  assert.match(mail.text, /£17\.25/);
+  assert.doesNotMatch(mail.text + mail.html, /taken that off|includes terminal access/i, "No credit is described when none is given");
+  ok("G. Emailed offer: the dashboard price with the switch on; the switch-off credit is unchanged");
 }
 
 // ---------- D. Real quote → payment → paid booking → emails ----------
@@ -462,7 +494,7 @@ async function main() {
     assert.ok(websiteRequests >= cases + depositCases, "Every payment went through the website's own request");
     // Belfast International and Belfast City, one-way pickup, a page of each kind, with and without a signed receipt.
     assert.equal(depositCases, 8, `deposit cases: ${depositCases}`);
-    ok(`D. ${cases} real quote → payment → paid booking → email cases with dashboard prices: a page that totals on top pays the standard quoted fare plus Meet & Greet at Belfast International and Belfast City; a page that totals the earlier way pays what it shows; neither can be charged the other amount; Dublin is the same either way; ${depositCases} deposit payments take the deposit on the total the page showed`);
+    ok(`D. ${cases} real quote → payment → paid booking → email cases with dashboard prices: the website pays the standard quoted fare plus Meet & Greet at Belfast International, Belfast City and Dublin; a page that was open before the release pays what it showed; neither can be charged the other amount; ${depositCases} deposit payments take the deposit on the total the page showed`);
     console.log(`PASS ${checks} groups`);
   } finally { globalThis.fetch = originalFetch; Date.now = originalNow; }
 }

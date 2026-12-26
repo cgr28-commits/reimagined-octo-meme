@@ -1771,7 +1771,7 @@ export default function OwnerPricingPanel({ ownerKey, isolated = false, aboveMob
               <p className="text-sm font-semibold text-white">Always include Belfast airport access charges</p>
               <p className="mt-1 text-xs leading-relaxed text-white/60">
                 {draft.terminalAccess.alwaysIncluded === true
-                  ? "On: the Terminal Access charge above is added to every Belfast International and Belfast City pickup and drop-off (each leg of a return). Customers aren’t offered the free Long Stay area. Meet & Greet is still an optional upgrade."
+                  ? "On: the Terminal Access charge above is added to every Belfast International and Belfast City pickup and drop-off (each leg of a return). Customers aren’t offered the free Long Stay area. Meet & Greet is still an optional upgrade, charged on top of this charge."
                   : "Off: customers choose the free Long Stay area or Terminal Access (+ the charge above) before paying."}
                 {" "}Dublin and Derry are unchanged. Applies to new quotes after you save pricing settings.
               </p>

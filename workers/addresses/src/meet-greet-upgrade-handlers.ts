@@ -134,7 +134,7 @@ export class MeetGreetCoordinator {
       let item = ((await this.state.storage.get<MeetGreetUpgrade[]>("offers")) ?? []).find(x => x.leg === leg);
       if (item?.offeredAt || item?.paidAt) { alreadySent++; continue; }
       if (item?.closedReason) continue;
-      // Meet & Greet includes terminal access: any terminal access already paid comes off the price.
+      // Dashboard price, charged on top of the standard fare (owner, 25 Dec 2026). A credit applies only while terminal access is optional.
       const price = meetGreetUpgradePrice(booking, leg, airportCode, pricing);
       item ??= { token: newToken(), paymentReference: reference, customerReference: booking.customerReference!, airport: airportCode, leg,
         amount: price.amount, ...(price.terminalAccessCreditGbp > 0 ? { terminalAccessCreditGbp: price.terminalAccessCreditGbp } : {}),

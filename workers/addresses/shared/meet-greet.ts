@@ -25,10 +25,10 @@ export type MeetGreetPricingRule = "on-top" | "replaces-terminal-access";
 /**
  * The rule a price follows when none is named. The payment handler always names one (below), so
  * this is what the website shows and what saved quotes and the owner's quote tools work out.
- * Step 1 of the 25 Dec 2026 change leaves it as it was: no price changes until the website
- * switches in step 2 (docs/meet-greet-on-top.md).
+ * "on-top" since step 2 of the 25 Dec 2026 change (docs/meet-greet-on-top.md): Meet & Greet is
+ * charged on top of the standard quoted fare.
  */
-export const MEET_GREET_PRICING_RULE: MeetGreetPricingRule = "replaces-terminal-access";
+export const MEET_GREET_PRICING_RULE: MeetGreetPricingRule = "on-top";
 
 /**
  * Sent with a payment request by a page that totals Meet & Greet on top of the terminal charge.
