@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import Link from "@/components/PageLink";
 import {
   EMERGE_BELFAST_CONFIG,
   EMERGE_BELFAST_PATH,

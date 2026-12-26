@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { getLandingIdentity } from "@/lib/landing-identity";
-import Link from "next/link";
+import Link from "@/components/PageLink";
 import { notFound, permanentRedirect } from "next/navigation";
 import Footer from "@/components/Footer";
 import Header from "@/components/Header";
@@ -15,6 +15,7 @@ import { LandingPageQuoteCta } from "@/components/LandingPageQuoteCta";
 import { LANDING_WHY_BOOK } from "@/lib/landing-why-book";
 import { firstSentence, LANDING_PAGE_MAIN_WITH_QUOTE_HERO_CLASS } from "@/lib/landing-page-layout";
 import { SITE } from "@/lib/data";
+import { HOMEPAGE_PHONE_HERO_PRELOAD } from "@/lib/homepage-hero-preload";
 import { DUBLIN_JOURNEY_LINKS } from "@/lib/dublin-journey-links";
 import {
   getTownHubByTownSlug,
@@ -202,6 +203,17 @@ export default async function TransferRoutePage({ params }: Props) {
           dangerouslySetInnerHTML={{ __html: JSON.stringify(faqLd) }}
         />
       ) : null}
+      {/* Phones: the home page's hero picture starts with the page, as it does there. */}
+      {identity?.homepageHero ? (
+        <link
+          rel="preload"
+          as="image"
+          href={withBasePath(HOMEPAGE_PHONE_HERO_PRELOAD.href)}
+          type={HOMEPAGE_PHONE_HERO_PRELOAD.type}
+          media={HOMEPAGE_PHONE_HERO_PRELOAD.media}
+          fetchPriority="high"
+        />
+      ) : null}
       <Header />
       <main className={LANDING_PAGE_MAIN_WITH_QUOTE_HERO_CLASS}>
         {/* Quote tool first: the same quote hero as the homepage, with this route's heading. */}
@@ -227,6 +239,7 @@ export default async function TransferRoutePage({ params }: Props) {
           {...(identity
             ? { heroBackground: identity.heroBackground, showRotatingCards: identity.showRotatingCards }
             : {})}
+          {...(identity?.homepageHero ? { desktopRoomy: true, heroBackgroundFrom: 1200 } : {})}
           {...(identity?.design3HeroImageUrl
             ? { design3TownHero: true, desktopRoomy: true, design3HeroImageUrl: identity.design3HeroImageUrl, morePhoto: identity.design3HeroDaylight ? ("day" as const) : true, photoFocus: identity.design3HeroFocus }
             : {})}
@@ -239,7 +252,17 @@ export default async function TransferRoutePage({ params }: Props) {
             // starts empty so it never looks filled in while the price button is still locked.
           }}
         />
-        {identity ? (
+        {identity?.homepageHero ? (
+          // One picture per device: this band keeps the photo's words without a second photo.
+          identity.photoCaption ? (
+            <div data-landing-hero className="bg-navy">
+              <div data-landing-photo-caption className="mx-auto max-w-3xl px-4 py-6 sm:px-6 lg:px-8">
+                <p className="text-lg font-bold text-white sm:text-xl">{identity.photoCaption.title}</p>
+                <p className="mt-1 max-w-xl text-sm leading-relaxed text-white/85 sm:text-base">{identity.photoCaption.text}</p>
+              </div>
+            </div>
+          ) : null
+        ) : identity ? (
           // Prototype: the page photo shows on phones too, with its own short caption.
           <LandingHeroMedia baseName={page.airport.heroBase} alt={page.airport.heroAlt} caption={identity.photoCaption} />
         ) : quoteFirstLede ? (
