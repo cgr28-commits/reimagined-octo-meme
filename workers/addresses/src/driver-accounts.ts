@@ -107,6 +107,8 @@ export const AI_RECEPTIONIST_DIGITS = "02896022952";
 const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const SIGN_IN_TTL_MS = 30 * 60 * 1000;
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+/** A session in use is renewed to a fresh 30 days once it is at least a day old. */
+const SESSION_RENEW_AFTER_MS = 24 * 60 * 60 * 1000;
 const EXPIRY_WARNING_DAYS = 30;
 
 export const MESSAGE_CATEGORIES = {
@@ -1299,5 +1301,29 @@ export async function requireSession(request: Request, ctx: Ctx): Promise<{ driv
   if (!driver || (driver.status !== "approved" && driver.status !== "applied")) {
     throw new HttpError(403, "This account cannot sign in. Please contact the office.");
   }
+  await renewSessionIfDue(ctx, tokenHash, session.expires_at);
   return { driver, tokenHash };
+}
+
+/**
+ * "Stay signed in on this iPhone" (owner, 21 Dec 2026): a session that is in use keeps going.
+ * At most once a day, a valid session's expiry moves to 30 days from now, so a driver who opens
+ * the portal at least once a month never has to ask for a new sign-in link. Revoked, expired or
+ * suspended sessions are never renewed (checked above), and sign-out or suspension still end it.
+ */
+async function renewSessionIfDue(ctx: Ctx, tokenHash: string, expiresAt: string): Promise<void> {
+  const now = ctx.now().getTime();
+  const remaining = Date.parse(expiresAt) - now;
+  if (!(remaining < SESSION_TTL_MS - SESSION_RENEW_AFTER_MS)) return;
+  const renewed = new Date(now + SESSION_TTL_MS).toISOString();
+  try {
+    await ctx.db
+      .prepare("UPDATE driver_sessions SET expires_at = ? WHERE token_hash = ? AND revoked_at IS NULL AND expires_at > ?")
+      .bind(renewed, tokenHash, ctx.now().toISOString())
+      .run();
+  } catch (error) {
+    // Best effort: a failed renewal must never block a driver who is signed in. The session
+    // keeps its current expiry and the next request tries again.
+    console.warn("driver session renewal failed", error instanceof Error ? error.message : "unknown");
+  }
 }
