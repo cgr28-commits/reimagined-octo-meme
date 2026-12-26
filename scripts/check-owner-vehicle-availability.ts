@@ -51,6 +51,7 @@ import {
   ownerVehiclesSelling,
   resolveCurrentAvailabilityStatusByVehicle,
   resolveOwnerAvailabilityView,
+  shortNoticeRequestsDuringBlock,
   type OwnerAvailabilityOverview,
   type OwnerAvailabilityPeriod,
   type OwnerVehicleKey,
@@ -742,11 +743,14 @@ async function websiteSays(
   when: Date,
   rules: SmartAvailabilityRule[],
   periods: UnavailablePeriod[],
-): Promise<CurrentAvailabilityState> {
+  /** Asked at another moment, with the owner's own notice settings: a short-notice booking. */
+  asking: { at: Date; notice: number; lead: number } | null = null,
+): Promise<CurrentAvailabilityState | "too_soon"> {
   const local = formatLondonLocalFromInstant(when);
   const tripDate = local.slice(0, 10);
   const tripTime = local.slice(11, 16);
-  const asked = new Date(when.getTime() - 72 * 3_600_000);
+  const asked = asking?.at ?? new Date(when.getTime() - 72 * 3_600_000);
+  const notice = asking?.notice ?? 12;
   const gate = decideCustomerSmartAvailabilityGate({
     enforce: true,
     booking: {
@@ -768,9 +772,9 @@ async function websiteSays(
     config: DEFAULT_SMART_OPS_CONFIG,
     offerAlternatives: false,
     now: asked,
-    noticeHours: 12,
+    noticeHours: notice,
   });
-  const store = memoryKv({ "booking:settings": { unavailablePeriods: periods, minimumBookingNoticeHours: 12 } });
+  const store = memoryKv({ "booking:settings": { unavailablePeriods: periods, minimumBookingNoticeHours: notice, ...(asking ? { minimumShortNoticeLeadHours: asking.lead } : {}) } });
   await saveSmartOpsState(store, { ...defaultSmartOpsState(), rules });
   const customer = fictionalCustomer(0);
   const shortNotice = await shouldForceShortNotice(
@@ -790,8 +794,62 @@ async function websiteSays(
     asked,
   );
   if (gate.blocked || shortNotice.noAvailability) return "unavailable";
+  if (shortNotice.tooSoon) return "too_soon";
   if (shortNotice.shortNotice) return "request_only";
   return "available";
+}
+
+/** The exception line: exactly the pickups the website takes as a request while a quick block runs. */
+async function requestsDuringABlock() {
+  console.log("\n=== Short-notice requests during a quick block ===");
+  const D = "2027-02-17";
+  const N = "2027-02-18";
+  const block = (from: string, to: string) => ownerRule("short", from, to);
+  const cases: Array<{ name: string; asked: Date; rules: SmartAvailabilityRule[]; periods?: UnavailablePeriod[]; notice?: number; lead?: number; expect: string[] }> = [
+    { name: "block outlasts the notice", asked: at(D, "13:43"), rules: [block(`${D}T13:43`, `${D}T20:00`)], expect: ["14:45-15:45"] },
+    { name: "block ends inside the notice", asked: at(D, "18:13"), rules: [block(`${D}T13:43`, `${D}T20:00`)], expect: ["19:15-20:00"] },
+    { name: "block ends before the lead time", asked: at(D, "19:10"), rules: [block(`${D}T13:43`, `${D}T20:00`)], expect: [] },
+    { name: "longer notice and lead", asked: at(D, "08:00"), rules: [block(`${D}T07:00`, `${N}T00:00`)], notice: 12, lead: 3, expect: ["11:00-20:00"] },
+    { name: "overnight, all of the same day", asked: at(D, "01:00"), rules: [block(`${D}T00:00`, `${N}T00:00`)], expect: ["07:30-00:00"] },
+    { name: "late evening, into tomorrow", asked: at(D, "23:30"), rules: [block(`${D}T20:00`, `${N}T12:00`)], expect: [] },
+    { name: "a saved full block stops requests", asked: at(D, "13:43"), rules: [block(`${D}T13:43`, `${D}T20:00`)], periods: [period("full", `${D}T00:00`, `${N}T00:00`)], expect: [] },
+    { name: "a saved full block in the middle", asked: at(D, "13:43"), rules: [block(`${D}T13:43`, `${D}T20:00`)], periods: [period("mid", `${D}T15:00`, `${D}T15:20`)], expect: ["14:45-15:00", "15:20-15:45"] },
+    { name: "a 7-Seater block changes nothing", asked: at(D, "13:43"), rules: [block(`${D}T13:43`, `${D}T20:00`)], periods: [period("seven", `${D}T00:00`, `${N}T00:00`, { resource: "minibus" })], expect: ["14:45-15:45"] },
+    { name: "request only, not a block", asked: at(D, "13:43"), rules: [ownerRule("ask", `${D}T13:00`, `${D}T20:00`, "request_only")], expect: [] },
+    { name: "nothing running", asked: at(D, "13:43"), rules: [], expect: [] },
+  ];
+  let compared = 0;
+  for (const c of cases) {
+    const notice = c.notice ?? 2;
+    const lead = c.lead ?? 1;
+    const runs = shortNoticeRequestsDuringBlock({ rules: c.rules, legacyPeriods: c.periods, noticeHours: notice, leadHours: lead, now: c.asked });
+    const blockedNow = resolveCurrentAvailabilityStatus({ rules: c.rules, exceptions: [], legacyPeriods: [], now: c.asked });
+    if (blockedNow.state === "unavailable") {
+      const end = at(blockedNow.untilLocal!.slice(0, 10), blockedNow.untilLocal!.slice(11, 16)).getTime();
+      for (let t = Math.ceil(c.asked.getTime() / 300_000) * 300_000; t < end; t += 300_000) {
+        const pickup = new Date(t);
+        const local = formatLondonLocalFromInstant(pickup);
+        const shown = runs.some((run) => local >= run.from && local < run.to);
+        for (const vehicle of ["Standard Saloon (1–4 passengers)", "Estate Car (1–4 passengers)"]) {
+          const decided = await websiteSays(vehicle, pickup, c.rules, c.periods ?? [], { at: c.asked, notice, lead });
+          assert.equal(shown, decided === "request_only", `${c.name}, pickup ${local}, ${vehicle}: the website says ${decided}`);
+          assert.notEqual(decided, "available", `${c.name}, ${local}: never an ordinary booking during a block`);
+          compared += 1;
+        }
+      }
+    }
+    assert.deepEqual(runs.map((run) => `${run.from.slice(11)}-${run.to.slice(11)}`), c.expect, c.name);
+  }
+
+  const view = (rules: SmartAvailabilityRule[], now: Date, notice: { noticeHours: number; leadHours: number } | null = { noticeHours: 2, leadHours: 1 }) =>
+    resolveOwnerAvailabilityView({ rules, periods: [], selling: ownerVehiclesSelling(defaultOwnerPricingSettings()), notice, settled: true, now });
+  const rules = [block(`${D}T13:43`, `${D}T20:00`)];
+  const shown = view(rules, at(D, "18:13"));
+  assert.equal(shown.requestNote, "Exception: Saloon and Estate pickups from 19:15 until 20:00 can still be requested, for you to approve.");
+  const { requestNote: _note, ...rest } = shown;
+  assert.deepEqual(rest, view(rules, at(D, "18:13"), null), "the line is added; nothing else on the page changes");
+  assert.equal(view([], at(D, "18:13")).requestNote, undefined);
+  console.log(`OK  ${compared} pickups, each the same as the website's own decision; the line appears only when one can be requested`);
 }
 
 async function agreementWithTheWebsite() {
@@ -942,6 +1000,7 @@ function thePage() {
 }
 
 agreementWithTheWebsite()
+  .then(requestsDuringABlock)
   .then(() => {
     thePage();
     console.log("\nAll owner vehicle availability checks passed.");

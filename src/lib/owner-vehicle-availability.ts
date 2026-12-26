@@ -26,7 +26,7 @@ import {
   filterUnavailablePeriodsForResource,
   type AvailabilityResource,
 } from "../../shared/availability-resource";
-import { parseLondonLocalStored, type UnavailablePeriod } from "../../shared/booking-notice";
+import { classifyPickupLeadWindow, parseLondonLocalStored, type UnavailablePeriod } from "../../shared/booking-notice";
 import {
   describeUnavailableDate,
   formatLondonLocalFromInstant,
@@ -133,6 +133,8 @@ export type OwnerAvailabilityOverview = {
   vehicles: OwnerVehicleAvailability[];
   /** Saloon and Estate: the diary the quick controls and "Available now" act on. */
   ownerDiaryState: CurrentAvailabilityState;
+  /** Saloon and Estate pickups the website still takes as a request while they are blocked. Null when there are none. */
+  requestNote?: string | null;
   /** A block or request-only period saved for the 7-Seater or Business Class alone is running. */
   vehicleOnlyRestriction: boolean;
 };
@@ -209,7 +211,8 @@ function instantOf(local: string): number {
  *
  * Built on `resolveCurrentAvailabilityStatus`, asked once per diary with only that diary's rules
  * and periods. That is the split `evaluateSmartAvailability` makes for a customer's booking, so a
- * vehicle shown here as unavailable is one the website refuses for a pickup now, and no other.
+ * vehicle shown here as unavailable is one the website refuses for an ordinary booking, and no other.
+ * The one exception, a short-notice request, is worked out by `shortNoticeRequestsDuringBlock`.
  */
 export function resolveCurrentAvailabilityStatusByVehicle(input: {
   rules: SmartAvailabilityRule[];
@@ -321,6 +324,48 @@ export function resolveCurrentAvailabilityStatusByVehicle(input: {
   };
 }
 
+const STEP_MS = 5 * 60_000;
+
+/**
+ * A quick block or rule does not stop a short-notice Saloon or Estate request: inside the owner's
+ * minimum notice the website sends it to him to approve (`decideCustomerSmartAvailabilityGate`). A
+ * saved "no availability" period does stop it, and so does a pickup that is too soon. Returns the
+ * pickup times that get through the block now running, as runs: `from` included, `to` not.
+ * Overnight the run is longer than the notice, so it is worked out with the website's own rule
+ * instead of being written as a number of hours. Reads only; nothing here changes what is allowed.
+ */
+export function shortNoticeRequestsDuringBlock(input: {
+  rules: SmartAvailabilityRule[];
+  exceptions?: SmartAvailabilityException[];
+  legacyPeriods?: OwnerAvailabilityPeriod[] | null;
+  noticeHours: number;
+  leadHours: number;
+  now: Date;
+}): Array<{ from: string; to: string }> {
+  const periods = filterUnavailablePeriodsForResource(input.legacyPeriods, "owner");
+  const ownerRules = { rules: input.rules, exceptions: input.exceptions ?? [], legacyPeriods: [] };
+  const block = resolveCurrentAvailabilityStatus({ ...ownerRules, now: input.now });
+  if (block.state !== "unavailable") return [];
+  const end = Math.min(block.untilLocal ? instantOf(block.untilLocal) : Infinity, input.now.getTime() + 36 * 3_600_000);
+
+  const runs: Array<{ from: string; to: string }> = [];
+  let from: string | null = null;
+  for (let at = Math.ceil(input.now.getTime() / STEP_MS) * STEP_MS; at < end; at += STEP_MS) {
+    const pickup = new Date(at);
+    const local = formatLondonLocalFromInstant(pickup);
+    const requested =
+      classifyPickupLeadWindow(local.slice(0, 10), local.slice(11, 16), input.now, input.noticeHours, input.leadHours) === "short_notice" &&
+      resolveCurrentAvailabilityStatus({ rules: [], exceptions: [], legacyPeriods: periods, now: pickup }).state !== "unavailable";
+    if (requested) from ??= local;
+    else if (from) {
+      runs.push({ from, to: local });
+      from = null;
+    }
+  }
+  if (from) runs.push({ from, to: formatLondonLocalFromInstant(new Date(end)) });
+  return runs;
+}
+
 /**
  * What the Availability page and the Jobs card both show. Until the rules AND the saved periods are
  * loaded nothing is claimed: a failed load used to read as "AVAILABLE NOW" with nothing behind it.
@@ -330,6 +375,8 @@ export function resolveOwnerAvailabilityView(input: {
   exceptions?: SmartAvailabilityException[];
   periods: OwnerAvailabilityPeriod[] | null;
   selling: OwnerVehiclesSelling | null;
+  /** The owner's short-notice settings, from the same saved settings as the periods. */
+  notice?: { noticeHours: number; leadHours: number } | null;
   /** The first load has finished, whether it worked or not. */
   settled: boolean;
   now: Date;
@@ -345,11 +392,22 @@ export function resolveOwnerAvailabilityView(input: {
         }
       : { overall: "checking", headline: OWNER_AVAILABILITY_CHECKING_HEADLINE, detail: "Loading your availability.", ...base };
   }
-  return resolveCurrentAvailabilityStatusByVehicle({
+  const overview = resolveCurrentAvailabilityStatusByVehicle({
     rules: input.rules,
     exceptions: input.exceptions,
     legacyPeriods: input.periods,
     selling: input.selling,
     now: input.now,
   });
+  const requests = input.notice
+    ? shortNoticeRequestsDuringBlock({ rules: input.rules, exceptions: input.exceptions, legacyPeriods: input.periods, ...input.notice, now: input.now })
+    : [];
+  if (!requests.length) return overview;
+  const today = formatLondonLocalFromInstant(input.now).slice(0, 10);
+  return {
+    ...overview,
+    requestNote: `Exception: Saloon and Estate pickups ${joinNames(
+      requests.map((run) => `from ${untilLabel(run.from, today)} until ${untilLabel(run.to, today)}`),
+    )} can still be requested, for you to approve.`,
+  };
 }

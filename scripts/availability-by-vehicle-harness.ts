@@ -140,6 +140,7 @@ function expected(scenario: Scenario) {
     rules: scenario.rules,
     periods: scenario.fails ? null : scenario.periods,
     selling: scenario.pricingFails ? null : ownerVehiclesSelling(pricingFor(scenario)),
+    notice: { noticeHours: 2, leadHours: 1 },
     settled: true,
     now: NOW,
   });
@@ -147,6 +148,7 @@ function expected(scenario: Scenario) {
     overall: overview.overall,
     headline: overview.headline,
     detail: overview.detail,
+    requestNote: overview.requestNote ?? "",
     rows: overview.vehicles.map((vehicle) => ({ key: vehicle.key, label: vehicle.label, state: vehicle.offered ? vehicle.state : "not_offered",
       text: vehicle.offered ? [vehicle.label, vehicle.sellingLabel, vehicle.statusText].filter(Boolean).join(" ") : `${vehicle.label} ${vehicle.sellingLabel}`,
     })),

@@ -102,6 +102,8 @@ try {
         check(`${tag}: the page is ${want.overall}`, state === want.overall, `data-availability-state="${state}"`);
         check(`${tag}: headline`, headline === `${ICON[want.overall]} ${want.headline}`, headline);
         check(`${tag}: the line under it names what is restricted`, detail === want.detail, detail);
+        const requests = await statusCard.locator("[data-owner-availability-requests]").allInnerTexts();
+        check(`${tag}: the exception line shows only when a pickup can be requested`, squash(requests.join(" ")) === want.requestNote, requests.join(" ") || "none");
         check(
           want.rows.length ? `${tag}: four rows, each vehicle with its own status and label` : `${tag}: no rows, because nothing is known`,
           rows.length === want.rows.length && rows.every((r, i) => r.key === want.rows[i].key && r.state === want.rows[i].state && r.text === want.rows[i].text),
@@ -138,6 +140,8 @@ try {
           (await card.getAttribute("data-availability-state")) === want.overall && cardHeadline === `${ICON[want.overall]} ${want.headline}` && cardDetail === want.detail,
           `${cardHeadline} / ${cardDetail}`,
         );
+        const cardText = squash(await card.innerText());
+        check(`${tag}: the Home card has the same exception line`, want.requestNote ? cardText.includes(want.requestNote) : !cardText.includes("can still be requested"));
       }
       const cardOver = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       check(`${tag}: Home card, no sideways scrolling`, cardOver <= 1, `overflow ${cardOver}px`);

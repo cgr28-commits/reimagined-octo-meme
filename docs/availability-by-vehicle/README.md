@@ -42,6 +42,14 @@ diary: his availability rules, the quick controls and any unavailable period sav
 vehicle. The 7-Seater and Business Class each have their own diary and follow only the blocks
 saved for them in Fares & pricing ("Block 7-Seater only", "Block Executive only").
 
+## The "Exception" line
+
+A quick block or availability rule does not stop a short-notice Saloon or Estate request: the
+website still sends it to the owner to approve. While such a block runs, one line gives the pickup
+times this applies to. They come from the website's own rule and the owner's notice settings, to the
+next five minutes, and the line is not shown when there are none. A saved "no availability" period
+does stop these requests. The line does not look at jobs already in the diary.
+
 ## How the pictures are made
 
 ```bash
