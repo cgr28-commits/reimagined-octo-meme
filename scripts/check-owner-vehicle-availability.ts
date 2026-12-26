@@ -51,6 +51,7 @@ import {
   ownerVehiclesSelling,
   resolveCurrentAvailabilityStatusByVehicle,
   resolveOwnerAvailabilityView,
+  shortNoticeRequestsDuringBlock,
   type OwnerAvailabilityOverview,
   type OwnerAvailabilityPeriod,
   type OwnerVehicleKey,
@@ -69,6 +70,8 @@ import {
   ownerPricingEngineOptions,
 } from "../shared/owner-pricing-config";
 import { shouldForceShortNotice } from "../workers/addresses/src/short-notice-handlers";
+import { setOwnerMorningStart as setWorkerMorningStart } from "../workers/addresses/shared/owner-morning-start";
+import { ownerMorningStartMinutes, setOwnerMorningStart } from "../shared/owner-morning-start";
 import { defaultSmartOpsState, saveSmartOpsState } from "../workers/addresses/src/smart-ops-store";
 import { fictionalCustomer } from "./fixtures/fictional-customers";
 
@@ -742,11 +745,20 @@ async function websiteSays(
   when: Date,
   rules: SmartAvailabilityRule[],
   periods: UnavailablePeriod[],
-): Promise<CurrentAvailabilityState> {
+  /** Asked at another moment, with the owner's own notice settings: a short-notice booking. */
+  asking: { at: Date; notice: number; lead: number; morning?: string; minutes?: number } | null = null,
+): Promise<CurrentAvailabilityState | "too_soon"> {
   const local = formatLondonLocalFromInstant(when);
   const tripDate = local.slice(0, 10);
   const tripTime = local.slice(11, 16);
-  const asked = new Date(when.getTime() - 72 * 3_600_000);
+  const asked = asking?.at ?? new Date(when.getTime() - 72 * 3_600_000);
+  const notice = asking?.notice ?? 12;
+  // The Worker loads his morning start before every request. Put back after, so the dashboard has to use its own copy.
+  const loadMorningStart = (value?: string) => {
+    setOwnerMorningStart(value);
+    setWorkerMorningStart(value);
+  };
+  loadMorningStart(asking?.morning);
   const gate = decideCustomerSmartAvailabilityGate({
     enforce: true,
     booking: {
@@ -768,9 +780,9 @@ async function websiteSays(
     config: DEFAULT_SMART_OPS_CONFIG,
     offerAlternatives: false,
     now: asked,
-    noticeHours: 12,
+    noticeHours: notice,
   });
-  const store = memoryKv({ "booking:settings": { unavailablePeriods: periods, minimumBookingNoticeHours: 12 } });
+  const store = memoryKv({ "booking:settings": { unavailablePeriods: periods, minimumBookingNoticeHours: notice, ...(asking ? { minimumShortNoticeLeadHours: asking.lead } : {}) } });
   await saveSmartOpsState(store, { ...defaultSmartOpsState(), rules });
   const customer = fictionalCustomer(0);
   const shortNotice = await shouldForceShortNotice(
@@ -786,12 +798,136 @@ async function websiteSays(
       passengers: 1,
       suitcases: "0",
       vehicle: vehicleType,
+      ...(asking?.minutes ? { routeDurationMinutes: asking.minutes } : {}),
     } as PaidBookingDetails,
     asked,
   );
+  loadMorningStart();
   if (gate.blocked || shortNotice.noAvailability) return "unavailable";
+  if (shortNotice.tooSoon) return "too_soon";
   if (shortNotice.shortNotice) return "request_only";
   return "available";
+}
+
+/** The exception line: exactly the pickups the website takes as a request while a quick block runs. */
+async function requestsDuringABlock() {
+  console.log("\n=== Short-notice requests during a quick block ===");
+  const D = "2027-02-17";
+  const N = "2027-02-18";
+  const block = (from: string, to: string) => ownerRule("short", from, to);
+  type Case = { name: string; asked: Date; rules: SmartAvailabilityRule[]; periods?: UnavailablePeriod[]; notice?: number; lead?: number; morning?: string; expect?: string[] };
+  const saved = (...spans: Array<[string, string]>) => spans.map(([from, to], i) => period(`saved-${i}`, `${D}T${from}`, `${D}T${to}`));
+  const seconds = (date: Date, s: number) => new Date(date.getTime() + s * 1000);
+  const cases: Case[] = [
+    { name: "block outlasts the notice", asked: at(D, "13:43"), rules: [block(`${D}T13:43`, `${D}T20:00`)], expect: ["14:43-15:43"] },
+    { name: "block ends inside the notice", asked: at(D, "18:13"), rules: [block(`${D}T13:43`, `${D}T20:00`)], expect: ["19:13-20:00"] },
+    { name: "block ends before the lead time", asked: at(D, "19:10"), rules: [block(`${D}T13:43`, `${D}T20:00`)], expect: [] },
+    { name: "block ends one minute after the lead time", asked: at(D, "18:59"), rules: [block(`${D}T13:43`, `${D}T20:00`)], expect: ["19:59-20:00"] },
+    { name: "longer notice and lead", asked: at(D, "08:00"), rules: [block(`${D}T07:00`, `${N}T00:00`)], notice: 12, lead: 3, expect: ["11:00-20:00"] },
+    // Dot's review, 26 Dec 2026: hourly samples from 01:00 fell at 07:00 and then past the end.
+    { name: "01:00 to 07:45, a 15-minute window at the end", asked: at(D, "01:00"), rules: [block(`${D}T01:00`, `${D}T07:45`)], expect: ["07:30-07:45"] },
+    { name: "01:00 to 07:31, a one-minute window", asked: at(D, "01:00"), rules: [block(`${D}T01:00`, `${D}T07:31`)], expect: ["07:30-07:31"] },
+    { name: "01:00 to 07:30, no window", asked: at(D, "01:00"), rules: [block(`${D}T01:00`, `${D}T07:30`)], expect: [] },
+    { name: "a block pressed at 02:17 and 38 seconds", asked: seconds(at(D, "02:17"), 38), rules: [block(`${D}T02:17`, `${D}T07:58`)], expect: ["07:30-07:58"] },
+    { name: "a daytime block at 10:07 and 41 seconds", asked: seconds(at(D, "10:07"), 41), rules: [block(`${D}T10:07`, `${D}T11:23`)], expect: ["11:08-11:23"] },
+    { name: "overnight, all of the same day", asked: at(D, "01:00"), rules: [block(`${D}T00:00`, `${N}T00:00`)], expect: ["07:30-00:00"] },
+    { name: "late evening, into tomorrow", asked: at(D, "23:30"), rules: [block(`${D}T20:00`, `${N}T12:00`)], expect: [] },
+    { name: "across midnight, 12 hours' notice", asked: at(D, "23:30"), rules: [block(`${D}T20:00`, `${N}T12:00`)], notice: 12, expect: ["07:30-11:30"] },
+    { name: "across midnight, ending just after the first time he can answer", asked: at(D, "23:47"), rules: [block(`${D}T23:47`, `${N}T07:36`)], notice: 12, expect: ["07:30-07:36"] },
+    { name: "across midnight, already past midnight", asked: at(N, "00:20"), rules: [block(`${D}T22:10`, `${N}T08:05`)], expect: ["07:30-08:05"] },
+    { name: "before midnight, window runs over it", asked: at(D, "22:20"), rules: [block(`${D}T21:00`, `${N}T06:00`)] },
+    // Found by a longer run of made-up combinations: he gets 15 minutes to answer for a pickup under four hours away and 30 beyond.
+    { name: "open, closed and open again", asked: seconds(at(D, "02:52"), 25), rules: [block(`${D}T02:27`, `${D}T08:20`)], notice: 9, lead: 2, morning: "06:30", expect: ["06:45-06:53", "07:00-08:20"] },
+    { name: "morning start 06:00", asked: at(D, "01:00"), rules: [block(`${D}T01:00`, `${D}T06:45`)], morning: "06:00", expect: ["06:30-06:45"] },
+    { name: "morning start 09:15", asked: at(D, "01:00"), rules: [block(`${D}T01:00`, `${D}T10:00`)], morning: "09:15", expect: ["09:45-10:00"] },
+    { name: "a saved full block stops requests", asked: at(D, "13:43"), rules: [block(`${D}T13:43`, `${D}T20:00`)], periods: [period("full", `${D}T00:00`, `${N}T00:00`)], expect: [] },
+    { name: "a saved full block in the middle", asked: at(D, "13:43"), rules: [block(`${D}T13:43`, `${D}T20:00`)], periods: saved(["15:00", "15:20"]), expect: ["14:43-15:00", "15:20-15:43"] },
+    { name: "saved blocks leaving gaps of 1, 4 and 7 minutes", asked: at(D, "01:00"), rules: [block(`${D}T01:00`, `${D}T12:00`)], periods: saved(["06:00", "07:41"], ["07:42", "08:13"], ["08:17", "10:02"], ["10:09", "12:00"]), expect: ["07:41-07:42", "08:13-08:17", "10:02-10:09"] },
+    { name: "a saved block that ends one minute before the notice does", asked: at(D, "13:43"), rules: [block(`${D}T13:43`, `${D}T20:00`)], periods: saved(["14:00", "15:42"]), expect: ["15:42-15:43"] },
+    { name: "saved request-only periods change nothing", asked: at(D, "13:43"), rules: [block(`${D}T13:43`, `${D}T20:00`)], periods: [period("ask", `${D}T15:00`, `${D}T15:20`, { mode: "request_only" })], expect: ["14:43-15:43"] },
+    { name: "a 7-Seater block changes nothing", asked: at(D, "13:43"), rules: [block(`${D}T13:43`, `${D}T20:00`)], periods: [period("seven", `${D}T00:00`, `${N}T00:00`, { resource: "minibus" })], expect: ["14:43-15:43"] },
+    { name: "the clocks go forward", asked: at("2027-03-27", "23:40"), rules: [block("2027-03-27T23:00", "2027-03-28T09:17")], notice: 12 },
+    { name: "the clocks go back", asked: at("2027-10-31", "00:10"), rules: [block("2027-10-30T23:00", "2027-10-31T09:17")], notice: 4 },
+    { name: "request only, not a block", asked: at(D, "13:43"), rules: [ownerRule("ask", `${D}T13:00`, `${D}T20:00`, "request_only")], expect: [] },
+    { name: "nothing running", asked: at(D, "13:43"), rules: [], expect: [] },
+  ];
+  // The same comparison for made-up combinations nobody chose by hand. The numbers are fixed, so every run is the same.
+  let seed = Number(process.env.QUICK_BLOCK_SEED || 20261226);
+  const pick = (low: number, high: number) => {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    return low + Math.floor((seed / 2147483648) * (high - low + 1));
+  };
+  const local = (date: Date) => formatLondonLocalFromInstant(date);
+  for (let i = 0; i < Number(process.env.QUICK_BLOCK_CASES || 12); i += 1) {
+    const asked = new Date(at(D, "00:00").getTime() + (pick(0, 1) ? pick(1380, 1860) : pick(0, 1439)) * 60_000 + pick(0, 59) * 1000);
+    const lead = pick(1, 3);
+    const periods: UnavailablePeriod[] = [];
+    let cursor = asked.getTime() - pick(0, 120) * 60_000;
+    for (let n = pick(0, 4); n > 0; n -= 1) {
+      const from = cursor + pick(1, 200) * 60_000;
+      const to = from + pick(1, 150) * 60_000;
+      periods.push(period(`random-${i}-${n}`, local(new Date(from)), local(new Date(to)), pick(0, 4) === 0 ? { mode: "request_only" } : {}));
+      cursor = to;
+    }
+    cases.push({
+      name: `made-up combination ${i + 1}`, asked, lead, notice: lead + pick(1, 9), morning: `0${pick(5, 9)}:${["00", "15", "30", "45"][pick(0, 3)]}`,
+      rules: [block(local(new Date(asked.getTime() - pick(0, 90) * 60_000)), local(new Date(asked.getTime() + pick(1, 720) * 60_000)))], periods,
+    });
+  }
+
+  // Tens of thousands of decisions: the same date formatter is reused instead of being built again each time. Answers are the same.
+  const RealFormat = Intl.DateTimeFormat;
+  const formats = new Map<string, Intl.DateTimeFormat>();
+  Intl.DateTimeFormat = function (locale?: string, options?: Intl.DateTimeFormatOptions) {
+    const key = JSON.stringify([locale, options]);
+    if (!formats.has(key)) formats.set(key, new RealFormat(locale, options));
+    return formats.get(key)!;
+  } as unknown as typeof Intl.DateTimeFormat;
+
+  let compared = 0;
+  let shortWindows = 0;
+  let lengthMattered = 0;
+  for (const c of cases) {
+    const asking = { at: c.asked, notice: c.notice ?? 2, lead: c.lead ?? 1, morning: c.morning };
+    const runs = shortNoticeRequestsDuringBlock({ rules: c.rules, legacyPeriods: c.periods, noticeHours: asking.notice, leadHours: asking.lead, morningStart: c.morning, now: c.asked });
+    assert.equal(ownerMorningStartMinutes(), 420, "the shared morning start is put back");
+    if (c.expect) assert.deepEqual(runs.map((run) => `${run.from.slice(11)}-${run.to.slice(11)}`), c.expect, c.name);
+    const blockedNow = resolveCurrentAvailabilityStatus({ rules: c.rules, exceptions: [], legacyPeriods: [], now: c.asked });
+    if (blockedNow.state !== "unavailable") continue;
+    const end = at(blockedNow.untilLocal!.slice(0, 10), blockedNow.untilLocal!.slice(11, 16)).getTime();
+    // Every minute of the block. No length is the pickup time alone; 30 and 150 minutes are a local and a Dublin journey.
+    for (let t = Math.ceil(c.asked.getTime() / 60_000) * 60_000; t < end; t += 60_000) {
+      const pickup = new Date(t);
+      const when = local(pickup);
+      const run = runs.find((r) => when >= r.from && when < r.to);
+      for (const minutes of c.periods?.length ? [undefined, 30, 150] : [30]) {
+        const decided = await websiteSays(compared % 2 ? "Estate Car (1–4 passengers)" : "Standard Saloon (1–4 passengers)", pickup, c.rules, c.periods ?? [], { ...asking, minutes });
+        const inTime = !minutes || !run?.finishBy || local(new Date(t + minutes * 60_000)) <= run.finishBy;
+        assert.equal(Boolean(run) && inTime, decided === "request_only", `${c.name}, asked ${c.asked.toISOString()}, pickup ${when}, ${minutes ?? "no"} minutes: the website says ${decided}; ${JSON.stringify({ asking, rules: c.rules, periods: c.periods, runs })}`);
+        assert.notEqual(decided, "available", `${c.name}, ${when}: never an ordinary booking during a block`);
+        if (run && !inTime) lengthMattered += 1;
+        compared += 1;
+      }
+    }
+    shortWindows += runs.filter((r) => at(r.to.slice(0, 10), r.to.slice(11)).getTime() - at(r.from.slice(0, 10), r.from.slice(11)).getTime() < 3_600_000).length;
+  }
+  Intl.DateTimeFormat = RealFormat;
+  assert.ok(shortWindows >= 15 && lengthMattered >= 500, `${shortWindows} windows under an hour, ${lengthMattered} refused for length`);
+
+  const view = (rules: SmartAvailabilityRule[], now: Date, notice: { noticeHours: number; leadHours: number } | null = { noticeHours: 2, leadHours: 1 }, periods: UnavailablePeriod[] = []) =>
+    resolveOwnerAvailabilityView({ rules, periods, selling: ownerVehiclesSelling(defaultOwnerPricingSettings()), notice, settled: true, now });
+  const rules = [block(`${D}T13:43`, `${D}T20:00`)];
+  const shown = view(rules, at(D, "18:13"));
+  assert.equal(shown.requestNote, "Exception: Saloon and Estate pickups from 19:13 until 20:00 can still be requested, for you to approve.");
+  const { requestNote: _note, ...rest } = shown;
+  assert.deepEqual(rest, view(rules, at(D, "18:13"), null), "the line is added; nothing else on the page changes");
+  assert.equal(view([], at(D, "18:13")).requestNote, undefined);
+  assert.equal(view([block(`${D}T01:00`, `${D}T07:45`)], at(D, "01:00")).requestNote, "Exception: Saloon and Estate pickups from 07:30 until 07:45 can still be requested, for you to approve.");
+  assert.equal(
+    view(rules, at(D, "13:43"), undefined, saved(["15:00", "15:20"])).requestNote,
+    "Exception: Saloon and Estate pickups from 14:43 until 15:00 (if the journey ends by 15:00) and from 15:20 until 15:43 can still be requested, for you to approve.",
+  );
+  console.log(`OK  ${compared} decisions over ${cases.length} blocks, every minute, each the same as the website's own; ${shortWindows} windows shorter than an hour`);
 }
 
 async function agreementWithTheWebsite() {
@@ -942,6 +1078,7 @@ function thePage() {
 }
 
 agreementWithTheWebsite()
+  .then(requestsDuringABlock)
   .then(() => {
     thePage();
     console.log("\nAll owner vehicle availability checks passed.");
