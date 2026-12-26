@@ -115,13 +115,15 @@ add(
   const m = metricsForMiles(14, 25);
   const expectedS = calculateUniversalSaloonJourneyFareGbp(14);
   const expectedE = calculateUniversalEstateJourneyFareGbp(expectedS);
-  assert.equal(expectedS, 44);
+  assert.equal(expectedS, 44, "14-mile distance curve is unchanged");
   assert.equal(expectedE, expectedS + UNIVERSAL_ESTATE_PREMIUM_GBP);
   const s = calculateQuote("Belfast City Hall, Belfast BT1 5GS", "BFS", S, false, {}, m)?.amount;
   const e = calculateQuote("Belfast City Hall, Belfast BT1 5GS", "BFS", E, false, {}, m)?.amount;
-  assert.equal(s, expectedS);
-  assert.equal(e, expectedE);
-  add("City Hall → BFS", "airport", 14, s, e, "universal £44/£50");
+  // Belfast International £45 Saloon minimum (owner, 23 Oct 2026) lifts £44 to £45; the Estate
+  // supplement is added on top (#1099), so Estate = £45 + £10.
+  assert.equal(s, 45);
+  assert.equal(e, 45 + UNIVERSAL_ESTATE_PREMIUM_GBP);
+  add("City Hall → BFS", "airport", 14, s, e, "£45 BFS minimum / £55");
 }
 
 // 5 Bangor → BFS
@@ -367,8 +369,9 @@ add(
   const m = metricsForMiles(14, 25);
   const s = calculateQuote("Europa Hotel, Great Victoria Street, Belfast BT2 7BA", "BFS", S, false, {}, m)?.amount;
   const e = calculateQuote("Europa Hotel, Great Victoria Street, Belfast BT2 7BA", "BFS", E, false, {}, m)?.amount;
-  assert.equal(s, 44);
-  assert.equal(e, 44 + UNIVERSAL_ESTATE_PREMIUM_GBP);
+  // £44 curve lifted to the £45 Belfast International minimum (owner, 23 Oct 2026); Estate +£10.
+  assert.equal(s, 45);
+  assert.equal(e, 45 + UNIVERSAL_ESTATE_PREMIUM_GBP);
   add("Europa Hotel → BFS", "airport", 14, s, e);
 }
 
@@ -416,8 +419,9 @@ assert.equal(selectVehicleForParty(1, 3), E);
   const m = metricsForMiles(14, 25);
   const oneWay = calculateQuote("Belfast City Hall, Belfast BT1 5GS", "BFS", S, false, {}, m)?.amount ?? 0;
   const ret = calculateQuote("Belfast City Hall, Belfast BT1 5GS", "BFS", S, true, {}, m)?.amount ?? 0;
-  assert.equal(oneWay, 44);
-  assert.equal(ret, 83.6, "BFS return: journey £44×1.9 → £83.60; fixed £0");
+  // £45 Belfast International minimum (owner, 23 Oct 2026) per leg, then the 5% return discount once.
+  assert.equal(oneWay, 45);
+  assert.equal(ret, 85.5, "BFS return: journey £45×1.9 → £85.50; fixed £0");
   assert.ok(ret < oneWay * 2);
 }
 
