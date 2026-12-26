@@ -298,7 +298,12 @@ try {
       release(old, { block: /\/chunks\/app\/transfers\//, delay: 1500 });
       await page.goto(`${base}${PAGE}`, { waitUntil: "commit" });
       await page.locator("#pickup").fill("1 Example Street", { timeout: 10000 });
-      await page.waitForTimeout(6000);
+      assert.deepEqual(live.missing, [], "the customer types before the file is found missing");
+      const typed = Date.now();
+      while (!live.missing.length && Date.now() - typed < 40000) await sleep(200);
+      assert.ok(live.missing.length, "the file must be asked for");
+      if (process.env.ONLY) console.log(`file found missing ${((Date.now() - typed) / 1000).toFixed(1)} s after typing`);
+      await page.waitForTimeout(4000);
       assert.equal(live.pages, 1, "no automatic refresh");
       assert.ok(await message(page).isVisible(), "message with a Refresh button");
     });
