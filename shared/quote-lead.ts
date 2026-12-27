@@ -1,3 +1,4 @@
+import { quoteAcquisitionSourceLabel, type QuoteAcquisitionSource } from "./quote-acquisition-source";
 import { formatUkDateTime, formatUkSubmissionTime } from "./uk-time";
 import { parseGbpAmount, QUOTE_SESSION_TTL_SECONDS } from "./quote-session";
 import { quoteLeadAirportPickupRequiresManualApproval } from "./airport-pickup-service-area";
@@ -37,6 +38,8 @@ export type QuoteLeadDetails = {
   airportAccessFeeGbp?: number;
   totalGbp?: number;
   source?: QuoteLeadSource;
+  /** Owner alert label only — never a click identifier, raw tag or referrer. */
+  acquisitionSource?: QuoteAcquisitionSource;
   customerName?: string;
   customerEmail?: string;
   mobileNumber?: string;
@@ -242,6 +245,7 @@ export function buildQuoteContactSubject(details: QuoteLeadDetails): string {
 export function buildQuoteTripLines(details: QuoteLeadDetails): string[] {
   const lines = [
     `Quote source: ${quoteLeadSourceLabel(details.source)}`,
+    `Source: ${quoteAcquisitionSourceLabel(details.source === "bot" ? undefined : details.acquisitionSource)}`,
     `Journey direction: ${details.tripLabel}`,
     `Pickup: ${details.pickupLabel}`,
     `Destination: ${details.dropoffLabel}`,
