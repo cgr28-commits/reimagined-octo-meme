@@ -3071,6 +3071,7 @@ function QuoteCard({
               customerMessage: result.smartAvailability.customerMessage,
               alternativeTimes: result.smartAvailability.alternativeTimes || [],
               positioningBlocked: result.smartAvailability.positioningBlocked,
+              blockedLeg: result.smartAvailability.blockedLeg,
             });
           }
         }
@@ -4434,6 +4435,11 @@ function QuoteCard({
   /** The trip an availability answer was for: a "next available" time is never shown for another one. */
   function availabilityTripKey(): string {
     return [pickupLabel, dropoffLabel, tripDate, tripTime, returnJourney ? `${returnDate} ${returnTime}` : "", quoteVehicle].join("|");
+  }
+
+  function currentPositioningBlock(): boolean {
+    return smartAvailabilityBlocked && availabilityBlock.positioningBlocked === true &&
+      availabilityBlock.forTrip === availabilityTripKey();
   }
 
   function applyCustomerAvailabilityResult(result: CustomerSmartAvailabilityCheckResult): boolean {
@@ -6586,6 +6592,10 @@ function QuoteCard({
     setBookingDelivery(null);
 
     if (quoteStep === 1) {
+      if (currentPositioningBlock()) {
+        scrollQuoteStage("customer-smart-availability-blocked");
+        return;
+      }
       // Which fare the customer went on with from the quote screen's Smart Journey offer (null: the normal Book).
       const smartJourneyIntent = smartJourneyIntentRef.current;
       smartJourneyIntentRef.current = null;
@@ -9044,6 +9054,7 @@ function QuoteCard({
         }}
         disabled={
           submitted ||
+          currentPositioningBlock() ||
           !quoteChoicesReady ||
           (presentation === "homepage" ? false : scheduleUpFront && !isScheduleComplete) ||
           (instantPriceExpected && !mayPaintNumericFare) ||
@@ -9058,6 +9069,8 @@ function QuoteCard({
       >
         {submitted
           ? submitInProgressLabel
+          : currentPositioningBlock()
+            ? "Time unavailable"
           : isVehiclePersonalQuote
             ? "REQUEST QUOTE"
           : authoritativeQuoteFailed
@@ -9881,6 +9894,20 @@ function QuoteCard({
     );
   }
 
+  function renderPositioningBlock() {
+    return currentPositioningBlock() ? (
+      <div id="customer-smart-availability-blocked" className="scroll-mt-44 md:scroll-mt-28">
+        <CustomerSmartAvailabilityBlocked
+          message={DUBLIN_POSITIONING_MESSAGE}
+          requestedTripTime={availabilityBlock.leg === "return" ? returnTime : tripTime}
+          blockedLeg={availabilityBlock.leg}
+          onChooseAnotherTime={handleChooseAnotherTime}
+          onChooseAnotherDate={handleChooseAnotherDate}
+        />
+      </div>
+    ) : null;
+  }
+
   function renderQuoteVehicleChoice() {
     if (passengers == null || suitcases == null) {
       return null;
@@ -9891,6 +9918,7 @@ function QuoteCard({
     const benefitsUnderSelected = presentation === "homepage" && ((design2Home && mobileDesign3) || desktopWide);
     return (
       <>
+      {desktopWide ? null : renderPositioningBlock()}
       {/* Phones and tablets: at the top of the results. Desktop (1200px+): in the price panel above Continue. */}
       {desktopWide ? null : renderSmartJourneyQuoteOffer()}
       {renderEmptyRunNotice()}
@@ -9908,7 +9936,7 @@ function QuoteCard({
         desktopPrices={desktopVehiclePriceLabels()}
         // Owner decision (14 Nov 2026): the request-only 7 Seater shows no "From £…" price.
         desktopRequestPrices={{}}
-        desktopTopNotice={<EventDemandNotice addresses={[pickupAddress, dropoffAddress]} dropoff={dropoffAddress} dates={[tripDate, returnJourney ? returnDate : undefined]} tripDate={tripDate} tripTime={tripTime} fareGbp={pricedFare?.totalGbp ?? null} />}
+        desktopTopNotice={<>{desktopWide ? renderPositioningBlock() : null}<EventDemandNotice addresses={[pickupAddress, dropoffAddress]} dropoff={dropoffAddress} dates={[tripDate, returnJourney ? returnDate : undefined]} tripDate={tripDate} tripTime={tripTime} fareGbp={pricedFare?.totalGbp ?? null} /></>}
         // Phones and tablets (below 1200px, homepage): the holiday notice directly under the selected
         // vehicle card and its price. Only the selected card renders it, so it shows once. Desktop keeps
         // it in the result panel under the total (holidayNote), so there is no second copy.
@@ -10096,7 +10124,7 @@ function QuoteCard({
    * every existing check still runs; handleSubmit then records which fare the customer went on with.
    */
   function renderSmartJourneyQuoteOffer() {
-    if (!smartJourneyQuoteOfferVisible || !smartJourneyOffer) return null;
+    if (currentPositioningBlock() || !smartJourneyQuoteOfferVisible || !smartJourneyOffer) return null;
     const choose = (intent: "chosen" | "original") => {
       smartJourneyIntentRef.current = intent;
       // As the Book button: plain booking goes back to the normal payment default if the deposit pill was tapped.
@@ -10115,7 +10143,7 @@ function QuoteCard({
   /** Empty Run: show the saving already applied, or a cheaper time the same day. */
   function renderEmptyRunNotice() {
     const parts = currentServerFareParts;
-    if (!parts || authoritativeQuoteFailed) return null;
+    if (currentPositioningBlock() || !parts || authoritativeQuoteFailed) return null;
     const gbp = (n: number) => `£${n % 1 ? n.toFixed(2) : n.toFixed(0)}`;
     if (parts.emptyRunSavingGbp && parts.emptyRunNormalAmountGbp) {
       return (

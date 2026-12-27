@@ -42,6 +42,7 @@ export type CustomerSmartAvailabilityQuoteSignal = {
   customerMessage: string | null;
   alternativeTimes?: CustomerPublicAlternativeTime[];
   positioningBlocked?: boolean;
+  blockedLeg?: "outbound" | "return";
 };
 
 export type QuickQuoteCalculateResult =
