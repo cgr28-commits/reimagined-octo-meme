@@ -66,8 +66,24 @@ async function snapshot(storage: DurableObjectStorage, mirrors: Record<string, M
   };
 }
 
-/** A save is about to be made in KV because the record is not switched on yet: it cannot be confirmed just now. */
-async function note(storage: DurableObjectStorage, record: AvailabilityRecord, now: number): Promise<{ active: boolean }> {
+/** Longer than a request that stopped half way can still be writing. */
+export const PENDING_MS = 15 * 60_000;
+const PENDING = "availability:pending";
+type Pending = Record<string, number>;
+const stillPending = async (storage: DurableObjectStorage, now: number): Promise<Pending> =>
+  Object.fromEntries(Object.entries((await storage.get<Pending>(PENDING)) ?? {}).filter(([, since]) => now - since < PENDING_MS));
+
+/**
+ * Not switched on yet: a save is about to be made in KV (`note`), or has been made or has failed (`noted`). Between the
+ * two the record cannot be switched on, so a slow save never lands in KV after KV has stopped deciding. If it is on
+ * already, the save is not to be made in KV at all.
+ */
+async function note(storage: DurableObjectStorage, record: AvailabilityRecord, id: string, finished: boolean, now: number): Promise<{ active: boolean }> {
+  const pending = await stillPending(storage, now);
+  if (finished) delete pending[id];
+  else if (await isActive(storage)) return { active: true };
+  else pending[id] = now;
+  await storage.put(PENDING, pending);
   if (await isActive(storage)) return { active: true };
   await storage.put(key(record), { ...(await storage.get<Held>(key(record))), unconfirmedSince: now });
   return { active: false };
@@ -92,6 +108,7 @@ async function save(storage: DurableObjectStorage, record: AvailabilityRecord, b
 async function confirm(storage: DurableObjectStorage, revision: string, rebuilt: Record<string, unknown>, now: number): Promise<AuthorityConfirm> {
   const seen = await snapshot(storage, {}, now);
   if (revision !== seen.revision) return { state: "changed" };
+  if (!seen.active && Object.keys(await stillPending(storage, now)).length) return { state: "settling" };
   const next: Record<string, Held> = {};
   for (const record of AVAILABILITY_RECORDS) {
     const held = seen.records[record];
@@ -149,7 +166,7 @@ export async function handleAvailabilityAuthority(storage: DurableObjectStorage,
     return Response.json(await confirm(storage, String(body.revision ?? ""), (body.rebuilt ?? {}) as Record<string, unknown>, now));
   const record = body.record as AvailabilityRecord;
   if (!AVAILABILITY_RECORDS.includes(record)) return new Response("Unknown record", { status: 400 });
-  if (action === "availability-note") return Response.json(await note(storage, record, now));
+  if (action === "availability-note") return Response.json(await note(storage, record, String(body.id ?? ""), body.finished === true, now));
   if (action !== "availability-save") return new Response("Unknown action", { status: 400 });
   if (!isUsableAvailabilityRecord(record, body.value)) return new Response("Unusable record", { status: 400 });
   return Response.json(await save(storage, record, String(body.base ?? NEVER), body.value, now));

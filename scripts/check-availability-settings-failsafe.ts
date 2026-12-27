@@ -31,9 +31,9 @@ import { saveA2aQuoteRequest } from "../workers/addresses/src/a2a-quote-store";
 import { checkWhatsAppAvailability } from "../workers/addresses/src/whatsapp-handlers";
 import worker from "../workers/addresses/src/index";
 import { handleQuoteCalculateRequest } from "../workers/addresses/src/quote-handlers";
-import { FENCE_STALE_MS, FENCE_TICK_MS, SETTLE_MS } from "../workers/addresses/src/availability-authority";
+import { FENCE_STALE_MS, FENCE_TICK_MS, PENDING_MS, SETTLE_MS } from "../workers/addresses/src/availability-authority";
 import { BookingReservations, reservationLedger } from "../workers/addresses/src/booking-reservations-do";
-import { defaultSmartOpsState, getSmartOpsState } from "../workers/addresses/src/smart-ops-store";
+import { defaultSmartOpsState, getSmartOpsState, saveSmartOpsState } from "../workers/addresses/src/smart-ops-store";
 import { fictionalCustomer } from "./fixtures/fictional-customers";
 import { QuoteLeadCoordinator } from "../workers/addresses/src/quote-lead-coordinator";
 
@@ -252,6 +252,7 @@ async function main() {
   };
   /** He presses "These are right" on the list the dashboard shows him. */
   const confirm = async (seen?: Review, setAgain = false) => owner({ action: "confirm_availability", token: (seen ?? (await reviewNow())).token, setAgain });
+  const reviewOrNull = async () => (await dashboard()).review;
   const offer = (value: string) => {
     (env as Record<string, unknown>).AVAILABILITY_RECORD = value;
     connectAvailabilityAuthority(env);
@@ -659,19 +660,14 @@ async function main() {
             stale.clear();
             await reviewNow();
             await pass(SETTLE_MS);
-            // The closures cannot be written: not switched on, and bookings carry on.
-            failPut = (key) => key === SETTINGS;
-            assert.equal((await confirm()).status, 503);
-            failPut = () => false;
-            assert.doesNotMatch(data.get(SETTINGS)!, /closed-to-earlier-versions/);
-            assert.equal((await reviewNow()).phase, "offer", "still only offered");
-            // The record fails at the last step: the closures are taken out again.
+            // The record refuses at the last step: nothing has been written, and it is still only offered.
             const real = instance("availability-settings").run;
             const realFetch = real.fetch.bind(real);
+            const before = data.get(SETTINGS);
             real.fetch = async (request: Request) => (request.url.endsWith("/availability-confirm") ? Response.json({ state: "changed" }) : realFetch(request));
             assert.equal((await confirm()).status, 409);
             real.fetch = realFetch;
-            assert.doesNotMatch(data.get(SETTINGS)!, /closed-to-earlier-versions/);
+            assert.equal(data.get(SETTINGS), before);
             assert.equal((await reviewNow()).phase, "offer");
           }
           // The coordinator cannot be reached: it cannot be told whether the record is on, so no payment, and no save.
@@ -681,6 +677,146 @@ async function main() {
           failing = () => false;
           await blocked("and back");
         }
+      // Dot's fourth review: switching on while a save is on its way to the ordinary store.
+      type Put = (k: string, v: string) => Promise<void>;
+      const closesIt = (record: string) => (record === RULES ? owner({ action: "quick_block", kind: "rest_of_today" }) : owner({ action: "add", startLocal: `${DAY}T12:00`, endLocal: `${DAY}T23:59`, mode: "no_availability" }, "/owner/booking-settings"));
+      const notSwitchedOn = async () => {
+        await set("none");
+        forgetRecord();
+        for (const each of RECORDS) data.set(each, openRecord(each, at()));
+        newInstance();
+        await reviewNow();
+        await pass(SETTLE_MS);
+      };
+      let switches = 0;
+      for (const record of RECORDS) {
+        // The save has announced itself and is slow; he presses "switch it on" meanwhile, at once and minutes later.
+        await notSwitchedOn();
+        const put = (store as unknown as { put: Put }).put;
+        let reached = () => {};
+        let release = () => {};
+        const started = new Promise<void>((resolve) => (reached = resolve));
+        const held = new Promise<void>((resolve) => (release = resolve));
+        (store as unknown as { put: Put }).put = async (k, v) => { reached(); await held; return put(k, v); };
+        const slow = closesIt(record);
+        await started;
+        for (const wait of [0, SETTLE_MS, 5 * 60_000]) {
+          await pass(wait);
+          assert.equal((await confirm()).status, 503, `${wait} ms into a slow save`);
+        }
+        release();
+        assert.equal((await slow).status, 200);
+        (store as unknown as { put: Put }).put = put;
+        await reviewNow();
+        await pass(SETTLE_MS);
+        assert.equal((await reviewNow()).blocks.length, 1, "his block is on the list");
+        assert.equal((await confirm()).status, 200);
+        await blocked("and applies");
+        assert.match(data.get(SETTINGS)!, /closed-to-earlier-versions/);
+        switches += 1;
+
+        // The save stopped half way, before or after it was written. He is not told that it was saved.
+        for (const written of [false, true]) {
+          await notSwitchedOn();
+          const plainPut = (store as unknown as { put: Put }).put;
+          (store as unknown as { put: Put }).put = async (k, v) => { if (written) await plainPut(k, v); failing = (key) => key === RECORD; throw new Error("isolated interruption"); };
+          assert.equal((await closesIt(record)).status, 503);
+          (store as unknown as { put: Put }).put = plainPut;
+          failing = () => false;
+          await reviewNow();
+          await pass(SETTLE_MS);
+          assert.equal((await confirm()).status, 503, "not while it may still be on its way");
+          await pass(PENDING_MS);
+          assert.equal((await reviewNow()).blocks.length, written ? 1 : 0, "the list shows what was really written");
+          assert.equal((await confirm()).status, 200);
+          await (written ? blocked : open)("as listed");
+          switches += 1;
+        }
+
+        // A save at every moment of the switch itself, from another phone: reported as saved only if it is there.
+        for (let step = 0; step < 40; step += 1) {
+          await notSwitchedOn();
+          const listed = await reviewNow();
+          const switching = confirm(listed);
+          for (let i = 0; i < step * 3; i += 1) await Promise.resolve();
+          const [on, saved] = await Promise.all([switching, closesIt(record)]);
+          assert.ok([200, 409, 503].includes(on.status) && [200, 409, 503].includes(saved.status));
+          if ((await dashboard()).review !== null) {
+            await pass(SETTLE_MS);
+            assert.equal((await confirm()).status, 200);
+          }
+          assert.equal((await reviewOrNull()) as unknown, null);
+          const there = (await getSmartOpsState(store)).rules.length + (await getBookingSettings(store)).unavailablePeriods.length;
+          assert.equal(there, saved.status === 200 ? 1 : 0, `step ${step}: ${on.status} ${saved.status}`);
+          await (saved.status === 200 ? blocked : open)(`step ${step}`);
+          assert.match(data.get(SETTINGS)!, /closed-to-earlier-versions/, "and the closures are there");
+          switches += 1;
+        }
+
+        // The answer to his confirmation is lost: it is on, the page has nothing more to confirm, and the closures go in.
+        await notSwitchedOn();
+        const listed = await reviewNow();
+        const real = instance("availability-settings").run;
+        const realFetch = real.fetch.bind(real);
+        real.fetch = async (request: Request) => { const res = await realFetch(request); if (request.url.endsWith("/availability-confirm")) throw new Error("isolated lost answer"); return res; };
+        assert.equal((await confirm(listed)).status, 503);
+        real.fetch = realFetch;
+        assert.equal(await reviewOrNull(), null);
+        assert.match(data.get(SETTINGS)!, /closed-to-earlier-versions/);
+        assert.equal((await closesIt(record)).status, 200);
+        await blocked("saves go to the record");
+
+        // The closures cannot be written: it is on all the same, and the five-minute job puts them in.
+        await notSwitchedOn();
+        failPut = (key) => key === SETTINGS;
+        assert.equal((await confirm()).status, 200);
+        failPut = () => false;
+        assert.doesNotMatch(data.get(SETTINGS)!, /closed-to-earlier-versions/);
+        assert.equal((await closesIt(record)).status, 200);
+        await blocked("on");
+        await worker.scheduled({ cron: "*/5 * * * *", scheduledTime: now } as never, env, ctx);
+        await Promise.allSettled(waiting.splice(0));
+        assert.match(data.get(SETTINGS)!, /closed-to-earlier-versions/);
+        loseRecord();
+        newInstance();
+        await unchecked("the second witness knows that it is on");
+
+        // Forward recovery: the record lost, set up again from what the mirror holds, without losing a block.
+        await set(record === RULES ? "quick" : "saved");
+        forgetRecord();
+        offer("required");
+        newInstance();
+        await unchecked("lost");
+        const kept = await reviewNow();
+        assert.deepEqual([kept.phase, kept.blocks.length, kept.incomplete], ["paused", 1, false]);
+        await pass(SETTLE_MS);
+        assert.equal((await confirm()).status, 200);
+        await blocked("recovered with his block");
+
+        // Released without its coordinator: refused whatever the setting says, and nothing is saved in the ordinary store.
+        for (const value of ["0", "1", "required"]) {
+          await set("none");
+          const time = nextTime();
+          const was = data.get(record);
+          store = { ...storage };
+          const bare = { TRACKING_STORE: store, AVAILABILITY_RECORD: value };
+          connectAvailabilityAuthority(bare);
+          await assert.rejects(readAvailabilityRecord(store, record), { name: "AvailabilitySettingsUnreadableError" }, value);
+          await assert.rejects(readAvailabilityRecord(store, record, "latest"), { name: "AvailabilitySettingsUnreadableError" }, value);
+          await assert.rejects(saveSmartOpsState(store, defaultSmartOpsState()), { name: "AvailabilityNotSavedError" }, value);
+          assert.equal(data.get(record), was);
+          const ns = (env as Record<string, unknown>).QUOTE_LEAD_COORDINATOR;
+          const quote = await quoteFor(DAY, time, SALOON_VEHICLE);
+          Object.assign(env as object, bare, { QUOTE_LEAD_COORDINATOR: undefined });
+          assert.equal((await pay(DAY, time, SALOON_VEHICLE, quote)).outcome, "refused", value);
+          (env as Record<string, unknown>).QUOTE_LEAD_COORDINATOR = ns;
+        }
+      }
+      // The live configuration always gives the Worker its coordinator, and one of the three settings.
+      const live = readFileSync("workers/addresses/wrangler.toml", "utf8").split(/^\[env\./m)[0]!;
+      assert.match(live, /\[\[durable_objects\.bindings\]\]\s*\nname = "QUOTE_LEAD_COORDINATOR"\s*\nclass_name = "QuoteLeadCoordinator"/);
+      assert.match(live, /^AVAILABILITY_RECORD = "(0|1|required)"$/m);
+      console.log(`OK  ${switches} switch-ons with a save under way: no saved block lost, no closure removed`);
       // Dot's third review: a block the mirror never got, "0" put back, then the record unreachable.
       for (const provider of ["SumUp", "Stripe"])
         for (const back of [false, true])

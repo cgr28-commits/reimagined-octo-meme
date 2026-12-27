@@ -103,7 +103,8 @@ async function tried<T>(run: () => Promise<T>): Promise<T> {
   }
 }
 
-type Authority = { ns: DurableObjectNamespace; offered: boolean; required: boolean };
+/** `ns` is missing only when the Worker was released without its coordinator: then nothing is known, and all is refused. */
+type Authority = { ns?: DurableObjectNamespace; offered: boolean; required: boolean };
 const authorities = new WeakMap<object, Authority>();
 /** Stores whose record is known to be on. It never goes off. */
 const active = new WeakSet<object>();
@@ -118,7 +119,8 @@ export function neverConnectAvailability(store: KVNamespace): void {
 /** Called wherever the Worker starts work, so every later read or save of this store goes through the one record. */
 export function connectAvailabilityAuthority(env: object): void {
   const { TRACKING_STORE, QUOTE_LEAD_COORDINATOR, AVAILABILITY_RECORD } = env as AuthorityEnv;
-  if (TRACKING_STORE && QUOTE_LEAD_COORDINATOR && !readOnly.has(TRACKING_STORE))
+  // The live configuration always has this setting, so with it a missing coordinator is a fault, never "not connected".
+  if (TRACKING_STORE && (QUOTE_LEAD_COORDINATOR || AVAILABILITY_RECORD !== undefined) && !readOnly.has(TRACKING_STORE))
     authorities.set(TRACKING_STORE, { ns: QUOTE_LEAD_COORDINATOR, offered: AVAILABILITY_RECORD === "1" || AVAILABILITY_RECORD === "required", required: AVAILABILITY_RECORD === "required" });
 }
 
@@ -171,6 +173,7 @@ const readMirrors = async (store: KVNamespace): Promise<Mirrors> => {
  */
 async function readRecord(store: KVNamespace, authority: Authority, mirrors: Mirrors): Promise<AuthoritySnapshot> {
   const { ns, required } = authority;
+  if (!ns) throw new Error("the coordinator is not connected");
   const body = { mirrors: Object.fromEntries(AVAILABILITY_RECORDS.map((record) => [record, mirrors[record].read])) };
   const [first, fence] = await Promise.all([call<AuthoritySnapshot>(ns, "snapshot", body), call<{ intact: boolean; on: boolean }>(ns, "fence")]);
   // Any one of these shows that he switched it on. If the record itself does not, it was lost: nothing is confirmed.
@@ -184,6 +187,8 @@ async function readRecord(store: KVNamespace, authority: Authority, mirrors: Mir
   }
   // The record was lost: it is told again that it is on, still with nothing confirmed.
   if (on && !now.active) await call(ns, "on");
+  // And the second witness, if it was put up before he switched it on.
+  if (on && fence.intact && !fence.on) await call(ns, "arm", { on });
   if (on) active.add(store);
   return { ...now, active: on };
 }
@@ -250,14 +255,22 @@ export async function saveAvailabilityRecord<T extends { updatedAt: string }>(st
     return value;
   };
   if (!authority) return plain();
+  const { ns } = authority;
+  if (!ns) throw new AvailabilityNotSavedError("unreachable");
   let answer: AuthoritySave;
   try {
     // The save itself is not repeated: if the answer was lost the save may have been made, and he is asked to look again.
     if (!active.has(store) && !(await readIfOn(store, authority, await readMirrors(store)))) {
-      const noted = await call<{ active: boolean }>(authority.ns, "note", { record });
-      if (!noted.active) return plain();
+      const id = crypto.randomUUID();
+      if (!(await call<{ active: boolean }>(ns, "note", { record, id })).active)
+        try {
+          return await plain();
+        } finally {
+          // If this does not arrive, he can switch the record on a quarter of an hour later.
+          await call(ns, "note", { record, id, finished: true }).catch(() => undefined);
+        }
     }
-    answer = await call<AuthoritySave>(authority.ns, "save", { record, base, value });
+    answer = await call<AuthoritySave>(ns, "save", { record, base, value });
   } catch (error) {
     console.warn(JSON.stringify({ event: "availability_save_failed", record, error: String(error) }));
     throw new AvailabilityNotSavedError("unreachable");
@@ -346,7 +359,7 @@ async function review(store: KVNamespace, describe: (now: Shown, before: Partial
     },
     revision: seen.revision,
     rebuilt,
-    ns: authority.ns,
+    ns: authority.ns!, // readRecord throws without it
   };
 }
 
@@ -363,36 +376,25 @@ export async function confirmAvailability(
   describe: (now: Shown, before: Partial<Shown>) => Described,
   complete: (record: AvailabilityRecord, shown: unknown) => unknown,
 ): Promise<void> {
-  let answer: AuthorityConfirm | undefined;
-  /** The stored settings before the closures were added, to put back if the switch then fails. */
-  let undo: string | null = null;
+  let answer: AuthorityConfirm;
   try {
     const seen = await review(store, describe);
     if (!seen || input.token !== seen.review.token) throw new AvailabilityNotSavedError("conflict");
     if (seen.review.incomplete && input.setAgain !== true) throw new AvailabilityNotSavedError("incomplete");
     if (Date.now() < Date.parse(seen.review.readyAt)) throw new AvailabilityNotSavedError("settling");
-    // The closures come first. If they cannot be written the record is not switched on.
-    const settings = await readMirror(store, "booking:settings");
-    if (settings.read === "unreadable") throw new Error("the store cannot be read");
     const rebuilt = Object.fromEntries(Object.entries(seen.rebuilt).map(([record, shown]) => [record, complete(record as AvailabilityRecord, shown)]));
-    if (!settings.closed) {
-      undo = settings.text;
-      const value = typeof settings.read === "object" && isUsableAvailabilityRecord("booking:settings", settings.read.value) ? settings.read.value : (rebuilt["booking:settings"] as SavedRecord);
-      await tried(() => store.put("booking:settings", mirrorText("booking:settings", value), { expirationTtl: 60 * 60 * 24 * 365 * 5 }));
-    }
+    // One step, in one place. Nothing is written to the ordinary store before it, so there is nothing to undo.
     answer = await call<AuthorityConfirm>(seen.ns, "confirm", { revision: seen.revision, rebuilt });
-    if (answer.state === "confirmed") await call(seen.ns, "arm", { on: true }).catch(() => undefined);
   } catch (error) {
     if (error instanceof AvailabilityNotSavedError) throw error;
+    // If only the answer was lost it is confirmed all the same: the page then shows nothing more to confirm.
     console.warn(JSON.stringify({ event: "availability_confirm_failed", error: String(error) }));
     throw new AvailabilityNotSavedError("unreachable");
   }
-  if (answer.state !== "confirmed") {
-    if (undo !== null) await store.put("booking:settings", undo, { expirationTtl: 60 * 60 * 24 * 365 * 5 }).catch(() => undefined);
-    throw new AvailabilityNotSavedError(answer.state === "changed" ? "conflict" : answer.state);
-  }
+  if (answer.state !== "confirmed") throw new AvailabilityNotSavedError(answer.state === "changed" ? "conflict" : answer.state);
   active.add(store);
   console.log(JSON.stringify({ event: "availability_confirmed" }));
+  // The closures for earlier versions go in with the mirror. If they cannot be written now, the five-minute job does it.
   await keepAvailabilityMirror(store);
 }
 

@@ -14,8 +14,16 @@ Once the owner has switched the record on, it alone decides whether a time can b
 
 ## What enforces rule 1
 
-- **Earlier versions close themselves.** The mirror of the saved periods carries three closures to the end of 2099 (owner, 7-Seater, Business Class). An earlier version obeys them and refuses the time. This version leaves them out when it reads. They must not be deleted by hand.
+- **Earlier versions close themselves, but not at once.** KV can answer with the old record for about a minute after the closures are written, and longer if the write failed (`availability_mirror_failed` in the log; the five-minute job tries again). In that time an earlier version could still take a payment. The mirror of the saved periods carries three closures to the end of 2099 (owner, 7-Seater, Business Class). An earlier version obeys them and refuses the time. This version leaves them out when it reads. They must not be deleted by hand.
 - **The fence** notices an earlier version that was live for longer than one 30-second tick. Online payment then stays closed until the owner confirms. It is **not** proof for less than one tick, so rule 1 still stands.
+
+These two make a mistake safer. Neither is a guarantee. There is no block in the deploy workflow: adding one is a separate decision for the owner.
+
+## Recovery
+
+The way back is always forward: deploy any later version that contains the record, with the same setting. If the record itself is lost, payment stays closed. The owner is shown the blocks and settings that the mirror still holds, puts back anything missing, and confirms. Nothing has to be restored by hand first.
+
+If the Worker is released without its `QUOTE_LEAD_COORDINATOR` binding, all online payment and all saves are refused, whatever the setting says. The fail-safe test checks that the live configuration has the binding.
 
 ## Steps
 
@@ -23,7 +31,7 @@ Once the owner has switched the record on, it alone decides whether a time can b
 | --- | --- | --- | --- |
 | 1. Release | `"0"` | The ordinary store, as before | Only while the settings or the coordinator cannot be reached |
 | 2. Offer | `"1"` | The same, until he presses "switch it on" | The same |
-| He switches it on | `"1"` | The record | Also whenever the record is not confirmed, and while his diary cannot be read |
+| He switches it on (not within two minutes of a save, or 15 minutes of a save that was interrupted) | `"1"` | The record | Also whenever the record is not confirmed, and while his diary cannot be read |
 | 3. Keep | `"required"` | The record, even if every sign that it is on were lost | The same |
 
 Before step 1: rehearse on the isolated staging Worker (no live data, customers or paid plan change) and record the alarm and Durable Object use and the time added to checkout.
