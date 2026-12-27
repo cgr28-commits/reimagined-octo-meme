@@ -4,7 +4,7 @@
  *
  * Only the payment step uses this. It does not prove that what was read is up to date: the store can answer with the
  * previous record for about a minute after a save. A record that is missing altogether still counts as "nothing
- * saved", as before, because it cannot be told apart from one that was never made.
+ * saved", as before, because it cannot be told apart from one that was never made. (Nor can a saved JSON null.)
  */
 import { normalizeUnavailablePeriod } from "../shared/booking-notice";
 import { normalizeSmartAvailabilityException, normalizeSmartAvailabilityRule } from "../shared/smart-availability";
@@ -38,13 +38,15 @@ const COMPLETE: Record<string, (saved: Record<string, unknown>) => boolean> = {
   "booking:settings": (s) => readable(s.unavailablePeriods, normalizeUnavailablePeriod),
 };
 
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+
 /** The same store for the payment step: a read that fails is tried twice more. A read that works takes no longer. */
 export function paymentStore(store: KVNamespace): KVNamespace {
   const get = async (key: string, ...rest: unknown[]) => {
     for (let attempt = 0; ; attempt += 1) {
       try {
         const value: unknown = await (store.get as (...args: unknown[]) => Promise<unknown>).call(store, key, ...rest);
-        if (value && typeof value === "object" && COMPLETE[key] && !COMPLETE[key](value as Record<string, unknown>)) throw new AvailabilityUnknownError(`${key} is damaged`);
+        if (value !== null && COMPLETE[key] && !(isRecord(value) && COMPLETE[key](value))) throw new AvailabilityUnknownError(`${key} is damaged`);
         return value;
       } catch (error) {
         if (attempt < RETRY_AFTER_MS.length && !(error instanceof AvailabilityUnknownError)) {

@@ -19,6 +19,7 @@ import { saveA2aQuoteRequest } from "../workers/addresses/src/a2a-quote-store";
 import worker from "../workers/addresses/src/index";
 import { handleQuoteCalculateRequest } from "../workers/addresses/src/quote-handlers";
 import { BookingReservations, reservationLedger } from "../workers/addresses/src/booking-reservations-do";
+import { createPersonalQuote, getPersonalQuoteReservation } from "../workers/addresses/src/personal-quote-store";
 import { savePaidBookingRecord } from "../workers/addresses/src/paid-booking-store";
 import { defaultSmartOpsState, getSmartOpsState } from "../workers/addresses/src/smart-ops-store";
 import { fictionalCustomer } from "./fixtures/fictional-customers";
@@ -281,12 +282,30 @@ async function main() {
       ...["{not json", JSON.stringify({ ...defaultSmartOpsState(), rules: null }), JSON.stringify({ ...defaultSmartOpsState(), rules: {} }), JSON.stringify({ ...defaultSmartOpsState(), rules: [null] }), JSON.stringify({ ...defaultSmartOpsState(), rules: [{ ...rule, endLocal: "later" }] }), JSON.stringify({ ...defaultSmartOpsState(), exceptions: ["x"] })].map((text): [string, string] => [RULES, text]),
       ...["{not json", JSON.stringify({ unavailablePeriods: null }), JSON.stringify({ unavailablePeriods: "none" }), JSON.stringify({ unavailablePeriods: [{ ...period, endLocal: undefined }] })].map((text): [string, string] => [SETTINGS, text]),
     ];
-    for (const [record, text] of damaged) {
+    // Not a record at all (Dot's review of #1349): it loads as "nothing saved".
+    for (const text of ['"text"', '""', "1", "0", "true", "false", "[]", `[${JSON.stringify(rule)}]`]) damaged.push([RULES, text], [SETTINGS, text]);
+    for (const name of ["SumUp", "Stripe"])
+      for (const [record, text] of damaged) {
+        provider(name);
+        const time = nextTime();
+        await set("none");
+        const quote = await quoteFor(DAY, time, SALOON_VEHICLE);
+        const good = data.get(record)!;
+        data.set(record, text);
+        const pages = paymentPages;
+        const result = await pay(DAY, time, SALOON_VEHICLE, quote);
+        assert.deepEqual([result.code, result.status, paymentPages, requests()], [UNKNOWN, 409, pages, 0], `${name} ${record} ${text}`);
+        // Put right: the same customer, same booking, is not locked out.
+        data.set(record, good);
+        assert.equal((await pay(DAY, time, SALOON_VEHICLE, quote)).outcome, "payment page", `${name} ${record} ${text}, put right`);
+      }
+    provider("SumUp");
+    // As before: a record from before these lists existed.
+    for (const [record, text] of [[RULES, JSON.stringify({ config: defaultSmartOpsState().config })], [SETTINGS, JSON.stringify({ minimumBookingNoticeHours: 2 })]] as const) {
       const time = nextTime();
       await set("none");
-      const quote = await quoteFor(DAY, time, SALOON_VEHICLE);
       data.set(record, text);
-      assert.equal((await pay(DAY, time, SALOON_VEHICLE, quote)).code, UNKNOWN, `${record} ${text}`);
+      assert.equal((await pay(DAY, time, SALOON_VEHICLE, await quoteFor(DAY, time, SALOON_VEHICLE))).outcome, "payment page", `${record} without its lists`);
     }
     for (const [record, saved] of [[RULES, { ...defaultSmartOpsState(), rules: [rule] }], [SETTINGS, { unavailablePeriods: [period], minimumBookingNoticeHours: 2 }]] as const) {
       const time = nextTime();
@@ -379,7 +398,28 @@ async function main() {
       const res = await worker.fetch(new Request("https://worker.test/payments", { method: "POST", headers: { "Content-Type": "application/json", Origin: ORIGIN }, body: JSON.stringify({ a2aQuoteToken: "test-token", booking, description: "x", redirectUrl: `${ORIGIN}/booking-confirmed/` }) }), env, ctx);
       assert.deepEqual([((await res.json()) as { code?: string }).code, paymentPages], [UNKNOWN, before]);
     }
-    console.log("OK  refused in the same way");
+    for (const name of ["SumUp", "Stripe"]) {
+      provider(name);
+      await set("none");
+      // A single-use personal quote, both ways: refused without using it up, then paid for with the same details.
+      const made = await createPersonalQuote(store, { customerName: customer.name, agreedAmount: 80, singleUse: true, expiresOn: "2099-01-01", pickupLabel: HOME.address, dropoffLabel: "4 Sample Avenue, Bangor BT20 3AA" });
+      const booking = { estimatedPrice: "£160.00", customerName: customer.name, customerEmail: customer.email, mobileNumber: customer.mobile, pickupLabel: HOME.address, dropoffLabel: "4 Sample Avenue, Bangor BT20 3AA", tripLabel: "Private transfer", tripDate: DAY, tripTime: "18:00", returnJourney: true, returnDate: NEXT_DAY, returnTime: "15:00", passengers: 1, suitcases: 1, vehicle: SALOON_VEHICLE, isAirportTrip: false, isFromAirport: false, termsAcceptedAt: new Date().toISOString() };
+      const send = async () => {
+        const res = await worker.fetch(new Request("https://worker.test/payments", { method: "POST", headers: { "Content-Type": "application/json", Origin: ORIGIN }, body: JSON.stringify({ personalQuoteCode: made.code, amount: 160, booking, description: "x", redirectUrl: `${ORIGIN}/booking-confirmed/` }) }), env, ctx);
+        await Promise.all(waiting.splice(0));
+        return { status: res.status, body: (await res.json()) as { code?: string; paymentUrl?: string } };
+      };
+      const before = paymentPages;
+      failReads(1, Infinity, isRecord);
+      const refused = await send();
+      assert.deepEqual([refused.status, refused.body.code, paymentPages, requests()], [409, UNKNOWN, before, 0], `${name}: ${JSON.stringify(refused)}`);
+      assert.equal(await getPersonalQuoteReservation(store, made.code), null, "the quote is not marked as being paid for");
+      failing = () => false;
+      const again = await send();
+      assert.ok(again.status === 200 && again.body.paymentUrl && paymentPages === before + 1, `${name}: ${JSON.stringify(again)}`);
+    }
+    provider("SumUp");
+    console.log("OK  refused in the same way; a single-use personal quote (both ways) is not used up, and can be paid for next time");
 
     console.log("\n=== Nothing else changes ===");
     {
