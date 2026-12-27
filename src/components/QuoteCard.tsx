@@ -6593,7 +6593,7 @@ function QuoteCard({
 
     if (quoteStep === 1) {
       if (currentPositioningBlock()) {
-        scrollQuoteStage("customer-smart-availability-blocked");
+        scrollQuoteStage("quote-positioning-blocked");
         return;
       }
       // Which fare the customer went on with from the quote screen's Smart Journey offer (null: the normal Book).
@@ -8545,23 +8545,7 @@ function QuoteCard({
               id="customer-smart-availability-blocked"
               className="scroll-mt-44 md:scroll-mt-28"
             >
-              <CustomerSmartAvailabilityBlocked
-                message={
-                  isCustomerSmartAvailabilityBlockMessage(paymentError)
-                    ? paymentError
-                    : CUSTOMER_SMART_AVAILABILITY_UNAVAILABLE_MESSAGE
-                }
-                requestedTripTime={availabilityBlock.leg === "return" ? returnTime : tripTime}
-                alternativeTimes={availabilityAlternatives}
-                nextAvailableTime={availabilityBlock.forTrip === availabilityTripKey() ? availabilityBlock.next : null}
-                nextTimeIsLanding={matchServedAirportCode(availabilityBlock.leg === "return" ? dropoffLabel : pickupLabel) !== null}
-                blockedLeg={availabilityBlock.leg}
-                dayFull={availabilityBlock.dayFull}
-                onSelectAlternative={(option) => void handleSelectAvailabilityAlternative(option)}
-                onChooseAnotherTime={handleChooseAnotherTime}
-                onChooseAnotherDate={handleChooseAnotherDate}
-                selectingTime={selectingAlternativeTime}
-              />
+              {renderAvailabilityBlockedPanel()}
             </div>
           ) : null}
 
@@ -9054,9 +9038,9 @@ function QuoteCard({
         }}
         disabled={
           submitted ||
-          currentPositioningBlock() ||
           !quoteChoicesReady ||
           (presentation === "homepage" ? false : scheduleUpFront && !isScheduleComplete) ||
+          currentPositioningBlock() ||
           (instantPriceExpected && !mayPaintNumericFare) ||
           (isEnquiryOnly ||
           isManualQuoteJourney ||
@@ -9894,16 +9878,32 @@ function QuoteCard({
     );
   }
 
+  function renderAvailabilityBlockedPanel(positioningOnly = false) {
+    return (
+      <CustomerSmartAvailabilityBlocked
+        message={
+          positioningOnly ? DUBLIN_POSITIONING_MESSAGE : isCustomerSmartAvailabilityBlockMessage(paymentError)
+            ? paymentError
+            : CUSTOMER_SMART_AVAILABILITY_UNAVAILABLE_MESSAGE
+        }
+        requestedTripTime={availabilityBlock.leg === "return" ? returnTime : tripTime}
+        alternativeTimes={positioningOnly ? [] : availabilityAlternatives}
+        nextAvailableTime={!positioningOnly && availabilityBlock.forTrip === availabilityTripKey() ? availabilityBlock.next : null}
+        nextTimeIsLanding={matchServedAirportCode(availabilityBlock.leg === "return" ? dropoffLabel : pickupLabel) !== null}
+        blockedLeg={availabilityBlock.leg}
+        dayFull={!positioningOnly && availabilityBlock.dayFull}
+        onSelectAlternative={(option) => void handleSelectAvailabilityAlternative(option)}
+        onChooseAnotherTime={handleChooseAnotherTime}
+        onChooseAnotherDate={handleChooseAnotherDate}
+        selectingTime={selectingAlternativeTime}
+      />
+    );
+  }
+
   function renderPositioningBlock() {
     return currentPositioningBlock() ? (
-      <div id="customer-smart-availability-blocked" className="scroll-mt-44 md:scroll-mt-28">
-        <CustomerSmartAvailabilityBlocked
-          message={DUBLIN_POSITIONING_MESSAGE}
-          requestedTripTime={availabilityBlock.leg === "return" ? returnTime : tripTime}
-          blockedLeg={availabilityBlock.leg}
-          onChooseAnotherTime={handleChooseAnotherTime}
-          onChooseAnotherDate={handleChooseAnotherDate}
-        />
+      <div id="quote-positioning-blocked" className="scroll-mt-44 md:scroll-mt-28">
+        {renderAvailabilityBlockedPanel(true)}
       </div>
     ) : null;
   }

@@ -299,7 +299,7 @@ export async function newDublinPositioningGate(input: {
   occupied?: SmartOccupiedJob[];
   settings?: Awaited<ReturnType<typeof getBookingSettings>>;
 }): Promise<CustomerSmartAvailabilityGate | null> {
-  const now = input.now ?? new Date();
+  const now = input.now ?? new Date(Date.now());
   // Avoid any extra reads on other routes or journeys clearly beyond even the maximum buffer.
   const possible = nearDublinPositioningLegs(input.booking, now, 90);
   if (!possible.length) return null;
