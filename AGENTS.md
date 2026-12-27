@@ -124,8 +124,21 @@ existing H2, URL or canonical changes. Three things only:
 before/after wording and the live date are recorded in pull request #1345, so the change can be measured in Search Console.
 The plan the owner sent with his decision: one controlled release, independent review and testing before publication, then
 four weeks without SEO changes to these four pages so the result can be measured. Site-wide template wording, policy
-statements and every other page's content are unchanged. The wider freeze and the 7 January review stay in place for every
-other proposal, and #1116 stays on hold.
+statements and every other page's content are unchanged, apart from the one correction below. The wider freeze and the
+7 January review stay in place for every other proposal, and #1116 stays on hold.
+
+**Dublin Airport collection wording, in the same release (owner, 27 Dec 2026; approach decided by Dot at the owner's
+request):** every Dublin Airport passenger is met in Arrivals (owner, Oct 2026, confirmed 27 Dec 2026: "Dublin airport met
+in arrivals"), which the booking emails already say. Two website passages said otherwise. Pull request #1345 corrects them
+in a separate factual commit, and nothing else:
+- The last sentence of the route pages' "Vehicles, luggage and airport access" paragraph, on the 32 Dublin Airport route
+  pages only: "At Dublin Airport, Saloon, Estate and 7 Seater passengers are met by their driver in Arrivals at Terminal 1
+  or Terminal 2." Every other airport's route pages keep "use the agreed airport pickup point".
+- One passage of the Dublin Airport guide (`/airports/dublin/`), which keeps its warning not to go to the public taxi rank.
+Only Business Class and the paid Meet & Greet add the name board. No title, meta description, H1, H2, URL, canonical, FAQ
+or structured data changes come with this correction. Not included, and each needs its own decision: the home page's
+"Business Class Meet & Greet" card, because its text also generates the WhatsApp assistant's knowledge
+(`shared/whatsapp-knowledge.ts`, Worker code); and the out-of-date example emails in `public/email-previews/`.
 
 **Concerts & Events (owner, 7–8 Dec 2026):** the freeze is lifted only for (1) the artist / tour landing
 pages the owner publishes himself from Owner Dashboard → Tour pages, and (2) the `/events/` meta description

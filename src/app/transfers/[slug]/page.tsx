@@ -398,9 +398,15 @@ export default async function TransferRoutePage({ params }: Props) {
                 : page.airport.code === "DUB"
                   ? "Applicable M1 tolls are included. Dublin Airport collections also include the pickup and parking allowance shown in your quote. Share your terminal and flight number for the collection."
                   : "Applicable airport pickup or drop-off charges are included in your fixed fare."}
-              {" "}Airport pickups include up to 60 minutes complimentary waiting. Business Class
-              airport pickups include Meet &amp; Greet with a name board and luggage assistance.
-              Saloon, Estate and 7 Seater pickups use the agreed airport pickup point.
+              {" "}
+              {/* The last sentence depends on the airport: every Dublin Airport passenger is met in Arrivals
+                  (owner, Oct 2026, confirmed 27 Dec 2026), while every other airport keeps the agreed pickup
+                  point. It is one string, so the other airports' pages render exactly as before. */}
+              {`Airport pickups include up to 60 minutes complimentary waiting. Business Class airport pickups include Meet & Greet with a name board and luggage assistance. ${
+                page.airport.code === "DUB"
+                  ? "At Dublin Airport, Saloon, Estate and 7 Seater passengers are met by their driver in Arrivals at Terminal 1 or Terminal 2."
+                  : "Saloon, Estate and 7 Seater pickups use the agreed airport pickup point."
+              }`}
             </p>
             {isFromAirport ? (
               // An arrivals page: the advice is about the landing, not a departure from the town.

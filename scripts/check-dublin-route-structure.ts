@@ -154,4 +154,29 @@ console.log("\n=== Private transfer, coach or train ===");
   console.log("OK  comparison on both airport pages, one comparison question on three pages, each in its own words");
 }
 
+console.log("\n=== Dublin Airport collections are met in Arrivals ===");
+{
+  // Owner, Oct 2026, confirmed 27 Dec 2026: every Dublin Airport passenger is met in Arrivals. The booking
+  // emails already say so (shared/airport-pickup-reminder.ts). Two website passages said otherwise and were
+  // corrected in the same release, on Dot's decision. Every other airport keeps the agreed pickup point.
+  const dublinSentence =
+    "At Dublin Airport, Saloon, Estate and 7 Seater passengers are met by their driver in Arrivals at Terminal 1 or Terminal 2.";
+  const otherAirportsSentence = "Saloon, Estate and 7 Seater pickups use the agreed airport pickup point.";
+  assert.ok(routeTemplate.includes(dublinSentence), "the route pages' vehicles paragraph has the Dublin Airport sentence");
+  assert.ok(routeTemplate.includes(otherAirportsSentence), "every other airport keeps its sentence");
+  assert.match(
+    routeTemplate,
+    /page\.airport\.code === "DUB"\s*\?\s*"At Dublin Airport, Saloon, Estate and 7 Seater passengers are met by their driver in Arrivals[^"]*"\s*:\s*"Saloon, Estate and 7 Seater pickups use the agreed airport pickup point\."/,
+    "the sentence is chosen by airport: Dublin in Arrivals, otherwise the agreed pickup point",
+  );
+  // Only the paid Meet & Greet (and Business Class) adds the name board: the standard sentence must not promise one.
+  assert.doesNotMatch(dublinSentence, /name board/i);
+
+  const airportGuide = read("src/app/airports/[slug]/page.tsx");
+  assert.match(airportGuide, /After collecting your luggage, wait\s+in Arrivals at Terminal 1 or Terminal 2, where your driver meets you\./);
+  assert.match(airportGuide, /not at the public taxi rank, so do not go there\./, "the guide still warns against the public taxi rank");
+  assert.doesNotMatch(airportGuide, /meeting point confirmed by your driver/);
+  console.log("OK  Dublin Airport route pages and the Dublin Airport guide say Arrivals; other airports unchanged");
+}
+
 console.log("\nAll Belfast ⇄ Dublin route structure checks passed.");
