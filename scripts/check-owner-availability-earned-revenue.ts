@@ -478,7 +478,7 @@ console.log("\n=== UI wiring ===");
 {
   const panel = read("src/components/OwnerSmartAvailabilityPanel.tsx");
   // The headline is drawn by the summary the page shares with the Jobs card (26 Dec 2026).
-  assert.match(panel, /<OwnerAvailabilitySummary overview=\{availability\} \/>/);
+  assert.match(panel, /<OwnerAvailabilitySummary overview=\{availability\} paymentPaused=\{review\?\.phase === "paused"\} \/>/);
   assert.match(read("src/components/OwnerAvailabilitySummary.tsx"), /\{icon\} \{overview\.headline\}/);
   assert.match(read("src/lib/owner-vehicle-availability.ts"), /OWNER_AVAILABILITY_ALL_AVAILABLE_HEADLINE = "AVAILABLE NOW"/);
   assert.match(panel, /Until…/);

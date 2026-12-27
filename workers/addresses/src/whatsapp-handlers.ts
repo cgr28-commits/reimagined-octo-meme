@@ -121,6 +121,7 @@ import type { PaidBookingDetails } from "../shared/booking-notifications";
 import { formatExpressDropOffGbp, resolveExpressDropOff } from "../shared/express-drop-off";
 import { applyOwnerMorningStart, getBookingSettings } from "./booking-settings-store";
 import { evaluateOwnerNoAvailabilityFromStore, shouldForceShortNotice } from "./short-notice-handlers";
+import { availabilityFailsClosed, AvailabilitySettingsUnreadableError } from "./availability-settings-read";
 import { enforceCustomerSmartAvailabilityGate } from "./smart-ops-handlers";
 import { createPricedQuickQuote } from "./quick-quote-handlers";
 import { answerWhatsAppQuestion } from "./whatsapp-ai";
@@ -1621,16 +1622,24 @@ type AvailabilityResult =
   | {
       ok: false;
       leg: WhatsAppJourneyLeg;
-      reason: "booked" | "closed" | "notice" | "overnight";
+      reason: "booked" | "closed" | "notice" | "overnight" | "unchecked";
       text: string;
       buttons?: WhatsAppReplyButton[];
     };
+
+const availabilityUnchecked = (leg: WhatsAppJourneyLeg): AvailabilityResult => ({
+  ok: false,
+  leg,
+  reason: "unchecked",
+  text: "Sorry, I can't check our availability just now. Please send me your pickup time again in a few minutes and I'll try again.",
+});
 
 /**
  * Same rules as the website before payment: minimum notice, owner "no availability"
  * periods, then Smart Availability against existing bookings (when switched on in the
  * owner dashboard). Each leg is checked on its own so alternative times are for that leg.
- * Fails open on errors so a storage hiccup never blocks quoting.
+ * If the owner's availability or his diary isn't known, the customer is asked to try again: no quote and no other
+ * times go out for a time that was not checked.
  */
 export async function checkWhatsAppAvailability(
   draft: WhatsAppQuoteDraft,
@@ -1723,6 +1732,7 @@ export async function checkWhatsAppAvailability(
           isFromAirport: draft.fromAirport == null ? null : outbound ? draft.fromAirport : !draft.fromAirport,
         },
       });
+      if (gate.unchecked) return availabilityUnchecked(leg);
       if (gate.blocked) {
         const buttons = buildWhatsAppAlternativeTimeButtons(leg, gate.alternativeTimes);
         return {
@@ -1754,13 +1764,15 @@ export async function checkWhatsAppAvailability(
         : null;
     return { ok: true, requestOnly: Boolean(forced?.shortNotice) };
   } catch (err) {
+    // Not known is never quoted as free (review of #1346, 27 Dec 2026).
+    if (err instanceof AvailabilitySettingsUnreadableError) return availabilityUnchecked("outbound");
     console.warn(
       JSON.stringify({
         event: "whatsapp_availability_check_failed",
         error: err instanceof Error ? err.message : String(err),
       }),
     );
-    return { ok: true, requestOnly: false };
+    return availabilityFailsClosed(store) ? availabilityUnchecked("outbound") : { ok: true, requestOnly: false };
   }
 }
 

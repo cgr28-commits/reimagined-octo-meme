@@ -15,6 +15,7 @@
  *   hold is released and the customer is emailed. The 5-minute cron stays as
  *   a backstop.
  */
+import { connectAvailabilityAuthority } from "./availability-settings-read";
 import { applyOwnerMorningStart } from "./booking-settings-store";
 import { configureStripe } from "../shared/stripe-payments";
 import { SHORT_NOTICE_RESPONSE_EXPIRED_ADMIN_MESSAGE } from "../shared/short-notice-booking";
@@ -77,6 +78,7 @@ export class ShortNoticeDecisionCoordinator {
   ) {}
 
   async fetch(request: Request): Promise<Response> {
+    connectAvailabilityAuthority(this.env);
     await applyOwnerMorningStart(this.env.TRACKING_STORE as KVNamespace | undefined);
     let body: CoordinatorBody;
     try {
@@ -128,6 +130,7 @@ export class ShortNoticeDecisionCoordinator {
     const reference = await this.state.storage.get<string>("reference");
     if (!reference || !deadlineRunner) return;
     configureStripe(this.env as never);
+    connectAvailabilityAuthority(this.env);
     await applyOwnerMorningStart(this.env.TRACKING_STORE as KVNamespace | undefined);
     // Throwing makes Cloudflare retry the alarm with backoff.
     await deadlineRunner(this.env, reference);

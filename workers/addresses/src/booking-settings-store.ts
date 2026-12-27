@@ -44,6 +44,7 @@ import {
   parseDepositCashSettingsInput,
   type DepositCashSettings,
 } from "../shared/deposit-cash";
+import { readAvailabilityRecord, saveAvailabilityRecord, type AvailabilityReadMode } from "./availability-settings-read";
 
 export type BookingSettings = {
   saveQuote: SaveQuoteSettings;
@@ -160,8 +161,9 @@ export function normalizeBookingSettings(
   };
 }
 
-export async function getBookingSettings(store: KVNamespace): Promise<BookingSettings> {
-  const raw = await store.get(BOOKING_SETTINGS_KEY, "json");
+export async function getBookingSettings(store: KVNamespace, mode?: AvailabilityReadMode): Promise<BookingSettings> {
+  // Throws when it is not known to be current: that is never the same as "no saved periods".
+  const raw = await readAvailabilityRecord(store, BOOKING_SETTINGS_KEY, mode);
   if (!raw) return defaultBookingSettings();
   return normalizeBookingSettings(raw as Partial<BookingSettings>);
 }
@@ -171,7 +173,7 @@ async function putBookingSettings(
   // ownerMorningStartTime is optional here: every other update keeps the saved value.
   settings: Omit<BookingSettings, "ownerMorningStartTime"> & { ownerMorningStartTime?: string },
 ): Promise<BookingSettings> {
-  const previous = await getBookingSettings(store);
+  const previous = await getBookingSettings(store, "latest");
   const normalized = normalizeBookingSettings({
     ...settings,
     returnOffersEnabledSince: settings.returnOffersEnabledSince === undefined
@@ -181,10 +183,8 @@ async function putBookingSettings(
     ownerMorningStartTime: settings.ownerMorningStartTime ?? previous.ownerMorningStartTime,
     updatedAt: new Date().toISOString(),
   });
-  await store.put(BOOKING_SETTINGS_KEY, JSON.stringify(normalized), {
-    expirationTtl: TTL,
-  });
-  return normalized;
+  // settings.updatedAt is the version the change was made to: if another change came first, this one is refused.
+  return saveAvailabilityRecord(store, BOOKING_SETTINGS_KEY, settings.updatedAt, normalized, { expirationTtl: TTL });
 }
 
 /** Full replace (Owner UI). Write only on explicit save. Preserves notice hours. */
@@ -192,7 +192,7 @@ export async function saveBookingSettings(
   store: KVNamespace,
   settings: BookingSettings,
 ): Promise<BookingSettings> {
-  const current = await getBookingSettings(store);
+  const current = await getBookingSettings(store, "latest");
   const periods = normalizeUnavailablePeriods(settings.unavailablePeriods).slice(0, MAX_PERIODS);
   return putBookingSettings(store, {
     unavailablePeriods: periods,
@@ -214,7 +214,7 @@ export async function saveBookingSettings(
     cardBalanceDeposit: current.cardBalanceDeposit,
     saveQuote: current.saveQuote,
     postJourneyRequests: current.postJourneyRequests,
-    updatedAt: new Date().toISOString(),
+    updatedAt: current.updatedAt,
   });
 }
 
@@ -226,7 +226,7 @@ export async function updateMinimumBookingNoticeHours(
   if (parsed == null) {
     throw new Error("Short-notice period must be a whole number of hours between 1 and 48.");
   }
-  const current = await getBookingSettings(store);
+  const current = await getBookingSettings(store, "latest");
   if (parsed <= current.minimumShortNoticeLeadHours) {
     throw new Error(
       `Short-notice period must be longer than the minimum short-notice lead time (${current.minimumShortNoticeLeadHours} hours).`,
@@ -243,7 +243,7 @@ export async function updateMinimumBookingNoticeHours(
     cardBalanceDeposit: current.cardBalanceDeposit,
     saveQuote: current.saveQuote,
     postJourneyRequests: current.postJourneyRequests,
-    updatedAt: new Date().toISOString(),
+    updatedAt: current.updatedAt,
   });
 }
 
@@ -257,7 +257,7 @@ export async function updateMinibusMinimumBookingNoticeHours(
       "7-Seater minimum booking notice must be a whole number of hours between 1 and 72.",
     );
   }
-  const current = await getBookingSettings(store);
+  const current = await getBookingSettings(store, "latest");
   return putBookingSettings(store, {
     unavailablePeriods: current.unavailablePeriods,
     minimumBookingNoticeHours: current.minimumBookingNoticeHours,
@@ -269,7 +269,7 @@ export async function updateMinibusMinimumBookingNoticeHours(
     cardBalanceDeposit: current.cardBalanceDeposit,
     saveQuote: current.saveQuote,
     postJourneyRequests: current.postJourneyRequests,
-    updatedAt: new Date().toISOString(),
+    updatedAt: current.updatedAt,
   });
 }
 
@@ -279,7 +279,7 @@ export async function updateOwnerMorningStartTime(store: KVNamespace, value: unk
   if (minutes == null) {
     throw new Error("Morning start time must be between 04:00 and 11:00, in 15-minute steps.");
   }
-  const current = await getBookingSettings(store);
+  const current = await getBookingSettings(store, "latest");
   return putBookingSettings(store, { ...current, ownerMorningStartTime: formatOwnerMorningStart(minutes) });
 }
 
@@ -288,7 +288,7 @@ let morningStartLoadedAt = 0;
 export async function applyOwnerMorningStart(store: KVNamespace | undefined, now = Date.now()): Promise<void> {
   if (!store || now - morningStartLoadedAt < 60_000) return;
   try {
-    const settings = await getBookingSettings(store);
+    const settings = await getBookingSettings(store, "mirror");
     setOwnerMorningStart(settings.ownerMorningStartTime);
     morningStartLoadedAt = now;
   } catch {
@@ -306,7 +306,7 @@ export async function updateMinimumShortNoticeLeadHours(
       "Minimum short-notice lead time must be a whole number of hours between 1 and 47.",
     );
   }
-  const current = await getBookingSettings(store);
+  const current = await getBookingSettings(store, "latest");
   if (parsed >= current.minimumBookingNoticeHours) {
     throw new Error(
       `Minimum short-notice lead time must be lower than the short-notice period (${current.minimumBookingNoticeHours} hours).`,
@@ -323,7 +323,7 @@ export async function updateMinimumShortNoticeLeadHours(
     cardBalanceDeposit: current.cardBalanceDeposit,
     saveQuote: current.saveQuote,
     postJourneyRequests: current.postJourneyRequests,
-    updatedAt: new Date().toISOString(),
+    updatedAt: current.updatedAt,
   });
 }
 
@@ -332,7 +332,7 @@ export async function updateDepositCashSettings(
   raw: unknown,
 ): Promise<BookingSettings> {
   const parsed = parseDepositCashSettingsInput(raw);
-  const current = await getBookingSettings(store);
+  const current = await getBookingSettings(store, "latest");
   return putBookingSettings(store, {
     unavailablePeriods: current.unavailablePeriods,
     minimumBookingNoticeHours: current.minimumBookingNoticeHours,
@@ -344,7 +344,7 @@ export async function updateDepositCashSettings(
     cardBalanceDeposit: current.cardBalanceDeposit,
     saveQuote: current.saveQuote,
     postJourneyRequests: current.postJourneyRequests,
-    updatedAt: new Date().toISOString(),
+    updatedAt: current.updatedAt,
   });
 }
 
@@ -358,7 +358,7 @@ export async function updateShortNoticeConfirmationWindowHours(
       "Short-notice confirmation window must be a whole number of hours between 1 and 4.",
     );
   }
-  const current = await getBookingSettings(store);
+  const current = await getBookingSettings(store, "latest");
   return putBookingSettings(store, {
     unavailablePeriods: current.unavailablePeriods,
     minimumBookingNoticeHours: current.minimumBookingNoticeHours,
@@ -370,7 +370,7 @@ export async function updateShortNoticeConfirmationWindowHours(
     cardBalanceDeposit: current.cardBalanceDeposit,
     saveQuote: current.saveQuote,
     postJourneyRequests: current.postJourneyRequests,
-    updatedAt: new Date().toISOString(),
+    updatedAt: current.updatedAt,
   });
 }
 
@@ -384,7 +384,7 @@ export async function updateCustomerPaymentWindowMinutes(
       "Customer payment window must be 15, 30, 45, 60, 90, 120, 180, or 240 minutes.",
     );
   }
-  const current = await getBookingSettings(store);
+  const current = await getBookingSettings(store, "latest");
   return putBookingSettings(store, {
     unavailablePeriods: current.unavailablePeriods,
     minimumBookingNoticeHours: current.minimumBookingNoticeHours,
@@ -396,7 +396,7 @@ export async function updateCustomerPaymentWindowMinutes(
     cardBalanceDeposit: current.cardBalanceDeposit,
     saveQuote: current.saveQuote,
     postJourneyRequests: current.postJourneyRequests,
-    updatedAt: new Date().toISOString(),
+    updatedAt: current.updatedAt,
   });
 }
 
@@ -412,7 +412,7 @@ export async function addUnavailablePeriod(
   if (!period) {
     throw new Error("Invalid unavailable period — check start/end date and time.");
   }
-  const current = await getBookingSettings(store);
+  const current = await getBookingSettings(store, "latest");
   if (current.unavailablePeriods.length >= MAX_PERIODS) {
     throw new Error(`Maximum of ${MAX_PERIODS} unavailable periods reached.`);
   }
@@ -427,7 +427,7 @@ export async function addUnavailablePeriod(
     cardBalanceDeposit: current.cardBalanceDeposit,
     saveQuote: current.saveQuote,
     postJourneyRequests: current.postJourneyRequests,
-    updatedAt: now.toISOString(),
+    updatedAt: current.updatedAt,
   });
   return { settings, period };
 }
@@ -440,7 +440,7 @@ export async function updateUnavailablePeriod(
   const now = new Date();
   const trimmedId = id.trim();
   if (!trimmedId) throw new Error("Missing period id.");
-  const current = await getBookingSettings(store);
+  const current = await getBookingSettings(store, "latest");
   const existing = current.unavailablePeriods.find((entry) => entry.id === trimmedId);
   if (!existing) throw new Error("Unavailable period not found.");
   const period = normalizeUnavailablePeriod(
@@ -468,7 +468,7 @@ export async function updateUnavailablePeriod(
     cardBalanceDeposit: current.cardBalanceDeposit,
     saveQuote: current.saveQuote,
     postJourneyRequests: current.postJourneyRequests,
-    updatedAt: now.toISOString(),
+    updatedAt: current.updatedAt,
   });
   return { settings, period };
 }
@@ -479,7 +479,7 @@ export async function deleteUnavailablePeriod(
 ): Promise<BookingSettings> {
   const trimmedId = id.trim();
   if (!trimmedId) throw new Error("Missing period id.");
-  const current = await getBookingSettings(store);
+  const current = await getBookingSettings(store, "latest");
   const next = current.unavailablePeriods.filter((entry) => entry.id !== trimmedId);
   if (next.length === current.unavailablePeriods.length) {
     throw new Error("Unavailable period not found.");
@@ -495,7 +495,7 @@ export async function deleteUnavailablePeriod(
     cardBalanceDeposit: current.cardBalanceDeposit,
     saveQuote: current.saveQuote,
     postJourneyRequests: current.postJourneyRequests,
-    updatedAt: new Date().toISOString(),
+    updatedAt: current.updatedAt,
   });
 }
 
@@ -511,7 +511,7 @@ export function bookingSettingsPublicView(settings: BookingSettings, now = new D
 
 export async function updateSaveQuoteSettings(store: KVNamespace, raw: unknown): Promise<BookingSettings> {
   const saveQuote = parseSaveQuoteSettings(raw);
-  return putBookingSettings(store, { ...await getBookingSettings(store), saveQuote });
+  return putBookingSettings(store, { ...await getBookingSettings(store, "latest"), saveQuote });
 }
 
 export async function updateCardBalanceDepositSettings(
@@ -522,11 +522,10 @@ export async function updateCardBalanceDepositSettings(
   if (typeof enabled !== "boolean") {
     throw new Error("Choose on or off for the 20% deposit.");
   }
-  const current = await getBookingSettings(store);
+  const current = await getBookingSettings(store, "latest");
   return putBookingSettings(store, {
     ...current,
     cardBalanceDeposit: { enabled },
-    updatedAt: new Date().toISOString(),
   });
 }
 
@@ -535,11 +534,10 @@ export async function updatePostJourneyRequestSettings(
   raw: unknown,
 ): Promise<BookingSettings> {
   const postJourneyRequests = parsePostJourneyRequestSettingsInput(raw);
-  const current = await getBookingSettings(store);
+  const current = await getBookingSettings(store, "latest");
   return putBookingSettings(store, {
     ...current,
     postJourneyRequests,
-    updatedAt: new Date().toISOString(),
   });
 }
 
@@ -551,7 +549,7 @@ function validOfferStart(value: unknown): string | null {
 
 export async function updateReturnOfferEmails(store: KVNamespace, enabled: unknown) {
   if (typeof enabled !== "boolean") throw new Error("Choose on or off for return offers.");
-  const current = await getBookingSettings(store);
+  const current = await getBookingSettings(store, "latest");
   return putBookingSettings(store, {
     ...current,
     returnOffersEnabledSince: enabled ? current.returnOffersEnabledSince ?? new Date().toISOString() : null,

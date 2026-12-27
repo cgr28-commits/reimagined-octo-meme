@@ -292,6 +292,7 @@ import {
   handleOwnerEmptyLegsPreview,
   handleOwnerEvaluateSmartOps,
   handleOwnerGetSmartOps,
+  keepSameAirportGap,
   handleOwnerSaveSmartOps,
   handleOwnerSmartOpsCalendar,
   isOwnerSmartOpsPath,
@@ -641,6 +642,15 @@ import {
   MINIBUS_RESOURCE_UNAVAILABLE_MESSAGE,
 } from "../shared/availability-resource";
 import { applyOwnerMorningStart, getBookingSettings } from "./booking-settings-store";
+import {
+  AVAILABILITY_UNCHECKED_CODE,
+  AVAILABILITY_UNCHECKED_MESSAGE,
+  AvailabilitySettingsUnreadableError,
+  connectAvailabilityAuthority,
+  hasAvailabilityProblems,
+  keepAvailabilityMirror,
+  reportAvailabilityProblems,
+} from "./availability-settings-read";
 import { composeWebsiteFareBreakdown } from "../shared/website-fare-breakdown";
 import { postcodeFareHasPence } from "../shared/postcode-pricing";
 import {
@@ -2272,6 +2282,16 @@ async function handleCalendarStatusRequest(
   }
 }
 
+/**
+ * A definite "no", not a server error: the payment page shows the words, keeps what the customer
+ * typed and lets them try again. A 5xx here would read as "a payment may have been taken".
+ */
+const AVAILABILITY_UNCHECKED_BODY = {
+  error: AVAILABILITY_UNCHECKED_MESSAGE,
+  code: AVAILABILITY_UNCHECKED_CODE,
+  available: false,
+};
+
 async function blockedCustomerSmartAvailabilityResponse(
   request: Request,
   env: Env,
@@ -2307,6 +2327,7 @@ async function blockedCustomerSmartAvailabilityResponse(
     previewWorkerEnforce: env.CUSTOMER_SMART_AVAILABILITY_PREVIEW_ENFORCE === "1",
     booking,
   });
+  if (availabilityGate.unchecked) return json(AVAILABILITY_UNCHECKED_BODY, 409, origin);
   if (!availabilityGate.blocked) return null;
   // Minibus conflicts stay hard blocks, including inside the 7-Seater notice window.
   const availabilityResource = availabilityResourceForVehicle(booking.vehicle);
@@ -2369,7 +2390,20 @@ async function blockedOwnerNoAvailabilityResponse(
   );
 }
 
-async function handlePaymentRequest(
+async function handlePaymentRequest(...args: Parameters<typeof preparePaymentRequest>): Promise<Response> {
+  const [, env, origin, ctx] = args;
+  try {
+    return await preparePaymentRequest(...args);
+  } catch (error) {
+    // Every read of these settings comes before a payment page or card hold is made.
+    if (error instanceof AvailabilitySettingsUnreadableError) return json(AVAILABILITY_UNCHECKED_BODY, 409, origin);
+    throw error;
+  } finally {
+    if (hasAvailabilityProblems()) ctx?.waitUntil(reportAvailabilityProblems(env));
+  }
+}
+
+async function preparePaymentRequest(
   request: Request,
   env: Env,
   origin: string | null,
@@ -5752,6 +5786,7 @@ export default {
     configureStagingRouteFixture(env as never);
     configureStripe(env);
     configureShortNoticeDecisionCoordinator(env.SHORT_NOTICE_DECISION_COORDINATOR);
+    connectAvailabilityAuthority(env);
     // Owner's morning start time (dashboard) for every short-notice / overnight rule.
     await applyOwnerMorningStart(env.TRACKING_STORE);
     const origin = request.headers.get("Origin");
@@ -6145,7 +6180,7 @@ export default {
 
     if (url.pathname === "/saved-quotes/settings" && request.method === "GET") {
       if (!env.TRACKING_STORE) return json({ error: "Storage unavailable" }, 503, origin);
-      const settings = await getBookingSettings(env.TRACKING_STORE);
+      const settings = await getBookingSettings(env.TRACKING_STORE, "mirror");
       return new Response(JSON.stringify(settings.saveQuote), { headers: { ...corsHeaders(origin), "Content-Type": "application/json", "Cache-Control": "no-store" } });
     }
 
@@ -7924,6 +7959,7 @@ export default {
     if (STAGING_SANDBOX) return;
     configureStripe(env);
     configureShortNoticeDecisionCoordinator(env.SHORT_NOTICE_DECISION_COORDINATOR);
+    connectAvailabilityAuthority(env);
     await applyOwnerMorningStart(env.TRACKING_STORE);
     // Shared reservations (Stage 2c): keep manual journeys protected 60 days ahead. Off in production.
     await scheduledManualJourneySync(env as never, new Date());
@@ -7931,6 +7967,15 @@ export default {
     // booking change, a job going back to the owner) is put right within minutes, even if nobody checks out.
     // Inert while reservations are off. Never throws.
     const cron = event.cron;
+    // The owner's availability (27 Dec 2026): its mirror is kept up to date, and a change saved by an older version of
+    // the Worker is noticed. Every run also shows that this version is the live one. Never throws.
+    if (env.TRACKING_STORE)
+      ctx.waitUntil(
+        keepAvailabilityMirror(env.TRACKING_STORE)
+          .then(() => keepSameAirportGap(env))
+          .then(() => (hasAvailabilityProblems() ? reportAvailabilityProblems(env) : undefined))
+          .catch(() => undefined),
+      );
     // Once per 5 minutes: the hourly :30 trigger fires at the same moment and must not run a second pass.
     if (cron !== SELF_CHECK_CRON) ctx.waitUntil(import("./booking-reservations-wiring").then((m) => m.scheduledReconcile(env as never)).catch(() => undefined));
     // Smart Journey self-check (read-only; hourly, daily summary at 19:30 UK). Off unless SMART_JOURNEY_SELF_CHECK = "1".

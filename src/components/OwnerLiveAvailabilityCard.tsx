@@ -13,7 +13,7 @@ export default function OwnerLiveAvailabilityCard({
   ownerKey,
   onOpenAvailability,
 }: OwnerLiveAvailabilityCardProps) {
-  const { view: status } = useOwnerAvailabilityStatus(ownerKey);
+  const { view: status, review } = useOwnerAvailabilityStatus(ownerKey);
 
   return (
     <div
@@ -22,7 +22,7 @@ export default function OwnerLiveAvailabilityCard({
       className={`relative mb-4 w-full min-w-0 max-w-full rounded-2xl border p-4 text-left ${OWNER_AVAILABILITY_CARD_TONE[status.overall]}`}
     >
       <p className="mb-1 text-xs font-semibold uppercase tracking-wider text-white/55">Booking status</p>
-      <OwnerAvailabilitySummary overview={status} />
+      <OwnerAvailabilitySummary overview={status} paymentPaused={review?.phase === "paused"} />
       {/* The button covers the whole card, so a tap anywhere on it still opens Availability. */}
       <button
         type="button"

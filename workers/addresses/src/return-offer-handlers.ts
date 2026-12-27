@@ -230,7 +230,7 @@ export async function processDueReturnOffers(
   const config = resolveReturnOfferConfig(env);
   const now = new Date();
 
-  const { returnOffersEnabledSince: since } = await getBookingSettings(store);
+  const { returnOffersEnabledSince: since } = await getBookingSettings(store, "mirror");
   if (!since) return result;
 
   const recent = await listRecentPaidBookings(store, { days: 90, limit: 200 });
@@ -279,7 +279,7 @@ export async function processDueReturnOffers(
         continue;
       }
 
-      if ((await getBookingSettings(store)).returnOffersEnabledSince !== since) break;
+      if ((await getBookingSettings(store, "mirror")).returnOffersEnabledSince !== since) break;
       const delivered = await deliverClaimedReturnOfferEmail({
         env,
         booking,

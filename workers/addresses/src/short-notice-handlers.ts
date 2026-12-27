@@ -73,6 +73,7 @@ import {
 } from "../shared/availability-resource";
 import { findRequestOnlySmartBlock } from "../shared/smart-availability";
 import { getSmartOpsState } from "./smart-ops-store";
+import { availabilityErrorForOwner, keepAvailabilityMirror } from "./availability-settings-read";
 import { bookingClashNeedsRequest } from "./smart-ops-handlers";
 
 /** blockingPeriodId used when a booking is held because it clashes with bookings already taken. */
@@ -715,7 +716,7 @@ async function approveShortNoticeRecord(
     };
   }
 
-  const paymentSettings = await getBookingSettings(env.TRACKING_STORE);
+  const paymentSettings = await getBookingSettings(env.TRACKING_STORE, "latest");
   const keepApprovedDeadline =
     existing.status === "SHORT_NOTICE_APPROVED" &&
     Boolean(existing.paymentExpiresAt) &&
@@ -2434,8 +2435,14 @@ export async function handleOwnerGetBookingSettings(
   if (!ownerAuthorized(request, env)) {
     return { error: "Unauthorized — owner access required.", status: 401 };
   }
-  const settings = await getBookingSettings(env.TRACKING_STORE);
-  return { ok: true, settings: bookingSettingsPublicView(settings) };
+  await keepAvailabilityMirror(env.TRACKING_STORE);
+  try {
+    return { ok: true, settings: bookingSettingsPublicView(await getBookingSettings(env.TRACKING_STORE, "latest")) };
+  } catch (error) {
+    const said = availabilityErrorForOwner(error, false);
+    if (said) return said;
+    throw error;
+  }
 }
 
 export async function handleOwnerSaveBookingSettings(
@@ -2615,6 +2622,8 @@ export async function handleOwnerSaveBookingSettings(
       },
     };
   } catch (error) {
+    const said = availabilityErrorForOwner(error, true);
+    if (said) return said;
     return {
       error: error instanceof Error ? error.message : "Could not update unavailable periods",
       status: 400,
@@ -2688,7 +2697,7 @@ export async function handlePublicGetBookingNotice(env: {
       ownerMorningStartTime: normalizeOwnerMorningStartTime(undefined),
     };
   }
-  const settings = await getBookingSettings(env.TRACKING_STORE);
+  const settings = await getBookingSettings(env.TRACKING_STORE, "mirror");
   return {
     ok: true,
     minimumBookingNoticeHours: settings.minimumBookingNoticeHours,

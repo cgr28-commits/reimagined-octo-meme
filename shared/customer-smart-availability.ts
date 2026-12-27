@@ -392,6 +392,8 @@ export type CustomerSmartAvailabilityGate = {
   reason: string | null;
   decision: SmartAvailabilityDecision | null;
   alternativeTimes: CustomerPublicAlternativeTime[];
+  /** The owner's availability could not be read, so nothing is known: no payment may be taken. */
+  unchecked?: true;
   /**
    * Refused because of another booking, with no tap-to-apply times to offer (an airport collection, whose time is the
    * flight's, or a return journey): the first time later that day the WHOLE booking fits. For information only.

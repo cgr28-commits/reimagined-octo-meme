@@ -21,6 +21,20 @@ export type SmartOpsState = {
   updatedAt: string;
 };
 
+/**
+ * What the owner is asked to confirm, all from one answer of the server (workers/addresses/src/availability-settings-read.ts).
+ * "offer": he can switch the new protection on; bookings carry on. "paused": no online payment until he confirms.
+ */
+export type AvailabilityReview = {
+  phase: "offer" | "paused";
+  readyAt: string;
+  token: string;
+  blocks: string[];
+  settings: Array<[string, string]>;
+  missing: string[];
+  incomplete: boolean;
+};
+
 async function ownerFetch(path: string, ownerKey: string, init?: RequestInit) {
   const response = await fetch(`${WORKER_BASE}${path}`, {
     ...init,
@@ -41,10 +55,14 @@ async function ownerFetch(path: string, ownerKey: string, init?: RequestInit) {
 export async function fetchSmartOpsState(ownerKey: string): Promise<{
   state: SmartOpsState;
   shadow: SmartShadowRecord[];
+  /** "unavailable": the server could not tell. */
+  review?: AvailabilityReview | "unavailable" | null;
 }> {
   return ownerFetch("/owner/smart-ops", ownerKey) as Promise<{
     state: SmartOpsState;
     shadow: SmartShadowRecord[];
+    /** "unavailable": the server could not tell. */
+  review?: AvailabilityReview | "unavailable" | null;
   }>;
 }
 

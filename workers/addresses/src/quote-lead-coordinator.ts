@@ -6,13 +6,23 @@
  * The lock is never held across Resend / operational-email I/O.
  */
 
+import { handleAvailabilityAuthority, handleFenceAlarm } from "./availability-authority";
+
 export class QuoteLeadCoordinator implements DurableObject {
   constructor(private readonly ctx: DurableObjectState) {}
 
-  async alarm() { await this.ctx.storage.deleteAll(); }
+  /** Every version before 27 Dec 2026 only wipes here. The availability fence relies on that: see availability-authority.ts. */
+  async alarm() { if (!(await handleFenceAlarm(this.ctx.storage))) await this.ctx.storage.deleteAll(); }
 
   async fetch(request: Request): Promise<Response> {
     const action = new URL(request.url).pathname.replace(/^\//, "") || "claim";
+
+    // The owner's availability: the instance "availability-settings" sets no alarm and is kept for good;
+    // "availability-fence" ticks by its alarm.
+    if (action.startsWith("availability-")) {
+      const body = (await request.json()) as Record<string, unknown>;
+      return this.ctx.blockConcurrencyWhile(() => handleAvailabilityAuthority(this.ctx.storage, action, body));
+    }
 
     // Payment operations use their own hashed object IDs. Claims are persistent:
     // an interrupted external operation is never automatically repeated.

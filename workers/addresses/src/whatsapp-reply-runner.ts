@@ -13,6 +13,7 @@
  * per phone ("cards:<phone>") so they never wait behind the assistant's replies.
  */
 
+import { connectAvailabilityAuthority } from "./availability-settings-read";
 import { isWhatsAppFollowUpJob, processWhatsAppWebhook, sendWhatsAppFollowUpNow, type WhatsAppEnv } from "./whatsapp-handlers";
 import { isTemplateCardJob, isTemplateCardPrepareJob } from "./whatsapp-template-card-queue";
 import { pictureCardPreviewResponse, prepareJobsAfter, prepareTemplateCard, sendTemplateCardJob } from "./whatsapp-template-cards";
@@ -58,6 +59,7 @@ export class WhatsAppReplyRunner implements DurableObject {
   }
 
   async alarm(): Promise<void> {
+    connectAvailabilityAuthority(this.env);
     // Oldest first; jobs that arrive while this runs are picked up by the next loop.
     for (;;) {
       const jobs = await this.ctx.storage.list<string>({ prefix: JOB_PREFIX, limit: 20 });
