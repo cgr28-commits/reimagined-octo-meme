@@ -98,14 +98,35 @@ const isSilentEntry = (e: VoiceCallLogEntry) => e.outcome === "no journey discus
 
 /**
  * Counts for the daily phone report. One row per call: repeat After Call events for the same
- * conversation (fonio retries) are merged first, so a call is counted once however many
+ * conversation (fonio retries) are merged first (by conversationId, or see the retry rule below), so a call is counted once however many
  * quote attempts or deliveries it had. Out-of-area ring-backs stay in the call total but never
  * in the unsuccessful subtotal; every other call is classified exactly as before.
  */
 export function summarizeVoiceCallDay(entries: VoiceCallLogEntry[]): VoiceCallDaySummary {
   const byCall = new Map<string, VoiceCallLogEntry[]>();
-  for (const entry of entries) {
-    const key = entry.conversationId?.trim() || entry.id;
+  // fonio may send no conversation id. Then a retried After Call event is recognised only as the
+  // same last 4 digits, enquiry and outcome within 2 minutes; anything else is a separate call.
+  const RETRY_MS = 2 * 60 * 1000;
+  const sorted = [...entries].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+  for (const entry of sorted) {
+    let key = entry.conversationId?.trim();
+    if (!key && entry.phoneSuffix) {
+      for (const [k, rows] of byCall) {
+        const last = rows[rows.length - 1]!;
+        if (
+          k.startsWith("noid:") &&
+          last.phoneSuffix === entry.phoneSuffix &&
+          last.enquiry === entry.enquiry &&
+          last.outcome === entry.outcome &&
+          Math.abs(Date.parse(entry.createdAt) - Date.parse(last.createdAt)) <= RETRY_MS
+        ) {
+          key = k;
+          break;
+        }
+      }
+      key ||= `noid:${entry.id}`;
+    }
+    key ||= `noid:${entry.id}`;
     byCall.set(key, [...(byCall.get(key) ?? []), entry]);
   }
   const summary: VoiceCallDaySummary = {

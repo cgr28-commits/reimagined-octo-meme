@@ -3,8 +3,7 @@
  * Fictional records only (scripts/fixtures/fictional-customers.ts).
  */
 import assert from "node:assert/strict";
-import { clearVoiceOutOfArea, handleVoiceCallEnded, markVoiceOutOfArea } from "../workers/addresses/src/voice-followup";
-import { readFileSync } from "node:fs";
+import { handleVoiceCallEnded, VOICE_FOLLOWUP_QUEUE_KEY } from "../workers/addresses/src/voice-followup";
 import { listVoiceCallLogs, voiceCallDayCounts } from "../workers/addresses/src/voice-call-log-store";
 import { handleVoiceQuote } from "../workers/addresses/src/voice-quote";
 import { standardFareTestDate } from "./lib/standard-fare-date";
@@ -36,7 +35,7 @@ globalThis.fetch = (async (input: RequestInfo | URL) => {
 const call = (body: Record<string, unknown>) =>
   new Request("https://w/voice/call-ended", { method: "POST", body: JSON.stringify(body), headers: { "Content-Type": "application/json" } });
 
-const [alex, casey, robin, morgan, taylor] = FICTIONAL_CUSTOMERS;
+const [alex, casey, robin, morgan, taylor, jordan] = FICTIONAL_CUSTOMERS;
 
 function row(p: Partial<VoiceCallLogEntry> & { id: string }): VoiceCallLogEntry {
   return { createdAt: "2027-01-12T10:00:00Z", phoneSuffix: "", conversationId: "", direction: "inbound", summary: "", outcome: "", followUpQueued: false, enquiry: "", ...p };
@@ -106,61 +105,94 @@ async function main() {
   assert.equal(day.calls, day.enquiries + day.silent, "ring-backs stay in the total calls");
   console.log("OK  mixed day: 8 calls, 2 out-of-area ring-backs on their own line, 2 unsuccessful");
 
-  // 5) Full Get Quote → After Call: the quote tool's own answer is carried by the caller's mobile,
-  //    even when After Call's label is vague (no town, no postcode) and gives no failure reason.
+  // 5) Full Get Quote → After Call. Only this call's own fields decide: fonio has no call ID shared
+  //    by the two tools, so nothing is carried between calls by phone number.
   {
-    const store2 = memoryStore();
-    const env2 = { TRACKING_STORE: store2 as unknown as KVNamespace, D360_API_KEY: "k" };
     const quoteReq = (body: Record<string, unknown>) =>
       new Request("https://w/voice/quote", { method: "POST", body: JSON.stringify(body), headers: { "Content-Type": "application/json" } });
     const date = standardFareTestDate();
+    const fresh = () => {
+      const st = memoryStore();
+      return { st, kv: st as unknown as KVNamespace, env: { TRACKING_STORE: st as unknown as KVNamespace, D360_API_KEY: "k" } };
+    };
+    const queued = async (st: ReturnType<typeof memoryStore>) =>
+      ((await st.get(VOICE_FOLLOWUP_QUEUE_KEY, "json")) as unknown[] | null)?.length ?? 0;
+    const ended = (env: { TRACKING_STORE: KVNamespace }, body: Record<string, unknown>, at = new Date("2027-01-12T12:00:00Z")) =>
+      handleVoiceCallEnded(call(body), env as never, at).then((r) => r.json() as Promise<{ queued: boolean }>);
+
+    // Get Quote itself: resolved no-space postcode and an "Airport Road" street.
+    const a = fresh();
     const q = await (await handleVoiceQuote(
-      quoteReq({
-        pickup: "Sample Hotel, Airport Road, Enniskillen BT741AA",
-        dropoff: "Dublin Airport",
-        date, time: "10:00", passengers: "2", suitcases: "2", returnJourney: "no",
-        fromNumber: casey!.mobile,
-      }),
-      env2 as never,
-    )).json() as { ok: boolean; outOfArea?: boolean; quoteId?: string; bookingLink?: string };
+      quoteReq({ pickup: "Sample Hotel, Airport Road, Enniskillen BT741AA", dropoff: "Dublin Airport", date, time: "10:00", passengers: "2", suitcases: "2", returnJourney: "no" }),
+      a.env as never,
+    )).json() as { ok: boolean; outOfArea?: boolean; quoteOutcome?: string; quoteId?: string; bookingLink?: string };
     assert.equal(q.ok, false);
     assert.equal(q.outOfArea, true);
+    assert.equal(q.quoteOutcome, "out_of_area", "structured outcome for After Call");
     assert.equal(q.quoteId, undefined, "no quote is made");
     assert.equal(q.bookingLink, undefined, "no booking link");
+    assert.equal([...a.st.kv.keys()].length, 0, "Get Quote stores nothing for an out-of-area answer");
 
-    const after = (extra: Record<string, unknown>) =>
-      handleVoiceCallEnded(call({ fromNumber: casey!.mobile, pickup: "Sample Hotel", destination: "Dublin Airport", ...extra }), env2, new Date());
-    const ended = await (await after({ conversationId: "conv-full-1" })).json() as { queued: boolean };
-    assert.equal(ended.queued, false, "no follow-up after an out-of-area quote");
-    let rows = await listVoiceCallLogs(store2 as unknown as KVNamespace);
-    assert.equal(rows[0]!.outOfArea, true, "vague After Call label still a ring-back");
+    // After Call with that outcome and a vague label (no town, no postcode, no reason): ring-back.
+    const r1 = await ended(a.env, { fromNumber: casey!.mobile, pickup: "Sample Hotel", destination: "Dublin Airport", quote_outcome: q.quoteOutcome });
+    assert.equal(r1.queued, false, "no follow-up for an out-of-area call");
+    assert.equal((await listVoiceCallLogs(a.kv))[0]!.outOfArea, true);
 
-    // Existing booking or do-not-contact on the same number: never a promised ring-back.
-    await after({ conversationId: "conv-full-2", existingBooking: "yes" });
-    await after({ conversationId: "conv-full-3", do_not_contact: "yes" });
-    rows = await listVoiceCallLogs(store2 as unknown as KVNamespace);
-    assert.equal(rows.find((r) => r.conversationId === "conv-full-2")!.outOfArea, undefined);
-    assert.equal(rows.find((r) => r.conversationId === "conv-full-3")!.outOfArea, undefined);
+    // Two separate calls on one mobile, order 1: out-of-area call, then a normal local enquiry
+    // that ends before a quote. The local call is unsuccessful and gets the normal follow-up.
+    const r2 = await ended(a.env, { fromNumber: casey!.mobile, pickup: "Lisburn", destination: "Belfast International Airport" }, new Date("2027-01-12T12:05:00Z"));
+    assert.equal(r2.queued, true, "second, local call is followed up as before");
+    let day = summarizeVoiceCallDay(await listVoiceCallLogs(a.kv));
+    assert.deepEqual({ ring: day.outOfAreaRingBacks, fail: day.unsuccessful, calls: day.calls }, { ring: 1, fail: 1, calls: 2 });
 
-    // A later real quote in the call wins (its quoteId reaches After Call).
-    await after({ conversationId: "conv-full-4", quoteId: "q-fiction-9" });
-    rows = await listVoiceCallLogs(store2 as unknown as KVNamespace);
-    assert.equal(rows.find((r) => r.conversationId === "conv-full-4")!.outOfArea, undefined);
-    // A real price later in the call clears the note even if After Call misses the quoteId.
-    await markVoiceOutOfArea(store2 as unknown as KVNamespace, casey!.mobile);
-    await clearVoiceOutOfArea(store2 as unknown as KVNamespace, casey!.mobile);
-    await after({ conversationId: "conv-full-5" });
-    rows = await listVoiceCallLogs(store2 as unknown as KVNamespace);
-    assert.equal(rows.find((r) => r.conversationId === "conv-full-5")!.outOfArea, undefined);
-    const quoteSrc = readFileSync("workers/addresses/src/voice-quote.ts", "utf8");
-    assert.ok(
-      quoteSrc.indexOf("clearVoiceOutOfArea(store, callerNumber)") > quoteSrc.indexOf("createPricedQuickQuote(\n"),
-      "a successful price clears the out-of-area note",
-    );
-    // Landlines (the diverted business line) are never keyed.
-    await markVoiceOutOfArea(store2 as unknown as KVNamespace, "028 9000 0000");
-    assert.ok(![...store2.kv.keys()].some((k) => k.includes("442890000000")));
-    console.log("OK  Get Quote → After Call: carried by caller mobile; existing booking, do-not-contact and a real quote are never ring-backs");
+    // Order 2: local enquiry first, then the out-of-area call.
+    const b = fresh();
+    await ended(b.env, { fromNumber: robin!.mobile, pickup: "Bangor", destination: "Belfast City Airport" });
+    const r3 = await ended(b.env, { fromNumber: robin!.mobile, pickup: "Sample Hotel", destination: "Dublin Airport", quote_outcome: "out_of_area" }, new Date("2027-01-12T12:05:00Z"));
+    assert.equal(r3.queued, false);
+    day = summarizeVoiceCallDay(await listVoiceCallLogs(b.kv));
+    assert.deepEqual({ ring: day.outOfAreaRingBacks, fail: day.unsuccessful, calls: day.calls }, { ring: 1, fail: 1, calls: 2 });
+    assert.equal(await queued(b.st), 1, "only the local call was queued");
+    console.log("OK  two calls on one mobile, both orders: neither borrows the other's result");
+
+    // Delayed / retried After Call with no conversation id: same digits, enquiry and outcome
+    // within 2 minutes → one call. 10 minutes later → a separate call.
+    const c = fresh();
+    const ooa = { fromNumber: morgan!.mobile, pickup: "Omagh", destination: "Belfast International Airport" };
+    await ended(c.env, ooa, new Date("2027-01-12T13:00:00Z"));
+    await ended(c.env, ooa, new Date("2027-01-12T13:01:30Z"));
+    day = summarizeVoiceCallDay(await listVoiceCallLogs(c.kv));
+    assert.equal(day.calls, 1, "retry within 2 minutes counted once");
+    await ended(c.env, ooa, new Date("2027-01-12T13:11:30Z"));
+    day = summarizeVoiceCallDay(await listVoiceCallLogs(c.kv));
+    assert.equal(day.calls, 2, "a later call is its own call");
+    assert.equal(day.outOfAreaRingBacks, 2);
+    console.log("OK  delayed/retried After Call without an id merges only a true retry");
+
+    // Withheld number and landline: still a ring-back (no follow-up possible anyway).
+    const d = fresh();
+    await ended(d.env, { fromNumber: "", pickup: "Strabane", destination: "Dublin Airport" });
+    await ended(d.env, { fromNumber: "028 9000 0000", pickup: "Sample Hotel", destination: "Dublin Airport", quote_outcome: "out_of_area" });
+    day = summarizeVoiceCallDay(await listVoiceCallLogs(d.kv));
+    assert.equal(day.outOfAreaRingBacks, 2);
+    assert.equal(await queued(d.st), 0);
+
+    // Genuine local failed quote: unsuccessful, followed up as before.
+    const e = fresh();
+    const r4 = await ended(e.env, { fromNumber: jordan!.mobile, pickup: "Larne", destination: "Belfast City Airport", quote_fail_reason: "address could not be placed" });
+    assert.equal(r4.queued, true);
+    day = summarizeVoiceCallDay(await listVoiceCallLogs(e.kv));
+    assert.equal(day.unsuccessful, 1);
+    assert.equal(day.outOfAreaRingBacks, 0);
+
+    // Opt-out, existing booking and a later valid quote always win over an out-of-area answer.
+    const f = fresh();
+    await ended(f.env, { fromNumber: alex!.mobile, pickup: "Omagh", destination: "Dublin Airport", quote_outcome: "out_of_area", do_not_contact: "yes" });
+    await ended(f.env, { fromNumber: casey!.mobile, pickup: "Omagh", destination: "Dublin Airport", quote_outcome: "out_of_area", existingBooking: "yes" });
+    await ended(f.env, { fromNumber: robin!.mobile, pickup: "Omagh", destination: "Dublin Airport", quote_outcome: "out_of_area", quoteId: "q-fiction-9" });
+    const fr = await listVoiceCallLogs(f.kv);
+    assert.ok(fr.every((row) => !row.outOfArea), "never a promised ring-back");
+    console.log("OK  withheld/landline, genuine local failure, opt-out, existing booking and later quote");
   }
 
   // 6) fonio's explicit failure reason is enough when the label says nothing and no caller ID link exists.
