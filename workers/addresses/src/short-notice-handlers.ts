@@ -73,7 +73,7 @@ import {
 } from "../shared/availability-resource";
 import { findRequestOnlySmartBlock } from "../shared/smart-availability";
 import { getSmartOpsState } from "./smart-ops-store";
-import { bookingClashNeedsRequest } from "./smart-ops-handlers";
+import { bookingClashNeedsRequest, newDublinPositioningGate } from "./smart-ops-handlers";
 
 /** blockingPeriodId used when a booking is held because it clashes with bookings already taken. */
 export const BOOKING_CLASH_HOLD_ID = "booking-clash";
@@ -142,7 +142,7 @@ export function paymentEmailSendKey(base: string, resendOf?: string): string {
 }
 
 export type ShortNoticeEnv = DriverAuthEnv &
-  WorkerEmailEnv & {
+  WorkerEmailEnv & import("./booking-reservations-wiring").ReservationsEnv & {
     TRACKING_STORE: KVNamespace;
     SUMUP_API_KEY?: string;
     SUMUP_MERCHANT_CODE?: string;
@@ -1889,6 +1889,12 @@ export async function handlePublicAcceptAlternativeTime(
   if (existing.acceptToken !== token) {
     return { error: "This acceptance link is no longer valid.", status: 409 };
   }
+
+  const positioning = await newDublinPositioningGate({
+    store: env.TRACKING_STORE, positioningEnv: env,
+    booking: { ...existing.booking, tripDate: existing.offeredDate, tripTime: existing.offeredTime },
+  });
+  if (positioning?.blocked) return { error: positioning.customerMessage || "This pickup time is not available.", status: 409 };
 
   const claim = await claimOpenDecisionOrConflict(env.TRACKING_STORE, existing.reference, "approve");
   if ("error" in claim) return { error: claim.error, status: claim.status };

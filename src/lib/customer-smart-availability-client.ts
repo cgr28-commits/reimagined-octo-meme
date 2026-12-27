@@ -87,6 +87,7 @@ export type CustomerSmartAvailabilityCheckResult = {
   /** Which journey can't be done, and whether that day has nothing left for it. */
   blockedLeg?: "outbound" | "return";
   dayFull?: boolean;
+  positioningBlocked?: boolean;
   minimumBookingNoticeHours?: number;
   ownerAvailability?: PublicOwnerAvailability;
   /** The server answered. Missing when the check could not run: nothing is known, so nothing shown is taken down. */
@@ -145,6 +146,7 @@ export async function checkCustomerSmartAvailability(
         nextAvailableTime: parsePublicCustomerAlternativeTimes([payload.nextAvailableTime])[0] ?? null,
         blockedLeg: payload.blockedLeg === "return" ? "return" : "outbound",
         dayFull: payload.dayFull === true,
+        positioningBlocked: payload.positioningBlocked === true,
         ownerAvailability,
         ...(noticeHoursFromPayload(payload)
           ? { minimumBookingNoticeHours: noticeHoursFromPayload(payload) }

@@ -2301,10 +2301,13 @@ async function blockedCustomerSmartAvailabilityResponse(
       }
     | null
     | undefined,
+  /** Early reuse check only; the unconditional fresh-checkout gate still applies if reuse fails. */
+  reuseExistingApprovedPage = false,
 ): Promise<Response | null> {
   if (!booking || !env.TRACKING_STORE) return null;
   const availabilityGate = await enforceCustomerSmartAvailabilityGate({
     store: env.TRACKING_STORE,
+    positioningEnv: reuseExistingApprovedPage ? undefined : env,
     origin,
     previewRequested: customerSmartAvailabilityPreviewRequested(request),
     previewWorkerEnforce: env.CUSTOMER_SMART_AVAILABILITY_PREVIEW_ENFORCE === "1",
@@ -2313,7 +2316,7 @@ async function blockedCustomerSmartAvailabilityResponse(
   if (!availabilityGate.blocked) return null;
   // Minibus conflicts stay hard blocks, including inside the 7-Seater notice window.
   const availabilityResource = availabilityResourceForVehicle(booking.vehicle);
-  if (availabilityResource !== "minibus" && availabilityResource !== "executive") {
+  if (availabilityGate.reason !== "dublin_positioning" && availabilityResource !== "minibus" && availabilityResource !== "executive") {
     const settings = await getBookingSettings(env.TRACKING_STORE);
     if (
       booking.tripDate &&
@@ -2532,6 +2535,7 @@ async function preparePaymentRequest(
       env,
       origin,
       booking,
+      Boolean(record.checkoutId && record.paymentUrl), // existing locked page only; fresh checkout is rechecked below
     );
     if (shortNoticeBlocked) return shortNoticeBlocked;
 
