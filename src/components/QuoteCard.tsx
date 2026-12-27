@@ -191,6 +191,7 @@ import {
 } from "@/lib/customer-smart-availability-client";
 import {
   formatCustomerClock,
+  DUBLIN_POSITIONING_MESSAGE,
   type CustomerPublicAlternativeTime,
 } from "../../shared/customer-smart-availability";
 import { QUOTE_REQUIRED_FIELD_MESSAGES } from "../../shared/quote-required-field-messages";
@@ -1074,7 +1075,7 @@ function QuoteCard({
   const [suitcasesError, setSuitcasesError] = useState("");
   const [smartAvailabilityBlocked, setSmartAvailabilityBlocked] = useState(false);
   const [ownerNoAvailabilityBlocked, setOwnerNoAvailabilityBlocked] = useState(false);
-  const [availabilityBlock, setAvailabilityBlock] = useState<{ forTrip: string; next: CustomerPublicAlternativeTime | null; leg: "outbound" | "return"; dayFull: boolean }>({ forTrip: "", next: null, leg: "outbound", dayFull: false });
+  const [availabilityBlock, setAvailabilityBlock] = useState<{ forTrip: string; next: CustomerPublicAlternativeTime | null; leg: "outbound" | "return"; dayFull: boolean; positioningBlocked?: boolean }>({ forTrip: "", next: null, leg: "outbound", dayFull: false });
   const [availabilityAlternatives, setAvailabilityAlternatives] = useState<
     CustomerPublicAlternativeTime[]
   >([]);
@@ -2386,6 +2387,8 @@ function QuoteCard({
   const isMinimumNoticeRequest =
     !isMinibusQuote &&
     pickupLeadWindow === "short_notice" &&
+    !availabilityBlock.positioningBlocked &&
+    paymentError !== DUBLIN_POSITIONING_MESSAGE &&
     !ownerNoAvailabilityBlocked &&
     !closedAvailabilityMessage;
   const isMinibusNoticeRequest =
@@ -3067,6 +3070,7 @@ function QuoteCard({
               available: result.smartAvailability.available !== false,
               customerMessage: result.smartAvailability.customerMessage,
               alternativeTimes: result.smartAvailability.alternativeTimes || [],
+              positioningBlocked: result.smartAvailability.positioningBlocked,
             });
           }
         }
@@ -4433,10 +4437,10 @@ function QuoteCard({
   }
 
   function applyCustomerAvailabilityResult(result: CustomerSmartAvailabilityCheckResult): boolean {
-    if (result.blocked && !isMinimumNoticeRequest) {
+    if (result.blocked && (!isMinimumNoticeRequest || result.positioningBlocked)) {
       setSmartAvailabilityBlocked(true);
       setAvailabilityAlternatives(result.alternativeTimes);
-      setAvailabilityBlock({ forTrip: availabilityTripKey(), next: result.nextAvailableTime ?? null, leg: result.blockedLeg ?? "outbound", dayFull: result.dayFull === true });
+      setAvailabilityBlock({ forTrip: availabilityTripKey(), next: result.nextAvailableTime ?? null, leg: result.blockedLeg ?? "outbound", dayFull: result.dayFull === true, positioningBlocked: result.positioningBlocked === true });
       setPaymentError(result.customerMessage || CUSTOMER_SMART_AVAILABILITY_UNAVAILABLE_MESSAGE);
       return true;
     }

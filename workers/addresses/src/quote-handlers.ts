@@ -1094,7 +1094,7 @@ export async function handleQuoteAvailabilityRequest(
   env?: {
     TRACKING_STORE?: KVNamespace;
     CUSTOMER_SMART_AVAILABILITY_PREVIEW_ENFORCE?: string;
-  },
+  } & import("./booking-reservations-wiring").ReservationsEnv,
 ): Promise<Response> {
   if (request.method === "OPTIONS") {
     return new Response(null, { status: 204, headers: corsHeaders(origin) });
@@ -1112,6 +1112,7 @@ export async function handleQuoteAvailabilityRequest(
 
   const availabilityGate = await enforceCustomerSmartAvailabilityGate({
     store: env?.TRACKING_STORE,
+    positioningEnv: env,
     nextTimeFrom: env,
     origin,
     previewRequested: customerSmartAvailabilityPreviewRequested(request),
