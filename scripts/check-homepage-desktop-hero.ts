@@ -118,12 +118,19 @@ for (const width of widths) {
   }
 }
 
-// 3. The home page and the two Belfast and Dublin Airport pages hand it to HeroSlideshow; nothing else does.
+// 3. The home page, airport index and two directional Dublin Airport pages use this photo; nothing else does.
 {
   const home = code("src/app/page.tsx");
   check(/import \{ HOMEPAGE_DESKTOP_HERO \} from "@\/lib\/homepage-desktop-hero";/.test(home), "src/app/page.tsx no longer imports HOMEPAGE_DESKTOP_HERO");
   check(/<HeroSlideshow\b[^>]*\bheroBackground=\{HOMEPAGE_DESKTOP_HERO\}[^>]*\/>/.test(home), "the home page no longer hands HeroSlideshow its own desktop picture (heroBackground={HOMEPAGE_DESKTOP_HERO})");
-  const others = walk(join(root, "src")).filter((file) => file !== "src/app/page.tsx" && file !== "src/lib/homepage-desktop-hero.ts" && file !== "src/lib/landing-identity.ts");
+  // Owner, 27 Dec 2026: main Airport Transfers page only uses the same phone/tablet and desktop photo.
+  const hub = code("src/app/airports/page.tsx");
+  check(/import \{ HOMEPAGE_DESKTOP_HERO \} from "@\/lib\/homepage-desktop-hero";/.test(hub), "airport hub must reuse the homepage desktop image constant");
+  const hubHero = /<HeroSlideshow\b[^>]*\/>/.exec(hub)?.[0] ?? "";
+  check(hubHero.includes("desktopRoomy") && hubHero.includes("heroBackground={HOMEPAGE_DESKTOP_HERO}") && hubHero.includes("heroBackgroundFrom={1200}"), "airport hub must show the shared phone/tablet photo and desktop-only responsive picture");
+  check(hubHero.includes('heading="Airport transfers"') && hubHero.includes("airportQuickPicks"), "airport hub must keep its own heading and airport quick-picks");
+  check(hub.includes("HOMEPAGE_PHONE_HERO_PRELOAD.href") && hub.includes("HOMEPAGE_PHONE_HERO_PRELOAD.media"), "airport hub must preload the same phone image only on phones");
+  const others = walk(join(root, "src")).filter((file) => file !== "src/app/page.tsx" && file !== "src/app/airports/page.tsx" && file !== "src/lib/homepage-desktop-hero.ts" && file !== "src/lib/landing-identity.ts");
   // Two uses in landing-identity.ts, one in each of those two pages' entries.
   const identity = code("src/lib/landing-identity.ts");
   check(identity.split("heroBackground: HOMEPAGE_DESKTOP_HERO").length === 3 && !identity.includes(baseName), "landing-identity.ts must give the home page's desktop picture to exactly two pages, by its shared name");
@@ -132,7 +139,7 @@ for (const width of widths) {
   }
   for (const file of others) {
     const text = code(file);
-    check(!text.includes("HOMEPAGE_DESKTOP_HERO") && !text.includes(baseName), `${file} uses the home page's desktop picture: it is for the home page and the two Belfast and Dublin Airport pages only`);
+    check(!text.includes("HOMEPAGE_DESKTOP_HERO") && !text.includes(baseName), `${file} uses the home page's desktop picture: it is for the home page, airport hub and the two Belfast and Dublin Airport pages only`);
   }
 }
 
@@ -237,6 +244,18 @@ if (existsSync(builtHome)) {
   check(!picture.includes("belfast-international-homepage"), "built home page: the hero still offers the shared default photograph");
   check((picture.match(/media="\(min-width: 768px\)"/g) ?? []).length === 3, "built home page: the hero photograph must still load only from 768px up (three sources)");
   check(picture.split(`sizes="${sizes}"`).length - 1 === 3 && !picture.includes('sizes="100vw"'), `built home page: the three sources must carry the width hint "${sizes}"`);
+  const builtHub = join(root, "out/airports/index.html");
+  if (existsSync(builtHub)) {
+    const html = readFileSync(builtHub, "utf8");
+    const hubPicture = /<picture>(?:(?!<\/picture>)[\s\S])*homepage-hero-photo(?:(?!<\/picture>)[\s\S])*<\/picture>/.exec(html)?.[0] ?? "";
+    for (const width of widths) {
+      for (const ext of ["avif", "webp", "jpg"]) {
+        check(hubPicture.includes(`/images/hero/optimized/${baseName}-${width}.${ext} ${width}w`), `built airport hub: missing responsive ${width}.${ext}`);
+      }
+    }
+    check((hubPicture.match(/media="\(min-width: 1200px\)"/g) ?? []).length === 3, "built airport hub: desktop photo must not download on phone or tablet");
+    check(hubPicture.split(`sizes="${sizes}"`).length - 1 === 3, "built airport hub: desktop responsive width hint missing");
+  }
   const other = join(root, "out/long-distance-transfers/index.html");
   if (existsSync(other)) {
     const otherHtml = readFileSync(other, "utf8");
@@ -251,4 +270,4 @@ if (failures.length) {
   for (const failure of failures) console.error(`  - ${failure}`);
   process.exit(1);
 }
-console.log(`Homepage desktop hero check passed: ${baseName} at ${widths.join(", ")} pixels, width hint "${sizes}", home page and the two Dublin Airport pages${existsSync(builtHome) ? ", built pages included" : ""}.`);
+console.log(`Homepage desktop hero check passed: ${baseName} at ${widths.join(", ")} pixels, width hint "${sizes}", home page, airport hub and the two Dublin Airport pages${existsSync(builtHome) ? ", built pages included" : ""}.`);
