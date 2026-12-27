@@ -3,9 +3,9 @@
  * Customer quote responses are never rewritten here.
  */
 
-import { refuseIfTakingPayment } from "./availability-known";
+import { paymentStore, refuseIfTakingPayment } from "./availability-known";
 import { withSingleDriverJobs } from "../shared/event-instant-booking";
-import { filterUnavailablePeriodsForResource } from "../shared/availability-resource";
+import { availabilityResourceForVehicle, filterUnavailablePeriodsForResource } from "../shared/availability-resource";
 import { ownerPricingEngineOptions } from "../shared/owner-pricing-config";
 import { getOwnerPricingSettings } from "./owner-pricing-store";
 import { ownerAuthorized, type DriverAuthEnv } from "./driver-auth";
@@ -31,6 +31,7 @@ import {
 import {
   customerAvailabilityMessage,
   evaluateSmartAvailability,
+  isAirportPickupJourney,
   occupiedJobsFromPaidBooking,
   runningJobsFromPaidBooking,
   type SmartOccupiedJob,
@@ -66,6 +67,8 @@ import {
   shouldOfferCustomerAlternativeTimes,
   type CustomerBookingAvailabilityInput,
   type CustomerSmartAvailabilityGate,
+  requestedJourneysFromCustomerBooking,
+  type CustomerPublicAlternativeTime,
 } from "../shared/customer-smart-availability";
 import { occupancyClaimsForBooking, OWNER_DRIVER } from "../shared/booking-occupancy";
 import { nearDublinPositioningLegs, dublinPriorCandidate, dublinLocalConnectionFits, type DublinPositioningLeg, type DublinPriorCandidate } from "../shared/dublin-positioning";
@@ -74,10 +77,13 @@ import { listTrackingJobsForDate } from "./tracking-store";
 import type { SjStoredChoice } from "../shared/smart-journey-records";
 import type { ReservationsEnv } from "./booking-reservations-wiring";
 import { competes } from "../shared/booking-reservations";
-import { getBookingSettings } from "./booking-settings-store";
+import { getBookingSettings, normalizeBookingSettings } from "./booking-settings-store";
+import { classifyPickupLeadWindow, evaluateOwnerNoAvailability } from "../shared/booking-notice";
+import { formatLondonClockTime, parseLondonLocalDateTime } from "../shared/uk-time";
 import {
   appendSmartShadowRecord,
   getSmartOpsState,
+  normalizeSmartOpsState,
   listSmartShadowRecords,
   reassessSmartReturnsForCancelledParent,
   saveSmartOpsState,
@@ -326,6 +332,101 @@ export async function newDublinPositioningGate(input: {
   } catch {
     return (legs[0] ?? possible[0]) ? dublinHardGate(legs[0] ?? possible[0]) : null;
   }
+}
+
+/** A separate, on-demand suggestion: no payment, reservation or normal availability-gate mutation. */
+export async function findVerifiedLaterPickup(input: {
+  store?: KVNamespace;
+  env?: ReservationsEnv;
+  booking: CustomerBookingAvailabilityInput;
+  leg: "outbound" | "return";
+  now?: Date;
+}): Promise<(CustomerPublicAlternativeTime & { flightLanding: boolean; requiresApproval: boolean }) | null> {
+  const { booking, env, leg } = input;
+  if (!input.store || !env || booking.isRefundTest || !booking.pickupLabel || !booking.dropoffLabel
+    || availabilityResourceForVehicle(booking.vehicle) !== "owner"
+    || !(Number(booking.routeDurationMinutes) > 0)) return null;
+  const now = input.now ?? new Date(Date.now());
+  const asked = parseLondonLocalDateTime(
+    String(leg === "return" ? booking.returnDate : booking.tripDate),
+    String(leg === "return" ? booking.returnTime : booking.tripTime),
+  );
+  if (!asked || (leg === "return" && !booking.returnJourney)) return null;
+  const original = requestedJourneysFromCustomerBooking(booking);
+  if (original.length !== (booking.returnJourney ? 2 : 1)
+    || original.some(j => !parseLondonLocalDateTime(j.tripDate, j.tripTime))) return null;
+  const index = leg === "return" ? 1 : 0;
+  const limit = Date.now() + NEXT_TIME_READ_MS;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), NEXT_TIME_READ_MS); }),
+      (async () => {
+        const { reservationsMode, listReservationsForMonitoring } = await import("./booking-reservations-wiring");
+        if (reservationsMode(env) !== "enforce" || !env.BOOKING_RESERVATIONS) return null;
+        // Reuse the payment step's strict input validation, but never call getSmartOpsState:
+        // it can save signed-off flags. Missing documents are not evidence of free time.
+        const store = paymentStore(input.store!);
+        const [rawState, rawSettings] = await Promise.all([
+          store.get("smart-ops:state", "json"), store.get("booking:settings", "json"),
+        ]);
+        if (!rawState || !rawSettings || typeof rawState !== "object" || typeof rawSettings !== "object"
+          || !("config" in rawState) || !("minimumBookingNoticeHours" in rawSettings)
+          || !("minimumShortNoticeLeadHours" in rawSettings)) return null;
+        const state = normalizeSmartOpsState(rawState);
+        const settings = normalizeBookingSettings(rawSettings);
+        const start = Math.max(asked.getTime() + 1, now.getTime());
+        const end = start + 24 * 60 * 60_000;
+        const days = new Set([londonYmd(new Date(start)), londonYmd(new Date(end)),
+          ...original.map(j => j.tripDate)]);
+        const snapshots = await Promise.all([...days].map(async day => {
+          const center = Date.parse(day + "T12:00:00Z");
+          if (!Number.isFinite(center)) throw new Error("invalid day");
+          const [diary, ledger] = await Promise.all([
+            loadOccupied(store, { fromYmd: addDaysYmd(day, -2), toYmd: addDaysYmd(day, 2) }),
+            listReservationsForMonitoring(env, center - 2 * 86_400_000, center + 2 * 86_400_000),
+          ]);
+          if (diary.bookings.length >= 400 || !Array.isArray(ledger.reservations)) throw new Error("incomplete snapshot");
+          return { diary, ledger };
+        }));
+        const occupied = [...new Map(snapshots.flatMap(x => x.diary.occupied).map(j => [j.id, j])).values()];
+        const reserved = [...new Map(snapshots.flatMap(x => x.ledger.reservations).filter(r => r.live).map(r => [r.id, r])).values()];
+        const gap = state.config.buffers.sameAirportGapMinutes;
+        const periods = filterUnavailablePeriodsForResource(settings.unavailablePeriods, "owner");
+        // Five-minute increments, no same-day-only assumption; verify every candidate rather than
+        // treating the owner-review bypass or a disabled ledger as proof of availability.
+        for (let ms = Math.ceil(start / 300_000) * 300_000; ms <= end && Date.now() < limit; ms += 300_000) {
+          const date = londonYmd(new Date(ms)), time = formatLondonClockTime(new Date(ms));
+          // Do not advertise a duplicate/ambiguous DST time as a different instant.
+          if (parseLondonLocalDateTime(date, time)?.getTime() !== ms) continue;
+          const moved = leg === "return" ? { ...booking, returnDate: date, returnTime: time }
+            : { ...booking, tripDate: date, tripTime: time };
+          const journeys = requestedJourneysFromCustomerBooking(moved);
+          const modes = journeys.map(j => classifyPickupLeadWindow(j.tripDate, j.tripTime, now,
+            settings.minimumBookingNoticeHours, settings.minimumShortNoticeLeadHours));
+          if (modes.some(m => m === "too_soon" || m === "unknown")) continue;
+          if (journeys.length === 2 && parseLondonLocalDateTime(journeys[0].tripDate, journeys[0].tripTime)!.getTime() >=
+            parseLondonLocalDateTime(journeys[1].tripDate, journeys[1].tripTime)!.getTime()) continue;
+          if (evaluateOwnerNoAvailability(moved, periods, now).blocked) continue;
+          const claims = occupancyClaimsForBooking(moved as never, { reference: "next-time" })
+            .map(c => ({ ...c, sameAirportGapMinutes: gap }));
+          if (claims.length !== journeys.length || claims.some(c => c.durationSource === "unknown"
+              || reserved.some(r => competes(r, c))) || (claims.length === 2 && competes(claims[0], claims[1]))) continue;
+          if (journeys.some(j => !evaluateSmartAvailability({
+            requested: j, occupied: withSingleDriverJobs(occupied, j.tripDate),
+            config: state.config, rules: state.rules, exceptions: state.exceptions,
+            legacyPeriods: periods, searchAlternatives: false, now,
+          }).available)) continue;
+          if (await newDublinPositioningGate({ store, positioningEnv: env, booking: moved, now, state, settings, occupied })) continue;
+          if (Date.now() >= limit) return null;
+          return { tripDate: date, tripTime: time, flightLanding: isAirportPickupJourney(journeys[index]),
+            requiresApproval: modes.some(m => m === "short_notice") };
+        }
+        return null;
+      })(),
+    ]);
+  } catch { return null; }
+  finally { if (timer) clearTimeout(timer); }
 }
 
 /**

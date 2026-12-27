@@ -120,6 +120,7 @@ try {
     });
     await skipCookieConsent(context);
     const writes = [];
+    const verifiedSearches = [];
     // Vehicle photos (owner, 25 Dec 2026: "slow at loading vehicles"): when each picture file is first fetched.
     const vehicleArtFetched = new Map();
     // Every request for a vehicle picture file, in order: a file can be asked for more than once, and a
@@ -146,7 +147,14 @@ try {
         settings.minibus.publicEnabled = true;
         return json({config:toPublicOwnerPricingConfig(settings)});
       }
-      if (url.pathname === '/quote/availability') return json({blocked:false,available:true,alternativeTimes:[]});
+      if (url.pathname === '/quote/availability') {
+        const payload = req.postDataJSON();
+        if (payload.findVerifiedNextTime === true) {
+          verifiedSearches.push(payload);
+          return json({ok:true,next:{tripDate:payload.tripDate,tripTime:'15:00',flightLanding:false,requiresApproval:true}});
+        }
+        return json({blocked:false,available:true,alternativeTimes:[]});
+      }
       if (url.pathname.endsWith('/quote/calculate')) {
         const journey = req.postDataJSON();
         const oneWay = 60;
@@ -345,6 +353,40 @@ try {
     await page.locator('#pickup').scrollIntoViewIfNeeded();
     await page.screenshot({path:`${output}/${width}-dublin-airport-fields.png`});
     pass(`${width}px: selected Dublin Airport terminal is preserved in pickup and drop-off`);
+    // Explicit recovery is a separate read-only request. A blocked quote never silently edits its schedule.
+    if (width === 390 || width === 1280) {
+      for (const recoveryWidth of width === 1280 ? [1280,820] : [390]) {
+        await page.setViewportSize({width:recoveryWidth,height:800});
+        const day = futureDate(5);
+        await page.clock.setFixedTime(new Date(day+'T12:00:00Z'));
+        await gotoWhenQuiet(page, `${base}/?previewJourney=bfs&previewMinibus=1`);
+        await page.waitForFunction(()=>document.getElementById('pickup')?.value.includes('City Hall'));
+        await setQuoteCount(page,'passengers',2); await setQuoteCount(page,'suitcases',0);
+        await page.locator('#date').fill(day,{force:true});
+        await page.locator('#time').fill('12:30',{force:true});
+        await requestFixedPrice(page,{date:day});
+        await book(page);
+        await page.locator('#name').fill('Preview Test');
+        const tooSoon = page.locator('[data-too-soon-booking]');
+        await tooSoon.waitFor({state:'visible'});
+        const before=verifiedSearches.length;
+        await tooSoon.getByRole('button',{name:/Choose another pickup time/i}).click();
+        const later=page.locator('[data-verified-later-pickup]');
+        await later.getByText(/Next available pickup:/).waitFor();
+        assert.match(await later.innerText(),/15:00/);
+        assert.equal(verifiedSearches.length,before+1);
+        assert.equal(await page.locator('#time').inputValue(),'12:30','request alone does not change the pickup');
+        assert.equal(await page.locator('#name').inputValue(),'Preview Test');
+        await later.getByRole('button',{name:'Use this pickup time'}).click();
+        await page.waitForFunction(()=>document.getElementById('time')?.value==='15:00');
+        assert.equal(verifiedSearches.length,before+2,'selection verifies the slot again');
+        assert.equal(await page.locator('#date').inputValue(),day);
+        assert.equal(await page.locator('#name').inputValue(),'Preview Test');
+        assert.deepEqual(writes,[]);
+        assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+        pass(`${recoveryWidth}px: verified later pickup is displayed before selection, rechecked on use, preserves route and details, no booking/payment writes`);
+      }
+    }
     await context.close();
   }
 } finally {
