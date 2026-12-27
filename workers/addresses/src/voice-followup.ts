@@ -23,6 +23,7 @@ import { normalizeReceiptConfirmed } from "../shared/voice-call-log";
 import { claimLinkDeliveryAlert } from "./voice-link-delivery";
 import { notifyOwnerPush, type OwnerPushEnv } from "./owner-push";
 import type { WorkerEmailEnv } from "./worker-email";
+import { isVoiceOutOfAreaAddress, VOICE_OUT_OF_AREA_REASON } from "../shared/voice-service-area";
 import { callerMobileForLink, sendPromisedQuoteLink, type PromisedLinkResult } from "./voice-promised-link";
 
 export const VOICE_FOLLOWUP_QUEUE_KEY = "voice:followup:queue";
@@ -223,7 +224,10 @@ export async function handleVoiceCallEnded(request: Request, env: Env, now = new
     .filter(Boolean)
     .join(" ")
     .slice(0, 40);
-  const reason = (pick(input, ["quoteFailReason", "quote_fail_reason"]) || summary).slice(0, 120);
+  // Owner, 27 Dec 2026: Olivia gives no phone price for the far west (Fermanagh, Tyrone, Derry);
+  // the owner rings back with one. No automatic WhatsApp to the quote tool, which would price it.
+  const outOfArea = !quoteId && (isVoiceOutOfAreaAddress(pickup) || isVoiceOutOfAreaAddress(destination));
+  const reason = (outOfArea ? VOICE_OUT_OF_AREA_REASON : pick(input, ["quoteFailReason", "quote_fail_reason"]) || summary).slice(0, 120);
 
   // Olivia said the booking link was sent (fonio's after-call flag): make sure it really was. She once
   // said "I am sending it now" without calling Send Booking Link. Sent only to the caller's own caller ID
@@ -249,6 +253,7 @@ export async function handleVoiceCallEnded(request: Request, env: Env, now = new
   if (!mobile) await skip("not a UK or Irish mobile");
   else if (linkSentOnCall || existingBooking) await skip(linkSentOnCall ? "link sent on call" : "existing booking");
   else if (doNotContact) await skip("caller asked not to be contacted");
+  else if (outOfArea) await skip("out of area: owner rings back");
   else if (await store.get(`${LINK_SENT_PREFIX}${mobile}`)) await skip("link sent on call");
   else if (!pickup && !destination && !quoteId && !summary) await skip("no journey discussed");
   else {
