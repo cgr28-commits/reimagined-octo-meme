@@ -101,6 +101,7 @@ async function main() {
     existingBookings: 1,
     outOfAreaRingBacks: 2,
     unsuccessful: 2,
+    approximate: false,
   });
   assert.equal(day.calls, day.enquiries + day.silent, "ring-backs stay in the total calls");
   console.log("OK  mixed day: 8 calls, 2 out-of-area ring-backs on their own line, 2 unsuccessful");
@@ -163,6 +164,7 @@ async function main() {
     await ended(c.env, ooa, new Date("2027-01-12T13:01:30Z"));
     day = summarizeVoiceCallDay(await listVoiceCallLogs(c.kv));
     assert.equal(day.calls, 1, "retry within 2 minutes counted once");
+    assert.equal(day.approximate, true, "no conversation id: counts flagged as approximate");
     await ended(c.env, ooa, new Date("2027-01-12T13:11:30Z"));
     day = summarizeVoiceCallDay(await listVoiceCallLogs(c.kv));
     assert.equal(day.calls, 2, "a later call is its own call");

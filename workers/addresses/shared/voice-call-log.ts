@@ -89,6 +89,12 @@ export type VoiceCallDaySummary = {
   outOfAreaRingBacks: number;
   /** Genuine enquiries that ended with no price, no link and no ring-back rule. */
   unsuccessful: number;
+  /**
+   * True when any row had no conversation id: repeat events were then matched by last 4 digits,
+   * enquiry and outcome within 2 minutes, which can merge two real calls or split a late retry.
+   * Report these counts as approximate.
+   */
+  approximate: boolean;
 };
 
 const isOutOfAreaEntry = (e: VoiceCallLogEntry) => Boolean(e.outOfArea) || e.outcome === VOICE_OUT_OF_AREA_OUTCOME;
@@ -131,6 +137,7 @@ export function summarizeVoiceCallDay(entries: VoiceCallLogEntry[]): VoiceCallDa
   }
   const summary: VoiceCallDaySummary = {
     calls: 0, enquiries: 0, silent: 0, quoted: 0, linksSent: 0, existingBookings: 0, outOfAreaRingBacks: 0, unsuccessful: 0,
+    approximate: entries.some((e) => !e.conversationId?.trim()),
   };
   for (const rows of byCall.values()) {
     summary.calls += 1;
