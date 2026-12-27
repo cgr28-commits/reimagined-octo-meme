@@ -3,7 +3,7 @@
  * Customer quote responses are never rewritten here.
  */
 
-import { AvailabilityNotSavedError, AvailabilitySettingsUnreadableError, keepAvailabilityMirror } from "./availability-settings-read";
+import { availabilityFailsClosed, AvailabilityNotSavedError, AvailabilitySettingsUnreadableError, confirmAvailability, keepAvailabilityMirror, readAvailabilityConfirmation, type AvailabilityRecord } from "./availability-settings-read";
 import { withSingleDriverJobs } from "../shared/event-instant-booking";
 import { filterUnavailablePeriodsForResource } from "../shared/availability-resource";
 import { ownerPricingEngineOptions } from "../shared/owner-pricing-config";
@@ -26,6 +26,8 @@ import {
   normalizeSmartAvailabilityRule,
   type SmartAvailabilityException,
   type SmartAvailabilityRule,
+  compactUnavailableRuleLabel,
+  selectActiveUnavailableRules,
 } from "../shared/smart-availability";
 import {
   customerAvailabilityMessage,
@@ -67,12 +69,15 @@ import {
 import { occupancyClaimsForBooking } from "../shared/booking-occupancy";
 import { competes } from "../shared/booking-reservations";
 import { getBookingSettings } from "./booking-settings-store";
+import { formatUnavailablePeriodRangeLabel, listActiveUnavailablePeriods, normalizeUnavailablePeriods } from "../shared/booking-notice";
 import {
   appendSmartShadowRecord,
   getSmartOpsState,
   listSmartShadowRecords,
   reassessSmartReturnsForCancelledParent,
   saveSmartOpsState,
+  normalizeSmartOpsState,
+  type SmartOpsState,
 } from "./smart-ops-store";
 
 export type SmartOpsEnv = DriverAuthEnv & {
@@ -286,10 +291,10 @@ export async function enforceCustomerSmartAvailabilityGate(input: {
       return gate;
     }
   } catch (error) {
-    // Not known is never "available" (review of #1346, 27 Dec 2026).
-    if (!(error instanceof AvailabilitySettingsUnreadableError))
-      console.warn(JSON.stringify({ event: "availability_check_failed", error: error instanceof Error ? error.message : String(error) }));
-    return { ...allow, unchecked: true };
+    // His settings, not known: never "available". Anything else (his diary, for example) is not known either.
+    if (error instanceof AvailabilitySettingsUnreadableError) return { ...allow, unchecked: true };
+    console.warn(JSON.stringify({ event: "availability_check_failed", error: error instanceof Error ? error.message : String(error) }));
+    return availabilityFailsClosed(input.store) ? { ...allow, unchecked: true } : allow;
   }
 }
 
@@ -365,6 +370,7 @@ export async function bookingClashNeedsRequest(
     // Not knowing his settings or his diary is not "no": the caller stops instead of booking without asking him.
     if (error instanceof AvailabilitySettingsUnreadableError) throw error;
     console.warn(JSON.stringify({ event: "booking_clash_check_failed", error: error instanceof Error ? error.message : String(error) }));
+    if (!availabilityFailsClosed(store)) return false;
     throw new AvailabilitySettingsUnreadableError("diary");
   }
 }
@@ -396,7 +402,17 @@ export async function handleOwnerGetSmartOps(request: Request, env: SmartOpsEnv)
   await keepAvailabilityMirror(env.TRACKING_STORE, "smart-ops:state");
   const state = await getSmartOpsState(env.TRACKING_STORE, "latest");
   const shadow = await listSmartShadowRecords(env.TRACKING_STORE);
-  return { ok: true, state, shadow };
+  return { ok: true, state, shadow, confirmation: await readAvailabilityConfirmation(env.TRACKING_STORE, describeMissingBlocks) };
+}
+
+/** What he had closed when he last confirmed, still to come, and is not there now. For his eyes only. */
+function describeMissingBlocks(record: AvailabilityRecord, before: Record<string, unknown>, now: Record<string, unknown> | undefined): string[] {
+  if (record === "booking:settings") {
+    const kept = new Set(normalizeUnavailablePeriods(now?.unavailablePeriods).map((p) => p.id));
+    return listActiveUnavailablePeriods(normalizeUnavailablePeriods(before.unavailablePeriods)).filter((p) => !kept.has(p.id)).map((p) => formatUnavailablePeriodRangeLabel(p));
+  }
+  const kept = new Set(normalizeSmartOpsState(now).rules.map((r) => r.id));
+  return selectActiveUnavailableRules(normalizeSmartOpsState(before).rules).filter((r) => !kept.has(r.id)).map((r) => compactUnavailableRuleLabel(r, londonYmd()));
 }
 
 export async function handleOwnerSaveSmartOps(...args: Parameters<typeof saveOwnerSmartOps>) {
@@ -409,6 +425,26 @@ export async function handleOwnerSaveSmartOps(...args: Parameters<typeof saveOwn
   }
 }
 
+/**
+ * The reservation ledger's copy of the same-airport gap is made the saved one. Also run every five minutes, so a
+ * save that stopped half way never leaves the two protections working to different gaps. Never fails.
+ */
+export async function keepSameAirportGap(env: object): Promise<void> {
+  try {
+    const store = (env as { TRACKING_STORE?: KVNamespace }).TRACKING_STORE;
+    const { readSameAirportGap, saveSameAirportGap } = await import("./booking-reservations-wiring");
+    if (!store) return;
+    for (let round = 0; round < 3; round += 1) {
+      const ledger = await readSameAirportGap(env as never);
+      const saved = (await getSmartOpsState(store, "latest")).config.buffers.sameAirportGapMinutes;
+      if (ledger === null || ledger === saved) return;
+      await saveSameAirportGap(env as never, saved);
+    }
+  } catch (error) {
+    console.warn(JSON.stringify({ event: "same_airport_gap_check_failed", error: error instanceof Error ? error.message : String(error) }));
+  }
+}
+
 async function saveOwnerSmartOps(
   request: Request,
   env: SmartOpsEnv,
@@ -417,6 +453,12 @@ async function saveOwnerSmartOps(
   if (!ownerAuthorized(request, env)) return unauthorized();
   const current = await getSmartOpsState(env.TRACKING_STORE, "latest");
   const action = String(body.action || "save_config");
+
+  // He has checked the blocks and periods on his dashboard (see availability-authority.ts).
+  if (action === "confirm_availability") {
+    await confirmAvailability(env.TRACKING_STORE, body.shown, { "smart-ops:state": current, "booking:settings": await getBookingSettings(env.TRACKING_STORE, "latest") });
+    return { ok: true, state: await getSmartOpsState(env.TRACKING_STORE, "latest"), confirmation: null };
+  }
 
   if (action === "save_config") {
     const incoming = body.config && typeof body.config === "object" ? body.config : {};
@@ -453,7 +495,16 @@ async function saveOwnerSmartOps(
       if (!(await saveSameAirportGap(env as never, config.buffers.sameAirportGapMinutes)) && changed)
         return { error: "Not saved: the booking protection could not be reached. Please try again in a minute.", status: 503 };
     }
-    const state = await saveSmartOpsState(env.TRACKING_STORE, { ...current, config });
+    let state: SmartOpsState;
+    try {
+      state = await saveSmartOpsState(env.TRACKING_STORE, { ...current, config });
+    } catch (error) {
+      // Not saved, so the ledger goes back to the gap that is saved (another save may have changed it meanwhile).
+      if (askedGap !== undefined) await keepSameAirportGap(env);
+      throw error;
+    }
+    // Two saves at once: the ledger ends with the gap that was saved last.
+    if (askedGap !== undefined) await keepSameAirportGap(env);
     const triedUnsignedOn =
       incomingFlags.smartReturnPricing === true ||
       incomingFlags.returnCorridorMatching === true ||

@@ -307,6 +307,12 @@ BOOKING_RESERVATIONS_MODE = "enforce"
 # owner new discrepancies at once, a daily summary at 19:30 UK time, and an alert if the check fails.
 # It never changes a booking or reservation and never contacts a customer. To stop it: set to "0".
 SMART_JOURNEY_SELF_CHECK = "1"
+# Availability that is not known never counts as available (#1343, #1346). "0" = first stage, and the way back: his
+# rules, blocks and periods are held in one confirmed record and every save goes through it, but a booking goes by the
+# newest settings known instead of being refused. "1" = refuse payment whenever the confirmed record is not known.
+# Change to "1" only after the owner has confirmed his availability on the dashboard, and with his approval.
+# ROLLBACK: "0", never an earlier version of the Worker: earlier versions read only the ordinary store.
+AVAILABILITY_FAIL_CLOSED = "0"
 # The mode the owner has approved (the self-check reports any other). Change together with BOOKING_RESERVATIONS_MODE.
 SMART_JOURNEY_EXPECTED_MODE = "enforce"
 # Customer fares approved and switched on by Colin, 22 Dec 2026: the self-check treats them as normal.

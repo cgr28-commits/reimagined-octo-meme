@@ -28,6 +28,7 @@ import {
 import { addDaysYmd, londonYmd } from "../../shared/upcoming-jobs";
 import { fetchOwnerPaidBookings } from "@/lib/paid-bookings-api";
 import OwnerShortNoticePanel from "@/components/OwnerShortNoticePanel";
+import OwnerAvailabilityConfirm from "@/components/OwnerAvailabilityConfirm";
 import OwnerAvailabilitySummary, { OWNER_AVAILABILITY_CARD_TONE } from "@/components/OwnerAvailabilitySummary";
 import {
   OWNER_AVAILABILITY_SCOPE_NOTE,
@@ -96,6 +97,8 @@ export default function OwnerSmartAvailabilityPanel({ ownerKey }: OwnerSmartAvai
     loadError,
     applySmart: setState,
     applySettings: onLegacySettings,
+    confirmation,
+    refresh,
   } = useOwnerAvailabilityStatus(ownerKey);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
@@ -176,10 +179,13 @@ export default function OwnerSmartAvailabilityPanel({ ownerKey }: OwnerSmartAvai
     try {
       const result = await saveSmartOpsAction(ownerKey, { action, ...extra });
       setState(result.state);
-      setMessage(action === "delete_rule" ? "Removed." : "Saved.");
+      setMessage(action === "delete_rule" ? "Removed." : action === "confirm_availability" ? "Confirmed." : "Saved.");
+      // While he still has to confirm, what he is confirming changes with every save.
+      if (confirmation) await refresh();
       await loadCalendar();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Save failed");
+      if (action === "confirm_availability") await refresh();
     } finally {
       setBusy(false);
     }
@@ -239,6 +245,20 @@ export default function OwnerSmartAvailabilityPanel({ ownerKey }: OwnerSmartAvai
 
   return (
     <section className="mb-10 w-full min-w-0 max-w-full space-y-4" data-owner-smart-ops>
+      {confirmation ? (
+        <OwnerAvailabilityConfirm
+          // Ticked again whenever what he is confirming has changed.
+          key={JSON.stringify(confirmation.records)}
+          confirmation={confirmation}
+          now={now}
+          busy={busy}
+          onConfirm={() =>
+            void run("confirm_availability", {
+              shown: Object.fromEntries(Object.entries(confirmation.records).map(([record, { updatedAt }]) => [record, updatedAt])),
+            })
+          }
+        />
+      ) : null}
       <div
         className={`rounded-2xl border p-4 sm:p-5 ${OWNER_AVAILABILITY_CARD_TONE[availability.overall]}`}
         data-owner-availability-status

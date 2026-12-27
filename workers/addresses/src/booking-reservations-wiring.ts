@@ -2132,6 +2132,11 @@ export async function saveSameAirportGap(env: ReservationsEnv, minutes: number):
   return reservationLedger(env.BOOKING_RESERVATIONS).setSameAirportGap(minutes).then((r) => r.ok === true, () => false);
 }
 
+/** The gap the ledger decides by, or null where there is no ledger. Throws if it can't be read. */
+export async function readSameAirportGap(env: ReservationsEnv): Promise<number | null> {
+  return env.BOOKING_RESERVATIONS ? (await reservationLedger(env.BOOKING_RESERVATIONS).sameAirportGap()).minutes : null;
+}
+
 export async function scheduledReconcile(env: StoreEnv, nowMs = Date.now(), log: Log = defaultLog): Promise<void> {
   try {
     await recoverPending(env, nowMs, log, { alert: true });

@@ -121,7 +121,7 @@ import type { PaidBookingDetails } from "../shared/booking-notifications";
 import { formatExpressDropOffGbp, resolveExpressDropOff } from "../shared/express-drop-off";
 import { applyOwnerMorningStart, getBookingSettings } from "./booking-settings-store";
 import { evaluateOwnerNoAvailabilityFromStore, shouldForceShortNotice } from "./short-notice-handlers";
-import { AvailabilitySettingsUnreadableError } from "./availability-settings-read";
+import { availabilityFailsClosed, AvailabilitySettingsUnreadableError } from "./availability-settings-read";
 import { enforceCustomerSmartAvailabilityGate } from "./smart-ops-handlers";
 import { createPricedQuickQuote } from "./quick-quote-handlers";
 import { answerWhatsAppQuestion } from "./whatsapp-ai";
@@ -1772,7 +1772,7 @@ export async function checkWhatsAppAvailability(
         error: err instanceof Error ? err.message : String(err),
       }),
     );
-    return availabilityUnchecked("outbound");
+    return availabilityFailsClosed(store) ? availabilityUnchecked("outbound") : { ok: true, requestOnly: false };
   }
 }
 

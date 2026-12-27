@@ -5,7 +5,7 @@ import { fetchOwnerPricing } from "@/lib/owner-pricing-api";
 import { NOTHING_KNOWN, isRecentlyLoaded, ownerAvailabilityStore as store } from "@/lib/owner-availability-store";
 import { ownerVehiclesSelling, resolveOwnerAvailabilityView } from "@/lib/owner-vehicle-availability";
 import { fetchBookingSettings, type BookingSettings } from "@/lib/short-notice-api";
-import { fetchSmartOpsState, type SmartOpsState } from "@/lib/smart-ops-api";
+import { fetchSmartOpsState, type AvailabilityConfirmation, type SmartOpsState } from "@/lib/smart-ops-api";
 import type { SmartShadowRecord } from "../../shared/smart-shadow";
 
 /**
@@ -26,6 +26,7 @@ const valueOf = <T,>(result: PromiseSettledResult<T>) => (result.status === "ful
 export function useOwnerAvailabilityStatus(ownerKey: string) {
   const known = useSyncExternalStore(store.subscribe, () => store.get(ownerKey), () => NOTHING_KNOWN);
   const [shadow, setShadow] = useState<SmartShadowRecord[]>([]);
+  const [confirmation, setConfirmation] = useState<AvailabilityConfirmation | null>(null);
   const [settled, setSettled] = useState(false);
   const [loadError, setLoadError] = useState("");
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -44,7 +45,10 @@ export function useOwnerAvailabilityStatus(ownerKey: string) {
     ]);
     loading.current = false;
     store.merge(ownerKey, { smart: valueOf(smart)?.state, settings: valueOf(settings), pricing: valueOf(pricing)?.settings }, askedAt, true);
-    if (smart.status === "fulfilled") setShadow(smart.value.shadow || []);
+    if (smart.status === "fulfilled") {
+      setShadow(smart.value.shadow || []);
+      setConfirmation(smart.value.confirmation ?? null);
+    }
     const failed = smart.status === "rejected" ? smart.reason : settings.status === "rejected" ? settings.reason : null;
     setLoadError(failed ? (failed instanceof Error ? failed.message : "Could not load") : "");
     setNowMs(Date.now());
@@ -104,5 +108,5 @@ export function useOwnerAvailabilityStatus(ownerKey: string) {
     [fresh, known, pricing, settled, now],
   );
 
-  return { smart: known.smart, shadow, view, now, loadError, applySmart, applySettings };
+  return { smart: known.smart, shadow, view, now, loadError, applySmart, applySettings, confirmation, refresh };
 }

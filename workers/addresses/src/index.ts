@@ -292,6 +292,7 @@ import {
   handleOwnerEmptyLegsPreview,
   handleOwnerEvaluateSmartOps,
   handleOwnerGetSmartOps,
+  keepSameAirportGap,
   handleOwnerSaveSmartOps,
   handleOwnerSmartOpsCalendar,
   isOwnerSmartOpsPath,
@@ -7971,6 +7972,7 @@ export default {
     if (env.TRACKING_STORE)
       ctx.waitUntil(
         Promise.all([keepAvailabilityMirror(env.TRACKING_STORE, "smart-ops:state"), keepAvailabilityMirror(env.TRACKING_STORE, "booking:settings")])
+          .then(() => keepSameAirportGap(env))
           .then(() => (hasAvailabilityProblems() ? reportAvailabilityProblems(env) : undefined))
           .catch(() => undefined),
       );

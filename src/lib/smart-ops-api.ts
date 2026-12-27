@@ -21,6 +21,14 @@ export type SmartOpsState = {
   updatedAt: string;
 };
 
+/** Set when the owner has to check his availability after an update (workers/addresses/src/availability-authority.ts). */
+export type AvailabilityConfirmation = {
+  paymentPaused: boolean;
+  readyAt: string;
+  records: Record<string, { updatedAt: string; complete: boolean }>;
+  missing: string[];
+};
+
 async function ownerFetch(path: string, ownerKey: string, init?: RequestInit) {
   const response = await fetch(`${WORKER_BASE}${path}`, {
     ...init,
@@ -41,10 +49,12 @@ async function ownerFetch(path: string, ownerKey: string, init?: RequestInit) {
 export async function fetchSmartOpsState(ownerKey: string): Promise<{
   state: SmartOpsState;
   shadow: SmartShadowRecord[];
+  confirmation?: AvailabilityConfirmation | null;
 }> {
   return ownerFetch("/owner/smart-ops", ownerKey) as Promise<{
     state: SmartOpsState;
     shadow: SmartShadowRecord[];
+    confirmation?: AvailabilityConfirmation | null;
   }>;
 }
 
