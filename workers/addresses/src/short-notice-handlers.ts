@@ -73,7 +73,7 @@ import {
 } from "../shared/availability-resource";
 import { findRequestOnlySmartBlock } from "../shared/smart-availability";
 import { getSmartOpsState } from "./smart-ops-store";
-import { keepAvailabilityCopy } from "./availability-settings-read";
+import { AvailabilityNotSavedError, keepAvailabilityMirror } from "./availability-settings-read";
 import { bookingClashNeedsRequest } from "./smart-ops-handlers";
 
 /** blockingPeriodId used when a booking is held because it clashes with bookings already taken. */
@@ -716,7 +716,7 @@ async function approveShortNoticeRecord(
     };
   }
 
-  const paymentSettings = await getBookingSettings(env.TRACKING_STORE);
+  const paymentSettings = await getBookingSettings(env.TRACKING_STORE, "latest");
   const keepApprovedDeadline =
     existing.status === "SHORT_NOTICE_APPROVED" &&
     Boolean(existing.paymentExpiresAt) &&
@@ -2435,8 +2435,8 @@ export async function handleOwnerGetBookingSettings(
   if (!ownerAuthorized(request, env)) {
     return { error: "Unauthorized — owner access required.", status: 401 };
   }
-  await keepAvailabilityCopy(env.TRACKING_STORE, "booking:settings");
-  const settings = await getBookingSettings(env.TRACKING_STORE);
+  await keepAvailabilityMirror(env.TRACKING_STORE, "booking:settings");
+  const settings = await getBookingSettings(env.TRACKING_STORE, "latest");
   return { ok: true, settings: bookingSettingsPublicView(settings) };
 }
 
@@ -2619,7 +2619,7 @@ export async function handleOwnerSaveBookingSettings(
   } catch (error) {
     return {
       error: error instanceof Error ? error.message : "Could not update unavailable periods",
-      status: 400,
+      status: error instanceof AvailabilityNotSavedError ? error.status : 400,
     };
   }
 }
@@ -2690,7 +2690,7 @@ export async function handlePublicGetBookingNotice(env: {
       ownerMorningStartTime: normalizeOwnerMorningStartTime(undefined),
     };
   }
-  const settings = await getBookingSettings(env.TRACKING_STORE);
+  const settings = await getBookingSettings(env.TRACKING_STORE, "mirror");
   return {
     ok: true,
     minimumBookingNoticeHours: settings.minimumBookingNoticeHours,

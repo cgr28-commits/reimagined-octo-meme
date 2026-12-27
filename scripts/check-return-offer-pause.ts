@@ -11,17 +11,15 @@ assert.equal(RETURN_OFFER_CONFIG.automaticEmailsPaused, true, "automatic offer e
 assert.equal(resolveReturnOfferConfig({}).automaticEmailsPaused, true, "env delay overrides keep the pause");
 
 async function main() {
-  const saved = new Map<string, string>();
-  // The settings and their second copy (26 Dec 2026), and nothing else.
-  const allowed = ["booking:settings", "availability-copy:booking-settings"];
+  let value: string | null = null;
   const store = {
     async get(key: string) {
-      assert.ok(allowed.includes(key), key);
-      return saved.has(key) ? JSON.parse(saved.get(key)!) : null;
+      assert.equal(key, "booking:settings");
+      return value ? JSON.parse(value) : null;
     },
     async put(key: string, next: string) {
-      assert.ok(allowed.includes(key), key);
-      saved.set(key, next);
+      assert.equal(key, "booking:settings");
+      value = next;
     },
   } as unknown as KVNamespace;
   const run = () => processDueReturnOffers({ TRACKING_STORE: store } as never);

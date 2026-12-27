@@ -680,7 +680,7 @@ export async function handleJourneyTransitionRequest(
   let reviewSequenceOn = false;
   if (action === "complete_journey") {
     const postJourney = env.TRACKING_STORE
-      ? (await getBookingSettings(env.TRACKING_STORE)).postJourneyRequests
+      ? (await getBookingSettings(env.TRACKING_STORE, "mirror")).postJourneyRequests
       : defaultPostJourneyRequestSettings();
     const customerTipped = parseCustomerTipped(body.customerTipped);
     if (customerTipped !== undefined) {

@@ -645,7 +645,9 @@ import {
   AVAILABILITY_UNCHECKED_CODE,
   AVAILABILITY_UNCHECKED_MESSAGE,
   AvailabilitySettingsUnreadableError,
+  connectAvailabilityAuthority,
   hasAvailabilityProblems,
+  keepAvailabilityMirror,
   reportAvailabilityProblems,
 } from "./availability-settings-read";
 import { composeWebsiteFareBreakdown } from "../shared/website-fare-breakdown";
@@ -5783,6 +5785,7 @@ export default {
     configureStagingRouteFixture(env as never);
     configureStripe(env);
     configureShortNoticeDecisionCoordinator(env.SHORT_NOTICE_DECISION_COORDINATOR);
+    connectAvailabilityAuthority(env);
     // Owner's morning start time (dashboard) for every short-notice / overnight rule.
     await applyOwnerMorningStart(env.TRACKING_STORE);
     const origin = request.headers.get("Origin");
@@ -6176,7 +6179,7 @@ export default {
 
     if (url.pathname === "/saved-quotes/settings" && request.method === "GET") {
       if (!env.TRACKING_STORE) return json({ error: "Storage unavailable" }, 503, origin);
-      const settings = await getBookingSettings(env.TRACKING_STORE);
+      const settings = await getBookingSettings(env.TRACKING_STORE, "mirror");
       return new Response(JSON.stringify(settings.saveQuote), { headers: { ...corsHeaders(origin), "Content-Type": "application/json", "Cache-Control": "no-store" } });
     }
 
@@ -7955,6 +7958,7 @@ export default {
     if (STAGING_SANDBOX) return;
     configureStripe(env);
     configureShortNoticeDecisionCoordinator(env.SHORT_NOTICE_DECISION_COORDINATOR);
+    connectAvailabilityAuthority(env);
     await applyOwnerMorningStart(env.TRACKING_STORE);
     // Shared reservations (Stage 2c): keep manual journeys protected 60 days ahead. Off in production.
     await scheduledManualJourneySync(env as never, new Date());
@@ -7962,6 +7966,14 @@ export default {
     // booking change, a job going back to the owner) is put right within minutes, even if nobody checks out.
     // Inert while reservations are off. Never throws.
     const cron = event.cron;
+    // The owner's availability (27 Dec 2026): its mirror is kept up to date, and a change saved by an older version of
+    // the Worker is noticed. Every run also shows that this version is the live one. Never throws.
+    if (env.TRACKING_STORE)
+      ctx.waitUntil(
+        Promise.all([keepAvailabilityMirror(env.TRACKING_STORE, "smart-ops:state"), keepAvailabilityMirror(env.TRACKING_STORE, "booking:settings")])
+          .then(() => (hasAvailabilityProblems() ? reportAvailabilityProblems(env) : undefined))
+          .catch(() => undefined),
+      );
     // Once per 5 minutes: the hourly :30 trigger fires at the same moment and must not run a second pass.
     if (cron !== SELF_CHECK_CRON) ctx.waitUntil(import("./booking-reservations-wiring").then((m) => m.scheduledReconcile(env as never)).catch(() => undefined));
     // Smart Journey self-check (read-only; hourly, daily summary at 19:30 UK). Off unless SMART_JOURNEY_SELF_CHECK = "1".

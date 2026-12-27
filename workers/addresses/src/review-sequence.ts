@@ -175,7 +175,7 @@ export function forgetReviewSettingsMemo(): void {
 /** Sequence settings joined with the existing master switch, initial delay and review link. */
 export async function effectiveReviewSettings(env: ReviewSequenceEnv, sequence?: ReviewSequenceSettings): Promise<EffectiveReviewSettings> {
   const seq = sequence ?? (await readReviewSequenceSettings(env.TRACKING_STORE));
-  const post = env.TRACKING_STORE ? (await getBookingSettings(env.TRACKING_STORE)).postJourneyRequests : defaultPostJourneyRequestSettings();
+  const post = env.TRACKING_STORE ? (await getBookingSettings(env.TRACKING_STORE, "mirror")).postJourneyRequests : defaultPostJourneyRequestSettings();
   return {
     ...seq,
     stages: { ...seq.stages, 1: { ...seq.stages[1], delayHours: post.delayHours } },

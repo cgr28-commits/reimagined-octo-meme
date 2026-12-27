@@ -354,7 +354,7 @@ export async function processDueReviewRequests(env: Env): Promise<ReviewRequestR
     return result;
   }
 
-  const settings = (await getBookingSettings(env.TRACKING_STORE)).postJourneyRequests;
+  const settings = (await getBookingSettings(env.TRACKING_STORE, "mirror")).postJourneyRequests;
   if (!settings.googleReviewRequestsEnabled) {
     return result;
   }
@@ -750,7 +750,7 @@ export async function handleReviewRequestSendRequest(
     );
   }
 
-  const settings = (await getBookingSettings(env.TRACKING_STORE)).postJourneyRequests;
+  const settings = (await getBookingSettings(env.TRACKING_STORE, "mirror")).postJourneyRequests;
   const reviewUrl = reviewUrlFromSettings(settings, env.GOOGLE_REVIEW_URL);
   if (!reviewUrl) {
     return jsonResponse({ error: "GOOGLE_REVIEW_URL is not configured." }, 503, origin);

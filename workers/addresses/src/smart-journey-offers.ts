@@ -31,6 +31,7 @@
  * settings, per-drive prices and the pilot's extra costs) are as they were when it was made (round 3).
  */
 
+import { shareAvailabilityAuthority } from "./availability-settings-read";
 import { isInstantEventJourney } from "../shared/event-instant-booking";
 import { matchServedAirportCode } from "../shared/served-airports";
 import { parseLondonLocalDateTime } from "../shared/uk-time";
@@ -347,7 +348,7 @@ function readOnce(store: KVNamespace | undefined): KVNamespace | undefined {
     if (!p) seen.set(key, (p = read()));
     return p;
   };
-  return new Proxy(store, {
+  const reading = new Proxy(store, {
     get(target, prop) {
       if (prop === "get") return (...a: unknown[]) => once(`get:${JSON.stringify(a)}`, () => (target.get as (...x: unknown[]) => Promise<unknown>)(...a));
       if (prop === "list") return (...a: unknown[]) => once(`list:${JSON.stringify(a)}`, () => (target.list as (...x: unknown[]) => Promise<unknown>)(...a));
@@ -356,6 +357,8 @@ function readOnce(store: KVNamespace | undefined): KVNamespace | undefined {
       return typeof v === "function" ? v.bind(target) : v;
     },
   });
+  shareAvailabilityAuthority(store, reading);
+  return reading;
 }
 
 /**

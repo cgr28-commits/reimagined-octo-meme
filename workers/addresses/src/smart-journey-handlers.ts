@@ -399,7 +399,7 @@ export async function buildOwnerDiary(
     }),
     readDoc<Record<string, SjStoredChoice>>(store, SJ_CHOICES_KEY, {}),
     blockedPeriods(store, loadFrom, loadTo),
-    getSmartOpsState(store),
+    getSmartOpsState(store, "latest"),
   ]);
   const routes = routesFor(deps);
   await placeUnlocatedBookings(env, website, deps).catch(() => undefined);

@@ -6,6 +6,7 @@
  * could also write to it. Here every write stays in this preview's own memory and is forgotten; keys that could
  * charge, message or publish are taken away; and only address and route lookups may leave.
  */
+import { neverConnectAvailability } from "./availability-settings-read";
 import worker, { MeetGreetCoordinator as LiveMeetGreetCoordinator } from "./index";
 
 export * from "./index";
@@ -64,6 +65,8 @@ export function isolate(env: object): Record<string, unknown> {
   if (!safe) {
     safe = Object.fromEntries(Object.entries(env).filter(([name]) => !REMOVED.test(name)));
     for (const name of LIVE_STORES) if (safe[name]) safe[name] = readOnlyStore(safe[name] as KVNamespace);
+    // It has its own coordinator beside the live store: his settings are only read from the store.
+    if (safe.TRACKING_STORE) neverConnectAvailability(safe.TRACKING_STORE as KVNamespace);
     isolated.set(env, safe);
   }
   return safe;

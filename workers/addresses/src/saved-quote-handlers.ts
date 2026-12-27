@@ -684,7 +684,7 @@ export async function handleCreateSavedQuote(
     return jsonResponse({ error: "Quote store is not configured." }, 503, origin);
   }
 
-  const settings = (await getBookingSettings(env.TRACKING_STORE)).saveQuote;
+  const settings = (await getBookingSettings(env.TRACKING_STORE, "mirror")).saveQuote;
   if (!settings.enabled) return jsonResponse({ error: "Saving quotes is currently unavailable." }, 403, origin);
   let body: Record<string, unknown>;
   try {

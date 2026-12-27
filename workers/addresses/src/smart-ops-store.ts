@@ -26,7 +26,7 @@ import {
   listUpcomingPaidBookings,
   savePaidBookingRecord,
 } from "./paid-booking-store";
-import { readAvailabilityRecord, saveAvailabilityRecord } from "./availability-settings-read";
+import { readAvailabilityRecord, saveAvailabilityRecord, type AvailabilityReadMode } from "./availability-settings-read";
 
 export type SmartOpsState = {
   config: SmartOpsConfig;
@@ -74,17 +74,15 @@ export function normalizeSmartOpsState(raw: unknown): SmartOpsState {
   };
 }
 
-export async function getSmartOpsState(store: KVNamespace): Promise<SmartOpsState> {
-  // Throws when it cannot be read: that is never the same as "no blocks".
-  const raw = await readAvailabilityRecord(store, STATE_KEY);
+export async function getSmartOpsState(store: KVNamespace, mode?: AvailabilityReadMode): Promise<SmartOpsState> {
+  // Throws when it is not known to be current: that is never the same as "no blocks".
+  const raw = await readAvailabilityRecord(store, STATE_KEY, mode);
   const state = raw ? normalizeSmartOpsState(raw) : defaultSmartOpsState();
   if (customerSmartOpsFlagsMatchSignedOff(state.config.flags)) {
     return state;
   }
-  return saveSmartOpsState(store, {
-    ...state,
-    config: applySignedOffCustomerSmartOpsFlags(state.config),
-  });
+  // Applied to what is read, and saved with his next change: a read never writes his settings.
+  return { ...state, config: applySignedOffCustomerSmartOpsFlags(state.config) };
 }
 
 export async function saveSmartOpsState(
@@ -95,8 +93,8 @@ export async function saveSmartOpsState(
     ...state,
     updatedAt: new Date().toISOString(),
   });
-  await saveAvailabilityRecord(store, STATE_KEY, normalized, { expirationTtl: TTL });
-  return normalized;
+  // state.updatedAt is the version he was looking at: if another change came first, this one is refused.
+  return saveAvailabilityRecord(store, STATE_KEY, state.updatedAt, normalized, { expirationTtl: TTL });
 }
 
 export async function appendSmartShadowRecord(
@@ -131,7 +129,7 @@ export async function reassessSmartReturnsForCancelledParent(
   const parentRef = parentPaymentRef.trim();
   if (!parentRef) return [];
 
-  const state = await getSmartOpsState(store);
+  const state = await getSmartOpsState(store, "latest");
   const upcoming = await listUpcomingPaidBookings(store, {
     pastDays: 2,
     futureDays: 180,

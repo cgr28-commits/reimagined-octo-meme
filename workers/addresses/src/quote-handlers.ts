@@ -128,7 +128,7 @@ async function loadBookingSettingsCached(store: KVNamespace) {
     return quoteSettingsCache.value;
   }
   if (!quoteSettingsInflight) {
-    quoteSettingsInflight = getBookingSettings(store)
+    quoteSettingsInflight = getBookingSettings(store, "mirror")
       .then((value) => {
         quoteSettingsCache = { at: Date.now(), value };
         return value;
@@ -1143,7 +1143,10 @@ export async function handleQuoteAvailabilityRequest(
   });
 
   const settings = env?.TRACKING_STORE
-    ? await getBookingSettings(env.TRACKING_STORE)
+    ? await getBookingSettings(env.TRACKING_STORE).catch(() =>
+        // The page still shows its price; the payment step refuses what it cannot check.
+        getBookingSettings(env.TRACKING_STORE!, "latest").catch(() => null),
+      )
     : null;
   const noticeHours = settings?.minimumBookingNoticeHours ?? MINIMUM_BOOKING_NOTICE_HOURS;
   const minibusNoticeHours =

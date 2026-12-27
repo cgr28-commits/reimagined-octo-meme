@@ -369,7 +369,7 @@ async function saveSettings(env: RouteEnv, body: Record<string, unknown>, now: D
   // booking-form line: every completed journey would get nothing.
   const initialProblem = reviewInitialWhatsAppProblem(parsed.settings, parsed.settings.bookingNotice.enabled && reviewNoticeOnWebsite(env));
   if (initialProblem) return { status: 400, body: { error: `${initialProblem} Nothing was changed.` } };
-  const current = (await getBookingSettings(store)).postJourneyRequests;
+  const current = (await getBookingSettings(store, "latest")).postJourneyRequests;
   const delayHours = parsed.settings.stages[1].delayHours;
   const reviewUrl = typeof body.reviewUrl === "string" ? body.reviewUrl : undefined;
   // The initial delay and the review link stay where they have always been saved, and are only
@@ -478,7 +478,7 @@ async function handleOwner(request: Request, env: RouteEnv, origin: string | nul
     // Review automation on or off, saved at once (the same switch as the Post-journey card).
     if (!store || !env.REVIEW_SEQUENCES) return needStore();
     if (typeof body.enabled !== "boolean") return json({ error: "Review automation: choose on or off." }, 400, origin);
-    const current = (await getBookingSettings(store)).postJourneyRequests;
+    const current = (await getBookingSettings(store, "latest")).postJourneyRequests;
     let cancelled = 0;
     if (current.googleReviewRequestsEnabled !== body.enabled) {
       // Journeys completed before this moment are never asked by today's sender either: switching
@@ -519,7 +519,7 @@ async function handleOwner(request: Request, env: RouteEnv, origin: string | nul
   }
   if (sub === "/emergency-stop") {
     if (!store || !env.REVIEW_SEQUENCES) return needStore();
-    const current = (await getBookingSettings(store)).postJourneyRequests;
+    const current = (await getBookingSettings(store, "latest")).postJourneyRequests;
     // Switch review automation off first, so nothing new starts or sends while the rest is cancelled.
     await updatePostJourneyRequestSettings(store, { ...current, googleReviewRequestsEnabled: false });
     // Today's single request too: a journey completed before this moment is never asked, even after
@@ -537,7 +537,7 @@ async function handleOwner(request: Request, env: RouteEnv, origin: string | nul
     if (!store || !env.REVIEW_SEQUENCES) return needStore();
     const previous = await readReviewSequenceSettingsStrict(store);
     const d = defaultReviewSequenceSettings();
-    const current = (await getBookingSettings(store)).postJourneyRequests;
+    const current = (await getBookingSettings(store, "latest")).postJourneyRequests;
     // Timings, channels, sending hours, cooldown, fallback and wording. The on/off switches, the
     // booking-form line, the cost setting and the review link are left as they are.
     const next: ReviewSequenceSettings = {

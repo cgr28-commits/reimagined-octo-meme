@@ -3,7 +3,7 @@
  * Customer quote responses are never rewritten here.
  */
 
-import { AvailabilitySettingsUnreadableError, keepAvailabilityCopy } from "./availability-settings-read";
+import { AvailabilityNotSavedError, AvailabilitySettingsUnreadableError, keepAvailabilityMirror } from "./availability-settings-read";
 import { withSingleDriverJobs } from "../shared/event-instant-booking";
 import { filterUnavailablePeriodsForResource } from "../shared/availability-resource";
 import { ownerPricingEngineOptions } from "../shared/owner-pricing-config";
@@ -216,9 +216,8 @@ async function reservationsFit(env: object, days: string[], gapMinutes: number):
 
 /**
  * Customer payment/quote gate. Flag OFF and non-preview → allow.
- * If the owner's rules or saved periods cannot be read, the answer is `unchecked`: the payment step refuses,
- * the quote page still shows the price. If only the diary cannot be read, his blocks still apply.
- * Fail-open on unexpected errors so quoting/payment cannot break.
+ * If the owner's rules, his saved periods or his diary are not known, the answer is `unchecked`: the payment
+ * step refuses and can be tried again, no other times are offered, and the quote page still shows the price.
  */
 export async function enforceCustomerSmartAvailabilityGate(input: {
   store?: KVNamespace;
@@ -254,9 +253,6 @@ export async function enforceCustomerSmartAvailabilityGate(input: {
     const { occupied } = await loadOccupied(input.store, {
       fromYmd: addDaysYmd(tripDate || londonYmd(), -3),
       toYmd: addDaysYmd(tripDate || londonYmd(), 3),
-    }).catch((error: unknown) => {
-      console.warn(JSON.stringify({ event: "availability_diary_read_failed", error: error instanceof Error ? error.message : String(error) }));
-      return { occupied: [] as SmartOccupiedJob[] };
     });
     const decide = (more: Pick<Parameters<typeof decideCustomerSmartAvailabilityGate>[0], "findNextTime" | "fitsReservations"> = {}) => decideCustomerSmartAvailabilityGate({
       enforce: true,
@@ -290,15 +286,16 @@ export async function enforceCustomerSmartAvailabilityGate(input: {
       return gate;
     }
   } catch (error) {
-    if (error instanceof AvailabilitySettingsUnreadableError) return { ...allow, unchecked: true };
-    console.warn(JSON.stringify({ event: "availability_check_failed", error: error instanceof Error ? error.message : String(error) }));
-    return allow;
+    // Not known is never "available" (review of #1346, 27 Dec 2026).
+    if (!(error instanceof AvailabilitySettingsUnreadableError))
+      console.warn(JSON.stringify({ event: "availability_check_failed", error: error instanceof Error ? error.message : String(error) }));
+    return { ...allow, unchecked: true };
   }
 }
 
 /**
  * True when the time clashes with bookings already taken and the owner's booking-clash
- * setting takes it as a request to confirm (instead of blocking it). Fails closed to false.
+ * setting takes it as a request to confirm (instead of blocking it). Throws when it cannot be worked out.
  */
 /**
  * Jobs another driver has ACCEPTED do not take the owner's own time (17 Dec 2026): without this, a booking
@@ -365,9 +362,10 @@ export async function bookingClashNeedsRequest(
     });
     return gate.requestOnly === true;
   } catch (error) {
-    // Not knowing his settings is not "no": the caller stops instead of booking without asking him.
+    // Not knowing his settings or his diary is not "no": the caller stops instead of booking without asking him.
     if (error instanceof AvailabilitySettingsUnreadableError) throw error;
-    return false;
+    console.warn(JSON.stringify({ event: "booking_clash_check_failed", error: error instanceof Error ? error.message : String(error) }));
+    throw new AvailabilitySettingsUnreadableError("diary");
   }
 }
 
@@ -395,19 +393,29 @@ export function isOwnerSmartOpsPath(pathname: string): boolean {
 
 export async function handleOwnerGetSmartOps(request: Request, env: SmartOpsEnv) {
   if (!ownerAuthorized(request, env)) return unauthorized();
-  await keepAvailabilityCopy(env.TRACKING_STORE, "smart-ops:state");
-  const state = await getSmartOpsState(env.TRACKING_STORE);
+  await keepAvailabilityMirror(env.TRACKING_STORE, "smart-ops:state");
+  const state = await getSmartOpsState(env.TRACKING_STORE, "latest");
   const shadow = await listSmartShadowRecords(env.TRACKING_STORE);
   return { ok: true, state, shadow };
 }
 
-export async function handleOwnerSaveSmartOps(
+export async function handleOwnerSaveSmartOps(...args: Parameters<typeof saveOwnerSmartOps>) {
+  try {
+    return await saveOwnerSmartOps(...args);
+  } catch (error) {
+    // Never reported as saved.
+    if (error instanceof AvailabilityNotSavedError) return { error: error.message, status: error.status };
+    throw error;
+  }
+}
+
+async function saveOwnerSmartOps(
   request: Request,
   env: SmartOpsEnv,
   body: Record<string, unknown>,
 ) {
   if (!ownerAuthorized(request, env)) return unauthorized();
-  const current = await getSmartOpsState(env.TRACKING_STORE);
+  const current = await getSmartOpsState(env.TRACKING_STORE, "latest");
   const action = String(body.action || "save_config");
 
   if (action === "save_config") {
@@ -553,7 +561,7 @@ export async function handleOwnerSaveSmartOps(
   if (action === "reassess_link") {
     const parentId = String(body.parentBookingId || "").trim();
     const automatic = await reassessSmartReturnsForCancelledParent(env.TRACKING_STORE, parentId);
-    const refreshed = await getSmartOpsState(env.TRACKING_STORE);
+    const refreshed = await getSmartOpsState(env.TRACKING_STORE, "latest");
     const flagged = refreshed.links
       .filter((link) => link.parentBookingId === parentId)
       .map((link) => ({
@@ -575,8 +583,8 @@ export async function handleOwnerEvaluateSmartOps(
   body: Record<string, unknown>,
 ) {
   if (!ownerAuthorized(request, env)) return unauthorized();
-  const state = await getSmartOpsState(env.TRACKING_STORE);
-  const settings = await getBookingSettings(env.TRACKING_STORE);
+  const state = await getSmartOpsState(env.TRACKING_STORE, "latest");
+  const settings = await getBookingSettings(env.TRACKING_STORE, "latest");
   const tripDate = String(body.tripDate || londonYmd());
   const { occupied, parents } = await loadOccupied(env.TRACKING_STORE, {
     fromYmd: addDaysYmd(tripDate, -3),
@@ -716,7 +724,7 @@ export async function handleOwnerEmptyLegsPreview(request: Request, env: SmartOp
     return { error: range.error, status: 400 };
   }
   const format = String(url.searchParams.get("format") || "json").toLowerCase();
-  const state = await getSmartOpsState(env.TRACKING_STORE);
+  const state = await getSmartOpsState(env.TRACKING_STORE, "latest");
   const shadow = await listSmartShadowRecords(env.TRACKING_STORE);
   const { occupied, parents, bookings } = await loadOccupied(env.TRACKING_STORE, {
     fromYmd: addDaysYmd(range.fromYmd, -1),
@@ -770,8 +778,8 @@ export async function handleOwnerSmartOpsCalendar(request: Request, env: SmartOp
   const url = new URL(request.url);
   const from = url.searchParams.get("from") || londonYmd();
   const to = url.searchParams.get("to") || addDaysYmd(from, 6);
-  const state = await getSmartOpsState(env.TRACKING_STORE);
-  const settings = await getBookingSettings(env.TRACKING_STORE);
+  const state = await getSmartOpsState(env.TRACKING_STORE, "latest");
+  const settings = await getBookingSettings(env.TRACKING_STORE, "latest");
   const { occupied, parents } = await loadOccupied(env.TRACKING_STORE, {
     fromYmd: addDaysYmd(from, -1),
     toYmd: addDaysYmd(to, 1),
@@ -847,9 +855,9 @@ export async function recordQuoteShadowSafely(input: {
 }): Promise<void> {
   if (!input.store) return;
   try {
-    const state = await getSmartOpsState(input.store);
+    const state = await getSmartOpsState(input.store, "mirror");
     if (!state.config.flags.shadowMode) return;
-    const settings = await getBookingSettings(input.store);
+    const settings = await getBookingSettings(input.store, "mirror");
     const requestedDate = input.requested.tripDate || londonYmd();
     const { occupied, parents } = await loadOccupied(input.store, {
       fromYmd: addDaysYmd(requestedDate, -3),

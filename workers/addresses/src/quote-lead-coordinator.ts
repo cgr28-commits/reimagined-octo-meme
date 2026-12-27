@@ -6,6 +6,8 @@
  * The lock is never held across Resend / operational-email I/O.
  */
 
+import { handleAvailabilityAuthority } from "./availability-authority";
+
 export class QuoteLeadCoordinator implements DurableObject {
   constructor(private readonly ctx: DurableObjectState) {}
 
@@ -13,6 +15,12 @@ export class QuoteLeadCoordinator implements DurableObject {
 
   async fetch(request: Request): Promise<Response> {
     const action = new URL(request.url).pathname.replace(/^\//, "") || "claim";
+
+    // The owner's availability (one instance, "availability-settings"). It never sets an alarm: kept for good.
+    if (action === "availability-read" || action === "availability-save") {
+      const body = (await request.json()) as Record<string, unknown>;
+      return this.ctx.blockConcurrencyWhile(() => handleAvailabilityAuthority(this.ctx.storage, action, body));
+    }
 
     // Payment operations use their own hashed object IDs. Claims are persistent:
     // an interrupted external operation is never automatically repeated.

@@ -1638,8 +1638,8 @@ const availabilityUnchecked = (leg: WhatsAppJourneyLeg): AvailabilityResult => (
  * Same rules as the website before payment: minimum notice, owner "no availability"
  * periods, then Smart Availability against existing bookings (when switched on in the
  * owner dashboard). Each leg is checked on its own so alternative times are for that leg.
- * If the owner's availability can't be read, the customer is asked to try again: no quote goes out for a time
- * he may have closed. Fails open on any other error so a hiccup never blocks quoting.
+ * If the owner's availability or his diary isn't known, the customer is asked to try again: no quote and no other
+ * times go out for a time that was not checked.
  */
 export async function checkWhatsAppAvailability(
   draft: WhatsAppQuoteDraft,
@@ -1764,6 +1764,7 @@ export async function checkWhatsAppAvailability(
         : null;
     return { ok: true, requestOnly: Boolean(forced?.shortNotice) };
   } catch (err) {
+    // Not known is never quoted as free (review of #1346, 27 Dec 2026).
     if (err instanceof AvailabilitySettingsUnreadableError) return availabilityUnchecked("outbound");
     console.warn(
       JSON.stringify({
@@ -1771,7 +1772,7 @@ export async function checkWhatsAppAvailability(
         error: err instanceof Error ? err.message : String(err),
       }),
     );
-    return { ok: true, requestOnly: false };
+    return availabilityUnchecked("outbound");
   }
 }
 
