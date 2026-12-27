@@ -1,3 +1,4 @@
+import { currentQuoteAcquisitionSource } from "@/lib/quote-acquisition-source";
 import { previewNotificationsDisabled } from "@/lib/preview-notifications";
 import type { BookingFunnelEvent } from "../../shared/booking-funnel";
 import {
@@ -91,6 +92,7 @@ async function postQuoteSessionToWorker(
   // Vercel design previews: never record leads or email the owner.
   if (previewNotificationsDisabled()) return { ok: false, emailed: false, recorded: false };
   try {
+    const acquisitionSource = details.source === "bot" ? "direct_unknown" : currentQuoteAcquisitionSource();
     const response = await fetch(QUOTE_LEADS_API_URL, {
       method: "POST",
       keepalive: true,
@@ -100,6 +102,7 @@ async function postQuoteSessionToWorker(
       },
       body: JSON.stringify({
         ...details,
+        acquisitionSource,
         fingerprint,
         kind,
       }),

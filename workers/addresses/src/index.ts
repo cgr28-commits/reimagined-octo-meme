@@ -1,3 +1,4 @@
+import { normalizeQuoteAcquisitionSource } from "../shared/quote-acquisition-source";
 import { handleOwnerPictureCards } from "./whatsapp-picture-card-settings";
 import { PREVIEW_WRITE_BLOCKED_CODE, PREVIEW_WRITE_BLOCKED_MESSAGE, previewWriteReachedLive } from "../shared/preview-write-guard";
 import { handleOwnerWhatsAppCentre, isWhatsAppCentrePath } from "./whatsapp-message-centre";
@@ -1723,6 +1724,7 @@ function parseQuoteLeadBody(body: QuoteLeadRequestBody): QuoteLeadDetails | null
       typeof body.airportAccessFeeGbp === "number" ? body.airportAccessFeeGbp : undefined,
     totalGbp: typeof body.totalGbp === "number" ? body.totalGbp : undefined,
     source: body.source === "bot" ? "bot" : "website",
+    acquisitionSource: normalizeQuoteAcquisitionSource(body.source === "bot" ? undefined : body.acquisitionSource),
     customerName: typeof body.customerName === "string" ? body.customerName : undefined,
     customerEmail: typeof body.customerEmail === "string" ? body.customerEmail : undefined,
     mobileNumber: typeof body.mobileNumber === "string" ? body.mobileNumber : undefined,
