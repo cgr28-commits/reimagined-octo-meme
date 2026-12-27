@@ -1,22 +1,17 @@
 /** Executes the real Durable Object with isolated strongly-consistent in-memory storage. */
 import {QuoteLeadCoordinator} from "../../workers/addresses/src/quote-lead-coordinator";
-import {normalizeBookingSettings} from "../../workers/addresses/src/booking-settings-store";
-import {normalizeSmartOpsState} from "../../workers/addresses/src/smart-ops-store";
 
 type Stub={fetch:(input:string|Request,init?:RequestInit)=>Promise<Response>};
 
 /**
- * The owner's availability for scripts about something else: they put his settings straight into the ordinary
- * store, so this answers with whatever is there, as if he had confirmed it.
- * The real record is run in check-availability-settings-failsafe.ts.
+ * The owner's availability record for scripts about something else: not switched on, so his settings are whatever the
+ * script puts in the ordinary store. The real record is run in check-availability-settings-failsafe.ts.
  */
 export const settledAvailability:Stub={fetch:async(input,init)=>{
-  const request=new Request(input,init);
-  if(request.url.endsWith("/availability-fence")) return Response.json({intact:true});
-  const body=await request.json() as {record:string;mirror?:unknown;value?:unknown};
-  if(request.url.endsWith("/availability-save")) return Response.json({state:"saved",value:body.value});
-  const raw=(body.mirror as {value?:never}|undefined)?.value ?? null;
-  return Response.json({confirmed:true,value:body.record==="booking:settings"?normalizeBookingSettings(raw):normalizeSmartOpsState(raw)});
+  const action=new URL(new Request(input,init).url).pathname;
+  if(action.endsWith("/availability-fence")) return Response.json({intact:true,on:false});
+  if(action.endsWith("/availability-note")) return Response.json({active:false});
+  return Response.json({active:false,revision:"",records:{"smart-ops:state":{confirmed:false},"booking:settings":{confirmed:false}}});
 }};
 
 /** Lets a script's own stand-in coordinator answer for his availability too. */

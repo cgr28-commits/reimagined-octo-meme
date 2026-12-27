@@ -28,10 +28,18 @@ export const OWNER_AVAILABILITY_CARD_TONE: Record<OwnerAvailabilityOverall, stri
  * Owner Dashboard: the availability status, the vehicles and any exceptions. The Availability page
  * and the Jobs card both draw this, so they always say the same. Display only.
  */
-export default function OwnerAvailabilitySummary({ overview }: { overview: OwnerAvailabilityOverview }) {
+export default function OwnerAvailabilitySummary({ overview, paymentPaused = false }: { overview: OwnerAvailabilityOverview; paymentPaused?: boolean }) {
   const { icon, tone } = HEADLINE[overview.overall];
   return (
     <>
+      {paymentPaused ? (
+        <div className="mb-3 rounded-xl border border-red-400/50 bg-red-500/15 px-3 py-3" data-owner-payment-paused>
+          <p className="text-base font-bold text-red-100 [html[data-mobile-light]_&]:!text-[#8f1d12]">Online payment is paused</p>
+          <p className="mt-1 text-sm text-white text-pretty">
+            Customers can’t pay online, whatever it says below, until you confirm your availability on the Availability page.
+          </p>
+        </div>
+      ) : null}
       <p className={`text-xl font-extrabold tracking-tight text-pretty sm:text-2xl ${tone}`} data-owner-availability-headline>
         {icon} {overview.headline}
       </p>

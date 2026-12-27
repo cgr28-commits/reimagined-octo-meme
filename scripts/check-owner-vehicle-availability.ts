@@ -1135,8 +1135,8 @@ function thePage() {
 
     const card = read("src/components/OwnerLiveAvailabilityCard.tsx");
     assert.match(card, /useOwnerAvailabilityStatus\(ownerKey\)/);
-    assert.match(panel, /<OwnerAvailabilitySummary overview=\{availability\} \/>/);
-    assert.match(card, /<OwnerAvailabilitySummary overview=\{status\} \/>/);
+    assert.match(panel, /<OwnerAvailabilitySummary overview=\{availability\} paymentPaused=\{review\?\.phase === "paused"\} \/>/);
+    assert.match(card, /<OwnerAvailabilitySummary overview=\{status\} paymentPaused=\{review\?\.phase === "paused"\} \/>/);
     const summary = read("src/components/OwnerAvailabilitySummary.tsx");
     assert.match(summary, /<OwnerVehicleAvailabilityRows overview=\{overview\}/);
     assert.match(summary, /\{icon\} \{overview\.headline\}/);

@@ -97,7 +97,8 @@ export default function OwnerSmartAvailabilityPanel({ ownerKey }: OwnerSmartAvai
     loadError,
     applySmart: setState,
     applySettings: onLegacySettings,
-    confirmation,
+    review,
+    reviewCurrent,
     refresh,
   } = useOwnerAvailabilityStatus(ownerKey);
   const [error, setError] = useState("");
@@ -179,9 +180,9 @@ export default function OwnerSmartAvailabilityPanel({ ownerKey }: OwnerSmartAvai
     try {
       const result = await saveSmartOpsAction(ownerKey, { action, ...extra });
       setState(result.state);
-      setMessage(action === "delete_rule" ? "Removed." : action === "confirm_availability" ? "Confirmed." : "Saved.");
+      setMessage(action === "delete_rule" ? "Removed." : action === "confirm_availability" ? "Confirmed. Online payment is on." : "Saved.");
       // While he still has to confirm, what he is confirming changes with every save.
-      if (confirmation) await refresh();
+      if (review) await refresh();
       await loadCalendar();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Save failed");
@@ -245,18 +246,16 @@ export default function OwnerSmartAvailabilityPanel({ ownerKey }: OwnerSmartAvai
 
   return (
     <section className="mb-10 w-full min-w-0 max-w-full space-y-4" data-owner-smart-ops>
-      {confirmation ? (
+      {review ? (
         <OwnerAvailabilityConfirm
-          // Ticked again whenever what he is confirming has changed.
-          key={JSON.stringify(confirmation.records)}
-          confirmation={confirmation}
+          // Ticked again whenever what he is confirming has changed, or could not be checked.
+          key={`${review.token}:${reviewCurrent}`}
+          review={review}
+          current={reviewCurrent}
           now={now}
           busy={busy}
-          onConfirm={() =>
-            void run("confirm_availability", {
-              shown: Object.fromEntries(Object.entries(confirmation.records).map(([record, { updatedAt }]) => [record, updatedAt])),
-            })
-          }
+          onRefresh={() => void refresh()}
+          onConfirm={(setAgain) => void run("confirm_availability", { token: review.token, setAgain })}
         />
       ) : null}
       <div
@@ -265,7 +264,7 @@ export default function OwnerSmartAvailabilityPanel({ ownerKey }: OwnerSmartAvai
         data-availability-state={availability.overall}
       >
         <h2 className="mb-3 text-lg font-bold text-white">Availability</h2>
-        <OwnerAvailabilitySummary overview={availability} />
+        <OwnerAvailabilitySummary overview={availability} paymentPaused={review?.phase === "paused"} />
         {availability.vehicles.length && availability.overall !== "unconfirmed" ? (
           <p className="mt-2 text-xs text-white/55 text-pretty">
             {OWNER_AVAILABILITY_SCOPE_NOTE}
@@ -274,7 +273,7 @@ export default function OwnerSmartAvailabilityPanel({ ownerKey }: OwnerSmartAvai
         ) : null}
         {error || loadError ? (
           <p className="mt-3 rounded-xl border border-red-400/30 bg-red-500/10 px-3 py-2 text-sm text-red-100 [html[data-mobile-light]_&]:!text-[#b42318]">
-            {error || loadError}
+            {[...new Set([error, loadError].filter(Boolean))].join(" ")}
           </p>
         ) : null}
         {message ? <p className="mt-3 text-sm text-emerald-light [html[data-mobile-light]_&]:!text-[#17692a]">{message}</p> : null}

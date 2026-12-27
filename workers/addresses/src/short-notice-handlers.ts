@@ -73,7 +73,7 @@ import {
 } from "../shared/availability-resource";
 import { findRequestOnlySmartBlock } from "../shared/smart-availability";
 import { getSmartOpsState } from "./smart-ops-store";
-import { AvailabilityNotSavedError, keepAvailabilityMirror } from "./availability-settings-read";
+import { availabilityErrorForOwner, keepAvailabilityMirror } from "./availability-settings-read";
 import { bookingClashNeedsRequest } from "./smart-ops-handlers";
 
 /** blockingPeriodId used when a booking is held because it clashes with bookings already taken. */
@@ -2435,9 +2435,14 @@ export async function handleOwnerGetBookingSettings(
   if (!ownerAuthorized(request, env)) {
     return { error: "Unauthorized — owner access required.", status: 401 };
   }
-  await keepAvailabilityMirror(env.TRACKING_STORE, "booking:settings");
-  const settings = await getBookingSettings(env.TRACKING_STORE, "latest");
-  return { ok: true, settings: bookingSettingsPublicView(settings) };
+  await keepAvailabilityMirror(env.TRACKING_STORE);
+  try {
+    return { ok: true, settings: bookingSettingsPublicView(await getBookingSettings(env.TRACKING_STORE, "latest")) };
+  } catch (error) {
+    const said = availabilityErrorForOwner(error, false);
+    if (said) return said;
+    throw error;
+  }
 }
 
 export async function handleOwnerSaveBookingSettings(
@@ -2617,9 +2622,11 @@ export async function handleOwnerSaveBookingSettings(
       },
     };
   } catch (error) {
+    const said = availabilityErrorForOwner(error, true);
+    if (said) return said;
     return {
       error: error instanceof Error ? error.message : "Could not update unavailable periods",
-      status: error instanceof AvailabilityNotSavedError ? error.status : 400,
+      status: 400,
     };
   }
 }

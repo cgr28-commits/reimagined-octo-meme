@@ -3,7 +3,7 @@
  * Customer quote responses are never rewritten here.
  */
 
-import { availabilityFailsClosed, AvailabilityNotSavedError, AvailabilitySettingsUnreadableError, confirmAvailability, keepAvailabilityMirror, readAvailabilityConfirmation, type AvailabilityRecord } from "./availability-settings-read";
+import { availabilityErrorForOwner, availabilityFailsClosed, AvailabilitySettingsUnreadableError, confirmAvailability, keepAvailabilityMirror, readAvailabilityReview, type AvailabilityRecord, type AvailabilityReview } from "./availability-settings-read";
 import { withSingleDriverJobs } from "../shared/event-instant-booking";
 import { filterUnavailablePeriodsForResource } from "../shared/availability-resource";
 import { ownerPricingEngineOptions } from "../shared/owner-pricing-config";
@@ -28,6 +28,7 @@ import {
   type SmartAvailabilityRule,
   compactUnavailableRuleLabel,
   selectActiveUnavailableRules,
+  smartAvailabilityEffect,
 } from "../shared/smart-availability";
 import {
   customerAvailabilityMessage,
@@ -68,8 +69,8 @@ import {
 } from "../shared/customer-smart-availability";
 import { occupancyClaimsForBooking } from "../shared/booking-occupancy";
 import { competes } from "../shared/booking-reservations";
-import { getBookingSettings } from "./booking-settings-store";
-import { formatUnavailablePeriodRangeLabel, listActiveUnavailablePeriods, normalizeUnavailablePeriods } from "../shared/booking-notice";
+import { getBookingSettings, normalizeBookingSettings } from "./booking-settings-store";
+import { formatUnavailablePeriodRangeLabel, listActiveUnavailablePeriods, type UnavailablePeriod } from "../shared/booking-notice";
 import {
   appendSmartShadowRecord,
   getSmartOpsState,
@@ -399,20 +400,59 @@ export function isOwnerSmartOpsPath(pathname: string): boolean {
 
 export async function handleOwnerGetSmartOps(request: Request, env: SmartOpsEnv) {
   if (!ownerAuthorized(request, env)) return unauthorized();
-  await keepAvailabilityMirror(env.TRACKING_STORE, "smart-ops:state");
-  const state = await getSmartOpsState(env.TRACKING_STORE, "latest");
+  await keepAvailabilityMirror(env.TRACKING_STORE);
+  let state: SmartOpsState;
+  try {
+    state = await getSmartOpsState(env.TRACKING_STORE, "latest");
+  } catch (error) {
+    const said = availabilityErrorForOwner(error, false);
+    if (said) return said;
+    throw error;
+  }
   const shadow = await listSmartShadowRecords(env.TRACKING_STORE);
-  return { ok: true, state, shadow, confirmation: await readAvailabilityConfirmation(env.TRACKING_STORE, describeMissingBlocks) };
+  // "unavailable": it could not be told whether he has something to confirm. The page then offers no confirmation.
+  const review = await readAvailabilityReview(env.TRACKING_STORE, describeForReview).catch(() => "unavailable" as const);
+  return { ok: true, state, shadow, review };
 }
 
-/** What he had closed when he last confirmed, still to come, and is not there now. For his eyes only. */
-function describeMissingBlocks(record: AvailabilityRecord, before: Record<string, unknown>, now: Record<string, unknown> | undefined): string[] {
-  if (record === "booking:settings") {
-    const kept = new Set(normalizeUnavailablePeriods(now?.unavailablePeriods).map((p) => p.id));
-    return listActiveUnavailablePeriods(normalizeUnavailablePeriods(before.unavailablePeriods)).filter((p) => !kept.has(p.id)).map((p) => formatUnavailablePeriodRangeLabel(p));
-  }
-  const kept = new Set(normalizeSmartOpsState(now).rules.map((r) => r.id));
-  return selectActiveUnavailableRules(normalizeSmartOpsState(before).rules).filter((r) => !kept.has(r.id)).map((r) => compactUnavailableRuleLabel(r, londonYmd()));
+const reviewSettings = (value: unknown) => normalizeBookingSettings({ updatedAt: "", ...(value as object) });
+
+/** Everything he confirms, in words: his blocks and periods still to come, and his booking settings. For his eyes only. */
+function describeForReview(now: Record<AvailabilityRecord, unknown>, before: Partial<Record<AvailabilityRecord, unknown>>): Pick<AvailabilityReview, "blocks" | "settings" | "missing"> {
+  const today = londonYmd();
+  const effect = (r: SmartAvailabilityRule) => `${compactUnavailableRuleLabel(r, today)}${smartAvailabilityEffect(r) === "request_only" ? " (requests only)" : ""}`;
+  const period = (p: UnavailablePeriod) =>
+    `${formatUnavailablePeriodRangeLabel(p)}${p.mode === "request_only" ? " (requests only)" : ""}${p.resource === "minibus" ? " (7-Seater)" : p.resource === "executive" ? " (Business Class)" : ""}`;
+  const rules = (v: unknown) => selectActiveUnavailableRules(normalizeSmartOpsState(v).rules);
+  const periods = (v: unknown) => listActiveUnavailablePeriods(reviewSettings(v).unavailablePeriods);
+  const state = normalizeSmartOpsState(now["smart-ops:state"]);
+  const s = reviewSettings(now["booking:settings"]);
+  const kept = new Set([...rules(now["smart-ops:state"]).map((r) => r.id), ...periods(now["booking:settings"]).map((p) => p.id)]);
+  const minutes = (n: number) => `${n} minutes`;
+  const hours = (n: number) => `${n} ${n === 1 ? "hour" : "hours"}`;
+  const onOff = (on: boolean) => (on ? "On" : "Off");
+  return {
+    blocks: [...rules(now["smart-ops:state"]).map(effect), ...periods(now["booking:settings"]).map(period)],
+    missing: [
+      ...rules(before["smart-ops:state"]).filter((r) => !kept.has(r.id)).map(effect),
+      ...periods(before["booking:settings"]).filter((p) => !kept.has(p.id)).map(period),
+    ],
+    settings: [
+      ["Booking notice", hours(s.minimumBookingNoticeHours)],
+      ["7-Seater notice", hours(s.minibusMinimumBookingNoticeHours)],
+      ["Shortest notice for a request", hours(s.minimumShortNoticeLeadHours)],
+      ["Your time to answer a request", hours(s.shortNoticeConfirmationWindowHours)],
+      ["Customer’s time to pay", minutes(s.customerPaymentWindowMinutes)],
+      ["Morning start", s.ownerMorningStartTime],
+      ["Same-airport gap", minutes(state.config.buffers.sameAirportGapMinutes)],
+      ["When a time clashes", state.config.bookingClash.whenFull === "block" ? "Refuse" : "Ask you"],
+      ["Bookings at the same time", String(state.config.bookingClash.maxAtSameTime)],
+      ["20% deposit by card", onOff(s.cardBalanceDeposit.enabled)],
+      ["Deposit and cash", onOff(s.depositCash.enabled)],
+      ["Google review requests", onOff(s.postJourneyRequests.googleReviewRequestsEnabled)],
+      ["Return offer emails", onOff(Boolean(s.returnOffersEnabledSince))],
+    ],
+  };
 }
 
 export async function handleOwnerSaveSmartOps(...args: Parameters<typeof saveOwnerSmartOps>) {
@@ -420,24 +460,26 @@ export async function handleOwnerSaveSmartOps(...args: Parameters<typeof saveOwn
     return await saveOwnerSmartOps(...args);
   } catch (error) {
     // Never reported as saved.
-    if (error instanceof AvailabilityNotSavedError) return { error: error.message, status: error.status };
+    const said = availabilityErrorForOwner(error, true);
+    if (said) return said;
     throw error;
   }
 }
 
 /**
- * The reservation ledger's copy of the same-airport gap is made the saved one. Also run every five minutes, so a
- * save that stopped half way never leaves the two protections working to different gaps. Never fails.
+ * Once the availability record is on: the reservation ledger's copy of the same-airport gap is made the saved one.
+ * Also run every five minutes. Only from the confirmed record: while it is not known or not confirmed, the ledger is
+ * left alone (and no payment is taken). Never fails.
  */
 export async function keepSameAirportGap(env: object): Promise<void> {
   try {
     const store = (env as { TRACKING_STORE?: KVNamespace }).TRACKING_STORE;
-    const { readSameAirportGap, saveSameAirportGap } = await import("./booking-reservations-wiring");
     if (!store) return;
+    const { readSameAirportGap, saveSameAirportGap } = await import("./booking-reservations-wiring");
     for (let round = 0; round < 3; round += 1) {
       const ledger = await readSameAirportGap(env as never);
-      const saved = (await getSmartOpsState(store, "latest")).config.buffers.sameAirportGapMinutes;
-      if (ledger === null || ledger === saved) return;
+      const saved = (await getSmartOpsState(store)).config.buffers.sameAirportGapMinutes;
+      if (!availabilityFailsClosed(store) || ledger === null || ledger === saved) return;
       await saveSameAirportGap(env as never, saved);
     }
   } catch (error) {
@@ -451,14 +493,18 @@ async function saveOwnerSmartOps(
   body: Record<string, unknown>,
 ) {
   if (!ownerAuthorized(request, env)) return unauthorized();
-  const current = await getSmartOpsState(env.TRACKING_STORE, "latest");
   const action = String(body.action || "save_config");
 
-  // He has checked the blocks and periods on his dashboard (see availability-authority.ts).
+  // He has checked the list on his dashboard (see availability-authority.ts).
   if (action === "confirm_availability") {
-    await confirmAvailability(env.TRACKING_STORE, body.shown, { "smart-ops:state": current, "booking:settings": await getBookingSettings(env.TRACKING_STORE, "latest") });
-    return { ok: true, state: await getSmartOpsState(env.TRACKING_STORE, "latest"), confirmation: null };
+    await confirmAvailability(env.TRACKING_STORE, { token: body.token, setAgain: body.setAgain }, describeForReview, (record, shown) =>
+      record === "booking:settings" ? reviewSettings(shown) : normalizeSmartOpsState(shown),
+    );
+    await keepSameAirportGap(env);
+    return { ok: true, state: await getSmartOpsState(env.TRACKING_STORE, "latest"), review: null };
   }
+
+  const current = await getSmartOpsState(env.TRACKING_STORE, "latest");
 
   if (action === "save_config") {
     const incoming = body.config && typeof body.config === "object" ? body.config : {};
@@ -484,27 +530,30 @@ async function saveOwnerSmartOps(
       },
       updatedAt: new Date().toISOString(),
     });
-    // The reservation ledger decides at checkout with its own copy of this gap, so it is told first: if it can't be, nothing
-    // is saved and the two protections never work to different gaps.
+    // The reservation ledger decides at checkout with its own copy of this gap. A longer gap is told to the ledger before it
+    // is saved, a shorter one after: wherever a save stops, the ledger never allows a tighter turnaround than the saved one.
     const askedGap = (incoming as { buffers?: { sameAirportGapMinutes?: unknown } }).buffers?.sameAirportGapMinutes;
-    if (askedGap !== undefined && askedGap !== config.buffers.sameAirportGapMinutes) return { error: "Choose one of the listed same-airport gaps.", status: 400 };
+    const gap = config.buffers.sameAirportGapMinutes;
+    const gapBefore = current.config.buffers.sameAirportGapMinutes;
+    if (askedGap !== undefined && askedGap !== gap) return { error: "Choose one of the listed same-airport gaps.", status: 400 };
+    const { readSameAirportGap, saveSameAirportGap } = await import("./booking-reservations-wiring");
     if (askedGap !== undefined) {
-      const changed = config.buffers.sameAirportGapMinutes !== current.config.buffers.sameAirportGapMinutes;
-      const { saveSameAirportGap } = await import("./booking-reservations-wiring");
+      const reached = gap < gapBefore ? await readSameAirportGap(env as never).then(() => true, () => false) : await saveSameAirportGap(env as never, gap);
       // Sent again when unchanged, to put right a save that only half landed; another setting never waits for it.
-      if (!(await saveSameAirportGap(env as never, config.buffers.sameAirportGapMinutes)) && changed)
-        return { error: "Not saved: the booking protection could not be reached. Please try again in a minute.", status: 503 };
+      if (!reached && gap !== gapBefore) return { error: "Not saved: the booking protection could not be reached. Please try again in a minute.", status: 503 };
     }
+    const recordOn = availabilityFailsClosed(env.TRACKING_STORE);
     let state: SmartOpsState;
     try {
       state = await saveSmartOpsState(env.TRACKING_STORE, { ...current, config });
     } catch (error) {
-      // Not saved, so the ledger goes back to the gap that is saved (another save may have changed it meanwhile).
-      if (askedGap !== undefined) await keepSameAirportGap(env);
+      // Not saved: the ledger goes back to the saved gap. If that can't be read or sent, it keeps the longer one.
+      if (askedGap !== undefined && gap > gapBefore) await (recordOn ? keepSameAirportGap(env) : saveSameAirportGap(env as never, gapBefore));
       throw error;
     }
+    if (askedGap !== undefined && gap < gapBefore) await saveSameAirportGap(env as never, gap);
     // Two saves at once: the ledger ends with the gap that was saved last.
-    if (askedGap !== undefined) await keepSameAirportGap(env);
+    if (askedGap !== undefined && recordOn) await keepSameAirportGap(env);
     const triedUnsignedOn =
       incomingFlags.smartReturnPricing === true ||
       incomingFlags.returnCorridorMatching === true ||

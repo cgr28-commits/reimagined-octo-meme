@@ -3,15 +3,19 @@
  *
  * The ordinary store (KV) can answer with an old value for about a minute after a save, or with nothing, and
  * two copies in it cannot prove each other. So his rules and saved periods are held here, inside the existing
- * QuoteLeadCoordinator: strongly consistent, one request at a time. KV keeps a mirror for earlier versions.
+ * QuoteLeadCoordinator: strongly consistent, one request at a time.
  *
- * Confirmed: every change since he confirmed it was made here. Only the owner can confirm (his dashboard).
- * It is unconfirmed on the first release, if the record is ever lost, if the mirror holds something newer, or
- * if another version of the Worker may have been live. Time alone never makes it confirmed again.
+ * Not switched on: KV decides, exactly as before this file existed. The record only watches, so that he can be
+ * shown what it would hold. Switched on: by the owner, on his dashboard, when he confirms what he is shown. From
+ * then on the record decides, KV is only a mirror, and there is no way back to KV: nothing falls back to it.
+ *
+ * Confirmed: every change since he confirmed was made here. The record is unconfirmed if it is ever lost, if the
+ * mirror holds something newer, or if another version of the Worker may have been live. Time alone never confirms.
  *
  * The fence notices another version. A second instance holds a marker and ticks by an alarm every FENCE_TICK_MS.
  * Alarms run the code that is live, and in every version before this one the alarm wipes the instance: after a
- * rollback the marker is gone. It proves nothing about versions live for less than one tick.
+ * rollback the marker is gone. It proves nothing about versions live for less than one tick, so it is not the only
+ * protection: the mirror also carries closures that earlier versions obey (availability-settings-read.ts).
  */
 import { isUsableAvailabilityRecord, type AvailabilityRecord, type SavedRecord } from "./availability-record-shape";
 
@@ -27,28 +31,50 @@ export const AVAILABILITY_RECORDS = ["smart-ops:state", "booking:settings"] as c
 export type MirrorRead = { value: unknown } | "missing" | "unreadable";
 /** No value: nothing usable is known here or in the mirror. `before`: what was confirmed until then. */
 export type AuthorityRead = { confirmed: boolean; value?: SavedRecord; before?: SavedRecord; readyAt?: number };
-export type AuthoritySave = { state: "saved"; value: SavedRecord } | { state: "conflict" | "settling" };
-export type AuthorityConfirm = { state: "confirmed" | "changed" | "settling" };
+/** Both records at one moment. `revision` changes with anything he would be confirming. */
+export type AuthoritySnapshot = { active: boolean; revision: string; records: Record<AvailabilityRecord, AuthorityRead> };
+export type AuthoritySave = { state: "saved"; value: SavedRecord } | { state: "conflict" | "settling" | "inactive" };
+export type AuthorityConfirm = { state: "confirmed" | "changed" | "settling" | "incomplete" };
 
 type Held = { value?: SavedRecord; before?: SavedRecord; unconfirmedSince?: number };
 const key = (record: AvailabilityRecord) => `availability:${record}`;
+const ACTIVE = "availability:active";
 const at = (value: SavedRecord) => Date.parse(value.updatedAt);
 const answer = (held: Held): AuthorityRead =>
   held.unconfirmedSince === undefined
     ? { confirmed: true, value: held.value }
     : { confirmed: false, value: held.value, before: held.before, readyAt: held.unconfirmedSince + SETTLE_MS };
+const isActive = async (storage: DurableObjectStorage) => (await storage.get<boolean>(ACTIVE)) === true;
 
-async function read(storage: DurableObjectStorage, record: AvailabilityRecord, mirror: MirrorRead, now: number): Promise<AuthorityRead> {
+async function look(storage: DurableObjectStorage, record: AvailabilityRecord, mirror: MirrorRead, now: number): Promise<Held> {
   const held = await storage.get<Held>(key(record));
   const mirrored = typeof mirror === "object" && isUsableAvailabilityRecord(record, mirror.value) ? mirror.value : undefined;
-  if (held && !(mirrored && (!held.value || at(mirrored) > at(held.value)))) return answer(held);
-  // First look, or saved by a version that does not know this record.
+  if (held && !(mirrored && (!held.value || at(mirrored) > at(held.value)))) return held;
+  // First look, or saved somewhere that does not know this record.
   const next: Held = { value: mirrored, before: held?.before ?? held?.value, unconfirmedSince: now };
   await storage.put(key(record), next);
-  return answer(next);
+  return next;
+}
+
+async function snapshot(storage: DurableObjectStorage, mirrors: Record<string, MirrorRead>, now: number): Promise<AuthoritySnapshot> {
+  const held: Held[] = [];
+  for (const record of AVAILABILITY_RECORDS) held.push(await look(storage, record, mirrors[record] ?? "unreadable", now));
+  return {
+    active: await isActive(storage),
+    revision: held.map((h) => `${h.value?.updatedAt ?? "none"}/${h.unconfirmedSince ?? "confirmed"}`).join("|"),
+    records: Object.fromEntries(AVAILABILITY_RECORDS.map((record, i) => [record, answer(held[i]!)])) as AuthoritySnapshot["records"],
+  };
+}
+
+/** A save is about to be made in KV because the record is not switched on yet: it cannot be confirmed just now. */
+async function note(storage: DurableObjectStorage, record: AvailabilityRecord, now: number): Promise<{ active: boolean }> {
+  if (await isActive(storage)) return { active: true };
+  await storage.put(key(record), { ...(await storage.get<Held>(key(record))), unconfirmedSince: now });
+  return { active: false };
 }
 
 async function save(storage: DurableObjectStorage, record: AvailabilityRecord, base: string, value: SavedRecord, now: number): Promise<AuthoritySave> {
+  if (!(await isActive(storage))) return { state: "inactive" };
   const held = await storage.get<Held>(key(record));
   // A newer change made elsewhere may not have appeared yet: saving now could undo it.
   if (!held || (held.unconfirmedSince !== undefined && now < held.unconfirmedSince + SETTLE_MS)) return { state: "settling" };
@@ -59,18 +85,23 @@ async function save(storage: DurableObjectStorage, record: AvailabilityRecord, b
   return { state: "saved", value: saved };
 }
 
-/** The owner has looked at both records as they stand. `values` is used only for one that is lost or damaged. */
-async function confirm(storage: DurableObjectStorage, shown: Record<string, string>, values: Record<string, unknown>, now: number): Promise<AuthorityConfirm> {
+/**
+ * The owner has checked both records as they were at `revision`. A record that was lost or damaged is only taken as
+ * he set it up again (`rebuilt`): never as defaults he was not asked about.
+ */
+async function confirm(storage: DurableObjectStorage, revision: string, rebuilt: Record<string, unknown>, now: number): Promise<AuthorityConfirm> {
+  const seen = await snapshot(storage, {}, now);
+  if (revision !== seen.revision) return { state: "changed" };
   const next: Record<string, Held> = {};
   for (const record of AVAILABILITY_RECORDS) {
-    const held = await storage.get<Held>(key(record));
-    if (!held || shown[record] !== (held.value?.updatedAt ?? NEVER)) return { state: "changed" };
-    if (held.unconfirmedSince !== undefined && now < held.unconfirmedSince + SETTLE_MS) return { state: "settling" };
-    const rebuilt = held.value ?? { ...(values[record] as object), updatedAt: new Date(now).toISOString() };
-    if (!isUsableAvailabilityRecord(record, rebuilt)) return { state: "changed" };
-    next[key(record)] = { value: rebuilt };
+    const held = seen.records[record];
+    if (held.readyAt !== undefined && now < held.readyAt) return { state: "settling" };
+    const value = held.value ?? (rebuilt[record] ? { ...(rebuilt[record] as object), updatedAt: new Date(now).toISOString() } : undefined);
+    if (!isUsableAvailabilityRecord(record, value)) return { state: "incomplete" };
+    next[key(record)] = { value };
   }
   for (const [name, held] of Object.entries(next)) await storage.put(name, held);
+  await storage.put(ACTIVE, true);
   return { state: "confirmed" };
 }
 
@@ -81,18 +112,20 @@ async function suspend(storage: DurableObjectStorage, now: number): Promise<void
   }
 }
 
-type Fence = { tickAt: number };
-const arm = async (storage: DurableObjectStorage, now: number) => {
-  await storage.put("availability:fence", { tickAt: now } satisfies Fence);
+/** `on`: this instance remembers too that the record was switched on, in case the other one is lost. */
+type Fence = { tickAt: number; on?: boolean };
+const arm = async (storage: DurableObjectStorage, now: number, on: boolean) => {
+  await storage.put("availability:fence", { tickAt: now, on } satisfies Fence);
   await storage.setAlarm(now + FENCE_TICK_MS);
 };
 /** True when no other version can have been live since the marker was made. */
-async function fenceIntact(storage: DurableObjectStorage, now: number): Promise<boolean> {
+async function readFence(storage: DurableObjectStorage, now: number): Promise<{ intact: boolean; on: boolean }> {
   const fence = await storage.get<Fence>("availability:fence");
-  if (!fence || now - fence.tickAt > FENCE_STALE_MS) return false;
+  const on = fence?.on === true;
+  if (!fence || now - fence.tickAt > FENCE_STALE_MS) return { intact: false, on };
   // The alarm is late or was dropped: started again.
-  if (now - fence.tickAt > 2 * FENCE_TICK_MS) await arm(storage, now);
-  return true;
+  if (now - fence.tickAt > 2 * FENCE_TICK_MS) await arm(storage, now, on);
+  return { intact: true, on };
 }
 
 /** The coordinator's alarm. False: not this instance's alarm. */
@@ -100,21 +133,23 @@ export async function handleFenceAlarm(storage: DurableObjectStorage): Promise<b
   const fence = await storage.get<Fence>("availability:fence");
   if (!fence) return false;
   // Too late to prove anything: left as it is, so the next check finds it stale.
-  if (Date.now() - fence.tickAt <= FENCE_STALE_MS) await arm(storage, Date.now());
+  if (Date.now() - fence.tickAt <= FENCE_STALE_MS) await arm(storage, Date.now(), fence.on === true);
   return true;
 }
 
 /** Runs inside the coordinator, under its blockConcurrencyWhile. */
 export async function handleAvailabilityAuthority(storage: DurableObjectStorage, action: string, body: Record<string, unknown>): Promise<Response> {
   const now = Date.now();
-  if (action === "availability-fence") return Response.json({ intact: await fenceIntact(storage, now) });
-  if (action === "availability-arm") return Response.json({ ok: true, armed: await arm(storage, now).then(() => true) });
+  if (action === "availability-fence") return Response.json(await readFence(storage, now));
+  if (action === "availability-arm") return Response.json({ ok: true, armed: await arm(storage, now, body.on === true).then(() => true) });
   if (action === "availability-suspend") return Response.json({ ok: true, suspended: await suspend(storage, now).then(() => true) });
+  if (action === "availability-on") return Response.json({ ok: true, on: await storage.put(ACTIVE, true).then(() => true) });
+  if (action === "availability-snapshot") return Response.json(await snapshot(storage, (body.mirrors ?? {}) as Record<string, MirrorRead>, now));
   if (action === "availability-confirm")
-    return Response.json(await confirm(storage, (body.shown ?? {}) as Record<string, string>, (body.values ?? {}) as Record<string, unknown>, now));
+    return Response.json(await confirm(storage, String(body.revision ?? ""), (body.rebuilt ?? {}) as Record<string, unknown>, now));
   const record = body.record as AvailabilityRecord;
   if (!AVAILABILITY_RECORDS.includes(record)) return new Response("Unknown record", { status: 400 });
-  if (action === "availability-read") return Response.json(await read(storage, record, body.mirror as MirrorRead, now));
+  if (action === "availability-note") return Response.json(await note(storage, record, now));
   if (action !== "availability-save") return new Response("Unknown action", { status: 400 });
   if (!isUsableAvailabilityRecord(record, body.value)) return new Response("Unusable record", { status: 400 });
   return Response.json(await save(storage, record, String(body.base ?? NEVER), body.value, now));

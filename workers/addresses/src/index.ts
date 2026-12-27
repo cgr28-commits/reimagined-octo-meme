@@ -7971,7 +7971,7 @@ export default {
     // the Worker is noticed. Every run also shows that this version is the live one. Never throws.
     if (env.TRACKING_STORE)
       ctx.waitUntil(
-        Promise.all([keepAvailabilityMirror(env.TRACKING_STORE, "smart-ops:state"), keepAvailabilityMirror(env.TRACKING_STORE, "booking:settings")])
+        keepAvailabilityMirror(env.TRACKING_STORE)
           .then(() => keepSameAirportGap(env))
           .then(() => (hasAvailabilityProblems() ? reportAvailabilityProblems(env) : undefined))
           .catch(() => undefined),

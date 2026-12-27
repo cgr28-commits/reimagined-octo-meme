@@ -14,7 +14,8 @@ import { readFileSync } from "node:fs";
 import { defaultOwnerPricingSettings } from "../shared/owner-pricing-config";
 import { SAME_AIRPORT_GAP_CHOICES } from "../shared/same-airport-handover";
 import { SERVED_AIRPORTS } from "../shared/served-airports";
-import { TOO_SOON_BOOKING_CODE } from "../shared/booking-notice";
+import { filterUnavailablePeriodsForResource } from "../shared/availability-resource";
+import { evaluateOwnerNoAvailability, normalizeUnavailablePeriods, TOO_SOON_BOOKING_CODE } from "../shared/booking-notice";
 import { composeWebsiteFareBreakdown } from "../shared/website-fare-breakdown";
 import { SALOON_VEHICLE } from "../src/lib/vehicle-selection";
 import {
@@ -68,7 +69,7 @@ async function main() {
   /** The mirror goes on answering with these (undefined: forgotten), whatever is saved: old answers. */
   const stale = new Map<string, string | undefined>();
   const data = new Map<string, string>();
-  const store = {
+  const storage = {
     async get(key: string, type?: string | { type?: string }) {
       if (failing(key)) throw new Error("isolated storage read failure");
       const raw = (stale.has(key) ? stale.get(key) : data.get(key)) ?? null;
@@ -85,6 +86,8 @@ async function main() {
       return { keys: [...data.keys()].filter((k) => k.startsWith(prefix)).map((name) => ({ name })), list_complete: true };
     },
   } as unknown as KVNamespace;
+  /** A new object is a new Worker instance: it remembers nothing about the record. */
+  let store: KVNamespace = { ...storage };
   /**
    * The real coordinator class on storage of its own, with alarms, whose availability record can be made
    * unreachable. `earlier`: the version of the Worker before this change is live, whose alarm only wipes.
@@ -111,15 +114,18 @@ async function main() {
     }
     return found;
   };
-  const coordinator = {
+  /** One for each Worker instance. A retry left over from an earlier one never reaches the storage of the next case. */
+  let generation = 0;
+  const coordinator = (mine = ++generation) => ({
     idFromName: (name: string) => name,
     get: (id: string) => ({
       fetch: async (input: string, init?: RequestInit) => {
+        if (mine !== generation) throw new Error("left over from an earlier case");
         if (id.startsWith("availability-") && failing(RECORD)) throw new Error("isolated coordinator failure");
         return instance(id).run.fetch(new Request(input, init));
       },
     }),
-  } as unknown as DurableObjectNamespace;
+  }) as unknown as DurableObjectNamespace;
   /** Time passes, and alarms go off in the version that is live. */
   const pass = async (ms: number) => {
     const until = now + ms;
@@ -134,7 +140,7 @@ async function main() {
     now = until;
   };
   const env = {
-    TRACKING_STORE: store, QUOTE_LEAD_COORDINATOR: coordinator, OWNER_ACCESS_KEY: OWNER, GOOGLE_PLACES_API_KEY: "mock", SUMUP_API_KEY: "mock", SUMUP_MERCHANT_CODE: "mock",
+    TRACKING_STORE: store, QUOTE_LEAD_COORDINATOR: coordinator(), OWNER_ACCESS_KEY: OWNER, GOOGLE_PLACES_API_KEY: "mock", SUMUP_API_KEY: "mock", SUMUP_MERCHANT_CODE: "mock",
     QUOTE_RECEIPT_SECRET: "isolated-receipt-secret", PUBLIC_SITE_ORIGIN: ORIGIN, RESEND_API_KEY: "mock",
     BOOKING_TO_EMAIL: "owner@example.com", BOOKING_FROM_EMAIL: "bookings@example.com",
   } as never;
@@ -234,18 +240,29 @@ async function main() {
   const openRecord = (record: string, updatedAt: string) => (record === RULES ? rulesRecord(updatedAt) : settingsRecord(updatedAt));
   const BEFORE = `${DAY}T09:00:00.000Z`;
   const RECORDS = [RULES, SETTINGS] as const;
-  type Confirmation = { paymentPaused: boolean; readyAt: string; records: Record<string, { updatedAt: string; complete: boolean }>; missing: string[] } | null;
+  type Review = { phase: "offer" | "paused"; readyAt: string; token: string; blocks: string[]; settings: Array<[string, string]>; missing: string[]; incomplete: boolean };
   const dashboard = async () => {
     const res = await worker.fetch(new Request("https://worker.test/owner/smart-ops", { headers: { Origin: ORIGIN, "X-Owner-Key": OWNER } }), env, ctx);
-    return (await res.json()) as { confirmation: Confirmation; state: { rules: unknown[] } };
+    return (await res.json()) as { review: Review | null | "unavailable"; state: { rules: unknown[] } };
   };
-  /** He presses "These are right" on what the dashboard shows him. */
-  const confirm = async (seen?: Confirmation) => {
-    const c = seen ?? (await dashboard()).confirmation;
-    assert.ok(c, "there is something to confirm");
-    return owner({ action: "confirm_availability", shown: Object.fromEntries(Object.entries(c.records).map(([k, v]) => [k, v.updatedAt])) });
+  const reviewNow = async (): Promise<Review> => {
+    const { review } = await dashboard();
+    assert.ok(review && review !== "unavailable", `there is something to confirm: ${JSON.stringify(review)}`);
+    return review;
   };
-  /** Both records known and confirmed, as in the live system. */
+  /** He presses "These are right" on the list the dashboard shows him. */
+  const confirm = async (seen?: Review, setAgain = false) => owner({ action: "confirm_availability", token: (seen ?? (await reviewNow())).token, setAgain });
+  const offer = (value: string) => {
+    (env as Record<string, unknown>).AVAILABILITY_RECORD = value;
+    connectAvailabilityAuthority(env);
+  };
+  const newInstance = () => {
+    store = { ...storage };
+    (env as Record<string, unknown>).TRACKING_STORE = store;
+    (env as Record<string, unknown>).QUOTE_LEAD_COORDINATOR = coordinator();
+    connectAvailabilityAuthority(env);
+  };
+  /** The record switched on by him, as in the live system after the release. */
   const settle = async () => {
     await dashboard();
     await pass(SETTLE_MS);
@@ -274,10 +291,11 @@ async function main() {
     data.clear();
     stale.clear();
     earlier = false;
+    newInstance();
     now = T0 - SETTLE_MS;
     forgetRecord(); // and a new customer: no earlier payment
-    delete (env as Record<string, unknown>).AVAILABILITY_FAIL_CLOSED;
-    connectAvailabilityAuthority(env);
+    offer("1");
+    newInstance();
     const pricing = defaultOwnerPricingSettings();
     pricing.version = 2;
     data.set("owner:pricing-settings", JSON.stringify(pricing));
@@ -375,7 +393,8 @@ async function main() {
       ["the record itself lost, the store empty", "unchecked", () => { stale.set(RULES, undefined); stale.set(SETTINGS, undefined); loseRecord(); }],
       ["the record itself lost, the store {}", "unchecked", (record) => { stale.set(record, "{}"); loseRecord(); }],
       ["the record itself lost, the store old and open", "unchecked", (record) => { stale.set(record, openRecord(record, OLD)); loseRecord(); }],
-      ["the record itself lost with its fence, the store old and open", "unchecked", (record) => { stale.set(record, openRecord(record, OLD)); forgetRecord(); }],
+      ["the record itself lost, seen by a new Worker instance", "unchecked", (record) => { stale.set(record, openRecord(record, OLD)); loseRecord(); newInstance(); }],
+      ["the record and its fence lost, seen by a new Worker instance, \"required\"", "unchecked", (record) => { stale.set(record, openRecord(record, OLD)); forgetRecord(); offer("required"); newInstance(); }],
     ];
     let cases = 0;
     for (const provider of Object.keys(providers)) {
@@ -444,7 +463,9 @@ async function main() {
           assert.equal(result.code, AVAILABILITY_UNCHECKED_CODE, `${text}: ${JSON.stringify(result)}`);
           await pass(SETTLE_MS);
         }
-        assert.equal((await dashboard()).confirmation?.records[record]?.complete, false, "he is told it could not be read in full");
+        const review = await reviewNow();
+        assert.deepEqual([review.incomplete, review.phase], [true, "paused"], "he is told it could not be read in full");
+        assert.equal((await confirm(review)).status, 503, "and cannot confirm without saying he has set it again");
       }
       // The same records, undamaged, do their work.
       await set("none");
@@ -473,25 +494,29 @@ async function main() {
         for (const record of RECORDS) {
           const block = record === RULES ? "quick" : "saved";
           useProvider(provider);
-          // First release: he closed the time a moment before, and the store still answers with the old record.
+          // Switching on: he closed the time a moment before, and the store still answers with the old record.
           await set("none");
           forgetRecord();
+          for (const each of RECORDS) data.set(each, openRecord(each, OLD)); // never switched on: no closures
           data.set(record, blockOf(record, at(-5_000)));
           stale.set(record, openRecord(record, OLD));
-          await unchecked("first look");
+          newInstance();
+          offer("1");
           const early = await confirm();
           assert.equal(early.status, 503, "he cannot confirm before anything newer has had time to appear");
           assert.match(((await early.json()) as { error: string }).error, /try again in two minutes/);
-          assert.equal((await owner({ action: "quick_block", kind: "hours", hours: 1 })).status, 503, "nor save, which could undo it");
           await pass(50_000);
-          const seenOld = (await dashboard()).confirmation;
+          const seenOld = await reviewNow();
+          assert.deepEqual([seenOld.phase, seenOld.blocks.length], ["offer", 0]);
           stale.clear();
           await pass(SETTLE_MS);
           assert.equal((await confirm(seenOld)).status, 409, "what he looked at has changed since");
+          const seenNew = await reviewNow();
+          assert.equal(seenNew.blocks.length, 1, "his block is on the list");
+          await blocked("not switched on: the ordinary store decides, as before");
           await pass(SETTLE_MS);
-          await unchecked("nobody has confirmed");
-          assert.equal((await confirm()).status, 200);
-          await blocked("the block he made just before the release applies");
+          assert.equal((await confirm(seenNew)).status, 200);
+          await blocked("switched on: his block applies");
 
           // Rolled back and released again, for a moment or for long; he closed the time in the earlier version, and
           // the store still answers with the record from before.
@@ -503,7 +528,7 @@ async function main() {
             await pass(SETTLE_MS + 1_000);
             await unchecked("and two minutes later");
             stale.clear();
-            await dashboard();
+            assert.equal((await reviewNow()).phase, "paused");
             await pass(SETTLE_MS);
             await unchecked("until he confirms");
             assert.equal((await confirm()).status, 200);
@@ -523,7 +548,7 @@ async function main() {
           await rollBack(60_000, () => data.set(record, openRecord(record, at())));
           await unchecked("back again");
           await pass(SETTLE_MS);
-          const shown = (await dashboard()).confirmation!;
+          const shown = await reviewNow();
           assert.equal(shown.missing.length, 1, `he is shown the block that is gone: ${JSON.stringify(shown.missing)}`);
           await unchecked("closed until he has looked");
 
@@ -532,6 +557,7 @@ async function main() {
           data.set(record, blockOf(record, at(1_000)));
           await pass(5_000);
           await unchecked("a newer record from elsewhere");
+          await reviewNow();
           await pass(SETTLE_MS);
           assert.equal((await confirm()).status, 200);
           await blocked("and it applies");
@@ -578,55 +604,133 @@ async function main() {
       await set("none");
       data.delete(RULES);
       loseRecord();
-      const lost = (await dashboard()).confirmation!;
-      assert.deepEqual([lost.records[RULES]!.complete, lost.records[SETTINGS]!.complete, lost.paymentPaused], [false, true, true]);
+      const lost = await reviewNow();
+      assert.deepEqual([lost.incomplete, lost.phase], [true, "paused"]);
       await pass(SETTLE_MS);
       assert.equal((await owner({ action: "quick_block", kind: "rest_of_today" })).status, 200);
       await unchecked("his save alone does not confirm the rest");
       assert.equal((await confirm()).status, 200);
       await blocked("set up again");
-      assert.equal((await dashboard()).confirmation, null);
+      assert.equal((await dashboard()).review, null);
+      // His booking settings lost: he is shown every one that would be used, and has to say he has set them again.
+      await set("none");
+      data.delete(SETTINGS);
+      loseRecord();
+      const bare = await reviewNow();
+      assert.equal(new Map(bare.settings).get("Booking notice"), "12 hours", "the default, shown as such");
+      await pass(SETTLE_MS);
+      assert.equal((await confirm()).status, 503, "defaults are never confirmed in silence");
+      assert.equal((await owner({ action: "set-notice-hours", hours: 4 }, "/owner/booking-settings")).status, 200);
+      const again = await reviewNow();
+      assert.equal(new Map(again.settings).get("Booking notice"), "4 hours");
+      assert.equal((await confirm(again)).status, 200);
+      await open("set up again");
       // Only the owner can confirm.
       const stranger = await worker.fetch(new Request("https://worker.test/owner/smart-ops", { method: "POST", headers: { "Content-Type": "application/json", Origin: ORIGIN, "X-Owner-Key": "wrong" }, body: JSON.stringify({ action: "confirm_availability", shown: {} }) }), env, ctx);
       assert.equal(stranger.status, 401);
 
-      console.log("\n=== The switch at \"0\": first stage of the release, and the way back ===");
-      const stage = (value: string) => { (env as Record<string, unknown>).AVAILABILITY_FAIL_CLOSED = value; connectAvailabilityAuthority(env); };
-      for (const record of RECORDS) {
-        // First release at "0": payment is never paused, his block applies, and he is asked to confirm.
-        await set("none");
-        forgetRecord();
-        stage("0");
-        await open("no pause");
-        assert.equal((await dashboard()).confirmation?.paymentPaused, false);
-        data.set(record, blockOf(record, at(1_000)));
-        await blocked("the newest settings known apply");
-        await pass(SETTLE_MS);
-        await dashboard();
-        await pass(SETTLE_MS);
-        assert.equal((await confirm()).status, 200);
-        stage("1");
-        await blocked("switched on: nothing more to confirm");
-        // Switched back to "0" instead of rolling back: a block the mirror never got still applies, and stays.
-        await set("none");
-        failPut = (key) => key === record;
-        assert.equal((record === RULES ? await owner({ action: "quick_block", kind: "rest_of_today" }) : await owner({ action: "add", startLocal: `${DAY}T12:00`, endLocal: `${DAY}T23:59`, mode: "no_availability" }, "/owner/booking-settings")).status, 200);
-        stage("0");
-        await blocked("the switch at 0");
-        await pass(3 * 60_000);
-        stage("1");
-        await blocked("and at 1 again");
-        failPut = () => false;
-      }
+      console.log("\n=== Before he switches it on, and no way back afterwards ===");
+      for (const value of ["0", "1"])
+        for (const record of RECORDS) {
+          // Released, not switched on: saved and decided in the ordinary store, as before. Payment is not paused.
+          await set("none");
+          forgetRecord();
+          for (const each of RECORDS) data.set(each, openRecord(each, at()));
+          offer(value);
+          newInstance();
+          await open(`${value}: no pause`);
+          assert.equal(((await dashboard()).review as Review | null)?.phase, value === "1" ? "offer" : undefined);
+          const res = record === RULES ? await owner({ action: "quick_block", kind: "rest_of_today" }) : await owner({ action: "add", startLocal: `${DAY}T12:00`, endLocal: `${DAY}T23:59`, mode: "no_availability" }, "/owner/booking-settings");
+          assert.equal(res.status, 200);
+          const kept = JSON.parse(data.get(record)!) as { rules?: unknown[]; unavailablePeriods?: unknown[] };
+          assert.equal((kept.rules ?? kept.unavailablePeriods)!.length, 1, "saved in the ordinary store, with nothing added");
+          await blocked(`${value}: his block applies`);
+          if (value === "1") {
+            const seen = await reviewNow();
+            assert.equal((await confirm(seen)).status, 503, "not within two minutes of a save");
+            // Saved again while the store still answers with the record from before: the list he has is refused.
+            await pass(SETTLE_MS);
+            const listed = await reviewNow();
+            stale.set(record, data.get(record));
+            const more = record === RULES ? await owner({ action: "quick_block", kind: "whole_day" }) : await owner({ action: "add", startLocal: `${NEXT_DAY}T12:00`, endLocal: `${NEXT_DAY}T23:59`, mode: "no_availability" }, "/owner/booking-settings");
+            assert.equal(more.status, 200);
+            assert.equal((await confirm(listed)).status, 409, "a save he cannot see yet");
+            assert.equal((await confirm()).status, 503);
+            stale.clear();
+            await reviewNow();
+            await pass(SETTLE_MS);
+            // The closures cannot be written: not switched on, and bookings carry on.
+            failPut = (key) => key === SETTINGS;
+            assert.equal((await confirm()).status, 503);
+            failPut = () => false;
+            assert.doesNotMatch(data.get(SETTINGS)!, /closed-to-earlier-versions/);
+            assert.equal((await reviewNow()).phase, "offer", "still only offered");
+            // The record fails at the last step: the closures are taken out again.
+            const real = instance("availability-settings").run;
+            const realFetch = real.fetch.bind(real);
+            real.fetch = async (request: Request) => (request.url.endsWith("/availability-confirm") ? Response.json({ state: "changed" }) : realFetch(request));
+            assert.equal((await confirm()).status, 409);
+            real.fetch = realFetch;
+            assert.doesNotMatch(data.get(SETTINGS)!, /closed-to-earlier-versions/);
+            assert.equal((await reviewNow()).phase, "offer");
+          }
+          // The coordinator cannot be reached: it cannot be told whether the record is on, so no payment, and no save.
+          failing = (key) => key === RECORD;
+          await unchecked("not known");
+          assert.equal((await owner({ action: "available_now" })).status, 503);
+          failing = () => false;
+          await blocked("and back");
+        }
+      // Dot's third review: a block the mirror never got, "0" put back, then the record unreachable.
+      for (const provider of ["SumUp", "Stripe"])
+        for (const back of [false, true])
+          for (const record of RECORDS)
+            for (const fresh of [false, true]) {
+              useProvider(provider);
+              await set("none");
+              const time = back ? "15:00" : nextTime();
+              const home = back ? { date: NEXT_DAY, time: "15:00" } : undefined;
+              const quote = await quoteFor(DAY, time, SALOON_VEHICLE, home);
+              const day = back ? NEXT_DAY : DAY;
+              failPut = (key) => isRecord(key);
+              const res = record === RULES ? await owner({ action: "save_rule", rule: { kind: "full_day", date: day, enabled: true } }) : await owner({ action: "add", startLocal: `${day}T12:00`, endLocal: `${day}T23:59`, mode: "no_availability" }, "/owner/booking-settings");
+              assert.equal(res.status, 200);
+              const attemptIt = () => pay(DAY, time, SALOON_VEHICLE, quote, undefined, home);
+              const label = `${provider}, ${record}, ${back ? "return" : "one way"}, ${fresh ? "new instance" : "same instance"}`;
+              offer("0");
+              if (fresh) newInstance();
+              let result = await attemptIt();
+              assert.ok(result.outcome === "refused" && result.code !== AVAILABILITY_UNCHECKED_CODE, `${label}: "0" does not turn it off ${JSON.stringify(result)}`);
+              if (fresh) newInstance();
+              failing = (key) => key === RECORD;
+              for (const wait of [0, SETTLE_MS, 30 * 60_000]) {
+                await pass(wait);
+                result = await attemptIt();
+                assert.equal(result.code, AVAILABILITY_UNCHECKED_CODE, `${label}: the record unreachable ${JSON.stringify(result)}`);
+              }
+              failing = () => false;
+              failPut = () => false;
+              result = await attemptIt();
+              assert.ok(result.outcome === "refused" && result.code !== AVAILABILITY_UNCHECKED_CODE, `${label}: reachable again ${JSON.stringify(result)}`);
+            }
+      useProvider("SumUp");
+      // What an earlier version reads: closed for every vehicle, for good. This version never shows or uses the closures.
+      await set("none");
+      const seenByEarlier = normalizeUnavailablePeriods((JSON.parse(data.get(SETTINGS)!) as { unavailablePeriods: unknown }).unavailablePeriods);
+      for (const resource of ["owner", "minibus", "executive"] as const)
+        for (const date of [DAY, NEXT_DAY, "2031-07-01"])
+          assert.equal(evaluateOwnerNoAvailability({ tripDate: date, tripTime: "15:00", returnJourney: false, routeDurationMinutes: 30 }, filterUnavailablePeriodsForResource(seenByEarlier, resource)).blocked, true, `${resource} ${date}`);
+      for (const mode of ["proven", "latest", "mirror"] as const) assert.deepEqual((await getBookingSettings(store, mode)).unavailablePeriods, [], mode);
+      assert.deepEqual((await getBookingSettings({ ...storage } as KVNamespace)).unavailablePeriods, [], "nor the website preview");
       await set("none");
     }
-    console.log(`OK  ${rollbacks} rollbacks from 31 seconds to an hour: closed until he confirms, then his block applies; the switch never pauses payment or loses a block`);
+    console.log(`OK  ${rollbacks} rollbacks from 31 seconds to an hour: closed until he confirms, then his block applies; no payment is paused before he switches it on, and nothing turns it off`);
 
     console.log("\n=== Saving ===");
     {
       await set("none");
       // Two saves at once: neither is lost without him being told.
-      const both = await Promise.all([owner({ action: "quick_block", kind: "hours", hours: 1 }), owner({ action: "quick_block", kind: "whole_day" }), keepAvailabilityMirror(store, RULES)]);
+      const both = await Promise.all([owner({ action: "quick_block", kind: "hours", hours: 1 }), owner({ action: "quick_block", kind: "whole_day" }), keepAvailabilityMirror(store)]);
       const made = both.slice(0, 2).filter((res) => (res as Response).status === 200).length;
       assert.ok(made >= 1);
       for (const res of both.slice(0, 2) as Response[]) if (res.status !== 200) assert.deepEqual([res.status, /changed somewhere else/.test(((await res.json()) as { error: string }).error)], [409, true]);
@@ -634,7 +738,7 @@ async function main() {
       // Two different unavailable periods, from two phones.
       const periods = await Promise.all(["12:00", "18:00"].map((t) => owner({ action: "add", startLocal: `${NEXT_DAY}T${t}`, endLocal: `${NEXT_DAY}T23:00`, mode: "no_availability" }, "/owner/booking-settings")));
       assert.equal((await getBookingSettings(store)).unavailablePeriods.length, periods.filter((res) => res.status === 200).length);
-      await keepAvailabilityMirror(store, RULES);
+      await keepAvailabilityMirror(store);
       assert.equal(data.get(RULES), JSON.stringify(await readAvailabilityRecord(store, RULES)), "the mirror is the record");
 
       // A repair that began before a save cannot leave the older record in the mirror.
@@ -655,7 +759,7 @@ async function main() {
           }
           return put(k, v);
         };
-        const repair = keepAvailabilityMirror(store, RULES);
+        const repair = keepAvailabilityMirror(store);
         await reached; // about to write the open record
         assert.equal((await owner({ action: "quick_block", kind: "rest_of_today" })).status, 200);
         release();
@@ -788,6 +892,44 @@ async function main() {
       await worker.scheduled({ cron: "*/5 * * * *", scheduledTime: now } as never, env, ctx);
       await Promise.allSettled(waiting.splice(0));
       await same(15, "put right by the next check");
+      // Neither can be reached, or the record is not confirmed: the ledger never ends with a tighter turnaround than the saved one.
+      const [shorter, longer] = [10, 45];
+      const ledgerDown = (down: boolean) => { (env as Record<string, unknown>).BOOKING_RESERVATIONS = down ? { idFromName: (n: string) => n, get: () => ({ fetch: async () => { throw new Error("isolated ledger failure"); } }) } : RES; };
+      const checks = async () => { await worker.scheduled({ cron: "*/5 * * * *", scheduledTime: now } as never, env, ctx); await Promise.allSettled(waiting.splice(0)); };
+      for (const wanted of [shorter, longer])
+        for (const down of ["ledger", "record", "both"]) {
+          ledgerDown(down !== "record");
+          failing = (key) => down !== "ledger" && key === RECORD;
+          assert.equal((await saveGap(wanted)).status, 503, `${wanted}, ${down} down`);
+          await checks();
+          if (down !== "ledger") { const time = nextTime(); assert.notEqual((await pay(DAY, time, SALOON_VEHICLE, await quoteFor(DAY, time, SALOON_VEHICLE))).outcome, "payment page", "and no payment meanwhile"); }
+          ledgerDown(false);
+          failing = () => false;
+          await same(15, `${wanted}, ${down} down: neither changed`);
+        }
+      // Saved, but the ledger is lost on the way.
+      for (const wanted of [shorter, longer]) {
+        const mend = failSave("down");
+        const res = await saveGap(wanted);
+        failing = (key) => key === RECORD;
+        assert.equal(res.status, 503);
+        assert.ok((await ledgerGap()) >= 15, "never tighter than the saved gap");
+        mend();
+        failing = () => false;
+        await checks();
+        await same(15, "put right");
+      }
+      // Not confirmed: the job leaves the ledger alone, and no payment is taken.
+      await reservationLedger(RES).setSameAirportGap(longer);
+      await rollBack(60_000, () => data.set(RULES, JSON.stringify({ ...JSON.parse(rulesRecord(new Date(now).toISOString())), config: { ...defaultSmartOpsState().config, buffers: { ...defaultSmartOpsState().config.buffers, sameAirportGapMinutes: shorter } } })));
+      await checks();
+      assert.equal(await ledgerGap(), longer, "a gap nobody has confirmed is not used");
+      const waitingTime = nextTime();
+      assert.equal((await pay(DAY, waitingTime, SALOON_VEHICLE, await quoteFor(DAY, waitingTime, SALOON_VEHICLE))).code, AVAILABILITY_UNCHECKED_CODE);
+      await pass(SETTLE_MS);
+      assert.equal(new Map((await reviewNow()).settings).get("Same-airport gap"), `${shorter} minutes`, "he is shown it");
+      assert.equal((await confirm()).status, 200);
+      await same(shorter, "used once he confirms");
       delete (env as Record<string, unknown>).BOOKING_RESERVATIONS;
       delete (env as Record<string, unknown>).BOOKING_RESERVATIONS_MODE;
       useProvider("SumUp");
@@ -841,7 +983,7 @@ async function main() {
     console.log("\n=== The alert ===");
     {
       const alerts = () => emails.filter((mail) => /your availability/.test(mail.subject));
-      assert.deepEqual([...new Set(alerts().map((mail) => mail.subject))].sort(), ["Online booking could not check your availability", "Please confirm your availability"]);
+      assert.deepEqual([...new Set(alerts().map((mail) => mail.subject))].sort(), ["Online booking could not check your availability", "Online payment is paused: please confirm your availability"]);
       const hours = new Set(alerts().map((mail) => mail.key));
       assert.equal(alerts().length, hours.size, "once an hour each, for hundreds of failures");
       for (const mail of alerts()) {
