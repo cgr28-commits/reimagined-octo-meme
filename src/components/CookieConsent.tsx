@@ -103,21 +103,17 @@ export default function CookieConsent() {
         </h2>
         <div id="cookie-wall-body" className="cookie-wall-body">
           <p>
-            My Airport Taxi NI and our selected partners use cookies, local storage and similar
-            technologies to store and access information on your device and to process personal
-            data, such as your IP address, online identifiers, device characteristics and browsing
-            interactions. Strictly necessary technologies are used to deliver our quotation, booking
-            and payment services and cannot be switched off.
+            My Airport Taxi NI uses essential cookies, local storage and similar technologies
+            for quotes, bookings and secure payments. These are always on.
           </p>
           <p>
-            Subject to your consent, our advertising partner{" "}
-            <span className="cookie-wall-strong">Google (Google Ads)</span> may also process this data
-            for advertising and conversion measurement, audience insights, attribution of the
-            advertisement that referred you to us, and service improvement. Declining optional
-            cookies will not affect your ability to obtain a quote or make a booking. Your choice
-            applies to this website only, and you may withdraw or change your consent at any time
-            via <span className="cookie-wall-strong">Cookie Settings</span> at the foot of every page.
-            For further information, please read our{" "}
+            With your consent, we and our advertising partner{" "}
+            <span className="cookie-wall-strong">Google (Google Ads)</span> may use optional cookies
+            and device or browsing data (such as IP addresses and online identifiers) to see which ads
+            bring visits, quotes and bookings, understand audiences and improve advertising.
+            Declining optional cookies will not affect your ability to obtain a quote or make a booking.
+            Change your choice any time in <span className="cookie-wall-strong">Cookie Settings</span>{" "}
+            in the footer. See our{" "}
             <Link href="/privacy/" className="cookie-wall-link">
               Privacy Policy
             </Link>
