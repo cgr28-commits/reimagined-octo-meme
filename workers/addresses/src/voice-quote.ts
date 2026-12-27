@@ -25,7 +25,7 @@ import { createPricedQuickQuote } from "./quick-quote-handlers";
 import { consumeQuickQuoteCreateQuota } from "./quick-quote-store";
 import { checkWhatsAppAvailability, sendWhatsAppQuoteFormTo, type WhatsAppEnv } from "./whatsapp-handlers";
 import { sendQuoteLinkWhatsApp, tripWhen, type WhatsAppTemplateEnv } from "./whatsapp-templates";
-import { markVoiceLinkSent } from "./voice-followup";
+import { clearVoiceOutOfArea, markVoiceLinkSent, markVoiceOutOfArea } from "./voice-followup";
 import { checkVoiceRecipient, cleanVoiceField, voiceWhatsAppMobile } from "./voice-recipient";
 import { voiceBookingToolsEnabled, VOICE_BOOKING_TOOLS_DISABLED_SAY } from "../shared/voice-live-gates";
 import { sendEmail, type WorkerEmailEnv } from "./worker-email";
@@ -142,6 +142,8 @@ export async function handleVoiceQuote(request: Request, env: Env): Promise<Resp
   const input = readInput(body);
   const pickupPlaceId = String(input.pickupPlaceId ?? "").trim();
   const dropoffPlaceId = String(input.dropoffPlaceId ?? "").trim();
+  // Caller ID fonio sends as {{personNumber}}: only links an out-of-area answer to After Call.
+  const callerNumber = String(input.fromNumber ?? input.callerNumber ?? input.personNumber ?? "").trim();
 
   // Prefer verified Google / catalogue places when Fonio already confirmed them.
   // Use display labels (hotel name + street) so /book-quote shows the venue, not street alone.
@@ -199,6 +201,8 @@ export async function handleVoiceQuote(request: Request, env: Env): Promise<Resp
     })
   ) {
     console.log(JSON.stringify({ event: "voice_quote_out_of_area" }));
+    // Carried to After Call for this caller, so the call is logged as a ring-back with no follow-up.
+    await markVoiceOutOfArea(store, callerNumber).catch(() => undefined);
     return reply({ ok: false, outOfArea: true, takeDetailsForCallback: true, say: VOICE_OUT_OF_AREA_SAY });
   }
 
@@ -244,6 +248,8 @@ export async function handleVoiceQuote(request: Request, env: Env): Promise<Resp
     bookingUrl: priced.bookingUrl,
   };
   await store.put(memoKey(priced.record.id), JSON.stringify(memo), { expirationTtl: MEMO_TTL_SECONDS });
+  // A real price later in the same call wins over an earlier out-of-area answer.
+  await clearVoiceOutOfArea(store, callerNumber).catch(() => undefined);
   return reply({
     ok: true,
     quoteId: priced.record.id,

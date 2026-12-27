@@ -48,17 +48,22 @@ const TOWN_PATTERN = new RegExp(
 const STREET_PART =
   /\b(road|rd|street|st|avenue|ave|lane|ln|drive|dr|park|close|crescent|way|terrace|gardens|place|court|hill|view|manor|grove|square)\b/i;
 
-/** BT district number written in the address ("BT74", "BT74 6AB"), or null. */
+/**
+ * BT district number written in the address ("BT74", "BT74 6AB", "BT741AA"), or null.
+ * The district is followed by the inward code (digit + two letters), a space, or the end of
+ * the word, so "BT741AA" is BT74 and "BT11AA" is BT1.
+ */
 export function btDistrict(address: string): number | null {
-  const match = address.match(/\bBT\s?(\d{1,2})\b/i);
+  const match = address.match(/\bBT\s?(\d{1,2})(?=\s?\d[A-Z]{2}\b|\b)/i);
   return match ? Number(match[1]) : null;
 }
 
 /** True when this home / hotel / street address is in the phone line's out-of-area west. */
 export function isVoiceOutOfAreaAddress(address: string | null | undefined, postalCode?: string | null): boolean {
   const text = String(address ?? "").trim();
-  // An airport is never out of area (City of Derry Airport included).
-  if (/\bairport\b/i.test(text) || isServedAirportLabel(text)) return false;
+  // One of our served airports is never out of area (City of Derry Airport included). A hotel or
+  // street that only has "Airport" in its name ("Airport Road, Enniskillen") is not exempt.
+  if (isServedAirportLabel(text)) return false;
   const district = btDistrict(String(postalCode ?? "")) ?? btDistrict(text);
   if (district != null) return OUT_OF_AREA_DISTRICTS.has(district);
   return text

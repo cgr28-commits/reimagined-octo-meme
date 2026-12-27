@@ -27,6 +27,9 @@ import { isVoiceOutOfAreaAddress, VOICE_OUT_OF_AREA_REASON } from "../shared/voi
 import { callerMobileForLink, sendPromisedQuoteLink, type PromisedLinkResult } from "./voice-promised-link";
 
 export const VOICE_FOLLOWUP_QUEUE_KEY = "voice:followup:queue";
+/** Get Quote said "out of area" for this caller's mobile (owner, 27 Dec 2026); kept 6 hours. */
+const OUT_OF_AREA_PREFIX = "voice:out-of-area:";
+const OUT_OF_AREA_TTL_SECONDS = 6 * 60 * 60;
 const LINK_SENT_PREFIX = "voice:link-sent:";
 /** WhatsApp message id → follow-up, so a delivery report can be matched (kept 3 days). */
 const MESSAGE_PREFIX = "voice:followup:msg:";
@@ -159,6 +162,31 @@ export async function markVoiceLinkSent(store: KVNamespace, mobile: string): Pro
   await store.put(`${LINK_SENT_PREFIX}${to}`, new Date().toISOString(), { expirationTtl: 6 * 60 * 60 });
 }
 
+/**
+ * Get Quote's own out-of-area answer, carried to After Call by the caller's mobile (the number
+ * fonio sends both tools as {{personNumber}}). Landlines and withheld numbers are never keyed, so
+ * the diverted business landline can't link two callers. A later real quote clears it.
+ */
+export async function markVoiceOutOfArea(store: KVNamespace, rawNumber: string): Promise<void> {
+  const to = followUpMobile(rawNumber);
+  if (!to) return;
+  await store.put(`${OUT_OF_AREA_PREFIX}${to}`, new Date().toISOString(), { expirationTtl: OUT_OF_AREA_TTL_SECONDS });
+}
+
+export async function clearVoiceOutOfArea(store: KVNamespace, rawNumber: string): Promise<void> {
+  const to = followUpMobile(rawNumber);
+  if (!to) return;
+  await store.delete(`${OUT_OF_AREA_PREFIX}${to}`);
+}
+
+async function hasVoiceOutOfArea(store: KVNamespace, rawNumber: string): Promise<boolean> {
+  const to = followUpMobile(rawNumber);
+  return Boolean(to && (await store.get(`${OUT_OF_AREA_PREFIX}${to}`)));
+}
+
+/** fonio's quote_fail_reason when the caller was told the journey is outside our usual area. */
+const OUT_OF_AREA_REASON_TEXT = /\bout[\s-]of[\s-]area\b|outside (?:of )?our (?:usual )?area|\boutOfArea\b/i;
+
 async function readQueue(store: KVNamespace): Promise<VoiceFollowUpEntry[]> {
   const value = await store.get<VoiceFollowUpEntry[]>(VOICE_FOLLOWUP_QUEUE_KEY, "json");
   return Array.isArray(value) ? value : [];
@@ -226,8 +254,20 @@ export async function handleVoiceCallEnded(request: Request, env: Env, now = new
     .slice(0, 40);
   // Owner, 27 Dec 2026: Olivia gives no phone price for the far west (Fermanagh, Tyrone, Derry);
   // the owner rings back with one. No automatic WhatsApp to the quote tool, which would price it.
-  const outOfArea = !quoteId && (isVoiceOutOfAreaAddress(pickup) || isVoiceOutOfAreaAddress(destination));
-  const reason = (outOfArea ? VOICE_OUT_OF_AREA_REASON : pick(input, ["quoteFailReason", "quote_fail_reason"]) || summary).slice(0, 120);
+  // Signals, strongest first: Get Quote's own out-of-area answer for this caller, fonio's quote
+  // failure reason, then the addresses as heard. A real quote on the call always wins, and an
+  // existing-booking or do-not-contact call is never turned into a promised ring-back.
+  const quoteFailReason = pick(input, ["quoteFailReason", "quote_fail_reason"]);
+  const callerIdRaw = pick(input, ["fromNumber", "from_number", "callerNumber", "caller_number", "personNumber", "from"]);
+  const outOfArea =
+    !quoteId &&
+    !existingBooking &&
+    !doNotContact &&
+    ((await hasVoiceOutOfArea(store, callerIdRaw)) ||
+      OUT_OF_AREA_REASON_TEXT.test(quoteFailReason) ||
+      isVoiceOutOfAreaAddress(pickup) ||
+      isVoiceOutOfAreaAddress(destination));
+  const reason = (outOfArea ? VOICE_OUT_OF_AREA_REASON : quoteFailReason || summary).slice(0, 120);
 
   // Olivia said the booking link was sent (fonio's after-call flag): make sure it really was. She once
   // said "I am sending it now" without calling Send Booking Link. Sent only to the caller's own caller ID

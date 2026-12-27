@@ -40,6 +40,17 @@ const inside = [
 ];
 for (const a of inside) assert.ok(!isVoiceOutOfAreaAddress(a), `should be priced: ${a}`);
 assert.ok(isVoiceOutOfAreaAddress("Sample Hotel", "BT78 1AA"), "Google postcode decides");
+// Review of e71f2cd3: "airport" in a hotel or street name is not an exemption; no-space postcodes count.
+assert.ok(isVoiceOutOfAreaAddress("Sample Hotel, Airport Road, Enniskillen BT74"), "street named Airport Road");
+assert.ok(isVoiceOutOfAreaAddress("Airport Hotel, Omagh BT78"), "hotel named Airport Hotel");
+assert.ok(isVoiceOutOfAreaAddress("Sample Hotel, Airport Road", "BT74 1AA"), "confirmed postcode beats the word airport");
+assert.ok(isVoiceOutOfAreaAddress("1 Example Lane, Enniskillen BT741AA"), "no-space postcode");
+assert.ok(isVoiceOutOfAreaAddress("Sample House BT781AA"), "no-space postcode alone");
+assert.ok(!isVoiceOutOfAreaAddress("1 Example Street, Belfast BT11AA"), "BT1 1AA without a space is BT1");
+assert.ok(!isVoiceOutOfAreaAddress("City of Derry Airport, Airport Road, Eglinton BT47 3GY"), "City of Derry Airport stays exempt");
+assert.ok(!isVoiceOutOfAreaAddress("Belfast International Airport, Airport Rd, Aldergrove BT29 4AB"));
+assert.ok(!isVoiceOutOfAreaAddress("George Best Belfast City Airport, Airport Rd, Belfast BT3 9JH"));
+assert.ok(!isVoiceOutOfAreaAddress("Sample Hotel, Airport Road, Belfast BT3 9AA"), "Belfast routing unchanged");
 assert.ok(!isVoiceOutOfAreaAddress("Sample Hotel, Omagh Road", null), "a street name alone is not the town");
 console.log("OK  far-west addresses get no phone price; Belfast area, Newry, Armagh, Coleraine and airports still priced");
 

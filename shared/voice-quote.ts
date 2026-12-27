@@ -24,6 +24,10 @@ export type VoiceQuoteInput = {
   returnDate?: unknown;
   returnTime?: unknown;
   flightNumber?: unknown;
+  /** Caller ID ({{personNumber}}). Never used for pricing: only links an out-of-area answer to After Call. */
+  fromNumber?: unknown;
+  callerNumber?: unknown;
+  personNumber?: unknown;
 };
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;

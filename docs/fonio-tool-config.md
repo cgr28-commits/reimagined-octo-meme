@@ -93,9 +93,12 @@ Uses the same server-side `GOOGLE_PLACES_API_KEY` as the website (never expose t
   "returnJourney": "{{returnJourney}}",
   "returnDate": "{{returnDate}}",
   "returnTime": "{{returnTime}}",
-  "flightNumber": "{{flightNumber}}"
+  "flightNumber": "{{flightNumber}}",
+  "fromNumber": "{{personNumber}}"
 }
 ```
+
+`fromNumber` (system variable, same as the Inbound Webhook) is new on 27 Dec 2026 and **not live until Colin approves the fonio change**. It is never used for pricing. When Get Quote answers `outOfArea`, the Worker notes the caller's mobile for 6 hours, so After Call logs the call as an out-of-area ring-back and sends no WhatsApp follow-up. A later real quote in the same call clears the note. Landlines and withheld numbers are never noted. Until it is added, After Call falls back to fonio's quote failure reason and the addresses as heard.
 
 Pass `pickupPlaceId` / `dropoffPlaceId` from Address Search whenever available, with the confirmed `displayAddress` (hotel/business + street) as `pickup` / `dropoff` — not street-only `formattedAddress`.  
 When `ok` is true, speak only `say` (that is the fare).  
