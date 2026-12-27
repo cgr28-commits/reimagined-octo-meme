@@ -29,6 +29,7 @@ on:
       - 'scripts/check-voice-inbound-provisional.ts'
       - 'scripts/check-voice-promised-link.ts'
       - 'scripts/check-voice-out-of-area.ts'
+      - 'scripts/check-voice-out-of-area-report.ts'
       - 'docs/fonio-*.md'
       - 'scripts/check-unfinished-payment.ts'
       - 'scripts/check-quote-contact-followup.ts'
@@ -91,6 +92,7 @@ jobs:
       - run: node --import tsx scripts/check-voice-recipient.ts
       - run: node --import tsx scripts/check-voice-promised-link.ts
       - run: node --import tsx scripts/check-voice-out-of-area.ts
+      - run: node --import tsx scripts/check-voice-out-of-area-report.ts
       - run: node --import tsx scripts/check-voice-auth.ts
       - run: node --import tsx scripts/check-unfinished-payment.ts
       - run: node --import tsx scripts/check-quote-contact-followup.ts

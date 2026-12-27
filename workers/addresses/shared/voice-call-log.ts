@@ -24,7 +24,12 @@ export type VoiceCallLogEntry = {
    * "yes", "no", or "not_asked" (nothing sent, or they ended the call first).
    */
   receiptConfirmed?: "yes" | "no" | "not_asked";
+  /** Owner, 27 Dec 2026: no phone price (Fermanagh / Tyrone / Derry area); the owner rings back. */
+  outOfArea?: boolean;
 };
+
+/** Call-log outcome for an out-of-area call: a deliberate ring-back, not a failed call. */
+export const VOICE_OUT_OF_AREA_OUTCOME = "out_of_area_ring_back";
 
 /** fonio's After Call receipt_confirmed answer → yes / no / not_asked. */
 export function normalizeReceiptConfirmed(raw: string): "yes" | "no" | "not_asked" {
@@ -67,5 +72,62 @@ export function toOwnerVoiceCallLog(entry: VoiceCallLogEntry): VoiceCallLogEntry
     ...(entry.bookingReference ? { bookingReference: entry.bookingReference.slice(0, 32) } : {}),
     enquiry: truncateVoiceText(entry.enquiry, 120),
     ...(entry.receiptConfirmed ? { receiptConfirmed: entry.receiptConfirmed } : {}),
+    ...(entry.outOfArea ? { outOfArea: true } : {}),
   };
+}
+
+export type VoiceCallDaySummary = {
+  /** Every distinct call, out-of-area ring-backs included. */
+  calls: number;
+  /** Calls with a journey discussed (calls minus silent). */
+  enquiries: number;
+  silent: number;
+  quoted: number;
+  linksSent: number;
+  existingBookings: number;
+  /** Deliberate ring-backs (owner, 27 Dec 2026). Never counted as unsuccessful. */
+  outOfAreaRingBacks: number;
+  /** Genuine enquiries that ended with no price, no link and no ring-back rule. */
+  unsuccessful: number;
+};
+
+const isOutOfAreaEntry = (e: VoiceCallLogEntry) => Boolean(e.outOfArea) || e.outcome === VOICE_OUT_OF_AREA_OUTCOME;
+const isLinkSentEntry = (e: VoiceCallLogEntry) => /^booking_link_sent/.test(e.outcome) || e.outcome === "link sent on call";
+const isExistingEntry = (e: VoiceCallLogEntry) => e.outcome === "existing_booking" || e.outcome === "existing booking";
+const isSilentEntry = (e: VoiceCallLogEntry) => e.outcome === "no journey discussed";
+
+/**
+ * Counts for the daily phone report. One row per call: repeat After Call events for the same
+ * conversation (fonio retries) are merged first, so a call is counted once however many
+ * quote attempts or deliveries it had. Out-of-area ring-backs stay in the call total but never
+ * in the unsuccessful subtotal; every other call is classified exactly as before.
+ */
+export function summarizeVoiceCallDay(entries: VoiceCallLogEntry[]): VoiceCallDaySummary {
+  const byCall = new Map<string, VoiceCallLogEntry[]>();
+  for (const entry of entries) {
+    const key = entry.conversationId?.trim() || entry.id;
+    byCall.set(key, [...(byCall.get(key) ?? []), entry]);
+  }
+  const summary: VoiceCallDaySummary = {
+    calls: 0, enquiries: 0, silent: 0, quoted: 0, linksSent: 0, existingBookings: 0, outOfAreaRingBacks: 0, unsuccessful: 0,
+  };
+  for (const rows of byCall.values()) {
+    summary.calls += 1;
+    const quoted = rows.some((e) => Boolean(e.quoteId));
+    const linkSent = rows.some(isLinkSentEntry);
+    const existing = rows.some(isExistingEntry);
+    const outOfArea = !quoted && rows.some(isOutOfAreaEntry);
+    const silent = !quoted && !linkSent && !existing && !outOfArea && rows.every(isSilentEntry);
+    if (silent) {
+      summary.silent += 1;
+      continue;
+    }
+    summary.enquiries += 1;
+    if (quoted) summary.quoted += 1;
+    if (linkSent) summary.linksSent += 1;
+    if (existing) summary.existingBookings += 1;
+    if (outOfArea) summary.outOfAreaRingBacks += 1;
+    else if (!quoted && !linkSent && !existing) summary.unsuccessful += 1;
+  }
+  return summary;
 }

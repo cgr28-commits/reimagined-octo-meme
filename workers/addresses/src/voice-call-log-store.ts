@@ -6,6 +6,7 @@ import {
   VOICE_CALL_LOG_MAX,
   VOICE_CALL_LOG_TTL_SECONDS,
   phoneSuffixFromMobile,
+  summarizeVoiceCallDay,
   toOwnerVoiceCallLog,
   truncateVoiceText,
   voiceCallLogKey,
@@ -28,6 +29,7 @@ export async function appendVoiceCallLog(
     bookingReference?: string;
     enquiry?: string;
     receiptConfirmed?: "yes" | "no" | "not_asked";
+    outOfArea?: boolean;
     now?: Date;
   },
 ): Promise<VoiceCallLogEntry> {
@@ -46,6 +48,7 @@ export async function appendVoiceCallLog(
     bookingReference: input.bookingReference?.trim() || undefined,
     enquiry: truncateVoiceText(String(input.enquiry ?? ""), 120),
     ...(input.receiptConfirmed ? { receiptConfirmed: input.receiptConfirmed } : {}),
+    ...(input.outOfArea ? { outOfArea: true } : {}),
   });
 
   await store.put(voiceCallLogKey(id), JSON.stringify(entry), {
@@ -100,7 +103,10 @@ export async function handleOwnerVoiceCalls(
   const calls = await listVoiceCallLogs(store, Number.isFinite(limit) ? limit : 50);
   // Last 2 days of WhatsApp follow-ups with their real delivery status (owner, 14 Dec 2026).
   const followUps = await listVoiceFollowUpsForOwner(store);
-  return new Response(JSON.stringify({ ok: true, calls, followUps }), {
+  // Daily phone report counts for the last 24 hours (out-of-area ring-backs on their own line).
+  const since = Date.now() - 24 * 60 * 60 * 1000;
+  const last24h = summarizeVoiceCallDay(calls.filter((c) => Date.parse(c.createdAt) >= since));
+  return new Response(JSON.stringify({ ok: true, calls, followUps, last24h }), {
     status: 200,
     headers: { "Content-Type": "application/json", ...corsHeaders(origin) },
   });

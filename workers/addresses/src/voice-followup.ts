@@ -19,7 +19,7 @@
  */
 import { sendCallFollowUpWhatsApp, whatsAppRecipient, type WhatsAppTemplateEnv } from "./whatsapp-templates";
 import { appendVoiceCallLog } from "./voice-call-log-store";
-import { normalizeReceiptConfirmed } from "../shared/voice-call-log";
+import { normalizeReceiptConfirmed, VOICE_OUT_OF_AREA_OUTCOME } from "../shared/voice-call-log";
 import { claimLinkDeliveryAlert } from "./voice-link-delivery";
 import { notifyOwnerPush, type OwnerPushEnv } from "./owner-push";
 import type { WorkerEmailEnv } from "./worker-email";
@@ -276,7 +276,9 @@ export async function handleVoiceCallEnded(request: Request, env: Env, now = new
     }
   }
 
-  const outcome = followUpQueued
+  const outcome = outOfArea
+    ? VOICE_OUT_OF_AREA_OUTCOME
+    : followUpQueued
     ? "follow_up_queued"
     : promisedLink === "sent"
       ? "booking_link_sent_after_call"
@@ -300,6 +302,7 @@ export async function handleVoiceCallEnded(request: Request, env: Env, now = new
       bookingReference,
       enquiry,
       receiptConfirmed,
+      outOfArea,
       now,
     });
   } catch (error) {
