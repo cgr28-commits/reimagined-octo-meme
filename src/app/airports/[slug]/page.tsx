@@ -230,9 +230,9 @@ export default async function AirportTransferPage({ params }: Props) {
                 <p className="mt-3 text-sm leading-relaxed text-white/70">
                   For a collection, use “Swap pickup and drop-off” to put Dublin Airport in Pickup location,
                   then enter your Northern Ireland destination and flight arrival time. Add your flight number when completing the
-                  booking and share your arrival terminal when known. After collecting your luggage, follow
-                  the meeting point confirmed by your driver for Terminal 1 or Terminal 2. A pre-booked
-                  collection has its own instructions; do not assume the public taxi rank is your meeting point.
+                  booking and share your arrival terminal when known. After collecting your luggage, wait
+                  in Arrivals at Terminal 1 or Terminal 2, where your driver meets you. A pre-booked
+                  collection is not at the public taxi rank, so do not go there.
                   Landing at Dublin and heading north? See our{" "}
                   <Link href="/transfers/dublin-airport-to-belfast/" className="text-emerald underline underline-offset-4">Dublin Airport to Belfast taxi</Link>{" "}
                   page for that direction.

@@ -76,6 +76,11 @@ export const DUBLIN_TO_BELFAST_PAGE: BelfastDublinLandingContent = {
         "Usually around two hours, depending on where you start and finish and on traffic, especially leaving Dublin city. Allow extra time if you need to arrive for a fixed start time.",
     },
     {
+      question: "How is a private transfer different from the coach or train?",
+      answer:
+        "A coach or train sells individual seats on a fixed timetable between stations. A private transfer is your own vehicle and driver, booked for the time you choose, collecting you from your Dublin address and taking you straight to your Belfast door.",
+    },
+    {
       question: "I'm flying into Dublin Airport. Is this the right page?",
       answer:
         "For a pickup at Dublin Airport use our Dublin Airport to Belfast page. Your driver meets you in Arrivals, tracks your flight and airport pickups include up to 60 minutes' waiting.",

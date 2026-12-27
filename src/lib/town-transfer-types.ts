@@ -30,6 +30,12 @@ export type TownHubContent = {
   }>;
 };
 
+/** A short, factual comparison of the ways to make this journey (owner, 26 Dec 2026). No operator names, fares or timetables. */
+export type RouteComparison = {
+  title: string;
+  options: Array<{ name: string; text: string }>;
+};
+
 export type TransferRouteContent = {
   slug: string;
   legacySlugs?: string[];
@@ -46,5 +52,7 @@ export type TransferRouteContent = {
   fromAirport: string;
   whyBookIntro: string;
   localAreasText: string;
+  /** Shown between the journey sections and "Why book". Only the two Belfast ⇄ Dublin Airport pages have one. */
+  comparison?: RouteComparison;
   faqs: LandingFaq[];
 };
