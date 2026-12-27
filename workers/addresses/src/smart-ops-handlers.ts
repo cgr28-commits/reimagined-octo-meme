@@ -3,6 +3,7 @@
  * Customer quote responses are never rewritten here.
  */
 
+import { refuseIfTakingPayment } from "./availability-known";
 import { withSingleDriverJobs } from "../shared/event-instant-booking";
 import { filterUnavailablePeriodsForResource } from "../shared/availability-resource";
 import { ownerPricingEngineOptions } from "../shared/owner-pricing-config";
@@ -215,7 +216,7 @@ async function reservationsFit(env: object, days: string[], gapMinutes: number):
 
 /**
  * Customer payment/quote gate. Flag OFF and non-preview → allow.
- * Fail-open on unexpected errors so quoting/payment cannot break.
+ * Fail-open on unexpected errors so quoting cannot break. The payment step is refused instead (availability-known.ts).
  */
 export async function enforceCustomerSmartAvailabilityGate(input: {
   store?: KVNamespace;
@@ -283,7 +284,8 @@ export async function enforceCustomerSmartAvailabilityGate(input: {
     } catch {
       return gate;
     }
-  } catch {
+  } catch (error) {
+    refuseIfTakingPayment(input.store, error);
     return allow;
   }
 }
@@ -356,7 +358,8 @@ export async function bookingClashNeedsRequest(
       now,
     });
     return gate.requestOnly === true;
-  } catch {
+  } catch (error) {
+    refuseIfTakingPayment(store, error);
     return false;
   }
 }

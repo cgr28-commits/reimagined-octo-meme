@@ -4,7 +4,7 @@ import { getAirportHero } from "@/lib/airport-hero";
 import { getDestinationHero } from "@/lib/destination-hero";
 import { TOWN_HUB_CONTENT } from "@/lib/town-hubs-content";
 import { TRANSFER_ROUTE_CONTENT } from "@/lib/transfer-routes-content";
-import type { TownHubContent } from "@/lib/town-transfer-types";
+import type { RouteComparison, TownHubContent } from "@/lib/town-transfer-types";
 
 export type AirportPage = {
   slug: string;
@@ -51,6 +51,7 @@ export type TransferRoutePage = {
   fromAirport?: string;
   whyBookIntro?: string;
   localAreasText?: string;
+  comparison?: RouteComparison;
   faqs?: Array<{ question: string; answer: string }>;
   journeyNotes: string[];
 };
@@ -617,6 +618,7 @@ export function getTransferRoutePages(): TransferRoutePage[] {
       fromAirport: content.fromAirport,
       whyBookIntro: content.whyBookIntro,
       localAreasText: content.localAreasText,
+      comparison: content.comparison,
       faqs: content.faqs,
       journeyNotes: [
         content.journeyInfo,

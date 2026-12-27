@@ -1538,11 +1538,33 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
       "A fixed price confirmed before you pay, a driver booked for your arrival and waiting in Arrivals, and flight tracking so a delay doesn't leave you stranded at Dublin Airport.",
     localAreasText:
       "We drop across Belfast including the city centre, Titanic Quarter, south Belfast, the university area and city hotels. Enter the full street or hotel name so the price covers the right drop-off.",
+    comparison: {
+      title: "Private transfer, coach or train from Dublin Airport?",
+      options: [
+        {
+          name: "Coach",
+          text: "Direct coaches to Belfast city centre call at both terminals. You buy a seat, wait for the next departure and then make your own way from the Belfast stop to your address. A coach ticket is priced per person, and a private transfer has one price for the whole vehicle.",
+        },
+        {
+          name: "Train",
+          text: "There is no railway station at Dublin Airport. Trains to Belfast leave from Dublin Connolly in the city centre, so you would first need a bus or taxi into Dublin.",
+        },
+        {
+          name: "Private transfer",
+          text: "Your driver is booked for your flight, meets you in Arrivals and takes your party straight to your Belfast door, with no second journey at the other end. The fixed price covers the whole vehicle, with M1 tolls and up to 60 minutes' free waiting included, so a family or group can compare the full door-to-door cost. It also suits late arrivals and heavy luggage.",
+        },
+      ],
+    },
     faqs: [
       {
         question: "Can I get a taxi from Dublin Airport to Belfast?",
         answer:
           "Yes. Pre-book a private taxi on this page and your driver meets you in Arrivals at Dublin Airport and drives you straight to your Belfast address, door to door. It takes around two hours, the price is fixed when you book, and M1 tolls are included.",
+      },
+      {
+        question: "How is a private transfer from Dublin Airport different from the coach?",
+        answer:
+          "A coach sells individual seats and leaves at set times for its stop in Belfast. A private transfer is your own vehicle and driver, booked for your flight, meeting you in Arrivals and taking your party straight to your Belfast address.",
       },
       {
         question: "How much is a taxi from Dublin Airport to Belfast?",

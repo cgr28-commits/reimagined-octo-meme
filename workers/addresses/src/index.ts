@@ -641,6 +641,7 @@ import {
   MINIBUS_RESOURCE_UNAVAILABLE_MESSAGE,
 } from "../shared/availability-resource";
 import { applyOwnerMorningStart, getBookingSettings } from "./booking-settings-store";
+import { AVAILABILITY_UNKNOWN_BODY, AvailabilityUnknownError, paymentStore } from "./availability-known";
 import { composeWebsiteFareBreakdown } from "../shared/website-fare-breakdown";
 import { postcodeFareHasPence } from "../shared/postcode-pricing";
 import {
@@ -2369,7 +2370,17 @@ async function blockedOwnerNoAvailabilityResponse(
   );
 }
 
-async function handlePaymentRequest(
+/** Availability is always checked before a payment page or card hold is made, so nothing has been taken here. */
+async function handlePaymentRequest(request: Request, env: Env, ...rest: [origin: string | null, ctx?: ExecutionContext, timing?: Record<string, number>]): Promise<Response> {
+  try {
+    return await preparePaymentRequest(request, env.TRACKING_STORE ? { ...env, TRACKING_STORE: paymentStore(env.TRACKING_STORE) } : env, ...rest);
+  } catch (error) {
+    if (error instanceof AvailabilityUnknownError) return json(AVAILABILITY_UNKNOWN_BODY, 409, rest[0]);
+    throw error;
+  }
+}
+
+async function preparePaymentRequest(
   request: Request,
   env: Env,
   origin: string | null,
@@ -4408,6 +4419,7 @@ async function handlePaymentRequest(
             origin,
           );
         }
+        if (error instanceof AvailabilityUnknownError) throw error;
         console.error("Short-notice request failed", error);
         return json(
           {
