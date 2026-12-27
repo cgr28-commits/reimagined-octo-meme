@@ -163,6 +163,26 @@ export const TRANSFER_ROUTE_BELFAST: TransferRouteContent[] = [
         answer:
           "Yes. Choose Return on the quote form.",
       },
+      {
+        question: "What happens if my flight back into Dublin is delayed?",
+        answer:
+          "Give us your flight number when you book the return so we can monitor the arrival where possible and adjust the collection time. After you land, your driver meets you in Arrivals. Airport pickups include up to 60 minutes complimentary waiting.",
+      },
+      {
+        question: "Can I cancel my Belfast to Dublin Airport taxi?",
+        answer:
+          "Yes. Cancel at least 24 hours before your scheduled pickup for a 100% refund of the amount actually paid. Cancellations less than 24 hours before pickup are non-refundable.",
+      },
+      {
+        question: "Can you take a family or group with lots of luggage to Dublin Airport?",
+        answer:
+          "Yes. Enter all passengers and suitcases on the quote form. Saloon and Estate carry up to 4 passengers, Business Class up to 3, and a 7 Seater Minibus is available when offered in the quote.",
+      },
+      {
+        question: "Do you collect from outside Belfast for Dublin Airport?",
+        answer:
+          "Yes. We collect across Northern Ireland, including Lisburn, Newtownabbey, Bangor, Antrim and Newry. Enter your full address in the quote box and you'll see the fixed price for that pickup.",
+      },
     ],
   },
   {
