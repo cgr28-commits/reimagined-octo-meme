@@ -132,4 +132,103 @@ async function checkExistingPost() {
     outside.restore(); g.window = before.window; g.document = before.document;
   }
 }
-checkExistingPost().catch(error => { console.error(error); process.exitCode = 1; });
+
+
+/** Real browser submission entry point through the isolated Worker and mocked owner email. */
+async function checkManualRequestEmail() {
+  const { submitEnquiryByEmail, submitMobileWhatsAppEnquiry } = await import("../src/lib/submit-booking");
+  const { default: worker } = await import("../workers/addresses/src/index");
+  const { fictionalCustomer } = await import("./fixtures/fictional-customers");
+  const { mockOutside } = await import("./lib/mock-outside");
+  const { buildEnquiryBookingMessage } = await import("../src/lib/booking-message");
+  const customer = fictionalCustomer(4);
+  const booking = {
+    customerName: customer.name, customerEmail: customer.email, mobileNumber: customer.mobile,
+    pickupLabel: customer.address, dropoffLabel: "Dublin Airport", tripLabel: "Out-of-area pickup — manual quote request",
+    tripDate: new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10), tripTime: "14:30",
+    returnJourney: false, returnDate: "", returnTime: "", flightNumber: "", passengers: 2, suitcases: 1,
+    vehicle: "Estate Car (1–4 passengers)", estimatedPrice: null, isAirportTrip: true, isFromAirport: false,
+    airportCode: "DUB", termsAcceptedAt: new Date().toISOString(),
+  };
+  const message = buildEnquiryBookingMessage(booking);
+  const submission = { customerName: customer.name, message, booking };
+  const before = { window: g.window, document: g.document };
+  let choice: string | null = "accepted", tagged = "", ref = "";
+  g.window = {
+    get location() { return { search: tagged, origin, hostname: "www.myairporttaxini.co.uk" }; },
+    localStorage: { getItem: () => choice, setItem: () => undefined },
+    sessionStorage: { getItem: () => null, setItem: () => undefined },
+  };
+  g.document = { get referrer() { return ref; }, get cookie() { return ""; } };
+  const memoryKv = () => {
+    const map = new Map<string, string>();
+    return { async get(key: string, type?: string) { const v = map.get(key); return v == null ? null : type === "json" ? JSON.parse(v) : v; },
+      async put(key: string, value: string) { map.set(key, value); }, async delete(key: string) { map.delete(key); },
+      async list() { return { keys: [...map.keys()].map(name => ({ name })), list_complete: true }; } };
+  };
+  const env = { TRACKING_STORE: memoryKv(), BOOKING_COUNTER: memoryKv(), RESEND_API_KEY: "mock-email", OWNER_ACCESS_KEY: "isolated-owner" };
+  const delivered: { to: string; text: string }[] = [];
+  const payloads: Record<string, unknown>[] = [];
+  let failWorker = false;
+  const outside = mockOutside({
+    "reimagined-octo-meme.cgr28.workers.dev": async request => {
+      assert.equal(new URL(request.url).pathname, "/bookings");
+      const payload = await request.json() as Record<string, unknown>;
+      payloads.push(payload);
+      if (failWorker) return Response.json({ error: "fictional failure" }, { status: 503 });
+      return worker.fetch(new Request(request.url, { method: "POST", headers: { Origin: origin, "Content-Type": "application/json" }, body: JSON.stringify(payload) }), env as never);
+    },
+    "api.resend.com": async request => {
+      const payload = await request.json() as { to: string[]; text: string };
+      delivered.push({ to: payload.to[0], text: payload.text });
+      return Response.json({ id: "mock-email" });
+    },
+    "formsubmit.co": async request => {
+      const payload = await request.json() as { message: string };
+      delivered.push({ to: decodeURIComponent(new URL(request.url).pathname.split("/").at(-1)!), text: payload.message });
+      return Response.json({ success: true });
+    },
+  });
+  try {
+    for (const [q, r, c, expected] of [
+      ["?utm_source=facebook&utm_medium=paid_social", "", "accepted", "Facebook Ads"],
+      ["?utm_source=ig&utm_medium=paid_social", "", "accepted", "Instagram Ads"],
+      ["?gclid=fixture", "", "accepted", "Google Ads"],
+      ["", "https://www.google.co.uk/", "accepted", "Organic search"],
+      ["?utm_source=ig&utm_medium=paid_social", "", "rejected", "Direct / unknown"],
+      ["", "", null, "Direct / unknown"],
+    ] as const) {
+      tagged = q; ref = r; choice = c;
+      const count = delivered.length;
+      await submitEnquiryByEmail(submission, { allowFormSubmitFallback: false });
+      assert.equal(delivered.length, count + 1);
+      assert.equal(delivered.at(-1)?.to, "bookings@myairporttaxini.co.uk");
+      assert.ok(delivered.at(-1)?.text.includes(`Source: ${expected}\n`));
+      assert.ok(delivered.at(-1)?.text.includes("SEND A PRICE"), "price link remains");
+      assert.ok(delivered.at(-1)?.text.includes(message.trim()), "original request unchanged");
+      assert.equal(quoteAcquisitionSourceLabel(payloads.at(-1)?.acquisitionSource), expected);
+      assert.equal(payloads.at(-1)?.message, message, "source not added to persisted/customer message");
+    }
+    const count = delivered.length;
+    await submitMobileWhatsAppEnquiry(submission);
+    assert.equal(delivered.length, count, "no new email on WhatsApp-only path");
+    assert.equal(payloads.at(-1)?.acquisitionSource, undefined);
+    // Older browser or an untrusted source field: fallback label, not injected content.
+    for (const value of [undefined, "facebook_ads\nInjected"]) {
+      const res = await worker.fetch(new Request("https://worker.example/bookings", { method: "POST", headers: { Origin: origin, "Content-Type": "application/json" }, body: JSON.stringify({ ...submission, acquisitionSource: value }) }), env as never);
+      assert.equal(res.status, 200);
+      assert.match(delivered.at(-1)!.text, /Source: Direct \/ unknown/);
+      assert.doesNotMatch(delivered.at(-1)!.text, /Injected/);
+    }
+    // Contact form is not a quote, and does not gain a source label.
+    const res = await worker.fetch(new Request("https://worker.example/bookings", { method: "POST", headers: { Origin: origin, "Content-Type": "application/json" }, body: JSON.stringify({ customerName: customer.name, message: "Fictional contact message", acquisitionSource: "facebook_ads" }) }), env as never);
+    assert.equal(res.status, 200);
+    assert.doesNotMatch(delivered.at(-1)!.text, /Source:/);
+    failWorker = true; tagged = "?utm_source=ig&utm_medium=paid_social"; choice = "accepted";
+    await submitEnquiryByEmail(submission, { allowFormSubmitFallback: false });
+    assert.match(delivered.at(-1)!.text, /^Source: Instagram Ads\n/);
+    console.log("PASS manual request owner email: Facebook, Instagram, Google Ads, organic, missing/declined consent, legacy/hostile value, fallback, price link unchanged, no extra WhatsApp email");
+  } finally { outside.restore(); g.window = before.window; g.document = before.document; }
+}
+
+checkExistingPost().then(checkManualRequestEmail).catch(error => { console.error(error); process.exitCode = 1; });

@@ -1,4 +1,4 @@
-import { normalizeQuoteAcquisitionSource } from "../shared/quote-acquisition-source";
+import { normalizeQuoteAcquisitionSource, quoteAcquisitionSourceLabel } from "../shared/quote-acquisition-source";
 import { handleOwnerPictureCards } from "./whatsapp-picture-card-settings";
 import { PREVIEW_WRITE_BLOCKED_CODE, PREVIEW_WRITE_BLOCKED_MESSAGE, previewWriteReachedLive } from "../shared/preview-write-guard";
 import { handleOwnerWhatsAppCentre, isWhatsAppCentrePath } from "./whatsapp-message-centre";
@@ -930,6 +930,8 @@ type BookingRequestBody = {
   message?: string;
   /** When false, skip owner notification email (e.g. WhatsApp-only path). */
   sendEmail?: boolean;
+  /** Coarse, consent-aware owner email label; never a raw tracking value. */
+  acquisitionSource?: unknown;
   booking?: TransferBookingEvent;
   tour?: TourBookingEvent;
 };
@@ -1296,14 +1298,16 @@ async function sendBookingEmail(
   bookingReference: string | null,
   attribution?: unknown,
   priceUrl?: string | null,
+  bookingSource?: { value: unknown },
 ): Promise<void> {
   const toEmail = ownerInbox(env);
   const priceBlock = priceUrl
     ? `SEND A PRICE\nTap to see this request, type your fare and send it to the customer with a card payment link:\n${priceUrl}\n\n`
     : "";
+  const sourceBlock = bookingSource ? `Source: ${quoteAcquisitionSourceLabel(bookingSource.value)}\n\n` : "";
   const referencedBody = bookingReference
-    ? `${priceBlock}Request reference: ${bookingReference}\n\n${message}`
-    : `${priceBlock}${message}`;
+    ? `${priceBlock}Request reference: ${bookingReference}\n\n${sourceBlock}${message}`
+    : `${priceBlock}${sourceBlock}${message}`;
   const attributionLines = formatAdsAttributionForOwner(attribution);
   const body = attributionLines.length > 0
     ? `${referencedBody}\n\nATTRIBUTION\n${"=".repeat(40)}\n${attributionLines.join("\n")}`
@@ -2068,6 +2072,7 @@ async function handleBookingRequest(
         bookingReference,
         body.booking?.attribution,
         priceUrl,
+        body.booking ? { value: body.acquisitionSource } : undefined,
       );
       emailSent = true;
     } catch (error) {
