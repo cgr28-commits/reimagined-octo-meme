@@ -36,3 +36,9 @@ Other files in this folder have no recorded source; see the photography review b
   (d3-concept-belfast-international.jpg and d3-concept-dublin-airport.jpg), by scripts/create-desktop-home-hero.py.
   Toned down to match the phone hero. A taxi, two distant cars, a small wall sign and a litter bin are painted out.
   The two source images have no recorded origin (see above).
+
+- optimized/belfast-derry-landmarks-* (Belfast to Derry page hero, issue #1368): an illustrative AI-assisted composite of two
+  photographs, supplied by the owner on 28 December 2026. Not one photograph of the two buildings side by side.
+  Belfast City Hall: velislaven, https://www.pexels.com/photo/statue-in-front-of-belfast-city-hall-17443592/ ;
+  Derry Guildhall: Sergei Gussev, https://www.pexels.com/photo/guildhall-square-in-derry-with-clock-tower-view-36768913/ ;
+  both under the Pexels licence (https://www.pexels.com/license/). Originals and notes: design/belfast-derry-hero/.
