@@ -164,7 +164,7 @@ export default function DublinCityTransferLanding({
           />
         ) : (
           <HeroSlideshow
-            heading={<FromAirportText text={page.h1} fromAirportText="Dublin City to Belfast Taxi" fromValue="dublin" highlight={headingSubject} fromAirportHighlight="Belfast" />}
+            heading={<FromAirportText text={page.h1} fromAirportText="Dublin City to Belfast Taxi" fromValue="dublin" highlight={headingSubject} fromAirportHighlight="Belfast" twoWay={path === CHRISTMAS_PATH} />}
             intro={firstSentence(page.intro)}
             introFromAirport="Fixed-price private taxi from Dublin city to anywhere in Belfast, door to door from your hotel, home or office."
             introFromValue="dublin"
