@@ -10,6 +10,7 @@ import LandingCtaRow from "@/components/LandingCtaRow";
 import GoogleReviewsBadge from "@/components/GoogleReviewsBadge";
 import LandingHeroMedia from "@/components/LandingHeroMedia";
 import HeroSlideshow from "@/components/HeroSlideshow";
+import DriverUpdatesShowcase from "@/components/DriverUpdatesShowcase";
 import FromAirportText from "@/components/FromAirportText";
 import { LandingPageQuoteCta } from "@/components/LandingPageQuoteCta";
 import { LANDING_WHY_BOOK } from "@/lib/landing-why-book";
@@ -256,6 +257,8 @@ export default async function TransferRoutePage({ params }: Props) {
             // starts empty so it never looks filled in while the price button is still locked.
           }}
         />
+        {/* Shared homepage showcase directly beneath the quote tool. */}
+        <DriverUpdatesShowcase />
         {identity?.homepageHero ? (
           // One picture per device: this band keeps the photo's words without a second photo.
           identity.photoCaption ? (

@@ -7,6 +7,7 @@ import LandingBreadcrumbs from "@/components/LandingBreadcrumbs";
 import { LandingPageQuoteCta } from "@/components/LandingPageQuoteCta";
 import LandingHeroMedia from "@/components/LandingHeroMedia";
 import HeroSlideshow from "@/components/HeroSlideshow";
+import DriverUpdatesShowcase from "@/components/DriverUpdatesShowcase";
 import { SITE } from "@/lib/data";
 import { LANDING_PAGE_MAIN_WITH_QUOTE_HERO_CLASS } from "@/lib/landing-page-layout";
 import {
@@ -110,6 +111,7 @@ export default function BusinessClassDublinAirportPage() {
           journey={{ airportCode: "DUB", direction: "to-airport" }}
           airportQuickPicks
         />
+        <DriverUpdatesShowcase executiveExample />
         <LandingHeroMedia
           baseName="business-class-executive-dublin"
           alt="Representative image: black executive saloon with driver collecting passengers at Dublin Airport Terminal 2"

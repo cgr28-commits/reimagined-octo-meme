@@ -137,14 +137,15 @@ export default async function AirportTransferPage({ params }: Props) {
               }
             : {})}
         />
+        {/* Homepage "Book. Stay informed. Relax." showcase, once per hub, directly under the quote tool
+            (owner, 18 Dec 2026; above the photo card since 23 Dec 2026). */}
+        <DriverUpdatesShowcase />
         {/* Design 3: photograph lives in the quote hero — no separate airport photo card. */}
         {!design3Hero ? (
           <div data-d2-airport-photo data-d2-badge={`${page.code} · ${D2_AIRPORT_PLACE[page.code] ?? page.shortName}`}>
             <LandingHeroMedia baseName={page.heroBase} alt={page.heroAlt} variant="airport" />
           </div>
         ) : null}
-        {/* Homepage "Book. Stay informed. Relax." showcase, once per hub, below the quote area (owner, 18 Dec 2026). */}
-        <DriverUpdatesShowcase />
 
         <div className="mx-auto max-w-3xl px-4 sm:px-6 lg:px-8">
           <Link
