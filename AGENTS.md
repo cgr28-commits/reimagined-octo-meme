@@ -76,6 +76,17 @@ pass; if a date-dependent test fails, fix how it picks its date.
 including its page, enquiry tool, SEO and internal links as agreed) and the site-wide emerald colour change
 (visual only). Everything else stays frozen, including decision 32, until the owner lifts the freeze.
 
+**Golf course pages (owner, 28 Dec 2026):** "I've decided to build the new golf course pages now instead of waiting for
+the 7 January SEO review. The freeze is lifted for these pages only." Three new pages, also used as Google Ads landing
+pages: `/golf-transfers-northern-ireland/royal-portrush/`, `/golf-transfers-northern-ireland/royal-county-down/` and
+`/golf-transfers-northern-ireland/lough-erne-resort/` (`src/lib/golf-course-pages.ts`, `src/components/golf/GolfCoursePage.tsx`),
+plus links to them from the Golf Transfers page and back. The Golf Transfers page keeps its URL, SEO title, H1, meta
+description and all ten courses. Rules for these pages: approximate road distances, never driving times; course facts
+checked against the course's own website, anything else listed as unverified; the golf enquiry tool only, never the
+instant airport quote; no prices, no luggage, golf bag or vehicle size promises, no fleet wording; licensed photographs
+only, otherwise the plain placeholder. `scripts/check-golf-course-pages.ts` enforces this. Nothing goes live without the
+owner's approval of the preview. The wider freeze and the 7 January review stay in place for everything else.
+
 **Private transfer wording (owner, 21 Dec 2026):** a limited exception for four supporting-wording changes
 only. Body copy, no H1, title, meta description, URL, canonical, structured data, internal link, FAQ, town page
 or Belfast International change, and no keyword stuffing. The wider freeze and the 7 January review stay in place

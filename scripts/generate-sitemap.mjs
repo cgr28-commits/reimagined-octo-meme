@@ -272,6 +272,10 @@ const pages = [
     path: "/golf-transfers-northern-ireland/",
     source: "src/lib/golf-transfers-content.ts",
   },
+  ...["royal-portrush", "royal-county-down", "lough-erne-resort"].map((slug) => ({
+    path: `/golf-transfers-northern-ireland/${slug}/`,
+    source: "src/lib/golf-course-pages.ts",
+  })),
   {
     path: "/belfast-cruise-terminal-transfers/",
     source: "src/lib/cruise-terminal-content.ts",
