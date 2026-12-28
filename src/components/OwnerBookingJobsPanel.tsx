@@ -66,10 +66,11 @@ function statusBadge(job: BookingJobRecord): { label: string; className: string 
   };
 }
 
-const QUOTE_VALIDITY_OPTIONS_MINUTES = [60, 120, 720, 1440] as const;
+const QUOTE_VALIDITY_OPTIONS_MINUTES = [30, 60, 120, 720, 1440] as const;
 const QUOTE_VALIDITY_DEFAULT_MINUTES = 1440;
 
 function quoteValidityLabel(minutes: number): string {
+  if (minutes === 30) return "30 minutes";
   if (minutes % 60 === 0) {
     const hours = minutes / 60;
     return hours === 1 ? "1 hour" : `${hours} hours`;
