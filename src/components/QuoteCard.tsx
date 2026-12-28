@@ -9061,8 +9061,8 @@ function QuoteCard({
           !submitted &&
           !activeOpenCheckout ? (
             <>
-              {mobileDesign3 && saveQuoteSettings.enabled && (saveQuoteSettings.emailEnabled || saveQuoteSettings.whatsappEnabled) ? (
-                <p className="hidden" data-d3-send-quote-note>Not ready to book yet?</p>
+              {saveQuoteSettings.enabled && (saveQuoteSettings.emailEnabled || saveQuoteSettings.whatsappEnabled) ? (
+                <p className="text-center text-xs font-medium text-white/80" data-d3-send-quote-note>Save your quote and return to book when you’re ready.</p>
               ) : null}
               <button
                 type="button"
@@ -9072,7 +9072,7 @@ function QuoteCard({
                 data-d3-send-quote={mobileDesign3 ? "" : undefined}
                 className="w-full text-center text-xs font-semibold text-white/70 underline-offset-2 hover:text-white hover:underline"
               >
-                {mobileDesign3 ? "Send me my quote" : "Email my quote"}
+                Save my quote
               </button>
             </>
           ) : null}
@@ -9208,7 +9208,7 @@ function QuoteCard({
             : "btn-secondary w-full"
         }
       >
-        Email my quote
+        Save my quote
       </button>
     );
   }
@@ -9716,7 +9716,7 @@ function QuoteCard({
               disabled={isVehiclePersonalQuote}
               title={isVehiclePersonalQuote ? "Available once your personalised price is confirmed." : undefined}
             >
-              Email quote
+              Save my quote
             </button>
           ) : null}
           <DesktopQuoteEnquiry className="desktop-results-link" journey={desktopEnquiryJourney()} />
@@ -10436,7 +10436,7 @@ function QuoteCard({
               className={`${QUOTE_RESULT_ACTION_CLASS} disabled:cursor-not-allowed disabled:opacity-50`}
             >
               <QuoteResultActionIcon name="save" />
-              <span>Email my quote</span>
+              <span>Save my quote</span>
             </button>
             {startNewQuotePlacement === "results" ? (
               <button type="button" onClick={() => setQuoteActionOpen("restart")}
@@ -11393,7 +11393,7 @@ function QuoteCard({
                                 aria-hidden={stickySaveQuoteUsable ? undefined : true}
                                 style={stickySaveQuoteUsable ? undefined : { visibility: "hidden" }}
                               >
-                                <p data-d3-sticky-save-quote-note>Not ready to book?</p>
+                                <p data-d3-sticky-save-quote-note>Save now, book later</p>
                                 <button
                                   type="button"
                                   data-d3-sticky-send-quote
