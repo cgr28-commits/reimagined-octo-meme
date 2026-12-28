@@ -223,16 +223,16 @@ export default function QuoteVehicleCategories({
           <span>Secure online booking</span>
         </li>
         {confidenceInclusions.map((line) => (
-          <li key={line.text} data-vehicle-confidence-inclusion={line.icon}>
+          <li key={line.text} data-vehicle-confidence-inclusion={line.icon} className="min-w-0 max-w-full !whitespace-normal">
             <InclusionIcon icon={line.icon} />
             <span>{line.text}</span>
           </li>
         ))}
-        <li data-vehicle-confidence-driver-contact>
+        <li data-vehicle-confidence-driver-contact className="min-w-0 max-w-full !whitespace-normal">
           <UserCheck size={18} strokeWidth={2.2} aria-hidden="true" />
           <span>Driver contact details provided, normally 24 hours before pickup.</span>
         </li>
-        <li data-vehicle-confidence-vehicle-amenities>
+        <li data-vehicle-confidence-vehicle-amenities className="min-w-0 max-w-full !whitespace-normal">
           <Wifi size={18} strokeWidth={2.2} aria-hidden="true" />
           <span>Complimentary Wi-Fi and phone charging in selected vehicles.</span>
         </li>
