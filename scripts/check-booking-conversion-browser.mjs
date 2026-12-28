@@ -96,7 +96,8 @@ async function quote(url,width,total=68,enabled=true,collection=false,returnTrip
   ]) {
    const line=included.locator(selector);
    assert.equal(await line.count(),1,`${width}px: reassurance appears once`);
-   assert.equal(await line.innerText(),copy);
+   // WebKit may append a layout-only newline to innerText for a block.
+   assert.equal((await line.innerText()).trim(),copy);
    assert.ok(await line.isVisible());
    assert.ok(await line.evaluate(el=>{
     const text=el.querySelector('span');
