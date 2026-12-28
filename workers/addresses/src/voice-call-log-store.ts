@@ -6,6 +6,7 @@ import {
   VOICE_CALL_LOG_MAX,
   VOICE_CALL_LOG_TTL_SECONDS,
   phoneSuffixFromMobile,
+  summarizeVoiceCallDay,
   toOwnerVoiceCallLog,
   truncateVoiceText,
   voiceCallLogKey,
@@ -28,6 +29,7 @@ export async function appendVoiceCallLog(
     bookingReference?: string;
     enquiry?: string;
     receiptConfirmed?: "yes" | "no" | "not_asked";
+    outOfArea?: boolean;
     now?: Date;
   },
 ): Promise<VoiceCallLogEntry> {
@@ -46,6 +48,7 @@ export async function appendVoiceCallLog(
     bookingReference: input.bookingReference?.trim() || undefined,
     enquiry: truncateVoiceText(String(input.enquiry ?? ""), 120),
     ...(input.receiptConfirmed ? { receiptConfirmed: input.receiptConfirmed } : {}),
+    ...(input.outOfArea ? { outOfArea: true } : {}),
   });
 
   await store.put(voiceCallLogKey(id), JSON.stringify(entry), {
@@ -74,6 +77,27 @@ export async function listVoiceCallLogs(
   return rows;
 }
 
+/**
+ * Counts for the last 24 hours from the whole stored log (up to VOICE_CALL_LOG_MAX rows),
+ * independent of the listing page size. `limitedSample` is true when the log is full and its
+ * oldest row is still inside the window, so older calls in the window may have dropped off.
+ */
+export async function voiceCallDayCounts(
+  store: KVNamespace,
+  now = new Date(),
+  /** Rows already read for the listing: reused when they already cover the whole window. */
+  page?: { rows: VoiceCallLogEntry[]; requested: number },
+): Promise<ReturnType<typeof summarizeVoiceCallDay> & { limitedSample: boolean }> {
+  const since = now.getTime() - 24 * 60 * 60 * 1000;
+  const pageCoversWindow =
+    page != null &&
+    (page.rows.length < Math.max(page.requested, 1) || page.rows.some((c) => Date.parse(c.createdAt) < since));
+  const all = pageCoversWindow ? page!.rows : await listVoiceCallLogs(store, VOICE_CALL_LOG_MAX);
+  const inWindow = all.filter((c) => Date.parse(c.createdAt) >= since);
+  const limitedSample = all.length >= VOICE_CALL_LOG_MAX && inWindow.length === all.length;
+  return { ...summarizeVoiceCallDay(inWindow), limitedSample };
+}
+
 type OwnerEnv = DriverAuthEnv & { TRACKING_STORE?: KVNamespace };
 
 /** GET /owner/voice-calls — recent redacted phone call summaries. */
@@ -100,7 +124,10 @@ export async function handleOwnerVoiceCalls(
   const calls = await listVoiceCallLogs(store, Number.isFinite(limit) ? limit : 50);
   // Last 2 days of WhatsApp follow-ups with their real delivery status (owner, 14 Dec 2026).
   const followUps = await listVoiceFollowUpsForOwner(store);
-  return new Response(JSON.stringify({ ok: true, calls, followUps }), {
+  // Daily phone report counts for the last 24 hours (out-of-area ring-backs on their own line).
+  // Read from the whole stored log, not the page `limit`, and say if the log itself was full.
+  const last24h = await voiceCallDayCounts(store, new Date(), { rows: calls, requested: Number.isFinite(limit) ? limit : 50 });
+  return new Response(JSON.stringify({ ok: true, calls, followUps, last24h }), {
     status: 200,
     headers: { "Content-Type": "application/json", ...corsHeaders(origin) },
   });
