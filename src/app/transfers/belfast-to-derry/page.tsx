@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import DerryTransferLanding from "@/components/DerryTransferLanding";
 import { DERRY_TRANSFER_PAGE as page } from "@/lib/derry-transfer-content";
 import { SITE } from "@/lib/data";
+import "./derry-hero.css";
 const path = "/transfers/belfast-to-derry/";
 export const metadata: Metadata = {
   title: `${page.title} | ${SITE.name}`, description: page.description,

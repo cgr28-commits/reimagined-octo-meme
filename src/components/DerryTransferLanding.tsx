@@ -35,6 +35,8 @@ export default function DerryTransferLanding() {
           introFromValue="derry"
           quoteCardTitle="Get Your Fixed Price"
           benefits="city"
+          // Belfast City Hall and Derry Guildhall behind the heading, one file per device (derry-hero.css, issue #1368).
+          design3TownHero
         />
         {/* Homepage "Book. Stay informed. Relax." showcase, once per page, directly under the quote tool (owner, 23 Dec 2026). */}
         <DriverUpdatesShowcase />

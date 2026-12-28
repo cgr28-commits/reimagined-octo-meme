@@ -1,0 +1,112 @@
+/*
+ * Belfast to Derry page only (/transfers/belfast-to-derry/, both ways round): the owner's Belfast City Hall and
+ * Derry Guildhall picture behind the heading, placed the way the home page places its two airports (issue #1368).
+ * An illustrative composite, not one photograph of one place; credits in public/images/hero/IMAGE-LICENSE.md.
+ *
+ * Each device fetches one file: the mobile picture below 768px, tablet 768-1199px, desktop from 1200px.
+ * Both landmarks stay clear of the words and the quote tool. First step of the quote only, like every other hero
+ * photo. Nothing here touches the quote tool, and every rule is limited to .derry-transfer-page.
+ */
+@media (max-width: 767.98px) {
+  .derry-transfer-page { --derry-photo: url("/images/hero/optimized/belfast-derry-landmarks-mobile-720.jpg"); }
+  @supports (background-image: image-set(url("a.avif") type("image/avif") 1x)) {
+    .derry-transfer-page {
+      --derry-photo: image-set(url("/images/hero/optimized/belfast-derry-landmarks-mobile-720.avif") type("image/avif") 1x, url("/images/hero/optimized/belfast-derry-landmarks-mobile-720.webp") type("image/webp") 1x, url("/images/hero/optimized/belfast-derry-landmarks-mobile-720.jpg") type("image/jpeg") 1x);
+    }
+  }
+}
+@media (min-width: 768px) and (max-width: 1199.98px) {
+  .derry-transfer-page { --derry-photo: url("/images/hero/optimized/belfast-derry-landmarks-tablet-1024.jpg"); }
+  @supports (background-image: image-set(url("a.avif") type("image/avif") 1x)) {
+    .derry-transfer-page {
+      --derry-photo: image-set(url("/images/hero/optimized/belfast-derry-landmarks-tablet-1024.avif") type("image/avif") 1x, url("/images/hero/optimized/belfast-derry-landmarks-tablet-1024.webp") type("image/webp") 1x, url("/images/hero/optimized/belfast-derry-landmarks-tablet-1024.jpg") type("image/jpeg") 1x);
+    }
+  }
+}
+@media (min-width: 1200px) {
+  .derry-transfer-page { --derry-photo: url("/images/hero/optimized/belfast-derry-landmarks-desktop-1280.jpg"); }
+  @supports (background-image: image-set(url("a.avif") type("image/avif") 1x)) {
+    .derry-transfer-page {
+      --derry-photo: image-set(url("/images/hero/optimized/belfast-derry-landmarks-desktop-1280.avif") type("image/avif") 1x, url("/images/hero/optimized/belfast-derry-landmarks-desktop-1672.avif") type("image/avif") 2x, url("/images/hero/optimized/belfast-derry-landmarks-desktop-1280.webp") type("image/webp") 1x, url("/images/hero/optimized/belfast-derry-landmarks-desktop-1672.webp") type("image/webp") 2x, url("/images/hero/optimized/belfast-derry-landmarks-desktop-1280.jpg") type("image/jpeg") 1x, url("/images/hero/optimized/belfast-derry-landmarks-desktop-1672.jpg") type("image/jpeg") 2x);
+    }
+  }
+}
+
+/* Phones and tablets: words on the left, both landmarks on the right, melting into the navy. */
+@media (max-width: 1199.98px) {
+  html main.derry-transfer-page > section.homepage-hero[data-design3-town-hero]:not(:has([data-quote-results], [data-checkout-aside]))::before {
+    content: "";
+    display: block;
+    position: absolute;
+    z-index: 0;
+    right: 0;
+    pointer-events: none;
+    background: var(--derry-photo) no-repeat;
+  }
+  html main.derry-transfer-page > section.homepage-hero[data-design3-town-hero]:not(:has([data-quote-results], [data-checkout-aside])) .homepage-hero-layout { position: relative; z-index: 1; }
+}
+@media (max-width: 767.98px) {
+  html main.derry-transfer-page > section.homepage-hero[data-design3-town-hero]:not(:has([data-quote-results], [data-checkout-aside]))::before {
+    top: 3.6rem;
+    width: 51%;
+    height: 12.4rem;
+    background-position: right 18%;
+    background-size: 100% auto;
+    -webkit-mask-image: linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, 0.7) 12%, #000 22%), linear-gradient(180deg, rgba(0, 0, 0, 0.6) 0%, #000 10%, #000 74%, transparent 100%);
+            mask-image: linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, 0.7) 12%, #000 22%), linear-gradient(180deg, rgba(0, 0, 0, 0.6) 0%, #000 10%, #000 74%, transparent 100%);
+    -webkit-mask-composite: source-in;
+            mask-composite: intersect;
+  }
+}
+@media (min-width: 768px) and (max-width: 1199.98px) {
+  html main.derry-transfer-page > section.homepage-hero[data-design3-town-hero]:not(:has([data-quote-results], [data-checkout-aside]))::before {
+    top: 5rem;
+    width: min(53%, 34rem);
+    height: 19rem;
+    background-position: right 12%;
+    background-size: 100% auto;
+    -webkit-mask-image: linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, 0.8) 14%, #000 24%), linear-gradient(180deg, rgba(0, 0, 0, 0.6) 0%, #000 10%, #000 72%, transparent 100%);
+            mask-image: linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, 0.8) 14%, #000 24%), linear-gradient(180deg, rgba(0, 0, 0, 0.6) 0%, #000 10%, #000 72%, transparent 100%);
+    -webkit-mask-composite: source-in;
+            mask-composite: intersect;
+  }
+}
+
+/* The words keep to their own side, so none of them crosses a building. */
+@layer base {
+  @media (max-width: 767.98px) {
+    html:root:root:root:root:root:root:root:root:root:root:root:root:root main.derry-transfer-page > section.homepage-hero[data-design3-town-hero]:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > :is(h1, p) { max-width: 50% !important; margin-left: 0 !important; margin-right: 0 !important; }
+    html:root:root:root:root:root:root:root:root:root:root:root:root:root main.derry-transfer-page > section.homepage-hero[data-design3-town-hero]:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > h1 { font-size: clamp(1.32rem, 6.2vw, 1.68rem) !important; }
+  }
+  @media (min-width: 768px) and (max-width: 1199.98px) {
+    html:root:root:root:root:root:root:root:root:root:root:root:root:root main.derry-transfer-page > section.homepage-hero[data-design3-town-hero]:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > :is(h1, p) { max-width: 18.5rem !important; margin-left: 0 !important; margin-right: 0 !important; }
+  }
+}
+
+/*
+ * Desktops: both landmarks stand to the left of the quote tool, domes and clock tower above the heading. The shared
+ * hero sets its photo with !important in this layer, so these rules answer in the same way.
+ */
+@layer base {
+  @media (min-width: 1200px) {
+    html:root:root:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main.derry-transfer-page > section.homepage-hero[data-desktop-split][data-design3-town-hero]:not(:has([data-quote-results], [data-checkout-aside]))::before {
+      top: 4.6rem !important;
+      right: auto !important;
+      left: 0 !important;
+      bottom: auto !important;
+      /* Never wider than the picture itself (1672px). */
+      width: min(61%, 1672px) !important;
+      aspect-ratio: 1672 / 941 !important;
+      background: var(--derry-photo) center / 100% 100% no-repeat !important;
+      -webkit-mask-image: linear-gradient(90deg, #000 0%, #000 82%, transparent 100%), linear-gradient(180deg, #000 0%, #000 62%, transparent 100%) !important;
+              mask-image: linear-gradient(90deg, #000 0%, #000 82%, transparent 100%), linear-gradient(180deg, #000 0%, #000 62%, transparent 100%) !important;
+      -webkit-mask-composite: source-in !important;
+              mask-composite: intersect !important;
+    }
+    /* Navy over the photo: light over the skyline, strong behind the words. */
+    html:root:root:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main.derry-transfer-page > section.homepage-hero[data-desktop-split][data-design3-town-hero]:not(:has([data-quote-results], [data-checkout-aside]))::after {
+      background: linear-gradient(180deg, rgba(4, 22, 46, 0.12) 0%, rgba(4, 22, 46, 0.2) 24%, rgba(4, 22, 46, 0.66) 40%, rgba(4, 22, 46, 0.74) 100%) !important;
+    }
+    html:root:root:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main.derry-transfer-page > section.homepage-hero[data-desktop-split][data-design3-town-hero]:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > :is(h1, p) { text-shadow: 0 1px 3px rgba(1, 25, 48, 0.85), 0 2px 16px rgba(1, 25, 48, 0.85) !important; }
+  }
+}
