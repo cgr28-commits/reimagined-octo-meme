@@ -14,3 +14,29 @@ export function isolatedPaymentCoordinator(): DurableObjectNamespace {
     },
   } as unknown as DurableObjectNamespace;
 }
+
+/** Isolated real decision coordinator; each request is serialized as with durable storage. */
+import { ShortNoticeDecisionCoordinator } from "../../workers/addresses/src/short-notice-decision-coordinator";
+export function isolatedShortNoticeCoordinator(): DurableObjectNamespace {
+  const objects = new Map<string, ShortNoticeDecisionCoordinator>();
+  const queues = new Map<string, Promise<unknown>>();
+  return {
+    idFromName: (name: string) => name,
+    get: (id: string) => {
+      if (!objects.has(id)) {
+        const values = new Map<string, unknown>();
+        objects.set(id, new ShortNoticeDecisionCoordinator({ storage: {
+          get: async (key: string) => values.get(key),
+          put: async (key: string, value: unknown) => { values.set(key, structuredClone(value)); },
+          delete: async (key: string) => { values.delete(key); },
+          setAlarm: async () => undefined,
+        } } as unknown as DurableObjectState, {}));
+      }
+      return { fetch: (input: string | Request, init?: RequestInit) => {
+        const next = (queues.get(id) ?? Promise.resolve()).then(() => objects.get(id)!.fetch(new Request(input, init)));
+        queues.set(id, next.catch(() => undefined));
+        return next;
+      } };
+    },
+  } as unknown as DurableObjectNamespace;
+}

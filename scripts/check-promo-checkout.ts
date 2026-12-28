@@ -4,6 +4,8 @@
  * Run: npx tsx scripts/check-promo-checkout.ts
  */
 import assert from "node:assert/strict";
+import { isolatedShortNoticeCoordinator } from "./fixtures/payment-coordinator";
+import { fictionalCustomer } from "./fixtures/fictional-customers";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { SERVED_AIRPORTS } from "../shared/served-airports";
@@ -18,6 +20,7 @@ import { createPaymentCheckout, isPaymentFareMismatchError, isPaymentPromoReject
 import { calculateServerQuote } from "../src/lib/quick-quote-api";
 import { handleQuoteCalculateRequest } from "../workers/addresses/src/quote-handlers";
 import worker from "../workers/addresses/src/index";
+import { REQUIRE_NEW_SHORT_NOTICE_CARD } from "../workers/addresses/src/strict-short-notice-admission";
 import { getPendingCheckout } from "../workers/addresses/src/pending-checkout-store";
 import { finalizePaidCheckout } from "../workers/addresses/src/finalize-paid-checkout";
 import { getPaidBookingRecord } from "../workers/addresses/src/paid-booking-store";
@@ -25,7 +28,7 @@ import { issueOrResendPromoCode, promoEmailHash, reservePromoCode, type PromoDb 
 import { createHmac } from "node:crypto";
 import { DEFAULT_PROMO_SETTINGS } from "../shared/promo-code";
 
-const home = { placeId: "test-home", address: "12 Holywood Road, Belfast BT4 1NT, UK", lat: 54.6063, lng: -5.8711 };
+const home = { placeId: "fictional-home", address: fictionalCustomer(2).address, lat: 54.60, lng: -5.90 };
 
 function d1(db: DatabaseSync): PromoDb & { batch: (s: unknown[]) => Promise<unknown[]> } {
   const make = (sql: string, values: unknown[] = []) => ({
@@ -39,9 +42,14 @@ function d1(db: DatabaseSync): PromoDb & { batch: (s: unknown[]) => Promise<unkn
 
 async function main() {
   const originalFetch = globalThis.fetch;
-  const originalNow = Date.now;
-  let now = Date.parse("2026-11-16T12:00:00Z");
-  Date.now = () => now;
+  const RealDate = Date;
+  let now = RealDate.parse("2026-11-16T12:00:00Z");
+  // The promo expiry path uses new Date(), not only Date.now().
+  class ClockDate extends RealDate {
+    constructor(...args: unknown[]) { if (args.length === 0) super(now); else super(...(args as [string])); }
+    static now() { return now; }
+  }
+  globalThis.Date = ClockDate as DateConstructor;
   const origin = "https://www.myairporttaxini.co.uk";
   const kvMap = new Map<string, string>();
   const kv = {
@@ -65,6 +73,7 @@ async function main() {
   }
   const db = d1(sqlite);
   const env = {
+    SHORT_NOTICE_DECISION_COORDINATOR: isolatedShortNoticeCoordinator(),
     TRACKING_STORE: kv,
     DRIVER_DB: db,
     GOOGLE_PLACES_API_KEY: "mock-google",
@@ -93,13 +102,13 @@ async function main() {
       return Response.json({
         id: home.placeId,
         formattedAddress: home.address,
-        displayName: { text: "12 Holywood Road" },
+        displayName: { text: home.address },
         types: ["street_address"],
         location: { latitude: home.lat, longitude: home.lng },
         addressComponents: [
-          { longText: "12", types: ["street_number"] },
-          { longText: "Holywood Road", types: ["route"] },
-          { longText: "BT4 1NT", types: ["postal_code"] },
+          { longText: "27", types: ["street_number"] },
+          { longText: "Example Park", types: ["route"] },
+          { longText: "BT9 6AA", types: ["postal_code"] },
           { longText: "United Kingdom", shortText: "GB", types: ["country"] },
         ],
       });
@@ -304,20 +313,35 @@ async function main() {
       assert.equal(lastCheckoutAmount, oneExpected.finalAmountPayableGbp);
     });
 
-    await check("short-notice request (owner approval / card hold): discounted amount held, code held until decided", async () => {
+    await check(REQUIRE_NEW_SHORT_NOTICE_CARD
+      ? "short-notice with no Stripe hold: no unsecured request, promo immediately reusable"
+      : "compatibility short-notice request: discounted amount and promo held until owner decides", async () => {
       now += 60_000;
       const q = await quoteFor(dub, false, undefined, { date: "2026-11-16", time: "20:00" });
       const code = await issue("short.notice@example.com");
       const expected = composeWebsiteFareBreakdown({ ...q.base, promoCode: { code, discountRate: 0.1, minimumVehicleFareGbp: 100 } });
       const before = checkouts;
-      const result = await request(q, "short.notice@example.com", expected.finalAmountPayableGbp, code);
-      assert.equal(result.shortNotice, true, JSON.stringify(result));
-      assert.equal(checkouts, before, "no payment taken before the owner decides");
-      assert.equal(result.amount, expected.finalAmountPayableGbp, "request amount is the discounted total");
-      const row = sqlite.prepare("SELECT status, reserved_key, reserved_until FROM promo_codes WHERE code = ?").get(code) as { status: string; reserved_key: string; reserved_until: string };
-      assert.equal(row.status, "reserved");
-      assert.equal(row.reserved_key, `sn:${result.reference}`);
-      assert.ok(Date.parse(row.reserved_until) > now + 86_400_000 - 1, "held at least until after pickup");
+      if (REQUIRE_NEW_SHORT_NOTICE_CARD) {
+        await assert.rejects(request(q, "short.notice@example.com", expected.finalAmountPayableGbp, code), /couldn't authorise your card/);
+        assert.equal(checkouts, before, "no payment taken or page created");
+        const row = sqlite.prepare("SELECT status, reserved_key FROM promo_codes WHERE code = ?").get(code) as { status: string; reserved_key: string|null };
+        assert.equal(row.status, "active");
+        assert.equal(row.reserved_key, null);
+        const advance = await quoteFor(dub, false);
+        const advanceExpected = composeWebsiteFareBreakdown({ ...advance.base, promoCode: { code, discountRate: 0.1, minimumVehicleFareGbp: 100 } });
+        const retry = await request(advance, "short.notice@example.com", advanceExpected.finalAmountPayableGbp, code);
+        assert.ok(retry.checkoutId);
+        assert.equal(lastCheckoutAmount, advanceExpected.finalAmountPayableGbp);
+      } else {
+        const result = await request(q, "short.notice@example.com", expected.finalAmountPayableGbp, code);
+        assert.equal(result.shortNotice, true, JSON.stringify(result));
+        assert.equal(checkouts, before, "no payment taken before the owner decides");
+        assert.equal(result.amount, expected.finalAmountPayableGbp, "request amount is the discounted total");
+        const row = sqlite.prepare("SELECT status, reserved_key, reserved_until FROM promo_codes WHERE code = ?").get(code) as { status: string; reserved_key: string; reserved_until: string };
+        assert.equal(row.status, "reserved");
+        assert.equal(row.reserved_key, `sn:${result.reference}`);
+        assert.ok(Date.parse(row.reserved_until) > now + 86_400_000 - 1, "held at least until after pickup");
+      }
     });
 
     await check("failed card payment (SumUp) releases the code for another try", async () => {
@@ -432,7 +456,7 @@ async function main() {
     });
   } finally {
     globalThis.fetch = originalFetch;
-    Date.now = originalNow;
+    globalThis.Date = RealDate;
   }
   console.log(`\nAll ${passed} promo checkout checks passed.`);
 }

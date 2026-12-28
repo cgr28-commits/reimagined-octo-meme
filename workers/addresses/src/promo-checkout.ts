@@ -120,13 +120,15 @@ export function promoHoldUntilPickup(booking: { tripDate?: string; tripTime?: st
   return new Date(until);
 }
 
-export async function releasePromoForCheckout(env: PromoEnv, key: string): Promise<void> {
+export async function releasePromoForCheckout(env: PromoEnv, key: string): Promise<boolean> {
   const db = promoDb(env);
-  if (!db || !key) return;
+  if (!db || !key) return false;
   try {
     await releasePromoReservation(db, { key });
+    return true;
   } catch (error) {
     console.error("Promo release failed", error instanceof Error ? error.message : "");
+    return false;
   }
 }
 

@@ -16,6 +16,25 @@ import {
 } from "../shared/short-notice-booking";
 
 const TTL_SECONDS = 60 * 60 * 24 * 45;
+const revisionKey = (reference: string, revision: string) => `strict-short-notice-revision:${reference}:${revision}`;
+
+export class ShortNoticeRevisionUnavailable extends Error {
+  constructor() { super("The booking request is being checked. Please try again shortly."); }
+}
+
+export class ShortNoticeRevisionConflict extends Error {
+  constructor(message = "This request changed while it was being processed. Refresh and try again.") {
+    super(message);
+  }
+}
+
+type StrictRevision = {
+  revision: string;
+  status: ShortNoticeBookingRecord["status"];
+  awaitingCardHold: boolean;
+  deadlineAt?: string;
+};
+
 
 type RefIndex = { references: string[]; updatedAt: string };
 
@@ -40,8 +59,45 @@ export async function saveShortNoticeBooking(
   store: KVNamespace,
   record: ShortNoticeBookingRecord,
 ): Promise<void> {
-  const json = JSON.stringify(record);
-  await store.put(shortNoticeRefKey(record.reference), json, { expirationTtl: TTL_SECONDS });
+  if (record.cardHoldRequired) {
+    if (!decisionCoordinator) throw new ShortNoticeRevisionUnavailable();
+    const previousRevision = record.cardHoldRevision;
+    const revision = crypto.randomUUID();
+    const candidate = { ...record, cardHoldRevision: revision };
+    // Strict-only marker at the original key, without another copy of customer data.
+    // An older Worker refuses rather than operating on a stale strict request.
+    if (!previousRevision) await store.put(shortNoticeRefKey(record.reference), JSON.stringify({ reference: record.reference, cardHoldRequired: true }), { expirationTtl: TTL_SECONDS });
+    await store.put(revisionKey(record.reference, revision), JSON.stringify(candidate), { expirationTtl: TTL_SECONDS });
+    const next: StrictRevision = { revision, status: record.status, awaitingCardHold: Boolean(record.awaitingCardHold),
+      ...(record.shortNoticeExpiresAt ? { deadlineAt: record.shortNoticeExpiresAt } : {}) };
+    // Independent per-reference recovery: an open/archived KV index write
+    // may be lost under concurrent bookings. Install the alarm before
+    // committing the revision pointer, not as a separate later Worker action.
+    const recoveryAt = record.status === "SHORT_NOTICE_AWAITING_APPROVAL"
+      ? Date.parse(record.shortNoticeExpiresAt ?? "")
+      : ((record.status === "SHORT_NOTICE_APPROVED" && !record.acceptedAlternativeAt) ||
+         (record.status === "SHORT_NOTICE_ALTERNATIVE_OFFERED" && !record.cardHoldAlternativeCleanupAt) ||
+         (["SHORT_NOTICE_DECLINED","SHORT_NOTICE_ALTERNATIVE_DECLINED","SHORT_NOTICE_EXPIRED"].includes(record.status) && !record.cardHoldCleanupAt))
+        ? Date.now() + 5 * 60_000 : undefined;
+    let result: { ok: boolean; error?: string };
+    try {
+      result = await callDecisionCoordinator(record.reference, {
+        op: "strict-revision-save", expected: previousRevision ?? null, next, reference: record.reference,
+        ...(Number.isFinite(recoveryAt) ? { recoveryAt } : {}),
+      });
+    } catch { throw new ShortNoticeRevisionUnavailable(); }
+    if (result.ok === false) {
+      // Known conflict only: an uncertain coordinator response might have committed.
+      await store.delete(revisionKey(record.reference, revision)).catch(() => undefined);
+      throw new ShortNoticeRevisionConflict(result.error);
+    }
+    if (result.ok !== true) throw new ShortNoticeRevisionUnavailable();
+    record.cardHoldRevision = revision;
+    // Superseded data is not needed. A crash here leaves at most an ordinary 45-day KV expiry.
+    if (previousRevision) await store.delete(revisionKey(record.reference, previousRevision)).catch(() => undefined);
+  } else {
+    await store.put(shortNoticeRefKey(record.reference), JSON.stringify(record), { expirationTtl: TTL_SECONDS });
+  }
   await store.put(shortNoticeTokenKey(record.paymentToken), record.reference, {
     expirationTtl: TTL_SECONDS,
   });
@@ -53,7 +109,7 @@ export async function saveShortNoticeBooking(
 
   // Durable deadline timer for requests waiting on the owner (idempotent).
   if (
-    record.status === "SHORT_NOTICE_AWAITING_APPROVAL" &&
+    !record.cardHoldRequired && record.status === "SHORT_NOTICE_AWAITING_APPROVAL" &&
     record.underMinimumNotice &&
     record.shortNoticeExpiresAt
   ) {
@@ -78,12 +134,28 @@ export async function saveShortNoticeBooking(
 export async function getShortNoticeByReference(
   store: KVNamespace,
   reference: string,
+  options: { legacyOnly?: boolean } = {},
 ): Promise<ShortNoticeBookingRecord | null> {
   const record = await store.get<ShortNoticeBookingRecord>(
     shortNoticeRefKey(reference),
     "json",
   );
-  if (!record?.reference || !record.paymentToken) return null;
+  if (!record?.reference) return null;
+  if (record.cardHoldRequired) {
+    if (options.legacyOnly) return null;
+    if (!decisionCoordinator) throw new ShortNoticeRevisionUnavailable();
+    let result: { current?: StrictRevision };
+    try { result = await callDecisionCoordinator(reference, { op: "strict-revision-read" }); }
+    catch { throw new ShortNoticeRevisionUnavailable(); }
+    if (!result.current) throw new ShortNoticeRevisionUnavailable();
+    const current = await store.get<ShortNoticeBookingRecord>(revisionKey(reference, result.current.revision), "json");
+    if (!current?.paymentToken || current.cardHoldRevision !== result.current.revision || !current.cardHoldRequired) {
+      // KV may not yet have propagated to this location. Never substitute an earlier version.
+      throw new ShortNoticeRevisionUnavailable();
+    }
+    return current;
+  }
+  if (!record.paymentToken) return null;
   return record;
 }
 
@@ -107,13 +179,14 @@ export async function getShortNoticeByAcceptToken(
 
 export async function listOpenShortNoticeBookings(
   store: KVNamespace,
+  options: { legacyOnly?: boolean } = {},
 ): Promise<ShortNoticeBookingRecord[]> {
   const refs = await readRefIndex(store, shortNoticeOpenIndexKey());
   const records: ShortNoticeBookingRecord[] = [];
   // Read in parallel batches (17 Dec 2026): one-by-one reads made Smart Journey offers slow once many
   // requests were open. Same records, same filter, same order.
   for (let i = 0; i < refs.length; i += 25) {
-    const batch = await Promise.all(refs.slice(i, i + 25).map((reference) => getShortNoticeByReference(store, reference)));
+    const batch = await Promise.all(refs.slice(i, i + 25).map((reference) => getShortNoticeByReference(store, reference, options)));
     for (const record of batch) {
       if (record && isShortNoticeActiveOnDashboard(record)) {
         records.push(record);
@@ -187,7 +260,7 @@ let decisionCoordinator: DurableObjectNamespace | undefined;
 
 /** Bind the Durable Object lock (index.ts sets this per request / cron / alarm). */
 export function configureShortNoticeDecisionCoordinator(ns: DurableObjectNamespace | undefined): void {
-  if (ns) decisionCoordinator = ns;
+  decisionCoordinator = ns;
 }
 
 async function callDecisionCoordinator<T>(reference: string, body: unknown): Promise<T> {
@@ -198,6 +271,7 @@ async function callDecisionCoordinator<T>(reference: string, body: unknown): Pro
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
   });
+  if (!res.ok) throw new Error("Short-notice coordinator unavailable");
   return (await res.json()) as T;
 }
 
@@ -240,6 +314,8 @@ export async function claimShortNoticeDecision(
   action: ShortNoticeDecisionAction,
   options: { deadlineAt?: string } = {},
 ): Promise<ShortNoticeDecisionClaim> {
+  const current = await getShortNoticeByReference(store, reference);
+  if (current?.cardHoldRequired) return { ok: true, alreadyClaimed: false };
   if (decisionCoordinator) {
     try {
       return await callDecisionCoordinator<ShortNoticeDecisionClaim>(reference, {
