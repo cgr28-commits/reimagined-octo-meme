@@ -120,6 +120,7 @@ export const PARTNER_REJECT_MESSAGE: Record<PartnerRejectReason, string> = {
 
 /* ------------------------------------------------------------------ text */
 
+const NO_CONTACT = "Please give us someone to contact.";
 const clean = (v: unknown, max: number) =>
   String(v ?? "").normalize("NFC").replace(/[\u0000-\u001f\u007f<>]/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
 export const comparable = (v: string) =>
@@ -165,11 +166,11 @@ export function cleanApplication(input: unknown): { ok: true; value: PartnerAppl
   if (!accommodationType) errors.accommodationType = "Choose your accommodation type.";
   if (address.length < 8) errors.address = "Enter your full address, including the postcode.";
   if (!website) errors.website = "Enter your website address, for example www.yourhotel.co.uk.";
-  if (contactName.length < 2) errors.contactName = `Enter a ${"contact name"}.`;
   if (!/^[^\s@,;<>"]+@[^\s@,;<>"]+\.[^\s@,;<>"]{2,}$/.test(email)) errors.email = "Enter a valid email address.";
   if (phone.replace(/\D/g, "").length < 9) errors.phone = "Enter a valid telephone number.";
   if (description.length < 20) errors.description = "Tell us a little about your accommodation (at least 20 characters).";
   if (b.agreedToFeature !== true) errors.agreedToFeature = "Please confirm that you’ll feature My Airport Taxi NI on your website.";
+  if (contactName.length < 2) errors.contactName = NO_CONTACT;
   if (Object.keys(errors).length || !accommodationType) return { ok: false, errors };
   return { ok: true, value: { businessName, accommodationType, address, website, contactName, email, phone, description, agreedToFeature: true } };
 }
@@ -303,4 +304,13 @@ export function publicListing(p: Partner): PublicPartnerListing | null {
     website: p.website,
     photoId: p.photoId,
   };
+}
+
+/** The guest-link fields the Worker put on a booking, for its saved record. Nothing on any other booking. */
+export type PartnerBookingFields = { accommodationPartnerId?: string; accommodationPartnerName?: string; partnerDiscountRate?: number; partnerDiscountSavingGbp?: number };
+export function partnerBookingRecordFields(booking: object): PartnerBookingFields {
+  const b = booking as PartnerBookingFields;
+  const id = b.accommodationPartnerId?.trim();
+  if (!id || !Number.isFinite(b.partnerDiscountSavingGbp)) return {};
+  return { accommodationPartnerId: id, accommodationPartnerName: b.accommodationPartnerName, partnerDiscountRate: b.partnerDiscountRate, partnerDiscountSavingGbp: Math.round(Number(b.partnerDiscountSavingGbp) * 100) / 100 };
 }

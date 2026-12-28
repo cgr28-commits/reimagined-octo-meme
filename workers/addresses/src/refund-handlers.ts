@@ -55,6 +55,7 @@ import {
 } from "../shared/refund-ops";
 import { shouldMarkTrackingJobsOnRefundSideEffects } from "../shared/refund-tracking-side-effects";
 import { reinstatePromoForCancelledBooking } from "./promo-checkout";
+import { partnerBookingRecordFields } from "../shared/accommodation-partners";
 import {
   assertLegCancelTarget,
   bothReturnLegsCancelled,
@@ -2686,14 +2687,7 @@ export async function savePaidBookingRecordFromConfirm(input: {
             : {}),
         }
       : {}),
-    ...(input.booking.accommodationPartnerId?.trim() && Number.isFinite(input.booking.partnerDiscountSavingGbp)
-      ? {
-          accommodationPartnerId: input.booking.accommodationPartnerId.trim(),
-          accommodationPartnerName: input.booking.accommodationPartnerName,
-          partnerDiscountRate: input.booking.partnerDiscountRate,
-          partnerDiscountSavingGbp: Math.round(Number(input.booking.partnerDiscountSavingGbp) * 100) / 100,
-        }
-      : {}),
+    ...partnerBookingRecordFields(input.booking),
     // Empty Run special price: kept for the owner's records (validated; absent on other bookings).
     ...readEmptyRunBookingFields(input.booking),
     // Smart Journey fare (Stage 2c): validated; absent on other bookings.
