@@ -60,6 +60,7 @@ import {
 import {
   customerSmartAvailabilityPreviewRequested,
   enforceCustomerSmartAvailabilityGate,
+  findVerifiedLaterPickup,
   recordQuoteShadowSafely,
 } from "./smart-ops-handlers";
 import { toPublicCustomerSmartAvailability } from "../shared/customer-smart-availability";
@@ -1110,14 +1111,7 @@ export async function handleQuoteAvailabilityRequest(
     return json({ error: "Invalid JSON" }, 400, origin);
   }
 
-  const availabilityGate = await enforceCustomerSmartAvailabilityGate({
-    store: env?.TRACKING_STORE,
-    positioningEnv: env,
-    nextTimeFrom: env,
-    origin,
-    previewRequested: customerSmartAvailabilityPreviewRequested(request),
-    previewWorkerEnforce: env?.CUSTOMER_SMART_AVAILABILITY_PREVIEW_ENFORCE === "1",
-    booking: {
+  const booking = {
       pickupLabel: String(body.pickupLabel ?? body.pickupAddress ?? ""),
       dropoffLabel: String(body.dropoffLabel ?? body.dropoffAddress ?? ""),
       tripDate: String(body.tripDate ?? body.outboundDate ?? ""),
@@ -1140,7 +1134,16 @@ export async function handleQuoteAvailabilityRequest(
       dropoffLat: typeof body.dropoffLat === "number" ? body.dropoffLat : null,
       dropoffLng: typeof body.dropoffLng === "number" ? body.dropoffLng : null,
       isRefundTest: body.isRefundTest === true,
-    },
+    };
+  if (body.findVerifiedNextTime === true) {
+    const next = await findVerifiedLaterPickup({ store: env?.TRACKING_STORE, env, booking,
+      leg: body.nextTimeLeg === "return" ? "return" : "outbound" });
+    return json({ ok: true, next }, 200, origin);
+  }
+  const availabilityGate = await enforceCustomerSmartAvailabilityGate({
+    store: env?.TRACKING_STORE, positioningEnv: env, nextTimeFrom: env, origin,
+    previewRequested: customerSmartAvailabilityPreviewRequested(request),
+    previewWorkerEnforce: env?.CUSTOMER_SMART_AVAILABILITY_PREVIEW_ENFORCE === "1", booking,
   });
 
   const settings = env?.TRACKING_STORE

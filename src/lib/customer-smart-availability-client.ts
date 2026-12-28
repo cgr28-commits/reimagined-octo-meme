@@ -164,3 +164,29 @@ export async function checkCustomerSmartAvailability(
     return failOpenAvailability();
   }
 }
+
+export type VerifiedLaterPickup = CustomerPublicAlternativeTime & {
+  flightLanding: boolean;
+  requiresApproval: boolean;
+};
+
+/** Explicit customer action only; a network failure never becomes a free time. */
+export async function findVerifiedLaterPickup(
+  booking: CustomerBookingAvailabilityInput, leg: "outbound" | "return",
+): Promise<VerifiedLaterPickup | null> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 5000);
+  try {
+    const response = await fetch(`${WORKER_BASE}/quote/availability`, {
+      method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({ ...booking, findVerifiedNextTime: true, nextTimeLeg: leg }),
+      signal: controller.signal, cache: "no-store",
+    });
+    if (!response.ok) return null;
+    const payload = await response.json();
+    const next = parsePublicCustomerAlternativeTimes([payload?.next])[0];
+    if (!next || typeof payload.next.flightLanding !== "boolean" || typeof payload.next.requiresApproval !== "boolean") return null;
+    return { ...next, flightLanding: payload.next.flightLanding, requiresApproval: payload.next.requiresApproval };
+  } catch { return null; }
+  finally { clearTimeout(timeout); }
+}

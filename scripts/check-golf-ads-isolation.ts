@@ -90,7 +90,8 @@ const PROTECTED: Array<[string, string]> = [
   // (shared/meet-greet.ts). No Ads, golf, tracking or payment code changed; scripts/check-meet-greet-on-top.ts asserts it.
   // Owner, 27 Dec 2026: Dublin physical lead-time safety signal; prevents the short-notice UI
   // exemption from overriding a hard positioning refusal. No pricing/payment/Ads/tracking changes.
-  ["src/components/QuoteCard.tsx", "3c300ade0cde27b2d4a78558e72517e99fd0d5a06d566023cbc3cd860b21206c"],
+  // #1359: explicit verified later-pickup search only; retain every payment gate.
+  ["src/components/QuoteCard.tsx", "fa2f0bf569c124f9cc8e66572d2ca6922a034adf34a65ea99de1f2ba60f7bd3c"],
   // Email migration stage 3 (owner order, 8 Dec 2026: branded paid confirmations): one routing hook
   // around the existing customer confirmation send, plus two imports. No tracking, pricing,
   // payment or Ads code changed; scripts/check-paid-confirmation.ts asserts the hook.

@@ -184,6 +184,8 @@ import {
 } from "@/lib/create-payment";
 import {
   checkCustomerSmartAvailability,
+  findVerifiedLaterPickup,
+  type VerifiedLaterPickup,
   CUSTOMER_SMART_AVAILABILITY_UNAVAILABLE_MESSAGE,
   isCustomerSmartAvailabilityBlockMessage,
   rememberCustomerSmartAvailabilityPreview,
@@ -1080,6 +1082,10 @@ function QuoteCard({
     CustomerPublicAlternativeTime[]
   >([]);
   const [selectingAlternativeTime, setSelectingAlternativeTime] = useState<string | null>(null);
+  const [laterPickup, setLaterPickup] = useState<{ key: string; leg: "outbound" | "return"; checking: boolean; next: VerifiedLaterPickup | null } | null>(null);
+  const laterPickupKeyRef = useRef("");
+  const laterPickupGeneration = useRef(0);
+
   /** Returning customer must re-pick Places when restore lacked coords / mismatched text. */
   const [routeReconfirmationRequired, setRouteReconfirmationRequired] = useState(false);
   const [pickupRestoredHint, setPickupRestoredHint] = useState(false);
@@ -4437,6 +4443,73 @@ function QuoteCard({
     return [pickupLabel, dropoffLabel, tripDate, tripTime, returnJourney ? `${returnDate} ${returnTime}` : "", quoteVehicle].join("|");
   }
 
+  // Readback must belong to the exact route, selected car and both legs, not an earlier edit.
+  function laterPickupKey() {
+    return JSON.stringify(customerAvailabilityBookingInput());
+  }
+  const laterPickupCurrentKey = laterPickupKey();
+  if (laterPickupKeyRef.current !== laterPickupCurrentKey) {
+    laterPickupKeyRef.current = laterPickupCurrentKey;
+    laterPickupGeneration.current++;
+  }
+
+  async function searchLaterPickup(leg: "outbound" | "return", use?: VerifiedLaterPickup) {
+    const key = laterPickupKey();
+    if (activeOpenCheckout || (laterPickup?.key === key && laterPickup.checking)) return;
+    const generation = ++laterPickupGeneration.current;
+    setLaterPickup({ key, leg, checking: true, next: null });
+    const next = await findVerifiedLaterPickup(customerAvailabilityBookingInput(), leg);
+    if (laterPickupKeyRef.current !== key || generation !== laterPickupGeneration.current) return;
+    if (!use || !next || next.flightLanding || next.tripDate !== use.tripDate || next.tripTime !== use.tripTime) {
+      setLaterPickup({ key, leg, checking: false, next });
+      return;
+    }
+    // Customer deliberately selected a freshly verified non-airport pickup. Keep other fields
+    // and go through the normal reprice/check flow rather than opening any payment.
+    if (leg === "return") {
+      setReturnDate(next.tripDate);
+      setReturnTime(next.tripTime);
+      if (returnDateInputRef.current) returnDateInputRef.current.value = next.tripDate;
+      if (returnTimeInputRef.current) returnTimeInputRef.current.value = next.tripTime;
+    } else {
+      setTripDate(next.tripDate);
+      setTripTime(next.tripTime);
+      if (tripDateInputRef.current) tripDateInputRef.current.value = next.tripDate;
+      if (tripTimeInputRef.current) tripTimeInputRef.current.value = next.tripTime;
+    }
+    setServerFareParts(null);
+    setServerQuoteUnavailable(false);
+    setHomepageFareChangeAck(false);
+    setSmartJourneyChosen(false);
+    setSmartJourneyOffer(null);
+    setSmartAvailabilityBlocked(false);
+    setAvailabilityBlock({ forTrip: "", next: null, leg: "outbound", dayFull: false });
+    setAvailabilityAlternatives([]);
+    setPaymentError("");
+    setLaterPickup(null);
+    // Keep the current step and all contact/route data; the existing quote effects
+    // reprice and recheck the new schedule before the next payment action.
+  }
+
+  function renderLaterPickup(leg: "outbound" | "return") {
+    if (!laterPickup || laterPickup.key !== laterPickupKey() || laterPickup.leg !== leg) return null;
+    const { next, checking } = laterPickup;
+    const label = next ? `${formatBookingDate(next.tripDate)} · ${formatCustomerClock(next.tripTime)}` : "";
+    return (
+      <div className="mt-3 space-y-2 rounded-xl border border-[#D5DEE9] bg-white p-4 text-[#071C38]" aria-live="polite" data-verified-later-pickup>
+        {checking ? <p>Checking later pickup times…</p> : next ? <>
+          <p className="font-bold">{next.flightLanding ? "Earliest suitable flight landing" : "Next available pickup"}: {label}</p>
+          <p className="text-sm">{next.flightLanding ? "Enter the actual time your flight lands. For later collection, contact us." : "Your fare will be recalculated for the new time."}</p>
+          {next.requiresApproval ? <p className="text-sm">This booking is subject to confirmation.</p> : null}
+          {!next.flightLanding ? <button type="button" className="min-h-12 w-full rounded-lg bg-[#28B845] px-4 font-semibold text-[#071C38]" onClick={() => void searchLaterPickup(leg, next)}>Use this pickup time</button> : null}
+        </> : <p>We couldn’t verify a later time just now. You can choose a different time or date.</p>}
+        {!checking ? <button type="button" className="min-h-12 w-full rounded-lg border border-[#8A9BB0] px-4 font-semibold" onClick={() => {
+          openTripField("time", leg);
+        }}>Edit pickup time or date</button> : null}
+      </div>
+    );
+  }
+
   function currentPositioningBlock(): boolean {
     return smartAvailabilityBlocked && availabilityBlock.positioningBlocked === true &&
       availabilityBlock.forTrip === availabilityTripKey();
@@ -4498,13 +4571,13 @@ function QuoteCard({
    * Back to the journey form, at the time or date box (23 Dec 2026). The boxes are on the first step; these buttons used
    * to stay on the booking details, where they did nothing. Nothing the customer typed is cleared.
    */
-  function openTripField(which: "time" | "date") {
+  function openTripField(which: "time" | "date", leg = availabilityBlock.leg) {
     navigateQuoteStep(1);
     if (desktopWide) setDesktopJourneyEditing(true);
     else setHomepagePriceRequested(false);
     let tries = 0;
     const focusField = () => {
-      const back = availabilityBlock.leg === "return" && returnJourney;
+      const back = leg === "return" && returnJourney;
       const field =
         which === "time"
           ? back ? returnTimeInputRef.current : (tripTimeInputRef.current ?? document.getElementById("time"))
@@ -5589,7 +5662,7 @@ function QuoteCard({
           ? overnightTooSoonBody()
           : tooSoonRequestBody(minimumShortNoticeLeadHours),
       );
-      handleChooseAnotherTime();
+      void searchLaterPickup("outbound");
       return;
     }
     if (ownerNoAvailabilityBlocked || closedAvailabilityMessage) {
@@ -8700,11 +8773,14 @@ function QuoteCard({
               />
             </div>
           ) : checkoutBlocked ? null : isTooSoonCheckout ? (
-            <TooSoonCheckoutNotice
-              leadHours={minimumShortNoticeLeadHours}
-              onChooseAnotherTime={handleChooseAnotherTime}
-              overnight={isOvernightTooSoon}
-            />
+            <div>
+              <TooSoonCheckoutNotice
+                leadHours={minimumShortNoticeLeadHours}
+                onChooseAnotherTime={() => void searchLaterPickup("outbound")}
+                overnight={isOvernightTooSoon}
+              />
+              {renderLaterPickup("outbound")}
+            </div>
           ) : payNow && liveQuote ? (
             <div className="space-y-2 sm:space-y-3">
               {!isAvailabilityRequest && !activeOpenCheckout ? (
@@ -9879,7 +9955,9 @@ function QuoteCard({
   }
 
   function renderAvailabilityBlockedPanel(positioningOnly = false) {
+    positioningOnly = positioningOnly || currentPositioningBlock();
     return (
+      <>
       <CustomerSmartAvailabilityBlocked
         message={
           positioningOnly ? DUBLIN_POSITIONING_MESSAGE : isCustomerSmartAvailabilityBlockMessage(paymentError)
@@ -9893,10 +9971,12 @@ function QuoteCard({
         blockedLeg={availabilityBlock.leg}
         dayFull={!positioningOnly && availabilityBlock.dayFull}
         onSelectAlternative={(option) => void handleSelectAvailabilityAlternative(option)}
-        onChooseAnotherTime={handleChooseAnotherTime}
+        onChooseAnotherTime={positioningOnly ? () => void searchLaterPickup(availabilityBlock.leg) : handleChooseAnotherTime}
         onChooseAnotherDate={handleChooseAnotherDate}
         selectingTime={selectingAlternativeTime}
       />
+      {positioningOnly ? renderLaterPickup(availabilityBlock.leg) : null}
+      </>
     );
   }
 
