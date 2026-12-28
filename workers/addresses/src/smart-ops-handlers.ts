@@ -398,7 +398,8 @@ export async function findVerifiedLaterPickup(input: {
           store.get("smart-ops:state", "json"), store.get("booking:settings", "json"),
         ]);
         if (!rawState || !rawSettings || typeof rawState !== "object" || typeof rawSettings !== "object"
-          || !("config" in rawState) || !("minimumBookingNoticeHours" in rawSettings)
+          || !("config" in rawState) || !rawState.config || typeof rawState.config !== "object" || Array.isArray(rawState.config)
+          || !("minimumBookingNoticeHours" in rawSettings)
           || !("minimumShortNoticeLeadHours" in rawSettings)
           || typeof rawSettings.minimumBookingNoticeHours !== "number"
           || typeof rawSettings.minimumShortNoticeLeadHours !== "number") return null;
@@ -417,8 +418,8 @@ export async function findVerifiedLaterPickup(input: {
           ]);
           if (diary.bookings.length >= 400 || !Array.isArray(ledger.reservations)
             || !Array.isArray(ledger.invalidSources)
-            || ledger.reservations.some(r => !r || typeof r.id !== "string" || typeof r.live !== "boolean"
-              || (r.live && (typeof r.driver !== "string" || typeof r.vehicle !== "string"
+            || ledger.reservations.some(r => !r || typeof r.id !== "string" || !r.id.trim() || typeof r.live !== "boolean"
+              || (r.live && (typeof r.driver !== "string" || !r.driver.trim() || typeof r.vehicle !== "string" || !r.vehicle.trim()
                 || !Number.isFinite(r.startMs) || !Number.isFinite(r.endMs) || r.endMs <= r.startMs
                 || (r.driver === OWNER_DRIVER && r.conflict))))
             || ledger.invalidSources.some(r => !r || typeof r.sourceRef !== "string")) {

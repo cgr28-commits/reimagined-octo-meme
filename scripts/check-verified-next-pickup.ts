@@ -39,11 +39,15 @@ async function main() {
   reservations=[];
   ledgerFail=true;assert.equal(await check(),null);ledgerFail=false;
   assert.equal(await check(generic,"outbound",now,{...env,BOOKING_RESERVATIONS_MODE:"off"}),null);
-  state=null;assert.equal(await check(),null);state=defaultSmartOpsState();
+  state=null;assert.equal(await check(),null);
+  state={...defaultSmartOpsState(),config:null};assert.equal(await check(),null);
+  state=defaultSmartOpsState();
   diaryIndex={damaged:true};assert.equal(await check(),null);
   diaryIndex=["fictional-missing-reference"];assert.equal(await check(),null);diaryIndex=null;
   invalidSources=null;assert.equal(await check(),null);invalidSources=[];
   reservations=[{id:"fictional-broken",live:true,driver:"owner",vehicle:"owner-car",startMs:0,endMs:-1}];
+  assert.equal(await check(),null);
+  reservations=[{id:"fictional-broken",live:true,driver:"",vehicle:"",startMs:1,endMs:2}];
   assert.equal(await check(),null);reservations=[];
   settings=null;assert.equal(await check(),null);settings=fixtureSettings;
   const tomorrow="2027-01-12";
