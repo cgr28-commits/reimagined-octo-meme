@@ -3,7 +3,7 @@
 import { PRIVATE_TRANSFER_NOTE, PRIVATE_TRANSFER_PRICE_LABEL } from "@/lib/private-transfer-copy";
 import { DRIVER_UPDATES_CONFIDENCE_LINE } from "@/components/DriverUpdatesBenefits";
 import type { ReactNode } from "react";
-import { LockKeyhole, ShieldCheck, Star, MessageCircle, PlaneLanding, PlaneTakeoff, UserCheck, Route, Clock } from "lucide-react";
+import { LockKeyhole, ShieldCheck, Star, MessageCircle, PlaneLanding, PlaneTakeoff, UserCheck, Route, Clock, Wifi } from "lucide-react";
 import type { ConfidenceInclusionLine } from "../../shared/quote-confidence-inclusions";
 import { useGoogleReviewSummary } from "@/lib/google-review-summary";
 import { withBasePath } from "@/lib/paths";
@@ -228,6 +228,14 @@ export default function QuoteVehicleCategories({
             <span>{line.text}</span>
           </li>
         ))}
+        <li data-vehicle-confidence-driver-contact>
+          <UserCheck size={18} strokeWidth={2.2} aria-hidden="true" />
+          <span>Driver contact details provided, normally 24 hours before pickup.</span>
+        </li>
+        <li data-vehicle-confidence-vehicle-amenities>
+          <Wifi size={18} strokeWidth={2.2} aria-hidden="true" />
+          <span>Complimentary Wi-Fi and phone charging in selected vehicles.</span>
+        </li>
         <li data-vehicle-confidence-driver-updates>
           <MessageCircle size={18} strokeWidth={2.2} aria-hidden="true" />
           <span>{DRIVER_UPDATES_CONFIDENCE_LINE}</span>

@@ -26,21 +26,21 @@ const texts = (input: Parameters<typeof quoteConfidenceInclusionLines>[0]) =>
 check("drop-off at Belfast International uses drop-off wording", () => {
   const visits = listQuoteAirportVisits({ airportCode: "BFS", fromAirport: false });
   assert.deepEqual(texts({ ...base, visits }), [
-    "Dropped off at the closest point to the Belfast International terminal, included in your price",
+    "Dropped off at the closest permitted point to the Belfast International terminal, included in your price",
   ]);
 });
 
 check("pick-up at Belfast City uses pick-up wording", () => {
   const visits = listQuoteAirportVisits({ airportCode: "BHD", fromAirport: true });
   assert.deepEqual(texts({ ...base, visits }), [
-    "Picked up at the closest point to the Belfast City Airport terminal, included in your price",
+    "Picked up at the closest permitted point to the Belfast City Airport terminal, included in your price",
   ]);
 });
 
 check("return to the airport mentions drop-off and pick-up once", () => {
   const visits = listQuoteAirportVisits({ airportCode: "BFS", fromAirport: false, returnJourney: true });
   assert.deepEqual(texts({ ...base, visits }), [
-    "Drop-off and pick-up at the closest point to the Belfast International terminal, included in your price",
+    "Drop-off and pick-up at the closest permitted point to the Belfast International terminal, included in your price",
   ]);
 });
 
@@ -62,6 +62,7 @@ check("Business Class pickup says Meet & Greet, not the terminal pickup point", 
 check("Dublin Airport pick-up: tolls and parking", () => {
   const visits = listQuoteAirportVisits({ airportCode: "DUB", fromAirport: true });
   assert.deepEqual(texts({ ...base, tollsGbp: 6, visits }), [
+    "Picked up at the closest permitted point to your Dublin Airport terminal; met in Arrivals",
     "Road tolls and Dublin Airport pick-up parking, all included in your price",
   ]);
 });
@@ -69,13 +70,16 @@ check("Dublin Airport pick-up: tolls and parking", () => {
 check("Dublin Airport drop-off: tolls, no drop-off charge", () => {
   const visits = listQuoteAirportVisits({ airportCode: "DUB", fromAirport: false });
   assert.deepEqual(texts({ ...base, tollsGbp: 3, visits }), [
+    "Dropped off at the closest permitted point to your Dublin Airport terminal",
     "Road tolls and Dublin Airport drop-off included in your price",
   ]);
 });
 
-check("Dublin return: one line with tolls and parking", () => {
+check("Dublin return: both directions and one line with tolls and parking", () => {
   const visits = listQuoteAirportVisits({ airportCode: "DUB", fromAirport: false, returnJourney: true });
   assert.deepEqual(texts({ ...base, tollsGbp: 6, visits }), [
+    "Picked up at the closest permitted point to your Dublin Airport terminal; met in Arrivals",
+    "Dropped off at the closest permitted point to your Dublin Airport terminal",
     "Road tolls and Dublin Airport pick-up parking, all included in your price",
   ]);
 });
@@ -83,6 +87,7 @@ check("Dublin return: one line with tolls and parking", () => {
 check("Dublin Airport pick-up: tolls line even when the quote has no separate tolls figure", () => {
   const visits = listQuoteAirportVisits({ airportCode: "DUB", fromAirport: true });
   assert.deepEqual(texts({ ...base, tollsGbp: 0, visits }), [
+    "Picked up at the closest permitted point to your Dublin Airport terminal; met in Arrivals",
     "Road tolls and Dublin Airport pick-up parking, all included in your price",
   ]);
 });
@@ -103,9 +108,39 @@ check("Derry is not described", () => {
 check("airport to airport: Belfast pick-up and Dublin drop-off", () => {
   const visits = listQuoteAirportVisits({ isAirportToAirport: true, pickupAirportCode: "BFS", dropoffAirportCode: "DUB" });
   assert.deepEqual(texts({ ...base, tollsGbp: 3, visits }), [
-    "Picked up at the closest point to the Belfast International terminal, included in your price",
+    "Picked up at the closest permitted point to the Belfast International terminal, included in your price",
+    "Dropped off at the closest permitted point to your Dublin Airport terminal",
     "Road tolls and Dublin Airport drop-off included in your price",
   ]);
+});
+
+check("Dublin Business Class return preserves Meet & Greet and departure", () => {
+  const visits = listQuoteAirportVisits({ airportCode: "DUB", fromAirport: true, returnJourney: true });
+  assert.deepEqual(texts({ ...base, executive: true, belfastTerminalAlwaysIncluded: false, visits }), [
+    "Meet & Greet in Arrivals at Dublin Airport, included with Business Class",
+    "Dropped off at the closest permitted point to your Dublin Airport terminal",
+    "Road tolls and Dublin Airport pick-up parking, all included in your price",
+  ]);
+});
+
+check("Dublin to Belfast airport return: each direction once, Belfast switch respected", () => {
+  const visits = listQuoteAirportVisits({ isAirportToAirport: true, pickupAirportCode: "DUB", dropoffAirportCode: "BHD", returnJourney: true });
+  const lines = texts({ ...base, belfastTerminalAlwaysIncluded: false, visits });
+  assert.deepEqual(lines, [
+    "Picked up at the closest permitted point to your Dublin Airport terminal; met in Arrivals",
+    "Dropped off at the closest permitted point to your Dublin Airport terminal",
+    "Road tolls and Dublin Airport pick-up parking, all included in your price",
+  ]);
+  const withBelfast = texts({ ...base, visits });
+  assert.equal(new Set(withBelfast).size, withBelfast.length);
+  assert.equal(withBelfast.length, 4);
+});
+
+check("reassurance wording appears once in responsive shared quote list", () => {
+  const categories = readFileSync("src/components/QuoteVehicleCategories.tsx", "utf8");
+  assert.equal(categories.split("Driver contact details provided, normally 24 hours before pickup.").length, 2);
+  assert.equal(categories.split("Complimentary Wi-Fi and phone charging in selected vehicles.").length, 2);
+  assert.ok(categories.indexOf("data-vehicle-confidence-driver-contact") < categories.indexOf("data-vehicle-confidence-driver-updates"));
 });
 
 check("request-only vehicle: no inclusion lines", () => {

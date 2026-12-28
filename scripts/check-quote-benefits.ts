@@ -477,7 +477,7 @@ check("website, emails and the phone assistant agree with the shared source on w
     assert.equal(has(website, 10), has(sharedText, 10), `${name}: website 10 minutes`);
     const websiteInclusions = quoteConfidenceInclusionLines({ visits, belfastTerminalAlwaysIncluded: true, executive: false, requestOnly: false, tollsGbp: 0 });
     assert.equal(
-      websiteInclusions.some((line) => line.icon === "pickup" || line.icon === "dropoff"),
+      websiteInclusions.some((line) => (line.icon === "pickup" || line.icon === "dropoff") && /Belfast (International|City Airport) terminal/.test(line.text)),
       shared.benefits.some((benefit) => benefit.id === "terminal-access"),
       `${name}: Belfast terminal access shown in both or neither`,
     );
