@@ -358,9 +358,12 @@ try {
       for (const recoveryWidth of width === 1280 ? [1280,820] : [390]) {
         await page.setViewportSize({width:recoveryWidth,height:800});
         const day = futureDate(5);
-        await page.clock.setFixedTime(new Date(day+'T12:00:00Z'));
-        await gotoWhenQuiet(page, `${base}/?previewJourney=bfs&previewMinibus=1`);
+        await page.clock.setFixedTime(new Date());
+        await gotoWhenQuiet(page, `${base}/?previewJourney=bfs`);
         await page.waitForFunction(()=>document.getElementById('pickup')?.value.includes('City Hall'));
+        // Freeze only after hydration; the server's initial date is real, and deliberately
+        // changing it before hydration can restart the preview page.
+        await page.clock.setFixedTime(new Date(day+'T12:00:00Z'));
         await setQuoteCount(page,'passengers',2); await setQuoteCount(page,'suitcases',0);
         await page.locator('#date').fill(day,{force:true});
         await page.locator('#time').fill('12:30',{force:true});
@@ -377,7 +380,13 @@ try {
         assert.equal(verifiedSearches.length,before+1);
         assert.equal(await page.locator('#time').inputValue(),'12:30','request alone does not change the pickup');
         assert.equal(await page.locator('#name').inputValue(),'Preview Test');
-        await later.getByRole('button',{name:'Use this pickup time'}).click();
+        await Promise.all([
+          page.waitForRequest(req => {
+            if (!new URL(req.url()).pathname.endsWith('/quote/calculate') || req.method() !== 'POST') return false;
+            return req.postDataJSON().outboundTime === '15:00';
+          }),
+          later.getByRole('button',{name:'Use this pickup time'}).click(),
+        ]);
         await page.waitForFunction(()=>document.getElementById('time')?.value==='15:00');
         assert.equal(verifiedSearches.length,before+2,'selection verifies the slot again');
         assert.equal(await page.locator('#date').inputValue(),day);
