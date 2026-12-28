@@ -697,6 +697,20 @@ async function main() {
       );
       assert.doesNotMatch(oaSent.at(-1)!, /outside our usual area/, "a Greater Belfast journey goes to the price engine");
       assert.notEqual(oaKv.get(`whatsapp:paused:${inArea}`)?.value, "out_of_area");
+      // A single-digit Belfast postcode is not misread as a district outside the area (BT9 5AA is BT9, not BT95; #1371).
+      const south = "447700900323";
+      const southMsg = (id: string, body: string) => ({
+        object: "whatsapp_business_account",
+        entry: [{ changes: [{ field: "messages", value: { messages: [{ id, from: south, timestamp: String(Math.floor(Date.now() / 1000)), type: "text", text: { body } }] } }] }],
+      });
+      await processWhatsAppWebhook(
+        southMsg("ia3", `From 10 Example Street, Belfast BT9 5AA to 10 Sample St, Omagh BT78 9ZZ on ${day} at 10am, 2 people 1 bag one way`),
+        oaEnv,
+      );
+      assert.match(oaSent.at(-1)!, /Reply \*YES\*/, "BT9 5AA: details collected and summarised as normal");
+      await processWhatsAppWebhook(southMsg("ia4", "yes"), oaEnv);
+      assert.doesNotMatch(oaSent.at(-1)!, /outside our usual area/, "BT9 5AA is in Greater Belfast");
+      assert.notEqual(oaKv.get(`whatsapp:paused:${south}`)?.value, "out_of_area");
       console.log("OK  out-of-area: no price, owner emailed with contact + journey, paused until handed back");
     } finally {
       globalThis.fetch = realFetch2;
