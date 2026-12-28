@@ -6,3 +6,33 @@ html body main.golf-transfers.golf-transfers .golf-display.golf-display.golf-dis
   font-weight: 600 !important;
   letter-spacing: 0 !important;
 }
+
+/* Golf course pages (28 Dec 2026): the hero photograph has a tall crop for phones and a wide crop from
+   600px, each anchored where its subject is (set per course in src/lib/golf-course-pages.ts).
+   The fixed site header covers the top of the hero, so the photograph starts just under it and the top
+   of the picture (a mountain summit, a roofline) is not hidden. Each offset is a little less than the
+   part of the hero the header covers at that width (61px on phones, 102px on tablets, 74px from 1200px,
+   where the hero itself starts lower), so there is never a gap. If the header changes, the hero's own
+   navy shows in the difference. */
+main.golf-transfers .golf-hero-img {
+  object-position: var(--golf-hero-pos-m, 50% 50%);
+  top: 56px;
+  height: calc(100% - 56px);
+}
+@media (min-width: 600px) {
+  main.golf-transfers .golf-hero-img {
+    object-position: var(--golf-hero-pos-d, 50% 50%);
+  }
+}
+@media (min-width: 768px) {
+  main.golf-transfers .golf-hero-img {
+    top: 92px;
+    height: calc(100% - 92px);
+  }
+}
+@media (min-width: 1200px) {
+  main.golf-transfers .golf-hero-img {
+    top: 68px;
+    height: calc(100% - 68px);
+  }
+}

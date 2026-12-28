@@ -4,7 +4,7 @@
  * instant airport calculator and no link to it. Content rules: src/lib/golf-course-pages.ts.
  */
 import Link from "next/link";
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import Footer from "@/components/Footer";
 import Header from "@/components/Header";
 import LandingBreadcrumbs from "@/components/LandingBreadcrumbs";
@@ -24,6 +24,8 @@ import {
   GOLF_FACTS_CHECKED,
   GOLF_GROUPS_WORDING,
   golfCourseFaqs,
+  golfHeroInUse,
+  golfHeroSrcSet,
   milesToKm,
   roundMiles,
   type GolfCoursePageData,
@@ -54,6 +56,7 @@ function Tick({ children }: { children: ReactNode }) {
 
 export default function GolfCoursePage({ course }: { course: GolfCoursePageData }) {
   const faqs = golfCourseFaqs(course);
+  const hero = golfHeroInUse(course);
   const whatsApp = whatsAppChatUrl(`Hi, I'd like a golf transfer quote for ${course.shortName}.`);
   const others = GOLF_COURSE_PAGES.filter((c) => c.slug !== course.slug);
   const breadcrumb = getBreadcrumbJsonLd([
@@ -81,35 +84,40 @@ export default function GolfCoursePage({ course }: { course: GolfCoursePageData 
         <section
           className="golf-hero relative isolate flex min-h-[560px] items-end overflow-hidden !bg-[#071c38] md:min-h-[620px]"
           aria-labelledby="golf-course-title"
-          data-hero-photo={course.hero ? "licensed" : "placeholder"}
+          data-hero-photo={hero ? "licensed" : "placeholder"}
         >
-          {course.hero ? (
-            <img
-              src={withBasePath(`${course.hero.base}-1280.webp`)}
-              srcSet={`${withBasePath(`${course.hero.base}-960.webp`)} 960w, ${withBasePath(`${course.hero.base}-1280.webp`)} 1280w, ${withBasePath(`${course.hero.base}-1920.webp`)} 1920w`}
-              sizes="100vw"
-              alt=""
-              fetchPriority="high"
-              decoding="async"
-              className="absolute inset-0 -z-20 h-full w-full object-cover"
-              style={{ objectPosition: course.hero.position }}
-            />
+          {hero ? (
+            <picture>
+              <source media="(min-width: 600px)" type="image/webp" srcSet={golfHeroSrcSet(hero.desktop, withBasePath)} sizes="100vw" />
+              <img
+                src={withBasePath(`${hero.mobile.base}-${hero.mobile.widths[hero.mobile.widths.length - 1]}.webp`)}
+                srcSet={golfHeroSrcSet(hero.mobile, withBasePath)}
+                sizes="100vw"
+                alt=""
+                fetchPriority="high"
+                decoding="async"
+                className="golf-hero-img absolute inset-0 -z-20 h-full w-full object-cover"
+                style={{ "--golf-hero-pos-m": hero.mobile.position, "--golf-hero-pos-d": hero.desktop.position } as CSSProperties}
+              />
+            </picture>
           ) : (
             <div
               className="absolute inset-0 -z-20 bg-[radial-gradient(120%_90%_at_85%_0%,#12406b_0%,#0b2a4f_45%,#071c38_100%)]"
               aria-hidden
             />
           )}
+          {/* Photograph: dark behind the words, clear where there are none. Phones: top to bottom. 768px and
+              wider: left to right, so the photograph shows on the right of the heading. */}
           <div
             className={`absolute inset-0 -z-10 ${
-              course.hero
-                ? "bg-[linear-gradient(180deg,rgba(7,28,56,0.55)_0%,rgba(7,28,56,0.72)_45%,rgba(7,28,56,0.94)_100%)]"
+              hero
+                ? "bg-[linear-gradient(180deg,rgba(7,28,56,0.55)_0%,rgba(7,28,56,0.72)_45%,rgba(7,28,56,0.94)_100%)] md:bg-[linear-gradient(90deg,rgba(7,28,56,0.93)_0%,rgba(7,28,56,0.88)_42%,rgba(7,28,56,0.68)_56%,rgba(7,28,56,0.3)_72%,rgba(7,28,56,0.14)_100%)]"
                 : "bg-[linear-gradient(180deg,rgba(7,28,56,0)_0%,rgba(7,28,56,0.6)_100%)]"
             }`}
             aria-hidden
           />
           <div className="mx-auto w-full max-w-[1200px] px-[clamp(16px,4vw,32px)] pb-12 pt-36 sm:pb-16 md:pt-44">
-            <p className="text-xs font-extrabold uppercase tracking-[0.12em] text-[#2fbf4a]">{GOLF_POSITIONING_LINE}</p>
+            <p className="text-xs font-extrabold uppercase tracking-[0.12em] text-[#2fbf4a] [text-shadow:0_1px_8px_rgba(7,28,56,0.9)]">{GOLF_POSITIONING_LINE}</p>
             <h1
               id="golf-course-title"
               className="golf-display mt-3 max-w-[18ch] text-[clamp(36px,8vw,64px)] font-semibold leading-[1.04] !text-white [-webkit-text-fill-color:#ffffff] [overflow-wrap:break-word] [text-wrap:balance]"
@@ -132,16 +140,16 @@ export default function GolfCoursePage({ course }: { course: GolfCoursePageData 
 
         <div className="bg-[#f3f6fa] pb-16 text-[#071c38]">
           <div className="mx-auto w-full max-w-[1200px] px-[clamp(16px,4vw,32px)] pt-3">
-            {course.hero ? (
+            {hero ? (
               <p className="text-right text-[11px] text-[#4a5568]">
-                <span className="sr-only">Hero photograph: {course.hero.alt}. </span>
+                <span className="sr-only">Hero photograph: {hero.alt}. </span>
                 <a
-                  href={course.hero.credit.sourceUrl}
+                  href={hero.credit.sourceUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="!text-[#4a5568] underline-offset-2 hover:underline [-webkit-text-fill-color:#4a5568]"
                 >
-                  {course.hero.credit.text}
+                  {hero.credit.text}
                 </a>
               </p>
             ) : null}

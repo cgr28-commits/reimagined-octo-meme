@@ -9,6 +9,10 @@
  * surcharges, "chauffeur", "high-spec", Ryder Cup, fleet, or guaranteed luggage, golf bag or
  * vehicle sizes; groups of up to 16 are enquiries only; Business Class on request; waiting time
  * (up to 60 minutes) on airport pickups only; no phone number on these pages (it is on Contact).
+ *
+ * Photographs: licensed only. Royal Portrush is the Unsplash photograph already on Golf Transfers.
+ * Royal County Down and Lough Erne Resort come from Northern Ireland's Content Pool (owner's
+ * account, downloaded 28 Dec 2026): tourism promotion only, credit shown, one year's licence.
  */
 import type { GolfCourseId } from "../../shared/golf-enquiry";
 import { GOLF_TRANSFERS_PATH, GOLF_TRANSPORT_ONLY } from "./golf-transfers-content";
@@ -43,6 +47,33 @@ export type GolfCourseDistance = {
   toAirport: number;
 };
 
+/** One crop of a hero photograph: files `${base}-${width}.webp`, and where to anchor it in the hero. */
+export type GolfHeroCrop = { base: string; widths: number[]; position: string };
+
+export type GolfCourseHero = {
+  /** Phones (below 600px): a tall crop, because the hero is tall and narrow there. */
+  mobile: GolfHeroCrop;
+  /** 600px and wider: a wide crop, with the subject kept to the right of the heading. */
+  desktop: GolfHeroCrop;
+  alt: string;
+  credit: { text: string; sourceUrl: string };
+  /**
+   * Set when the licence runs out. Northern Ireland's Content Pool licenses each photograph for
+   * one year from the day it is downloaded (terms as at 18/09/2026, clause 6.3), or to the
+   * photograph's own expiry date if that is earlier. After `lastDay` the page shows the plain
+   * placeholder and the check fails until the files are renewed or removed.
+   */
+  licence?: {
+    from: string;
+    assetTitle: string;
+    creatingAgency: string;
+    usageRights: string;
+    downloaded: string;
+    lastDay: string;
+    changes: string;
+  };
+};
+
 export type GolfCoursePageData = {
   slug: string;
   path: string;
@@ -57,12 +88,7 @@ export type GolfCoursePageData = {
   seoDescription: string;
   intro: string;
   /** Licensed hero photograph, or null for a placeholder. */
-  hero: null | {
-    base: string;
-    alt: string;
-    credit: { text: string; sourceUrl: string };
-    position: string;
-  };
+  hero: null | GolfCourseHero;
   distances: GolfCourseDistance[];
   facts: string[];
   unverified: string[];
@@ -76,6 +102,9 @@ const AIRPORTS = {
   bhd: { airport: "Belfast City Airport", airportPath: "/airports/belfast-city/" },
   dub: { airport: "Dublin Airport", airportPath: "/airports/dublin/" },
 } as const;
+
+const CONTENT_POOL_NAME = "Northern Ireland's Content Pool";
+const CONTENT_POOL_URL = "https://northernirelandscontentpool.com/";
 
 export const GOLF_FACTS_CHECKED = "Course details checked against the course's own website on 28 December 2026.";
 
@@ -94,13 +123,13 @@ export const GOLF_COURSE_PAGES: GolfCoursePageData[] = [
     intro:
       "Private golf transfers and taxi journeys between Dublin Airport, Belfast International, Belfast City and Royal Portrush Golf Club, with a private driver booked in advance.",
     hero: {
-      base: "/images/hero/optimized/royal-portrush",
+      mobile: { base: "/images/hero/optimized/royal-portrush", widths: [960, 1280], position: "50% 60%" },
+      desktop: { base: "/images/hero/optimized/royal-portrush", widths: [1280, 1920], position: "50% 60%" },
       alt: "Aerial view of Whiterocks beach and the links of Royal Portrush Golf Club, looking towards Portrush",
       credit: {
         text: "Royal Portrush and Whiterocks beach, photo by Adam Montgomery on Unsplash",
         sourceUrl: "https://unsplash.com/photos/VkUgPt4AVWs",
       },
-      position: "50% 60%",
     },
     distances: [
       { ...AIRPORTS.bfs, toCourse: 46.4, toAirport: 45.8 },
@@ -132,7 +161,24 @@ export const GOLF_COURSE_PAGES: GolfCoursePageData[] = [
       "Private golf transfers to Royal County Down Golf Club in Newcastle from Dublin Airport, Belfast International and Belfast City. Private driver, booked in advance.",
     intro:
       "Private golf transfers and taxi journeys between Dublin Airport, Belfast International, Belfast City and Royal County Down Golf Club in Newcastle, with a private driver booked in advance.",
-    hero: null,
+    hero: {
+      mobile: { base: "/images/golf/royal-county-down-tall", widths: [720, 960], position: "62% 50%" },
+      desktop: { base: "/images/golf/royal-county-down-wide", widths: [1280, 1920], position: "50% 15%" },
+      alt: "Aerial view of the links at Royal County Down beside the beach at Newcastle, with the Mourne Mountains behind",
+      credit: {
+        text: "Royal County Down, Newcastle. © AirSwing Media, courtesy of Tourism Ireland",
+        sourceUrl: CONTENT_POOL_URL,
+      },
+      licence: {
+        from: CONTENT_POOL_NAME,
+        assetTitle: "Royal County Down 9, Newcastle, Co Down",
+        creatingAgency: "Tourism Ireland",
+        usageRights: "All Usages",
+        downloaded: "2026-12-28",
+        lastDay: "2027-12-27",
+        changes: "Cropped (one wide and one tall crop), resized and re-encoded.",
+      },
+    },
     distances: [
       { ...AIRPORTS.bfs, toCourse: 41.2, toAirport: 40.2 },
       { ...AIRPORTS.bhd, toCourse: 32.8, toAirport: 35.8 },
@@ -164,7 +210,24 @@ export const GOLF_COURSE_PAGES: GolfCoursePageData[] = [
       "Private golf transfers to Lough Erne Resort, Enniskillen, from Dublin Airport, Belfast International and Belfast City. Private driver, booked in advance.",
     intro:
       "Private golf transfers and taxi journeys between Dublin Airport, Belfast International, Belfast City and the golf courses at Lough Erne Resort near Enniskillen, with a private driver booked in advance.",
-    hero: null,
+    hero: {
+      mobile: { base: "/images/golf/lough-erne-resort-tall", widths: [720, 960], position: "50% 50%" },
+      desktop: { base: "/images/golf/lough-erne-resort-wide", widths: [1280, 1920], position: "100% 50%" },
+      alt: "Lodges with turrets at Lough Erne Resort above a golf hole and bunkers, beside the lough",
+      credit: {
+        text: "Lough Erne Resort. © Tourism Ireland, photograph by Gardiner Mitchell",
+        sourceUrl: CONTENT_POOL_URL,
+      },
+      licence: {
+        from: CONTENT_POOL_NAME,
+        assetTitle: "Lough Erne Golf Resort",
+        creatingAgency: "Tourism Ireland",
+        usageRights: "All Usages",
+        downloaded: "2026-12-28",
+        lastDay: "2027-12-27",
+        changes: "Cropped (one wide and one tall crop), resized and re-encoded.",
+      },
+    },
     distances: [
       { ...AIRPORTS.bfs, toCourse: 87.6, toAirport: 86.7 },
       { ...AIRPORTS.bhd, toCourse: 92.3, toAirport: 90.9 },
@@ -186,6 +249,22 @@ export const GOLF_COURSE_PAGES: GolfCoursePageData[] = [
     areaServed: ["Enniskillen", "County Fermanagh", "Northern Ireland"],
   },
 ];
+
+/**
+ * The hero photograph to show today: none once its licence has run out. Pages are built
+ * statically, so this is decided at each build.
+ */
+export function golfHeroInUse(course: GolfCoursePageData, today: Date = new Date()): GolfCourseHero | null {
+  const hero = course.hero;
+  if (!hero) return null;
+  if (hero.licence && today.toISOString().slice(0, 10) > hero.licence.lastDay) return null;
+  return hero;
+}
+
+/** `srcset` for one crop, e.g. "/images/golf/x-tall-720.webp 720w, /images/golf/x-tall-960.webp 960w". */
+export function golfHeroSrcSet(crop: GolfHeroCrop, withBase: (path: string) => string = (p) => p): string {
+  return crop.widths.map((w) => `${withBase(`${crop.base}-${w}.webp`)} ${w}w`).join(", ");
+}
 
 export function getGolfCoursePage(slug: string): GolfCoursePageData | undefined {
   return GOLF_COURSE_PAGES.find((c) => c.slug === slug);

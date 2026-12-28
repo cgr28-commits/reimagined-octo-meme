@@ -302,11 +302,6 @@ export default function GolfEnquiryForm({ presetCourseId }: { presetCourseId?: G
         One journey, a return, or every journey of a golf trip. Tell us what you need and we will reply with a personalised quote.
         Sending an enquiry costs nothing and books nothing.
       </p>
-      {presetCourse ? (
-        <p className={s.hint} data-golf-preset-course={presetCourseId}>
-          Course: <strong>{presetCourse}</strong>. It is already chosen in the course field, and you can change it.
-        </p>
-      ) : null}
     </div>
   );
 
@@ -367,6 +362,11 @@ export default function GolfEnquiryForm({ presetCourseId }: { presetCourseId?: G
   return (
     <form className={s.form} onSubmit={submit} noValidate aria-describedby={formError ? id("form-error") : undefined}>
       {heading}
+      {presetCourse ? (
+        <p className={s.hint} data-golf-preset-course={presetCourseId}>
+          Course: <strong>{presetCourse}</strong>. It is already chosen in the course field, and you can change it.
+        </p>
+      ) : null}
 
       <ol className={s.steps} aria-label="Enquiry steps">
         {stepLabels.map((label, i) => (

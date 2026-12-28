@@ -5,13 +5,14 @@
  * Run: npx tsx scripts/check-golf-course-pages.ts
  */
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import {
   GOLF_CLUBS_WORDING,
   GOLF_COURSE_PAGES,
   GOLF_DISTANCE_NOTE,
   GOLF_GROUPS_WORDING,
   golfCourseFaqs,
+  golfHeroInUse,
 } from "../src/lib/golf-course-pages";
 import {
   GOLF_FEATURED_COURSES,
@@ -124,17 +125,53 @@ check("customers go to the golf enquiry tool with the course chosen, never the i
   assert.ok(form.includes('useState<string>(presetCourseId ?? "")'));
   assert.ok(form.includes('courseId: presetCourseId ?? ""'));
   assert.ok(form.includes("It is already chosen in the course field, and you can change it."));
+  // The line belongs to the online form only: the email fallback has no course field.
+  assert.ok(form.indexOf("data-golf-preset-course") > form.indexOf("<form className={s.form}"));
 });
 
-check("course facts carry a source and an unverified list; photos are licensed or a placeholder", () => {
+check("course facts carry a source and an unverified list", () => {
   for (const c of GOLF_COURSE_PAGES) {
     assert.ok(c.facts.length >= 4 && c.unverified.length >= 1, c.slug);
     assert.match(c.official.href, /^https:\/\//);
-    if (c.hero) assert.match(c.hero.credit.sourceUrl, /^https:\/\//);
     for (const f of golfCourseFaqs(c)) assert.ok(f.answer.length > 20);
   }
   assert.ok(component.includes("Unverified"));
-  assert.deepEqual(GOLF_COURSE_PAGES.filter((c) => c.hero).map((c) => c.slug), ["royal-portrush"]);
+});
+
+check("photographs: licensed, credited, files present, and none used after its licence ends", () => {
+  const today = new Date().toISOString().slice(0, 10);
+  for (const c of GOLF_COURSE_PAGES) {
+    const hero = c.hero;
+    if (!hero) continue;
+    assert.match(hero.credit.sourceUrl, /^https:\/\//);
+    assert.ok(hero.credit.text.length > 10 && hero.alt.length > 20, c.slug);
+    for (const crop of [hero.mobile, hero.desktop]) {
+      assert.ok(crop.widths.length >= 2 && /^\d+% \d+%$/.test(crop.position), c.slug);
+      for (const w of crop.widths) assert.ok(existsSync(`public${crop.base}-${w}.webp`), `${crop.base}-${w}.webp`);
+    }
+    if (hero.licence) {
+      assert.match(hero.licence.downloaded, /^\d{4}-\d{2}-\d{2}$/);
+      assert.match(hero.licence.lastDay, /^\d{4}-\d{2}-\d{2}$/);
+      assert.ok(hero.licence.lastDay > hero.licence.downloaded);
+      // The page already falls back to the placeholder after the last day (golfHeroInUse). The files
+      // must then be renewed (a new download and new dates) or removed from public/, with the owner's say.
+      assert.ok(
+        today <= hero.licence.lastDay,
+        `${c.shortName}: the photograph's licence ended on ${hero.licence.lastDay}. Renew it or remove ${hero.mobile.base}-*.webp and ${hero.desktop.base}-*.webp.`,
+      );
+      const daysLeft = Math.round((Date.parse(hero.licence.lastDay) - Date.parse(today)) / 86_400_000);
+      if (daysLeft <= 30) console.log(`WARNING: ${c.shortName} photograph licence ends in ${daysLeft} days (${hero.licence.lastDay}).`);
+    }
+  }
+  const [portrush, countyDown, erne] = GOLF_COURSE_PAGES;
+  assert.ok(portrush.hero && !portrush.hero.licence && /Unsplash/.test(portrush.hero.credit.text));
+  assert.ok(countyDown.hero?.licence && /AirSwing Media/.test(countyDown.hero.credit.text) && /Tourism Ireland/.test(countyDown.hero.credit.text));
+  assert.ok(erne.hero?.licence && /Tourism Ireland/.test(erne.hero.credit.text) && /Gardiner Mitchell/.test(erne.hero.credit.text));
+  // After the last day the page shows the placeholder, whatever is still in public/.
+  assert.equal(golfHeroInUse(countyDown, new Date("2027-12-27T12:00:00Z"))?.desktop.base, "/images/golf/royal-county-down-wide");
+  assert.equal(golfHeroInUse(countyDown, new Date("2027-12-28T00:00:01Z")), null);
+  assert.equal(golfHeroInUse(portrush, new Date("2040-01-01T00:00:00Z"))?.mobile.base, "/images/hero/optimized/royal-portrush");
+  assert.ok(component.includes("golfHeroInUse(course)") && !component.includes("course.hero"));
 });
 
 check("Golf Transfers page: URL and SEO title unchanged, ten courses, links both ways", () => {
