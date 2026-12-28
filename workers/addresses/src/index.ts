@@ -39,7 +39,7 @@ import {
 import { indexEmptyRunCheckout, indexEmptyRunRequest, retryEmptyRunSourceActions } from "./empty-run-dependents";
 import { decideSmartJourneyCheckout, findSmartJourneyOffer, markSmartJourneyOfferShown, shownTransferGbp, SJ_OFFER_GONE_MESSAGE, type SjCheckoutDecision } from "./smart-journey-offers";
 import { parseLondonLocalDateTime } from "../shared/uk-time";
-import { attachCheckout, attachCheckoutChecked, checkoutReservationStatus, expiredPageFromStripeEvent, releaseCheckout, releaseExpiredCheckout, reservedUntilForPage, reserveForCheckout, RESERVATION_TAKEN_MESSAGE, withHoldRoadTimes } from "./booking-reservations-wiring";
+import { attachCheckout, attachCheckoutChecked, checkoutReservationStatus, expiredPageFromStripeEvent, releaseCheckout, releaseStrictUnpaidCheckout, releaseExpiredCheckout, reservedUntilForPage, reserveForCheckout, RESERVATION_TAKEN_MESSAGE, withHoldRoadTimes } from "./booking-reservations-wiring";
 import { replaceableCheckoutReferences, supersedeEarlierCheckouts } from "./supersede-checkout";
 import { processFlightWatch } from "./flight-watch-handlers";
 import {
@@ -59,8 +59,13 @@ import {
   startShortNoticeCardHold,
   sweepShortNoticeCardHolds,
   SHORT_NOTICE_HOLD_KIND,
+  SHORT_NOTICE_CARD_REQUIRED_MESSAGE,
+  requiredShortNoticeHoldMatches,
+  recoverStrictHoldSetupPointer,
 } from "./short-notice-card-hold";
-import { captureCheckoutHold, getCheckoutHoldState } from "./stripe-holds";
+import { captureCheckoutHold, getCheckoutHoldState, checkoutHoldConfirmedUnpaid } from "./stripe-holds";
+import { earlierPersonalPaymentSafelyClosed } from "./strict-personal-quote-history";
+import { REQUIRE_NEW_SHORT_NOTICE_CARD } from "./strict-short-notice-admission";
 import { paymentProviderStatus, stripeActiveFor } from "./payment-provider";
 import {
   firstPickupAtForBooking,
@@ -304,6 +309,9 @@ import {
   getShortNoticeByToken,
   listOpenShortNoticeBookings,
   saveShortNoticeBooking,
+  scheduleShortNoticeDeadline,
+  ShortNoticeRevisionUnavailable,
+  ShortNoticeRevisionConflict,
 } from "./short-notice-store";
 import {
   handleCreateA2aQuoteRequest,
@@ -2458,8 +2466,10 @@ async function preparePaymentRequest(
   let shortNoticeReference: string | undefined;
   /** Set only after the payment window still allows a new short-notice checkout. */
   let shortNoticeCheckoutAdmittedAt: string | undefined;
+  let strictShortNoticePayment = false;
   let a2aQuoteReference: string | undefined;
   let personalQuoteCode: string | undefined;
+  let singleUsePersonalQuote = false;
   let quickQuoteId: string | undefined;
   let savedQuoteToken: string | undefined;
   let savedQuoteReference: string | undefined;
@@ -2532,6 +2542,10 @@ async function preparePaymentRequest(
       return json({ error: resolved.error }, resolved.status, origin);
     }
     const record = resolved.record;
+    strictShortNoticePayment = Boolean(record.cardHoldRequired);
+    if (record.cardHoldRequired && !env.QUOTE_LEAD_COORDINATOR) {
+      return json({ error: "Payment coordination is temporarily unavailable. Please try again." }, 503, origin);
+    }
     shortNoticeCheckoutAdmittedAt = new Date().toISOString();
     amount = Math.round((record.approvedAmount ?? record.amount) * 100) / 100;
     booking = record.booking;
@@ -2714,6 +2728,18 @@ async function preparePaymentRequest(
       standardWebsiteAmount = Math.round(clientStandardWebsiteAmount * 100) / 100;
     }
     personalQuoteCode = resolved.record.code;
+    singleUsePersonalQuote = resolved.record.singleUse;
+    if (resolved.record.singleUse) {
+      // Also protect against a short-notice request on an earlier deployed version
+      // which did not use the quote-code coordinator. A released original is not active.
+      // New strict requests already own the exact single-use payment operation.
+      // Only old-generation records need this compatibility lookup; an unrelated
+      // strict request's coordinator outage must not block an ordinary quote.
+      const open = await listOpenShortNoticeBookings(env.TRACKING_STORE, env.QUOTE_LEAD_COORDINATOR ? { legacyOnly: true } : {});
+      if (open.some((record) => record.personalQuoteCode === personalQuoteCode)) {
+        return json({ error: personalQuoteCustomerError("reserved") }, 409, origin);
+      }
+    }
     personalQuotedAmount = resolved.amount;
     amount = resolved.amount;
     // A live-priced personal quote is priced again at this moment, so an Empty Run special
@@ -4247,10 +4273,37 @@ async function preparePaymentRequest(
       );
     }
     if (notice.shortNotice) {
+      let strictRecord: Awaited<ReturnType<typeof createShortNoticeRequest>>["record"] | undefined;
+      let holdAttemptStarted = false;
+      const closeUnsubmitted = async (): Promise<boolean> => {
+        if (!strictRecord) return false;
+        const reference = strictRecord.reference;
+        try {
+          let latest = await getShortNoticeByReference(env.TRACKING_STORE!, reference);
+          if (!latest?.cardHoldRequired || !latest.awaitingCardHold) return false;
+          if (latest.status === "SHORT_NOTICE_AWAITING_APPROVAL") {
+            const at = new Date().toISOString();
+            latest = { ...latest, status: "SHORT_NOTICE_EXPIRED", expiryReason: "response_window",
+              responseExpiredAt: at, updatedAt: at };
+            await saveShortNoticeBooking(env.TRACKING_STORE!, latest);
+          } else if (latest.status !== "SHORT_NOTICE_EXPIRED" || latest.expiryReason !== "response_window") return false;
+          // A provider POST may have succeeded. Absence of a known id is
+          // not unpaid closure; exact pointer recovery/alarm owns this case.
+          if (holdAttemptStarted && !latest.cardHold && !latest.cardHoldSetupUncertain) return false;
+          const safe = await releaseShortNoticeHoldForReference(env, reference, "hold_setup_failed");
+          if (!safe) return false;
+          if (promoReservation) await releasePromoForCheckout(env, promoReservation.key);
+          return true;
+        } catch {
+          console.error("Mandatory short-notice request cleanup needs review", reference);
+          return false;
+        }
+      };
       try {
         const created = await createShortNoticeRequest({
           store: env.TRACKING_STORE,
           booking,
+          requireTimeBasedCardHold: REQUIRE_NEW_SHORT_NOTICE_CARD,
           amount: Math.round(amount * 100) / 100,
           ...(personalQuoteCode ? { personalQuoteCode } : {}),
           ...(typeof standardWebsiteAmount === "number"
@@ -4261,13 +4314,39 @@ async function preparePaymentRequest(
               ? { standardWebsiteAmount: Math.round(clientStandardWebsiteAmount * 100) / 100 }
               : {}),
         });
+        if (created.record.cardHoldRequired) {
+          strictRecord = created.record;
+          if (personalQuoteCode) {
+            const quote = await getPersonalQuoteByCode(env.TRACKING_STORE!, personalQuoteCode);
+            const reserved = await getPersonalQuoteReservation(env.TRACKING_STORE!, personalQuoteCode);
+            // Compatibility can admit a legacy personal-code page even for
+            // a newly issued code. Every strict single-use admission must
+            // therefore prove closure of prior retained payment pages.
+            if (quote?.singleUse && (isPersonalQuoteReservationActive(reserved) ||
+              !await earlierPersonalPaymentSafelyClosed(env.TRACKING_STORE!, personalQuoteCode, apiKey))) {
+              await closeUnsubmitted();
+              return json({ error: personalQuoteCustomerError("reserved") }, 409, origin);
+            }
+          }
+          if (!env.TRACKING_STORE || !env.QUOTE_LEAD_COORDINATOR || !stripePaymentsActive(env, booking ?? null) ||
+            !created.record.shortNoticeExpiresAt || !(Date.parse(created.record.shortNoticeExpiresAt) > Date.now()) ||
+            env.STRIPE_SHORT_NOTICE_HOLDS?.trim().toLowerCase() === "false") {
+            await closeUnsubmitted();
+            return json({ error: SHORT_NOTICE_CARD_REQUIRED_MESSAGE, code: "card_hold_not_started" }, 409, origin);
+          }
+        }
         if (emptyRunBookingFields.emptyRunSourceBookingId) {
           // Empty Run: the owner is alerted before approving if the source booking is cancelled.
           await indexEmptyRunRequest(env.TRACKING_STORE, emptyRunBookingFields.emptyRunSourceBookingId, created.record.reference);
         }
         if (promoReservation) {
           // Held until the owner decides (or the pickup passes); same customer may move it.
-          await movePromoReservation(env, promoReservation, `sn:${created.record.reference}`, promoHoldUntilPickup(booking));
+          const target = `sn:${created.record.reference}`;
+          await movePromoReservation(env, promoReservation, target, promoHoldUntilPickup(booking));
+          if (strictRecord && promoReservation.key !== target) {
+            await closeUnsubmitted();
+            return json({ error: SHORT_NOTICE_CARD_REQUIRED_MESSAGE, code: "card_hold_not_started" }, 409, origin);
+          }
         }
         const amountLabel = formatPaidAmount(created.record.amount);
         // Shared reservations (Stage 2c): the request holds the time until the owner decides (or
@@ -4281,6 +4360,10 @@ async function preparePaymentRequest(
           holdMinutes: Math.max(5, Math.min(72 * 60, Math.round((snPickupMs - Date.now()) / 60_000) + 60)),
         });
         if (!snReservation.ok) {
+          if (strictRecord) {
+            await closeUnsubmitted();
+            return json({ error: snReservation.message || RESERVATION_TAKEN_MESSAGE, code: "card_hold_not_started" }, 409, origin);
+          }
           await notifyOwnerPush(env as never, {
             category: "bookings",
             title: "Request clashes with a booking",
@@ -4290,6 +4373,7 @@ async function preparePaymentRequest(
         }
         // Stripe: hold the customer's card now; Approve charges it and confirms.
         let cardHoldUrl: string | undefined;
+        let cardHoldCheckoutId: string | undefined;
         if (
           snReservation.ok &&
           env.TRACKING_STORE &&
@@ -4297,23 +4381,40 @@ async function preparePaymentRequest(
           env.STRIPE_SHORT_NOTICE_HOLDS?.trim().toLowerCase() !== "false"
         ) {
           try {
+            if (strictRecord) {
+              const setup = { ...strictRecord, cardHoldSetupUncertain: true, cardHoldSetupStartedAt: new Date().toISOString() };
+              await saveShortNoticeBooking(env.TRACKING_STORE, setup);
+              strictRecord = setup;
+            }
+            holdAttemptStarted = true;
             const hold = await startShortNoticeCardHold({
               store: env.TRACKING_STORE,
-              record: created.record,
+              record: strictRecord ?? created.record,
               booking,
               siteOrigin: new URL(redirectUrl).origin,
               description:
                 description || `Booking request ${created.record.reference} (held until confirmed)`,
             });
             cardHoldUrl = hold.paymentUrl;
+            cardHoldCheckoutId = hold.checkoutId;
           } catch (holdError) {
-            // The request still stands; approval falls back to the payment link.
+            if (strictRecord) {
+              // A provider timeout might have created a session. Never automatically
+              // open another or send the owner an unsecured request.
+              await closeUnsubmitted();
+              return json({ error: "We couldn't finish the card authorisation. No booking has been requested. Please contact us before trying again.", code: "card_hold_uncertain" }, 502, origin);
+            }
+            // Legacy/specialist request behavior is unchanged.
             console.error(
               "Short-notice card hold could not start",
               created.record.reference,
               holdError instanceof Error ? holdError.message : "",
             );
           }
+        }
+        if (strictRecord && !cardHoldUrl) {
+          await closeUnsubmitted();
+          return json({ error: SHORT_NOTICE_CARD_REQUIRED_MESSAGE, code: "card_hold_not_started" }, 409, origin);
         }
         const luggageCapacity = hasLuggageCapacityHold(created.record.holdReasons);
         const minibusRequest = notice.minibusNotice === true && !luggageCapacity;
@@ -4432,6 +4533,7 @@ async function preparePaymentRequest(
             ok: true,
             shortNotice: true,
             ...(cardHoldUrl ? { cardHoldUrl } : {}),
+            ...((strictRecord || singleUsePersonalQuote) && cardHoldCheckoutId ? { checkoutId: cardHoldCheckoutId } : {}),
             luggageCapacity,
             holdReasons: created.record.holdReasons ?? [],
             reference: created.record.reference,
@@ -4452,6 +4554,18 @@ async function preparePaymentRequest(
           origin,
         );
       } catch (error) {
+        if (!holdAttemptStarted && (error instanceof ShortNoticeRevisionUnavailable || error instanceof ShortNoticeRevisionConflict)) {
+          if (strictRecord) await closeUnsubmitted();
+          else if (promoReservation) await releasePromoForCheckout(env, promoReservation.key);
+          return json({ error: SHORT_NOTICE_CARD_REQUIRED_MESSAGE, code: "card_hold_not_started" }, 503, origin);
+        }
+        if (strictRecord) {
+          await closeUnsubmitted();
+          return json({ error: holdAttemptStarted
+            ? "We couldn't finish the card authorisation. No booking has been requested. Please contact us before trying again."
+            : SHORT_NOTICE_CARD_REQUIRED_MESSAGE,
+            code: holdAttemptStarted ? "card_hold_uncertain" : "card_hold_not_started" }, holdAttemptStarted ? 502 : 409, origin);
+        }
         if (error instanceof OwnerNoAvailabilityError) {
           return json(
             {
@@ -4630,7 +4744,13 @@ async function preparePaymentRequest(
 
     timing.validation = performance.now() - preparationStarted;
     // An approved short-notice request being paid now: its request hold makes way for this payment.
-    if (shortNoticeReference && booking) await releaseCheckout(env as never, `${shortNoticeReference}-HOLD`, "short-notice approved, paying by link");
+    if (shortNoticeReference && booking) {
+      if (strictShortNoticePayment) {
+        if (!await releaseStrictUnpaidCheckout(env as never, `${shortNoticeReference}-HOLD`, "short-notice approved, paying by link")) {
+          return json({ error: "The original booking time is still being checked. Please try again.", code: "reservation_unavailable" }, 409, origin);
+        }
+      } else await releaseCheckout(env as never, `${shortNoticeReference}-HOLD`, "short-notice approved, paying by link");
+    }
     // Shared reservations (Stage 2c): claim the driver's and vehicle's time before any payment page
     // exists. Off in production until approved; when enforced, no page is created without a claim.
     const reservationRequest = booking
@@ -5483,19 +5603,57 @@ async function recordStripeHoldSafely(
   }
 }
 
-async function releaseShortNoticeHoldForReference(
+export async function releaseShortNoticeHoldForReference(
   env: Env,
   reference: string,
   reason: string,
-): Promise<void> {
-  if (!env.TRACKING_STORE || !reference.trim()) return;
+): Promise<boolean> {
+  if (!env.TRACKING_STORE || !reference.trim()) return false;
   try {
-    const record = await getShortNoticeByReference(env.TRACKING_STORE, reference.trim());
-    if (record?.cardHold) await releaseShortNoticeHold(env.TRACKING_STORE, record, reason);
-    // Shared reservations (Stage 2c): a declined request frees its time.
+    let record = await getShortNoticeByReference(env.TRACKING_STORE, reference.trim());
+    if (!record) return false;
+    const terminal = ["SHORT_NOTICE_DECLINED","SHORT_NOTICE_ALTERNATIVE_DECLINED","SHORT_NOTICE_EXPIRED"].includes(record.status);
+    if (record.cardHoldRequired) {
+      if (record.cardHoldCleanupAt || (record.status === "SHORT_NOTICE_ALTERNATIVE_OFFERED" && record.cardHoldAlternativeCleanupAt)) return true;
+      if (record.cardHold?.capturedAt || (!terminal && record.status !== "SHORT_NOTICE_ALTERNATIVE_OFFERED")) return false;
+      if (record.cardHoldSetupUncertain && !record.cardHold) {
+        const recovered = await recoverStrictHoldSetupPointer(env.TRACKING_STORE, record);
+        if (!recovered) return false;
+        record = recovered;
+      }
+      if (record.cardHold && !record.cardHold.releasedAt) {
+        if (!await releaseShortNoticeHold(env.TRACKING_STORE, record, reason)) return false;
+        const current = await getShortNoticeByReference(env.TRACKING_STORE, reference);
+        if (!current) return false;
+        record = current;
+      }
+      if (record.cardHoldSetupUncertain || record.cardHold?.capturedAt ||
+        (record.cardHold && !record.cardHold.releasedAt)) return false;
+      if (!["SHORT_NOTICE_DECLINED","SHORT_NOTICE_ALTERNATIVE_DECLINED","SHORT_NOTICE_EXPIRED","SHORT_NOTICE_ALTERNATIVE_OFFERED"].includes(record.status)) return false;
+      if (!await releaseStrictUnpaidCheckout(env as never, `${reference.trim()}-HOLD`, `short-notice ${reason}`)) return false;
+      // Alternative offer retains its agreed discount. A protected/unknown
+      // reservation refuses cleanup, so it cannot release the promo either.
+      if (terminal && !record.acceptedAlternativeAt && record.booking.promoCode &&
+          !await releasePromoForCheckout(env, `sn:${reference.trim()}`)) return false;
+      const latest = await getShortNoticeByReference(env.TRACKING_STORE, reference);
+      if (!latest || latest.cardHoldSetupUncertain || latest.cardHold?.capturedAt ||
+        (latest.cardHold && !latest.cardHold.releasedAt)) return false;
+      if (terminal && ["SHORT_NOTICE_DECLINED","SHORT_NOTICE_ALTERNATIVE_DECLINED","SHORT_NOTICE_EXPIRED"].includes(latest.status)) {
+        await saveShortNoticeBooking(env.TRACKING_STORE, {...latest,cardHoldCleanupAt:new Date().toISOString()});
+        return true;
+      }
+      if (latest.status === "SHORT_NOTICE_ALTERNATIVE_OFFERED") {
+        await saveShortNoticeBooking(env.TRACKING_STORE, {...latest,cardHoldAlternativeCleanupAt:new Date().toISOString()});
+        return true;
+      }
+      return false;
+    }
+    if (record.cardHold) await releaseShortNoticeHold(env.TRACKING_STORE, record, reason);
     await releaseCheckout(env as never, `${reference.trim()}-HOLD`, `short-notice ${reason}`);
+    return true;
   } catch (error) {
     console.error("Short-notice hold release failed", reference, error instanceof Error ? error.message : "");
+    return false;
   }
 }
 
@@ -5512,7 +5670,9 @@ async function captureShortNoticeHoldAndConfirm(
   if (!store) return {};
   const record = await getShortNoticeByReference(store, approved.reference);
   const hold = record?.cardHold;
-  if (!record || !hold || hold.releasedAt) return {};
+  const required = Boolean(record?.cardHoldRequired && !record.acceptedAlternativeAt);
+  if (!record || !hold || hold.releasedAt) return required
+    ? { cardHold: "capture_failed", cardHoldError: "Original card hold unavailable" } : {};
   if (!hold.capturedAt && !hold.authorisedAt) {
     // Customer never finished the hold page; close it and use the payment link.
     await releaseShortNoticeHold(store, record, "not_authorised_before_approval");
@@ -5523,7 +5683,31 @@ async function captureShortNoticeHoldAndConfirm(
   }
 
   try {
-    const capture = await captureCheckoutHold(hold.checkoutId);
+    if (required) {
+      const state = await getCheckoutHoldState(hold.checkoutId);
+      if (!requiredShortNoticeHoldMatches(record, state, "authorised") &&
+          !requiredShortNoticeHoldMatches(record, state, "captured")) {
+        return { cardHold: "capture_failed", cardHoldError: "Original full GBP card hold could not be verified" };
+      }
+      if (state.paymentIntentStatus === "requires_capture" &&
+          (!record.paymentExpiresAt || !Number.isFinite(Date.parse(record.paymentExpiresAt)) ||
+            Date.parse(record.paymentExpiresAt) <= Date.now())) {
+        const closed = await releaseShortNoticeHold(store, record, "approved_capture_deadline");
+        return { cardHold: "capture_failed", cardHoldError: closed ? "Card authorisation released at deadline" : "Card authorisation could not be verified before deadline" };
+      }
+      if (record.personalQuoteCode && state.paymentIntentStatus !== "succeeded") {
+        const quote = await getPersonalQuoteByCode(store, record.personalQuoteCode);
+        if (!quote || (quote.singleUse && quote.usedAt && quote.associatedCheckoutId !== hold.checkoutId)) {
+          return { cardHold: "capture_failed", cardHoldError: "This personal quote is no longer available for payment" };
+        }
+      }
+    }
+    const capture = await captureCheckoutHold(hold.checkoutId, required ? {
+      amountGbp: record.amount,
+      matches: (state) => requiredShortNoticeHoldMatches(record, state,
+        state.paymentIntentStatus === "succeeded" ? "captured" : "authorised") &&
+        (state.paymentIntentStatus === "succeeded" || Date.parse(record.paymentExpiresAt ?? "") > Date.now()),
+    } : undefined);
     if (!capture.ok) {
       const latest = (await getShortNoticeByReference(store, record.reference)) ?? record;
       await saveShortNoticeBooking(store, {
@@ -5532,6 +5716,10 @@ async function captureShortNoticeHoldAndConfirm(
         updatedAt: new Date().toISOString(),
       });
       return { cardHold: "capture_failed", cardHoldError: capture.error };
+    }
+
+    if (required && !requiredShortNoticeHoldMatches(record, await getCheckoutHoldState(hold.checkoutId), "captured")) {
+      return { cardHold: "capture_failed", cardHoldError: "Full card capture not confirmed; payment needs review" };
     }
 
     // Bind the hold session as this booking's checkout so the payment gate
@@ -5571,11 +5759,49 @@ async function captureShortNoticeHoldAndConfirm(
   }
 }
 
-setShortNoticeDeadlineRunner(async (rawEnv, reference) => {
+export async function runShortNoticeRecoveryAlarm(rawEnv: unknown, reference: string): Promise<void> {
   const env = rawEnv as Env;
   configureShortNoticeDecisionCoordinator(env.SHORT_NOTICE_DECISION_COORDINATOR);
   await runShortNoticeDeadline(env, reference);
-});
+  if (!env.TRACKING_STORE) return;
+  const record = await getShortNoticeByReference(env.TRACKING_STORE, reference);
+  if (!record?.cardHoldRequired) return;
+  // These request-specific alarms cover an interrupted capture or cleanup
+  // even if a concurrent write lost the global dashboard index entry.
+  if (record.status === "SHORT_NOTICE_APPROVED" && !record.acceptedAlternativeAt && record.cardHold) {
+    const outcome = await captureShortNoticeHoldAndConfirm(env, record);
+    await appendApprovalAudit(env, reference, "capture_alarm", outcome);
+    if (outcome.cardHold === "capture_failed") {
+      const state = await getCheckoutHoldState(record.cardHold.checkoutId);
+      if (state.paymentIntentStatus === "canceled" && checkoutHoldConfirmedUnpaid(state)) {
+        await declineShortNoticeAndRelease(env, internalOwnerRequest(env), { reference, reason: "card_hold_unavailable" });
+      }
+    }
+    const latest = await getShortNoticeByReference(env.TRACKING_STORE, reference);
+    if (latest?.status === "SHORT_NOTICE_APPROVED") {
+      if (!await scheduleShortNoticeDeadline(reference, new Date(Date.now()+5*60_000).toISOString())) throw new Error("Strict hold retry alarm unavailable");
+    }
+  } else if (record.status === "SHORT_NOTICE_ALTERNATIVE_OFFERED" ||
+      ["SHORT_NOTICE_DECLINED","SHORT_NOTICE_ALTERNATIVE_DECLINED","SHORT_NOTICE_EXPIRED"].includes(record.status)) {
+    await releaseShortNoticeHoldForReference(env, reference, "terminal_cleanup");
+    const latest = await getShortNoticeByReference(env.TRACKING_STORE, reference);
+    if (latest && ((latest.status === "SHORT_NOTICE_ALTERNATIVE_OFFERED" && !latest.cardHoldAlternativeCleanupAt) ||
+        (["SHORT_NOTICE_DECLINED","SHORT_NOTICE_ALTERNATIVE_DECLINED","SHORT_NOTICE_EXPIRED"].includes(latest.status) && !latest.cardHoldCleanupAt))) {
+      // No id ever returned by provider: retain original finite slot/promo
+      // TTLs and stop per-reference polling after the 31-minute page lifetime
+      // plus a small grace. Archived cron still recovers a later-known pointer.
+      if (latest.cardHoldSetupUncertain && !latest.cardHold &&
+          Date.now() - Date.parse(latest.cardHoldSetupStartedAt ?? "") > 36 * 60_000) {
+        console.warn("Strict card setup needs provider review; original protection retained");
+        return;
+      }
+      if (!await scheduleShortNoticeDeadline(reference, new Date(Date.now()+5*60_000).toISOString())) throw new Error("Strict hold cleanup alarm unavailable");
+    }
+  } else if (record.status === "SHORT_NOTICE_AWAITING_APPROVAL" && record.shortNoticeExpiresAt) {
+    if (!await scheduleShortNoticeDeadline(reference, record.shortNoticeExpiresAt)) throw new Error("Strict response deadline alarm unavailable");
+  }
+}
+setShortNoticeDeadlineRunner(runShortNoticeRecoveryAlarm);
 
 /**
  * Owner approval → charge the held card → confirm. Shared by the dashboard
@@ -5685,7 +5911,9 @@ async function retryApprovedShortNoticeCaptures(env: Env, now: Date): Promise<vo
   const open = await listOpenShortNoticeBookings(store);
   for (const record of open) {
     const hold = record.cardHold;
-    if (record.status !== "SHORT_NOTICE_APPROVED" || !hold?.authorisedAt || hold.capturedAt || hold.releasedAt) {
+    const required = record.cardHoldRequired && !record.acceptedAlternativeAt;
+    if (record.status !== "SHORT_NOTICE_APPROVED" || !hold?.authorisedAt ||
+        (!required && (hold.capturedAt || hold.releasedAt))) {
       continue;
     }
     try {
@@ -5693,7 +5921,14 @@ async function retryApprovedShortNoticeCaptures(env: Env, now: Date): Promise<vo
       await appendApprovalAudit(env, record.reference, "capture_retry", outcome);
       if (outcome.cardHold === "capture_failed") {
         const approvedMs = new Date(record.approvedAt ?? record.updatedAt).getTime();
-        if (now.getTime() - approvedMs > 30 * 60 * 1000) {
+        if (record.cardHoldRequired && !record.acceptedAlternativeAt) {
+          const state = await getCheckoutHoldState(hold.checkoutId);
+          if (state.paymentIntentStatus === "canceled") {
+            await declineShortNoticeAndRelease(env, internalOwnerRequest(env), {
+              reference: record.reference, reason: "card_hold_unavailable",
+            });
+          }
+        } else if (now.getTime() - approvedMs > 30 * 60 * 1000) {
           await declineShortNoticeAndRelease(env, internalOwnerRequest(env), {
             reference: record.reference,
             reason: "card_capture_failed",
@@ -5811,6 +6046,7 @@ export default {
     // Owner's morning start time (dashboard) for every short-notice / overnight rule.
     await applyOwnerMorningStart(env.TRACKING_STORE);
     const origin = request.headers.get("Origin");
+    try {
     const url = new URL(request.url);
     const route = routePath(url.pathname);
     // A preview copy of the site may look at the live system but never change it.
@@ -7514,28 +7750,66 @@ export default {
       };
       const body = await request.clone().json().catch(() => null) as Record<string, unknown> | null;
       const booking = body?.booking as Record<string, unknown> | undefined;
-      if (!booking || !env.QUOTE_LEAD_COORDINATOR) return timedResponse(await handlePaymentRequest(request, env, origin, ctx, timing));
-      // Stable across double taps, redirect tokens and page reloads. A changed
-      // price/payment method cannot silently reuse or create a second checkout.
-      const identity = [booking.customerEmail, booking.pickupLabel, booking.dropoffLabel,
-        booking.tripDate, booking.tripTime, booking.returnJourney, booking.returnDate,
-        booking.returnTime, booking.vehicle, booking.passengers, booking.suitcases];
-      const digest = await paymentOperationHash({...body, redirectUrl:undefined, supersedesCheckoutId:undefined,
-        booking:{...booking,termsAcceptedAt:Boolean(String(booking.termsAcceptedAt ?? "").trim())}});
+      const snToken = String(body?.shortNoticeToken ?? "").trim();
+      if ((!booking && !snToken) || !env.QUOTE_LEAD_COORDINATOR) return timedResponse(await handlePaymentRequest(request, env, origin, ctx, timing));
       try {
+        // An accepted changed-time payment link resolves its personal quote on the
+        // server. It must use the same single-use key as the original booking code,
+        // even when the locked payment request contains no client booking.
+        const locked = snToken && env.TRACKING_STORE ? await getShortNoticeByToken(env.TRACKING_STORE, snToken) : null;
+        if (snToken && !locked) return timedResponse(json({ error: "Payment link not found." }, 404, origin));
+        const identityBooking = locked?.booking ?? booking;
+        if (!identityBooking) return timedResponse(await handlePaymentRequest(request, env, origin, ctx, timing));
+        const identity = [identityBooking.customerEmail, identityBooking.pickupLabel, identityBooking.dropoffLabel,
+          identityBooking.tripDate, identityBooking.tripTime, identityBooking.returnJourney, identityBooking.returnDate,
+          identityBooking.returnTime, identityBooking.vehicle, identityBooking.passengers, identityBooking.suitcases];
+        const digest = await paymentOperationHash({...body, redirectUrl:undefined, supersedesCheckoutId:undefined,
+          booking:{...identityBooking,termsAcceptedAt:Boolean(String(identityBooking.termsAcceptedAt ?? "").trim())}});
+        const personalCode = normalizePersonalQuoteCode(String(locked?.personalQuoteCode ?? body?.personalQuoteCode ?? ""));
+        const personal = personalCode && env.TRACKING_STORE
+          ? await getPersonalQuoteByCode(env.TRACKING_STORE, personalCode) : null;
+        if (personalCode && !personal) return timedResponse(json({ error: "Personal quote not found." }, 409, origin));
+        const operationIdentity = personal?.singleUse ? ["single-use-personal-quote", personalCode] : identity;
         const {result} = await runPaymentOperation({namespace:env.QUOTE_LEAD_COORDINATOR,
-          key:`payment-create:${await paymentOperationHash(identity)}`,digest,
+          key:`payment-create:${await paymentOperationHash(operationIdentity)}`,digest,
           run:async()=>{const response=await handlePaymentRequest(request,env,origin,ctx,timing); return {status:response.status,body:await response.json() as Record<string,unknown>};},
           // A definite validation rejection made no provider request. Never retry
           // an ambiguous 5xx automatically (the provider may have accepted it).
-          retrySafe:result=>result.body.code === "route_service_unavailable" || (result.status < 500 && !(result.status === 200 && result.body.checkoutId)),
+          retrySafe:result=>result.body.code === "card_hold_not_started" || result.body.code === "route_service_unavailable" || (result.status < 500 && !(result.status === 200 && result.body.checkoutId)),
           // The customer went back to an option they chose earlier: that earlier payment
           // page was closed unpaid when they changed the booking, so make a fresh one.
           closedUnpaid:async result=>{
             const id=String(result.body?.checkoutId ?? "").trim();
             if(!id || !pendingCheckoutStoreConfigured(env.TRACKING_STORE)) return false;
             const earlier=await getPendingCheckout(env.TRACKING_STORE,id);
-            return Boolean(earlier?.supersededAt && !earlier.finalizedAt);
+            if (earlier?.supersededAt && !earlier.finalizedAt) return true;
+            if (earlier?.checkoutKind === "short-notice-hold" && earlier.shortNoticeReference && !earlier.finalizedAt) {
+              const record = await getShortNoticeByReference(env.TRACKING_STORE, earlier.shortNoticeReference);
+              if (!record || (!record.cardHoldRequired && !(personal?.singleUse && normalizePersonalQuoteCode(record.personalQuoteCode ?? "") === personalCode)) ||
+                  record.cardHold?.checkoutId !== id || !record.cardHold.releasedAt) return false;
+              const terminal = ["SHORT_NOTICE_DECLINED","SHORT_NOTICE_ALTERNATIVE_DECLINED","SHORT_NOTICE_EXPIRED"].includes(record.status);
+              const exactAcceptedAlternative = locked?.reference === record.reference &&
+                locked.paymentToken === snToken && record.status === "SHORT_NOTICE_APPROVED" && Boolean(record.acceptedAlternativeAt);
+              // A released original while its alternative is still open/payable is
+              // not permission to reopen the personal code. Only its exact accepted
+              // alternative token can replace that closed hold.
+              if (!terminal && !exactAcceptedAlternative) return false;
+              const state = await getCheckoutHoldState(id);
+              return state.checkoutReference === earlier.checkoutReference && checkoutHoldConfirmedUnpaid(state);
+            }
+            if (personal?.singleUse && earlier && normalizePersonalQuoteCode(earlier.personalQuoteCode ?? "") === personalCode &&
+                !earlier.finalizedAt && !earlier.paymentReference) {
+              // Re-opening the ordinary personal-quote page is safe only after
+              // the exact provider page is known unable to take another payment.
+              if (isStripeCheckoutId(id)) {
+                const state = await getCheckoutHoldState(id);
+                return state.checkoutReference === earlier.checkoutReference && checkoutHoldConfirmedUnpaid(state);
+              }
+              const state = await getSumUpCheckout(env.SUMUP_API_KEY?.trim() ?? "", id);
+              return state.id === id && state.checkout_reference === earlier.checkoutReference && !isSumUpCheckoutPaid(state) &&
+                ["EXPIRED","CANCELED","CANCELLED"].includes(state.status ?? "");
+            }
+            return false;
           },
         });
         return timedResponse(json(result.body,result.status,origin));
@@ -7976,6 +8250,11 @@ export default {
     } catch {
       return json({ error: "Address lookup failed" }, 502, origin);
     }
+    } catch (error) {
+      if (error instanceof ShortNoticeRevisionUnavailable) return json({ error: error.message, code: "short_notice_unavailable" }, 503, origin);
+      if (error instanceof ShortNoticeRevisionConflict) return json({ error: error.message }, 409, origin);
+      throw error;
+    }
   },
 
   async scheduled(event: ScheduledEvent, env: Env, ctx: ExecutionContext): Promise<void> {
@@ -8058,7 +8337,8 @@ export default {
     }
     if (env.TRACKING_STORE && shouldRunShortNoticeExpiryCron(cron)) {
       ctx.waitUntil(
-        processExpiredShortNoticeResponseWindows(env)
+        processExpiredShortNoticeResponseWindows(env, new Date(event.scheduledTime),
+          async (reference) => { await releaseShortNoticeHoldForReference(env, reference, "terminal_cleanup"); })
           .then((result) => {
             if (result.expired > 0 || result.emailed > 0 || result.errors > 0) {
               console.log("Short-notice response expiry cron", JSON.stringify(result));

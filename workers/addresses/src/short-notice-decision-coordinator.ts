@@ -25,7 +25,10 @@ type StoredDecision = { action: ShortNoticeDecisionAction; at: string };
 type ClaimBody = { op: "claim"; action: ShortNoticeDecisionAction; deadlineAt?: string };
 type ReleaseBody = { op: "release"; action: ShortNoticeDecisionAction };
 type ScheduleBody = { op: "schedule"; reference: string; deadlineAt: string };
-type CoordinatorBody = ClaimBody | ReleaseBody | ScheduleBody;
+type StrictRevision = { revision: string; status: string; awaitingCardHold: boolean; deadlineAt?: string };
+type CoordinatorBody = ClaimBody | ReleaseBody | ScheduleBody |
+  { op: "strict-revision-read" } | { op: "strict-revision-save"; expected: string | null; next: StrictRevision; reference?: string; recoveryAt?: number };
+
 
 /** Runs the expiry for one reference when the alarm fires. Set by index.ts. */
 export type DeadlineRunner = (env: unknown, reference: string) => Promise<void>;
@@ -77,7 +80,6 @@ export class ShortNoticeDecisionCoordinator {
   ) {}
 
   async fetch(request: Request): Promise<Response> {
-    await applyOwnerMorningStart(this.env.TRACKING_STORE as KVNamespace | undefined);
     let body: CoordinatorBody;
     try {
       body = (await request.json()) as CoordinatorBody;
@@ -86,6 +88,32 @@ export class ShortNoticeDecisionCoordinator {
     }
     const storage = this.state.storage;
 
+    if (body.op === "strict-revision-read") {
+      const current = await storage.get<StrictRevision>("strictRevision");
+      return Response.json({ current });
+    }
+    if (body.op === "strict-revision-save") {
+      const current = (await storage.get<StrictRevision>("strictRevision")) ?? null;
+      if ((current?.revision ?? null) !== body.expected) return Response.json({ ok: false });
+      if (!body.next?.revision) return Response.json({ ok: false });
+      // The durable object is the authoritative clock at the change of state,
+      // including an authorisation or approval whose external reads ran slowly.
+      if (current?.status === "SHORT_NOTICE_AWAITING_APPROVAL" && body.next.status !== "SHORT_NOTICE_EXPIRED" &&
+        current.deadlineAt && Date.now() >= Date.parse(current.deadlineAt)) {
+        return Response.json({ ok: false, error: SHORT_NOTICE_RESPONSE_EXPIRED_ADMIN_MESSAGE });
+      }
+      // Install the per-request recovery alarm first. If the Worker stops
+      // before the revision pointer commits, the earlier record still wins
+      // and an extra alarm is harmless. No customer data goes into this DO.
+      if (body.reference && Number.isFinite(body.recoveryAt)) {
+        await storage.put("reference", body.reference);
+        await storage.setAlarm(Math.max(Date.now(), body.recoveryAt!));
+      }
+      await storage.put("strictRevision", body.next);
+      return Response.json({ ok: true });
+    }
+
+    await applyOwnerMorningStart(this.env.TRACKING_STORE as KVNamespace | undefined);
     if (body.op === "claim") {
       // No awaits on external I/O between get and put: the object's input
       // gate keeps this read-modify-write atomic.

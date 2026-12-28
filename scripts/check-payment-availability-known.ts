@@ -17,13 +17,14 @@ import { SALOON_VEHICLE } from "../src/lib/vehicle-selection";
 import { AVAILABILITY_UNKNOWN_BODY } from "../workers/addresses/src/availability-known";
 import { saveA2aQuoteRequest } from "../workers/addresses/src/a2a-quote-store";
 import worker from "../workers/addresses/src/index";
+import { REQUIRE_NEW_SHORT_NOTICE_CARD } from "../workers/addresses/src/strict-short-notice-admission";
 import { handleQuoteCalculateRequest } from "../workers/addresses/src/quote-handlers";
 import { BookingReservations, reservationLedger } from "../workers/addresses/src/booking-reservations-do";
 import { createPersonalQuote, getPersonalQuoteReservation } from "../workers/addresses/src/personal-quote-store";
 import { savePaidBookingRecord } from "../workers/addresses/src/paid-booking-store";
 import { defaultSmartOpsState, getSmartOpsState } from "../workers/addresses/src/smart-ops-store";
 import { fictionalCustomer } from "./fixtures/fictional-customers";
-import { isolatedPaymentCoordinator } from "./fixtures/payment-coordinator";
+import { isolatedPaymentCoordinator, isolatedShortNoticeCoordinator } from "./fixtures/payment-coordinator";
 
 const ORIGIN = "https://www.myairporttaxini.co.uk";
 const OWNER = "isolated-owner-key";
@@ -31,7 +32,7 @@ const HOME = { placeId: "test-home", address: "12 Example Street, Belfast BT4 1A
 const customer = fictionalCustomer(0);
 const UNKNOWN = AVAILABILITY_UNKNOWN_BODY.code;
 
-const TIME_REFUSALS = ["smart_availability_unavailable", "owner_no_availability", UNKNOWN, TOO_SOON_BOOKING_CODE, "reservation_unavailable"];
+const TIME_REFUSALS = ["smart_availability_unavailable", "owner_no_availability", UNKNOWN, TOO_SOON_BOOKING_CODE, "reservation_unavailable", "card_hold_not_started"];
 
 type Outcome = "payment page" | "request" | "refused";
 type Back = { date: string; time: string };
@@ -72,7 +73,7 @@ async function main() {
     },
   } as unknown as KVNamespace;
   const env = {
-    TRACKING_STORE: store, QUOTE_LEAD_COORDINATOR: isolatedPaymentCoordinator(), OWNER_ACCESS_KEY: OWNER, GOOGLE_PLACES_API_KEY: "mock", SUMUP_API_KEY: "mock", SUMUP_MERCHANT_CODE: "mock",
+    TRACKING_STORE: store, SHORT_NOTICE_DECISION_COORDINATOR: isolatedShortNoticeCoordinator(), QUOTE_LEAD_COORDINATOR: isolatedPaymentCoordinator(), OWNER_ACCESS_KEY: OWNER, GOOGLE_PLACES_API_KEY: "mock", SUMUP_API_KEY: "mock", SUMUP_MERCHANT_CODE: "mock",
     QUOTE_RECEIPT_SECRET: "isolated-receipt-secret", PUBLIC_SITE_ORIGIN: ORIGIN, RESEND_API_KEY: "mock",
     BOOKING_TO_EMAIL: "owner@example.com", BOOKING_FROM_EMAIL: "bookings@example.com",
   } as never;
@@ -317,7 +318,11 @@ async function main() {
       // The limit of this change, on purpose: a record that is not there is taken as never saved, as before.
       data.delete(record);
       const later = nextTime();
-      assert.equal((await pay(DAY, later, SALOON_VEHICLE, await quoteFor(DAY, later, SALOON_VEHICLE))).outcome, record === RULES ? "payment page" : "request", "the default notice applies");
+      const defaultNotice = await pay(DAY, later, SALOON_VEHICLE, await quoteFor(DAY, later, SALOON_VEHICLE));
+      if (record === RULES) assert.equal(defaultNotice.outcome, "payment page", "default availability still open");
+      else if (REQUIRE_NEW_SHORT_NOTICE_CARD) assert.deepEqual([defaultNotice.outcome, defaultNotice.code], ["refused", "card_hold_not_started"],
+        "default notice still applies, but SumUp-only time-based requests cannot reach owner unheld");
+      else assert.equal(defaultNotice.outcome, "request", "compatibility build keeps the existing default-notice request");
     }
     console.log(`OK  ${damaged.length} kinds of damage refused; a missing record still counts as nothing saved (known limit)`);
 

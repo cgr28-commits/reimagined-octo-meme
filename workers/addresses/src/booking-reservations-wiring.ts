@@ -456,6 +456,27 @@ export async function releaseCheckout(env: ReservationsEnv, reference: string, r
   }
 }
 
+/** Strict-only exact original cleanup. Unlike legacy best-effort release,
+ * a protected/unknown ledger reply is not evidence the slot was released.
+ * A definitely absent leg and an already-released/invalidated leg are safe.
+ */
+export async function releaseStrictUnpaidCheckout(env: ReservationsEnv, reference: string, reason: string, log: Log = defaultLog): Promise<boolean> {
+  if (reservationsMode(env) === "off") return true;
+  const ledger = reservationLedger(env.BOOKING_RESERVATIONS!);
+  let safe = true;
+  for (const leg of LEGS) {
+    try {
+      const result = await ledger.release({ idempotencyKey: checkoutKey(reference, leg) }, reason, { onlyIfUnpaid: true }) as { ok?: boolean; message?: string };
+      if (result?.ok !== true && !(result?.ok === false && result.message === "Reservation not found.")) {
+        safe = false; log("Strict unpaid reservation cleanup refused or uncertain");
+      }
+    } catch {
+      safe = false; log("Strict unpaid reservation cleanup unavailable");
+    }
+  }
+  return safe;
+}
+
 /**
  * Withdrawn Smart Journey checkouts: their payment pages are closed at once so they can't be paid.
  * (If one was paid in the same moment, the payment is honoured and the owner is alerted.)

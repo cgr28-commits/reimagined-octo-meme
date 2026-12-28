@@ -57,6 +57,9 @@ jobs:
         run: |
           npx tsx scripts/check-owner-quiet-hours.ts
           npx tsx scripts/check-short-notice-hold-before-request.ts
+          npx tsx scripts/check-required-short-notice-card.ts
+          npx tsx scripts/check-strict-short-notice-revision-do.ts
+          npx tsx scripts/check-booking-reservations-do.ts
 
   site:
     runs-on: ubuntu-latest
