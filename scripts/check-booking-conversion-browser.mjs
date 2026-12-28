@@ -33,7 +33,7 @@ const baseline=process.env.BASELINE_OUT_DIR ? await serve(process.env.BASELINE_O
 const launch=engine==='chromium'&&process.env.CHROMIUM_EXECUTABLE_PATH?{executablePath:process.env.CHROMIUM_EXECUTABLE_PATH,args:['--no-sandbox','--no-zygote','--single-process','--disable-dev-shm-usage','--use-gl=disabled','--disable-gpu','--disable-software-rasterizer','--disable-webgl','--in-process-gpu','--disable-features=AudioServiceOutOfProcess,IsolateOrigins,site-per-process']}:{};
 const browsers=[];
 const results=[];
-async function quote(url,width,total=68,enabled=true,collection=false,returnTrip=false,classic=false) {
+async function quote(url,width,total=68,enabled=true,collection=false,returnTrip=false,classic=false,airport='BFS') {
  const browser=await ({chromium,webkit}[engine]).launch(launch);browsers.push(browser);
  const context=await browser.newContext({viewport:{width,height:900},isMobile:width<768,hasTouch:width<768,reducedMotion:'reduce',locale:'en-GB',timezoneId:'Europe/London'});
  await skipCookieConsent(context);
@@ -60,7 +60,7 @@ async function quote(url,width,total=68,enabled=true,collection=false,returnTrip
  });
  const page=await context.newPage();
  // Swap control was removed from the homepage; seed collection via previewCollection.
- await page.goto(`${url}/?previewJourney=bfs${collection?'&previewCollection=1':''}${classic?'&mobile=classic':''}`);
+ await page.goto(`${url}/?previewJourney=bfs&previewAirport=${airport}${collection?'&previewCollection=1':''}${classic?'&mobile=classic':''}`);
  await page.waitForFunction((wantCollection)=>{
   const pickup=document.getElementById('pickup')?.value||'';
   return wantCollection ? /Airport|International/i.test(pickup) : pickup.includes('City Hall');
@@ -75,7 +75,9 @@ async function quote(url,width,total=68,enabled=true,collection=false,returnTrip
  const mobile = width < 1200 && !classic;
  const card = page.locator(mobile ? '#quote-results-summary' : '[data-quote-result-card]');
  const price = card.locator(mobile ? '[data-d2-sticky-price] strong' : '[data-quote-result-price] [data-quote-fare-status="ready"]');
- await price.filter({hasText:`£${total}`}).waitFor();
+ // The Dublin fixture exercises reassurance, not an exact fare: the real UI adds its
+ // airport/toll allowance to the mocked vehicle fare. Existing Belfast fare assertions stay exact.
+ await price.filter({hasText:airport==='DUB' ? /£\d+/ : `£${total}`}).waitFor();
  const book = card.getByRole('button',{name:/BOOK THIS TRANSFER|Continue (?:with|to booking)/i});
  await book.waitFor();
  await page.evaluate(async()=>{
@@ -87,6 +89,24 @@ async function quote(url,width,total=68,enabled=true,collection=false,returnTrip
  const included = (mobile || width>=1200) ? page.locator('[data-vehicle-selected-benefits] [data-vehicle-confidence]') : card.locator(width>=1200 ? '[data-results-included]' : '[data-quote-changing-info] [data-quote-reassurance]');
  // The baseline build predates the confidence box; it is only used for size comparisons.
  if(url!==baseline) await included.waitFor();
+ if(url!==baseline && !classic) {
+  for(const [selector,copy] of [
+   ['[data-vehicle-confidence-driver-contact]','Driver contact details provided, normally 24 hours before pickup.'],
+   ['[data-vehicle-confidence-vehicle-amenities]','Complimentary Wi-Fi and phone charging in selected vehicles.'],
+  ]) {
+   const line=included.locator(selector);
+   assert.equal(await line.count(),1,`${width}px: reassurance appears once`);
+   // WebKit may append a layout-only newline to innerText for a block.
+   assert.equal((await line.innerText()).trim(),copy);
+   assert.ok(await line.isVisible());
+   assert.ok(await line.evaluate(el=>{
+    const text=el.querySelector('span');
+    return text && text.scrollWidth<=text.clientWidth+1 &&
+     text.scrollHeight<=text.clientHeight+1 && getComputedStyle(text).whiteSpace!=='nowrap';
+   }),`${width}px: reassurance line must wrap, not clip`);
+  }
+ }
+
  const vehicle = card.locator(mobile ? '[data-vehicle-category][aria-pressed="true"]' : '[data-quote-vehicle-summary]');
  const dimensions = await Promise.all([price, book, vehicle].map(locator=>locator.evaluate(el=>{
   const r=el.getBoundingClientRect(), s=getComputedStyle(el);
@@ -189,6 +209,22 @@ try {
   assert.ok(await q.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   await q.card.screenshot({path:`${output}/${width}-collection.png`});
   await q.context.close();console.log('PASS airport collection',width);
+ }
+ // Dublin differs from Belfast: met in Arrivals on collections, closest permitted terminal point
+ // for the direction actually travelled, and existing tolls/parking still listed.
+ for(const [width,collection,returnTrip] of [[320,false,false],[768,true,false],[1024,false,true],[1280,true,true]]) {
+  const q=await quote(base,width,68,true,collection,returnTrip,false,'DUB');
+  const benefits=await q.included.innerText();
+  assert.equal(benefits.includes('Picked up at the closest permitted point to your Dublin Airport terminal; met in Arrivals'),collection||returnTrip);
+  assert.equal(benefits.includes('Dropped off at the closest permitted point to your Dublin Airport terminal'),!collection||returnTrip);
+  assert.match(benefits,/Road tolls and Dublin Airport (pick-up parking|drop-off)/);
+  for(const line of await q.included.locator('[data-vehicle-confidence-inclusion]').all()) {
+   assert.ok(await line.evaluate(el=>el.scrollWidth<=el.clientWidth+1 &&
+    el.querySelector('span').scrollWidth<=el.querySelector('span').clientWidth+1),`${width}px: airport direction must not overflow`);
+  }
+  assert.ok(await q.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await q.included.screenshot({path:`${output}/${width}-dublin-confidence.png`});
+  await q.context.close();console.log('PASS Dublin reassurance',width);
  }
  // The classic result card also describes an airport collection on the return leg.
  const returnQuote=await quote(base,390,68,true,false,true,true);
