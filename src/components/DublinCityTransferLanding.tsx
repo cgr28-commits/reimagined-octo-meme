@@ -7,6 +7,7 @@ import { LandingPageQuoteCta } from "@/components/LandingPageQuoteCta";
 import HeroSlideshow from "@/components/HeroSlideshow";
 import DriverUpdatesShowcase from "@/components/DriverUpdatesShowcase";
 import FromAirportText from "@/components/FromAirportText";
+import RouteBothWaysLabel from "@/components/RouteBothWaysLabel";
 import OptimizedHeroPicture from "@/components/OptimizedHeroPicture";
 import { SITE } from "@/lib/data";
 import { firstSentence, LANDING_PAGE_MAIN_WITH_QUOTE_HERO_CLASS } from "@/lib/landing-page-layout";
@@ -184,7 +185,7 @@ export default function DublinCityTransferLanding({
             ]}
           />
           <header className="mt-6">
-            <p className="text-sm font-semibold uppercase tracking-wider text-emerald">{page.eyebrow}</p>
+            <p className="text-sm font-semibold uppercase tracking-wider text-emerald"><RouteBothWaysLabel text={page.eyebrow} /></p>
             <p className="mt-5 max-w-3xl text-base leading-relaxed text-white/80 sm:text-lg">{page.intro}</p>
             <div className="mt-6 flex flex-wrap gap-3">
               <LandingPageQuoteCta label="Get a Fixed Quote" />
