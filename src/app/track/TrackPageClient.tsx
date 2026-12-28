@@ -2,6 +2,7 @@
 
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useRef, useState } from "react";
+import MapUnavailable from "@/components/MapUnavailable";
 import Footer from "@/components/Footer";
 import Header from "@/components/Header";
 import type { MapMarker } from "@/components/LiveTrackMap";
@@ -13,7 +14,7 @@ import {
 } from "@/lib/tracking-api";
 import { isDemoTrackToken } from "@/lib/tracking-demo";
 
-const LiveTrackMap = dynamic(() => import("@/components/LiveTrackMap"), {
+const LiveTrackMap = dynamic(() => import("@/components/LiveTrackMap").catch(() => ({ default: () => <MapUnavailable /> })), {
   ssr: false,
   loading: () => (
     <div className="flex h-64 items-center justify-center rounded-xl bg-white/[0.03] text-white/60 sm:h-80">

@@ -4,6 +4,8 @@ import type { BookingDetails } from "@/lib/booking-message";
 import { buildBookingMessage } from "@/lib/booking-message";
 import { resolveBookingsApiUrl } from "@/lib/worker-api";
 import { bookingWithConsentedAdsAttribution } from "@/lib/ads-attribution";
+import { currentQuoteAcquisitionSource } from "@/lib/quote-acquisition-source";
+import { quoteAcquisitionSourceLabel, type QuoteAcquisitionSource } from "../../shared/quote-acquisition-source";
 import { trackBookingRequestSubmitted } from "@/lib/google-ads-client";
 import {
   isValidCapacityPassengerCount,
@@ -60,7 +62,7 @@ function parseBookingValue(label: string | null | undefined): number | undefined
   return Number.isFinite(value) && value > 0 ? value : undefined;
 }
 
-async function submitViaWorker(submission: EnquirySubmission): Promise<WorkerSubmitResult> {
+async function submitViaWorker(submission: EnquirySubmission, acquisitionSource?: QuoteAcquisitionSource): Promise<WorkerSubmitResult> {
   const booking = submission.booking
     ? bookingWithConsentedAdsAttribution(submission.booking)
     : undefined;
@@ -74,6 +76,7 @@ async function submitViaWorker(submission: EnquirySubmission): Promise<WorkerSub
       customerName: submission.customerName,
       message: submission.message,
       sendEmail: submission.sendEmail !== false,
+      acquisitionSource,
       booking,
       tour: submission.tour,
     }),
@@ -283,13 +286,17 @@ export async function submitEnquiryByEmail(
     throw new Error(PUBLIC_MINIBUS_SUITCASE_LIMIT_ERROR);
   }
 
+  // Same consent-aware source as instant quotes, for the existing owner email only.
+  const acquisitionSource = submission.booking && submission.sendEmail !== false
+    ? currentQuoteAcquisitionSource()
+    : undefined;
   const allowFormSubmitFallback = options?.allowFormSubmitFallback ?? true;
   let bookingReference = "";
   let lastError: unknown = null;
 
   if (BOOKINGS_API_URL) {
     try {
-      const workerResult = await submitViaWorker(submission);
+      const workerResult = await submitViaWorker(submission, acquisitionSource);
       bookingReference = workerResult.bookingReference;
       if (workerResult.emailSent) {
         return bookingReference;
@@ -303,16 +310,20 @@ export async function submitEnquiryByEmail(
   }
 
   if (submission.sendEmail !== false) {
+    // The existing backup providers also email the owner, not the customer.
+    const emailSubmission = acquisitionSource === undefined ? submission : {
+      ...submission, message: `Source: ${quoteAcquisitionSourceLabel(acquisitionSource)}\n\n${submission.message}`,
+    };
     const emailAttempts: Array<{ label: string; run: () => Promise<string> }> = [];
 
     if (WEB3FORMS_ACCESS_KEY) {
-      emailAttempts.push({ label: "web3forms", run: () => submitViaWeb3Forms(submission) });
+      emailAttempts.push({ label: "web3forms", run: () => submitViaWeb3Forms(emailSubmission) });
     }
 
     if (allowFormSubmitFallback) {
-      emailAttempts.push({ label: "formsubmit", run: () => submitViaFormSubmit(submission) });
+      emailAttempts.push({ label: "formsubmit", run: () => submitViaFormSubmit(emailSubmission) });
     } else {
-      emailAttempts.push({ label: "formsubmit-ajax", run: () => submitViaFormSubmitAjax(submission) });
+      emailAttempts.push({ label: "formsubmit-ajax", run: () => submitViaFormSubmitAjax(emailSubmission) });
     }
 
     for (const attempt of emailAttempts) {

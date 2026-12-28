@@ -1289,16 +1289,17 @@ console.log("\n=== Airport pre-buffer must not extend a personal block backwards
     airportCode: "BFS",
     isFromAirport: true,
   };
+  // Taken to a DIFFERENT airport first: the usual buffers still refuse it.
   const preceding = evaluateSmartAvailability({
     requested: {
       pickupLabel: "Belfast City Centre",
-      dropoffLabel: "Belfast International Airport",
+      dropoffLabel: "George Best Belfast City Airport",
       pickup: BELFAST,
-      dropoff: BFS,
+      dropoff: BHD,
       tripDate: MONDAY,
       tripTime: "14:00",
       durationMinutes: 25,
-      airportCode: "BFS",
+      airportCode: "BHD",
     },
     occupied: [existingAirport],
     config,
@@ -1311,6 +1312,18 @@ console.log("\n=== Airport pre-buffer must not extend a personal block backwards
       preceding.reason === SMART_OPS_REASON.CONFLICT_POSITIONING_TIME ||
       preceding.reason === SMART_OPS_REASON.CONFLICT_LONG_DISTANCE,
   );
+  // Taken to the SAME airport (owner, 23 Dec 2026): one 15-minute gap from that drop-off to the next landing.
+  const toSameAirport = (tripTime: string) =>
+    evaluateSmartAvailability({
+      requested: { pickupLabel: "Belfast City Centre", dropoffLabel: "Belfast International Airport", pickup: BELFAST, dropoff: BFS, tripDate: MONDAY, tripTime, durationMinutes: 25, airportCode: "BFS" },
+      occupied: [existingAirport],
+      config,
+      searchAlternatives: false,
+    });
+  const landsAt = Number(existingAirport.tripTime.slice(0, 2)) * 60 + Number(existingAirport.tripTime.slice(3));
+  const at = (minutes: number) => `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
+  assert.equal(toSameAirport(at(landsAt - 25 - 15)).available, true, "dropped off 15 minutes before the landing");
+  assert.equal(toSameAirport(at(landsAt - 25 - 14)).available, false, "14 minutes is refused");
   console.log("OK  airport pre-buffer vs personal block");
 }
 
@@ -2425,41 +2438,28 @@ console.log("\n=== Next validation: house, same-airport, sandwich, reverse hop (
     airportCode: "BHD" as const,
     isFromAirport: true,
   };
-  const bhd0813 = evaluateSmartAvailability({
-    requested: { ...sameAirport, tripTime: "08:13" },
-    occupied: [larneAt0700],
-    config,
-    searchAlternatives: false,
-    now,
-  });
-  assert.equal(bhd0813.diagnostics.previousPositioningMinutes, 0);
-  assert.equal(bhd0813.diagnostics.previousPositioningNeededMinutes, 10);
-  assert.equal(bhd0813.diagnostics.earliestReadyAfterPreviousLocal, `${MONDAY}T07:43`);
-  assert.equal(bhd0813.diagnostics.earliestBookablePassengerLocal, `${MONDAY}T08:13`);
-  assert.equal(bhd0813.available, false);
-  assert.equal(bhd0813.reason, SMART_OPS_REASON.CONFLICT_EXISTING_BOOKING);
-  assert.equal(bhd0813.diagnostics.conflictKind, "overlap");
-
-  const bhd0818 = evaluateSmartAvailability({
-    requested: { ...sameAirport, tripTime: "08:18" },
-    occupied: [larneAt0700],
-    config,
-    searchAlternatives: false,
-    now,
-  });
-  assert.equal(bhd0818.diagnostics.proposedOnSiteDeadlineLocal, `${MONDAY}T07:48`);
-  assert.equal(bhd0818.available, true);
-
-  const bhd0817 = evaluateSmartAvailability({
-    requested: { ...sameAirport, tripTime: "08:17" },
-    occupied: [larneAt0700],
-    config,
-    searchAlternatives: false,
-    now,
-  });
-  assert.equal(bhd0817.available, false);
-  assert.equal(bhd0817.reason, SMART_OPS_REASON.CONFLICT_EXISTING_BOOKING);
-  assert.equal(bhd0817.diagnostics.conflictKind, "overlap");
+  // The job there ends 07:33. One 15-minute gap to the landing (owner, 23 Dec 2026): 07:48, not 08:18.
+  const bhdAt = (tripTime: string, gap?: 30) =>
+    evaluateSmartAvailability({
+      requested: { ...sameAirport, tripTime },
+      occupied: [larneAt0700],
+      config: gap ? { ...config, buffers: { ...config.buffers, sameAirportGapMinutes: gap } } : config,
+      searchAlternatives: false,
+      now,
+    });
+  const bhd0748 = bhdAt("07:48");
+  assert.equal(bhd0748.diagnostics.previousPositioningMinutes, 0);
+  assert.equal(bhd0748.diagnostics.previousPositioningNeededMinutes, 15);
+  assert.equal(bhd0748.diagnostics.earliestReadyAfterPreviousLocal, `${MONDAY}T07:48`);
+  assert.equal(bhd0748.diagnostics.earliestBookablePassengerLocal, `${MONDAY}T07:48`);
+  assert.equal(bhd0748.diagnostics.proposedOnSiteDeadlineLocal, `${MONDAY}T07:48`);
+  assert.equal(bhd0748.available, true);
+  const bhd0747 = bhdAt("07:47");
+  assert.equal(bhd0747.available, false);
+  assert.equal(bhd0747.reason, SMART_OPS_REASON.CONFLICT_MINIMUM_TURNAROUND);
+  assert.equal(bhd0747.diagnostics.conflictKind, "turnaround");
+  assert.equal(bhdAt("08:02", 30).available, false, "the owner's own setting is used");
+  assert.equal(bhdAt("08:03", 30).available, true);
 
   // 3. Sandwich: Larne 07:00 and a 10:00 City Centre house job.
   // After-Larne BFS floor remains 08:52. Proposed operational end is pickup+45,
@@ -2596,7 +2596,7 @@ console.log("\n=== Next validation: house, same-airport, sandwich, reverse hop (
   assert.equal(nextDay.diagnostics.sameCalendarDayAsNext, null);
 
   console.log(
-    "OK  house 07:57/07:56; same-airport overlap 08:18/08:17; sandwich 08:52–09:15; reverse 07:09/07:08; next day open",
+    "OK  house 07:57/07:56; same-airport gap 07:48/07:47; sandwich 08:52–09:15; reverse 07:09/07:08; next day open",
   );
 }
 

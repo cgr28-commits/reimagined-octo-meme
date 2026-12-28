@@ -67,7 +67,32 @@ const PROTECTED: Array<[string, string]> = [
   // Owner approval 21 Dec 2026 (#1290, private transfer wording C1): the instant price label becomes
   // PRIVATE_TRANSFER_PRICE_LABEL and one privateTransferNote prop is passed to QuoteResultShowcase (one import).
   // Wording only. No tracking, attribution, conversion, pricing, payment or golf changes.
-  ["src/components/QuoteCard.tsx", "4624932a37d3758daa420b65aa345d45eff423550a35e83c326a216b0a2171a9"],
+  // Owner approval 22 Dec 2026 (#1308, Smart Journey fare on the quote screen): the server's signed Smart Journey
+  // offer is shown before Book and carried, once chosen, through every total to payment (the amount sent is the
+  // server-checked fare, as before). Back from a payment page offers that same page again (same journey, and for a
+  // Smart Journey page the same fare and time, within its 30-minute window), and the payment buttons work again after
+  // the browser's back-forward cache. No tracking, attribution, conversion, pricing rule or golf changes;
+  // scripts/check-smart-journey-offer-browser.mjs and check-open-checkout-journey assert it.
+  // Owner request 23 Dec 2026 (taken collection time; go-live approved by Colin 23 Dec): the message names the next time the
+  // whole booking fits and its button opens the outward or return time box. No Ads, golf, tracking or fare code changed;
+  // scripts/check-choose-another-time-browser.mjs asserts it.
+  // Owner request 25 Dec 2026 ("can we make it less jumpy", the booking bar on the phone and tablet quote screen;
+  // go-live needs Colin's approval): the fare already held for a newly picked vehicle is restored before the screen
+  // is drawn (a small useLayoutEffect added ahead of the displayed-fare effect, which is itself unchanged, so the
+  // price and button no longer flash "Calculating…" on each change of vehicle), the bar carries
+  // data-d2-sticky-state for its stylesheet, and the Save my quote row keeps its
+  // place, invisible and switched off, while there is no price to save. Display only: the same fares, requests and
+  // save-quote handler; no tracking, attribution, conversion, pricing, payment or golf changes;
+  // scripts/check-quote-vehicle-fare-refresh.ts asserts it.
+  // Owner instruction 25 Dec 2026 (Meet & Greet charged on top of the standard quoted fare; prepared for review, merge
+  // needs Colin's approval): the checkout summary shows the airport charge and Meet & Greet on a line each, and the
+  // access summary text names both amounts. Display only: the amounts come from the shared calculator
+  // (shared/meet-greet.ts). No Ads, golf, tracking or payment code changed; scripts/check-meet-greet-on-top.ts asserts it.
+  // Owner, 27 Dec 2026: Dublin physical lead-time safety signal; prevents the short-notice UI
+  // exemption from overriding a hard positioning refusal. No pricing/payment/Ads/tracking changes.
+  // #1359: explicit verified later-pickup search only; retain every payment gate.
+  // Owner, 27 Dec 2026: saved-quote result/checkout labels and hints only; saving, booking, and tracking unchanged.
+  ["src/components/QuoteCard.tsx", "4c7014a523949eca5fc497b3d95a1bb2f722a96ee520e5576d5920376c5c9068"],
   // Email migration stage 3 (owner order, 8 Dec 2026: branded paid confirmations): one routing hook
   // around the existing customer confirmation send, plus two imports. No tracking, pricing,
   // payment or Ads code changed; scripts/check-paid-confirmation.ts asserts the hook.

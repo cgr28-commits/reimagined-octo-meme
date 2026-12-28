@@ -10,7 +10,7 @@
  * - a quote tool page stops rendering <DriverUpdatesShowcase />, renders it more than once, puts it
  *   above the quote hero (HeroSlideshow), or puts a photo band (LandingHeroMedia) between the two;
  * - a new page or template uses the quote hero without being listed here (so it cannot go live
- *   without the showcase), or a page held back for an owner decision starts showing it;
+ *   without the showcase);
  * - the showcase is imported by a page on the excluded list;
  * - a second copy of the showcase is made (the heading or the review quote appears outside the
  *   shared component), or the showcase starts promising automatic GPS tracking.
@@ -43,20 +43,18 @@ const PAGES_WITH_SHOWCASE = [
   "src/app/belfast-cruise-terminal-transfers/page.tsx",
   "src/app/belfast-grand-central-station-taxi/page.tsx",
   "src/app/transfers/[slug]/page.tsx",
+  "src/app/transfers/business-class-dublin-airport/page.tsx",
   "src/components/CorkTransferLanding.tsx",
   "src/components/DerryTransferLanding.tsx",
   "src/components/DublinCityTransferLanding.tsx",
   "src/components/VitoGroupLanding.tsx",
 ];
 
-/**
- * Quote tool pages held back for an owner decision. Business Class Dublin Airport: the showcase's
- * example "driver assigned" email names a standard car, and the owner's rule for that page is no
- * make or model (9 Dec 2026). Do not add the showcase there until he says so.
- */
-const QUOTE_PAGES_WITHOUT_SHOWCASE = ["src/app/transfers/business-class-dublin-airport/page.tsx"];
+/** Business Class uses the same component with an illustrative executive vehicle and no make/model. */
+const EXECUTIVE_PAGE = "src/app/transfers/business-class-dublin-airport/page.tsx";
+const EXECUTIVE_TAG = "<DriverUpdatesShowcase executiveExample />";
 
-/** The quote hero component itself. Every other file that renders it must be listed above, held back or excluded below. */
+/** The quote hero component itself. Every other file that renders it must be listed above, or excluded below. */
 const QUOTE_HERO_COMPONENT = "src/components/HeroSlideshow.tsx";
 
 /** Booking steps, payment, confirmation, admin and legal pages: never show the showcase. */
@@ -95,12 +93,14 @@ function walk(dir: string, out: string[] = []): string[] {
 
 for (const page of PAGES_WITH_SHOWCASE) {
   const source = read(page);
-  const count = source.split(TAG).length - 1;
+  const tag = page === EXECUTIVE_PAGE ? EXECUTIVE_TAG : TAG;
+  const count = (source.match(/<DriverUpdatesShowcase\b/g) ?? []).length;
+  assert.ok(source.includes(tag), `${page}: correct shared showcase variant`);
   assert.equal(count, 1, `${page}: showcase rendered ${count} times (expected exactly once)`);
   assert.match(source, /import DriverUpdatesShowcase from "@\/components\/DriverUpdatesShowcase";/, `${page}: imports the shared component`);
   // Below every quote hero in the file (the Belfast and Dublin city template renders one of two).
   const hero = source.lastIndexOf("<HeroSlideshow");
-  const showcase = source.indexOf(TAG);
+  const showcase = source.indexOf(tag);
   assert.ok(hero >= 0 && hero < showcase, `${page}: showcase sits below the quote hero`);
   // Directly under the quote tool: the page's photo band (if it has one) comes after the showcase.
   assert.ok(!source.slice(hero, showcase).includes("<LandingHeroMedia"), `${page}: a photo band sits between the quote tool and the showcase`);
@@ -115,18 +115,14 @@ const heroUsers = walk(join(root, "src"))
   .filter((rel) => rel !== QUOTE_HERO_COMPONENT && /<HeroSlideshow\b/.test(read(rel)));
 for (const rel of heroUsers) {
   assert.ok(
-    PAGES_WITH_SHOWCASE.includes(rel) || QUOTE_PAGES_WITHOUT_SHOWCASE.includes(rel) || excluded(rel),
+    PAGES_WITH_SHOWCASE.includes(rel) || excluded(rel),
     `${rel}: renders the quote hero but is not listed in PAGES_WITH_SHOWCASE. Add <DriverUpdatesShowcase /> below its quote hero and list it here.`,
   );
-}
-for (const page of QUOTE_PAGES_WITHOUT_SHOWCASE) {
-  assert.ok(heroUsers.includes(page), `${page}: held back as a quote tool page but no longer renders the quote hero`);
-  assert.ok(!read(page).includes("DriverUpdatesShowcase"), `${page}: held back for an owner decision, so the showcase must not appear here yet`);
 }
 for (const page of PAGES_WITH_SHOWCASE) {
   assert.ok(heroUsers.includes(page), `${page}: listed as a quote tool page but no longer renders the quote hero`);
 }
-console.log(`OK  every quote hero page is covered (${PAGES_WITH_SHOWCASE.length} templates with the showcase, ${QUOTE_PAGES_WITHOUT_SHOWCASE.length} held back for an owner decision)`);
+console.log(`OK  every quote hero page is covered (${PAGES_WITH_SHOWCASE.length} templates with the showcase)`);
 
 for (const dir of EXCLUDED_DIRS) {
   for (const file of walk(join(root, dir))) {
@@ -147,6 +143,7 @@ for (const file of walk(join(root, "src"))) {
 console.log("OK  single shared component (no copies)");
 
 // Live location stays optional; no automatic GPS tracking promise.
+assert.match(component, /executiveExample \? "Executive vehicle" : "Blue Skoda Superb"/, "Business Class example is generic, standard example unchanged");
 assert.match(component, /Optional WhatsApp live location/);
 assert.match(component, /if they share it/);
 assert.ok(!/\bGPS\b|automatic(ally)? track/i.test(component.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "")), "showcase copy must not promise GPS or automatic tracking");

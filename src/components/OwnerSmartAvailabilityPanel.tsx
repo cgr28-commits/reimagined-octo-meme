@@ -7,7 +7,6 @@ import {
   compactUnavailableRuleLabel,
   describeUnavailableDate,
   describeUntilEndLocal,
-  resolveCurrentAvailabilityStatus,
   selectActiveUnavailableRules,
   smartAvailabilityEffect,
   untilShortcutEndLocal,
@@ -18,6 +17,7 @@ import {
   type UntilShortcutId,
 } from "../../shared/smart-availability";
 import { DEFAULT_SMART_OPS_CONFIG, type SmartOpsConfig } from "../../shared/smart-ops-config";
+import { SAME_AIRPORT_GAP_CHOICES } from "../../shared/same-airport-handover";
 import { lockedFeaturesCaption } from "@/lib/locked-features-caption";
 import {
   customerAvailabilityMessage,
@@ -27,16 +27,18 @@ import {
 } from "../../shared/smart-conflict";
 import { addDaysYmd, londonYmd } from "../../shared/upcoming-jobs";
 import { fetchOwnerPaidBookings } from "@/lib/paid-bookings-api";
-import { fetchBookingSettings, type BookingSettings, type UnavailablePeriodSummary } from "@/lib/short-notice-api";
 import OwnerShortNoticePanel from "@/components/OwnerShortNoticePanel";
+import OwnerAvailabilitySummary, { OWNER_AVAILABILITY_CARD_TONE } from "@/components/OwnerAvailabilitySummary";
+import {
+  OWNER_AVAILABILITY_SCOPE_NOTE,
+  OWNER_AVAILABILITY_VEHICLE_BLOCKS_NOTE,
+} from "@/lib/owner-vehicle-availability";
+import { useOwnerAvailabilityStatus } from "@/lib/use-owner-availability-status";
 import {
   evaluateSmartOpsTest,
   fetchSmartOpsCalendar,
-  fetchSmartOpsState,
   saveSmartOpsAction,
-  type SmartOpsState,
 } from "@/lib/smart-ops-api";
-import type { SmartShadowRecord } from "../../shared/smart-shadow";
 
 type OwnerSmartAvailabilityPanelProps = {
   ownerKey: string;
@@ -85,8 +87,16 @@ function ruleById(rules: SmartAvailabilityRule[] | undefined, id?: string) {
 
 export default function OwnerSmartAvailabilityPanel({ ownerKey }: OwnerSmartAvailabilityPanelProps) {
   const today = londonYmd();
-  const [state, setState] = useState<SmartOpsState | null>(null);
-  const [shadow, setShadow] = useState<SmartShadowRecord[]>([]);
+  // Loaded, refreshed and worked out in one place, shared with the "Booking status" card on the Jobs tab.
+  const {
+    smart: state,
+    shadow,
+    view: availability,
+    now,
+    loadError,
+    applySmart: setState,
+    applySettings: onLegacySettings,
+  } = useOwnerAvailabilityStatus(ownerKey);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
@@ -94,7 +104,6 @@ export default function OwnerSmartAvailabilityPanel({ ownerKey }: OwnerSmartAvai
   const [focusDay, setFocusDay] = useState(today);
   const [calendar, setCalendar] = useState<CalendarState | null>(null);
   const [form, setForm] = useState<UnavailableTimeForm>(() => emptyForm(today));
-  const [legacyPeriods, setLegacyPeriods] = useState<UnavailablePeriodSummary[]>([]);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [scheduleOpen, setScheduleOpen] = useState(false);
   const [untilOpen, setUntilOpen] = useState(false);
@@ -113,22 +122,6 @@ export default function OwnerSmartAvailabilityPanel({ ownerKey }: OwnerSmartAvai
   const config = state?.config || DEFAULT_SMART_OPS_CONFIG;
   const bookingClash = config.bookingClash ?? DEFAULT_SMART_OPS_CONFIG.bookingClash;
   const rules = state?.rules || [];
-  const [nowMs, setNowMs] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = window.setInterval(() => setNowMs(Date.now()), 30_000);
-    return () => window.clearInterval(timer);
-  }, []);
-  const now = useMemo(() => new Date(nowMs), [nowMs]);
-  const currentStatus = useMemo(
-    () =>
-      resolveCurrentAvailabilityStatus({
-        rules,
-        exceptions: state?.exceptions,
-        legacyPeriods,
-        now,
-      }),
-    [rules, state?.exceptions, legacyPeriods, now],
-  );
   const activeRules = useMemo(
     () =>
       selectActiveUnavailableRules(rules, now).sort((a, b) => {
@@ -158,20 +151,6 @@ export default function OwnerSmartAvailabilityPanel({ ownerKey }: OwnerSmartAvai
     return groups;
   }, [activeRules, today]);
 
-  const onLegacySettings = useCallback((settings: BookingSettings) => {
-    setLegacyPeriods(settings.unavailablePeriods || []);
-  }, []);
-
-  const load = useCallback(async () => {
-    const [result, settings] = await Promise.all([
-      fetchSmartOpsState(ownerKey),
-      fetchBookingSettings(ownerKey).catch(() => null),
-    ]);
-    setState(result.state);
-    setShadow(result.shadow || []);
-    setLegacyPeriods(settings?.unavailablePeriods || []);
-  }, [ownerKey]);
-
   const loadCalendar = useCallback(async () => {
     const from = focusDay;
     const to = view === "day" ? focusDay : addDaysYmd(focusDay, 6);
@@ -184,10 +163,6 @@ export default function OwnerSmartAvailabilityPanel({ ownerKey }: OwnerSmartAvai
       unavailable: result.unavailable || [],
     });
   }, [ownerKey, view, focusDay]);
-
-  useEffect(() => {
-    void load().catch((err) => setError(err instanceof Error ? err.message : "Could not load"));
-  }, [load]);
 
   useEffect(() => {
     if (!state) return;
@@ -265,39 +240,24 @@ export default function OwnerSmartAvailabilityPanel({ ownerKey }: OwnerSmartAvai
   return (
     <section className="mb-10 w-full min-w-0 max-w-full space-y-4" data-owner-smart-ops>
       <div
-        className={`rounded-2xl border p-4 sm:p-5 ${
-          currentStatus.state === "request_only"
-            ? "border-amber-300/40 bg-amber-500/10"
-            : currentStatus.available
-              ? "border-emerald/40 bg-emerald/10"
-              : "border-red-400/40 bg-red-500/10"
-        }`}
+        className={`rounded-2xl border p-4 sm:p-5 ${OWNER_AVAILABILITY_CARD_TONE[availability.overall]}`}
         data-owner-availability-status
-        data-availability-state={currentStatus.state}
+        data-availability-state={availability.overall}
       >
-        <h2 className="text-lg font-bold text-white">Availability</h2>
-        <p
-          className={`mt-3 text-xl font-extrabold tracking-tight sm:text-2xl ${
-            currentStatus.state === "request_only"
-              ? "text-amber-100"
-              : currentStatus.available
-                ? "text-emerald"
-                : "text-red-100"
-          }`}
-        >
-          {currentStatus.state === "request_only"
-            ? `🟠 ${currentStatus.headline}`
-            : currentStatus.available
-              ? "🟢 AVAILABLE NOW"
-              : `🔴 ${currentStatus.headline}`}
-        </p>
-        <p className="mt-1 text-sm text-white/70">{currentStatus.detail}</p>
-        {error ? (
-          <p className="mt-3 rounded-xl border border-red-400/30 bg-red-500/10 px-3 py-2 text-sm text-red-100">
-            {error}
+        <h2 className="mb-3 text-lg font-bold text-white">Availability</h2>
+        <OwnerAvailabilitySummary overview={availability} />
+        {availability.vehicles.length && availability.overall !== "unconfirmed" ? (
+          <p className="mt-2 text-xs text-white/55 text-pretty">
+            {OWNER_AVAILABILITY_SCOPE_NOTE}
+            {availability.vehicleOnlyRestriction ? ` ${OWNER_AVAILABILITY_VEHICLE_BLOCKS_NOTE}` : ""}
           </p>
         ) : null}
-        {message ? <p className="mt-3 text-sm text-emerald-light">{message}</p> : null}
+        {error || loadError ? (
+          <p className="mt-3 rounded-xl border border-red-400/30 bg-red-500/10 px-3 py-2 text-sm text-red-100 [html[data-mobile-light]_&]:!text-[#b42318]">
+            {error || loadError}
+          </p>
+        ) : null}
+        {message ? <p className="mt-3 text-sm text-emerald-light [html[data-mobile-light]_&]:!text-[#17692a]">{message}</p> : null}
       </div>
 
       <div className="rounded-2xl border border-white/10 bg-navy/70 p-4">
@@ -314,7 +274,9 @@ export default function OwnerSmartAvailabilityPanel({ ownerKey }: OwnerSmartAvai
               {
                 label: "Available now",
                 action: () => run("available_now"),
-                emphasize: currentStatus.state === "unavailable",
+                // "Available now" ends his own active blocks. It cannot lift a 7-Seater or Business
+                // Class block, so it is only picked out when his own diary is the one that is closed.
+                emphasize: availability.ownerDiaryState === "unavailable",
               },
             ] as const
           ).map((item) => (
@@ -1161,6 +1123,30 @@ export default function OwnerSmartAvailabilityPanel({ ownerKey }: OwnerSmartAvai
               <option value={15}>15 minutes</option>
               <option value={20}>20 minutes</option>
             </select>
+          </label>
+          <label className="text-xs text-white/50">
+            Same-airport gap
+            <select
+              value={config.buffers.sameAirportGapMinutes}
+              onChange={(event) =>
+                void saveSettings({
+                  buffers: {
+                    ...config.buffers,
+                    sameAirportGapMinutes: Number(event.target.value) as SmartOpsConfig["buffers"]["sameAirportGapMinutes"],
+                  },
+                })
+              }
+              className={fieldClass}
+              data-same-airport-gap
+            >
+              {SAME_AIRPORT_GAP_CHOICES.map((minutes) => (
+                <option key={minutes} value={minutes}>{minutes} minutes</option>
+              ))}
+            </select>
+            <span className="mt-1 block text-white/60">
+              When one job ends at the airport the next customer lands at: the time kept from your drop-off to their landing.
+              It replaces the other buffers for that pair of jobs.
+            </span>
           </label>
         </div>
       </details>

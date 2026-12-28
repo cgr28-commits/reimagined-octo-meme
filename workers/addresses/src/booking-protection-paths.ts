@@ -855,7 +855,7 @@ export async function protectEventJourneys(
           {
             idempotencyKey: `chk:${checkoutReference}:${j.leg}`,
             paymentReference: j.paymentReference,
-            fallback: { idempotencyKey: `paid:${j.paymentReference}:outbound:${claim.startMs}`, kind: "booking", driver: claim.driver, vehicle: claim.vehicle, startMs: claim.startMs, endMs: claim.endMs },
+            fallback: { idempotencyKey: `paid:${j.paymentReference}:outbound:${claim.startMs}`, kind: "booking", driver: claim.driver, vehicle: claim.vehicle, startMs: claim.startMs, endMs: claim.endMs, handover: claim.handover },
           },
           "time paid for by an event booking",
           log,

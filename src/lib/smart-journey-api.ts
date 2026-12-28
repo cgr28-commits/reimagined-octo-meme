@@ -18,7 +18,7 @@ import type {
   SjStoredChoice,
   SjStoredPlace,
 } from "../../shared/smart-journey-records";
-import type { SjNoOffer, SjPricedOffer, SjPricingOverride, SjPricingSettings, SjVehicleClass } from "../../shared/smart-journey-pricing";
+import type { SjNoOffer, SjPricedOffer, SjPricingOverride, SjPricingSettings, SjOnwardSettings, SjVehicleClass } from "../../shared/smart-journey-pricing";
 import { resolveWorkerBaseUrl } from "@/lib/worker-api";
 
 export type { SmartJourneySettings, SjPlace, SjRoute, SjCommitment, SjDayTotals, SjMovementChoice, SjSegment };
@@ -95,12 +95,15 @@ export type SjEnquiryInput = {
 
 export type SjRouteSketch = { points: [number, number][]; source: "road" | "straight_line_estimate" };
 
-export type { SjPricingSettings, SjPricingOverride, SjPricedOffer, SjVehicleClass };
+export type { SjPricingSettings, SjOnwardSettings, SjPricingOverride, SjPricedOffer, SjVehicleClass };
 
 export type SjPricingResponse = {
   version: number;
   settings: SjPricingSettings;
   overrides: Record<string, SjPricingOverride>;
+  /** Onward fares: their own switch and figures (22 Dec 2026). */
+  onward?: SjOnwardSettings;
+  onwardDefaults?: SjOnwardSettings;
   defaults?: SjPricingSettings;
   vehicles?: Record<SjVehicleClass, string>;
 };
@@ -126,6 +129,8 @@ export type SjPricingPreview = {
   offer: (SjPricedOffer & { movementId: string; driveKey: string | null; pickupMs: number | null; shiftMinutes: number | null }) | null;
   reason: string | null;
   candidates: SjPricingCandidate[];
+  /** The onward fare for this journey, on or off (22 Dec 2026). */
+  onward?: { enabled: boolean; offer: SjPricedOffer | null; reason: string | null; explanation: string[]; fit: { reasons: string[]; roiReturn: boolean; fullCostMiles: number } | null };
   note: string;
 };
 
@@ -207,7 +212,7 @@ export const smartJourneyApi = {
   activationStatus: (k: string) => callRoot<SjActivationStatus>("/owner/reservations/activation", k),
   activate: (k: string, dryRun: boolean) => callRoot<SjActivationReport>("/owner/reservations/activation", k, { method: "POST", body: { dryRun } }),
   pricing: (k: string) => call<SjPricingResponse>("pricing", k),
-  savePricing: (k: string, body: { settings?: Partial<SjPricingSettings>; override?: SjOverrideInput; ifVersion?: number }) =>
+  savePricing: (k: string, body: { settings?: Partial<SjPricingSettings>; onward?: Partial<SjOnwardSettings>; override?: SjOverrideInput; ifVersion?: number }) =>
     call<SjPricingResponse>("pricing", k, { method: "POST", body }),
   pricingPreview: (k: string, body: SjEnquiryInput & { vehicle: SjVehicleClass; passengers: number; suitcases: number; normalFareGbp?: number; airportChargesGbp?: number }) =>
     call<SjPricingPreview>("pricing/preview", k, { method: "POST", body }),

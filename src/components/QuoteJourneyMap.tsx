@@ -2,8 +2,9 @@
 
 import dynamic from "next/dynamic";
 import { useState } from "react";
+import MapUnavailable from "@/components/MapUnavailable";
 
-const TripMapView = dynamic(() => import("@/components/TripMapView"), {
+const TripMapView = dynamic(() => import("@/components/TripMapView").catch(() => MapUnavailable), {
   ssr: false,
   loading: () => (
     <div className="flex h-[280px] items-center justify-center">

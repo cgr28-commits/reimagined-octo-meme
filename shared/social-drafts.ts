@@ -85,8 +85,8 @@ const BUSINESS: Words[] = [
     body: "Two hours in the back of a premium vehicle is time to prepare, make calls or switch off.\n\nOur Business Class transfers run door to door between Belfast and Dublin, at a price fixed before you travel." },
 ];
 const GOLF: Words[] = [
-  { title: "Golf transfers", kicker: "Golf transfers", heading: "Clubs, bags and the first tee", rows: ["Room planned for your clubs", "Airport, hotel and course", "Personal quote for your group"], photo: "portrush", tags: ["#GolfNorthernIreland", "#GolfTravel"],
-    body: "Bringing a group over to play? Tell us your courses, dates and how many sets of clubs, and our team will plan the transfers around your tee times.\n\nAirport to hotel, hotel to course and back again, with space for the clubs." },
+  { title: "Golf transfers", kicker: "Golf transfers", heading: "Clubs, bags and the first tee", rows: ["Tell us about your golf bags", "Airport, hotel and course", "Personal quote for your group"], photo: "portrush", tags: ["#GolfNorthernIreland", "#GolfTravel"],
+    body: "Bringing a group over to play? Tell us your courses and dates, and how many golf bags, suitcases and passengers are travelling so we can confirm suitable transport arrangements before booking.\n\nAirport to hotel, hotel to course and back again, planned around your tee times." },
   { title: "Golf trip planning", kicker: "Golf transfers", heading: "You book the tee times", rows: ["We plan the driving", "One team for the whole trip", "Enquire online"], photo: "portrush", tags: ["#GolfNorthernIreland", "#GolfTravel"],
     body: "You sort the tee times. We’ll sort the driving.\n\nSend us your golf itinerary and we’ll come back with a personal quote covering airport, hotel and course transfers for your group." },
 ];
@@ -109,8 +109,8 @@ const SEASONS: Record<SeasonId, Words[]> = {
   ],
   spring: [{ title: "Spring breaks", kicker: "Spring breaks", heading: "Spring city break?", rows: ["Door to door to the airport", "Fixed price when you book", "Driver arranged in advance"], photo: "dublin-airport", tags: ["#CityBreak"],
     body: "Lighter evenings and a city break to look forward to.\n\nBook your airport transfer now and it’s one less thing to think about: door to door, with your price fixed in advance." }],
-  summer: [{ title: "Summer holidays", kicker: "Summer holidays", heading: "The holiday starts at your door", rows: ["Space for the family’s cases", "Fixed price when you book", "Return pickup with flight monitoring"], photo: "belfast-lough", tags: ["#SummerHolidays"],
-    body: "No airport parking and no early-morning juggling of cases.\n\nWe’ll collect you from the door and be there when you land again. Tell us how many cases you have and we’ll match the vehicle." }],
+  summer: [{ title: "Summer holidays", kicker: "Summer holidays", heading: "The holiday starts at your door", rows: ["Tell us how many cases you have", "Fixed price when you book", "Return pickup with flight monitoring"], photo: "belfast-lough", tags: ["#SummerHolidays"],
+    body: "No airport parking and no early-morning juggling of cases.\n\nWe’ll collect you from the door and be there when you land again. Tell us how many suitcases and passengers are travelling so we can confirm suitable transport arrangements before booking." }],
   "half-term": [{ title: "Half-term", kicker: "Half-term travel", heading: "Away for half-term?", rows: ["Family airport transfers", "Fixed price when you book", "Flight monitored on the way home"], photo: "belfast-lough", tags: ["#HalfTerm"],
     body: "Half-term flights mean busy airports. Arrange the transfer early and the journey there is sorted.\n\nTell us about any child seats when you book and our team will come back to you." }],
   autumn: [{ title: "Autumn breaks", kicker: "Autumn breaks", heading: "One more trip this year?", rows: ["Belfast and Dublin airports", "Fixed price when you book", "Driver arranged in advance"], photo: "causeway", tags: ["#AutumnBreak"],

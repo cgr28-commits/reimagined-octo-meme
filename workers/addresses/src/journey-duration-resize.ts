@@ -150,7 +150,7 @@ export async function handleJourneyDurationResize(request: Request, env: Env, de
       row.outcome = "would_resize";
       continue;
     }
-    const done = await alignBookingEntry(env, { entryId: entry.id, paymentReference: booking.paymentReference, driver: claim.driver, vehicle: claim.vehicle, startMs: claim.startMs, endMs: claim.endMs });
+    const done = await alignBookingEntry(env, { entryId: entry.id, paymentReference: booking.paymentReference, driver: claim.driver, vehicle: claim.vehicle, startMs: claim.startMs, endMs: claim.endMs, handover: claim.handover });
     // Proved by reading the ledger back: exactly one entry for this journey, holding exactly the booking's time.
     const after = await entriesOf();
     const proved = !!after && after.length === 1 && after[0].id === entry.id && after[0].startMs === claim.startMs && after[0].endMs === claim.endMs;

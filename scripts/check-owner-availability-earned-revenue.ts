@@ -477,7 +477,10 @@ console.log("\n=== Stale agreed amount / snapshot 47+47 must not win over £129.
 console.log("\n=== UI wiring ===");
 {
   const panel = read("src/components/OwnerSmartAvailabilityPanel.tsx");
-  assert.match(panel, /AVAILABLE NOW/);
+  // The headline is drawn by the summary the page shares with the Jobs card (26 Dec 2026).
+  assert.match(panel, /<OwnerAvailabilitySummary overview=\{availability\} \/>/);
+  assert.match(read("src/components/OwnerAvailabilitySummary.tsx"), /\{icon\} \{overview\.headline\}/);
+  assert.match(read("src/lib/owner-vehicle-availability.ts"), /OWNER_AVAILABILITY_ALL_AVAILABLE_HEADLINE = "AVAILABLE NOW"/);
   assert.match(panel, /Until…/);
   assert.match(panel, /Rest of today/);
   assert.match(panel, /Available now/);

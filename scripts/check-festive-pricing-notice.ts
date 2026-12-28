@@ -1,8 +1,8 @@
 /**
  * Holiday pricing notices (owner requests, 18 Dec 2026). Display only.
  *
- * A. Notices: Festive Holiday Pricing on 24, 25, 26, 31 December and 1 January; St Patrick's Day
- *    Pricing on 17 March; any year; on a return booking when either leg is on one of those dates.
+ * A. Owner instruction 28 Dec: no customer festive notice or reminder on Christmas/New Year;
+ *    retain St Patrick's Day notice and holiday calendar classification, any year and both legs.
  * B. Pricing as LIVE on 18 Dec 2026 (copy of /pricing/public: Christmas 100% 24–27 Dec, New Year
  *    100% 30 Dec–1 Jan, 14% every hour and weekend). Records today's behaviour, including the
  *    conflicts reported to the owner (27 Dec, 30 Dec, 17 March). Nothing here changes it.
@@ -15,6 +15,10 @@
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import * as React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import FestivePricingNotice from "../src/components/FestivePricingNotice";
+(globalThis as unknown as { React: typeof React }).React = React;
 import { defaultOwnerPricingSettings, normalizeOwnerPricingSettings } from "../shared/owner-pricing-config";
 import type { SpecialDateFare } from "../shared/special-date-fares";
 import { applyTripPremium, tripSurchargeRate } from "../src/lib/point-to-point-premium";
@@ -68,42 +72,56 @@ const HOLIDAYS: Array<[string, "festive" | "st-patricks"]> = [
   ["03-17", "st-patricks"], ["12-24", "festive"], ["12-25", "festive"], ["12-26", "festive"], ["12-31", "festive"], ["01-01", "festive"],
 ];
 const ORDINARY = ["03-16", "03-18", "12-23", "12-27", "12-30", "01-02"];
-check("A1. each of the six dates shows its own notice, 2026–2035", () => {
-  for (let y = 2026; y <= 2035; y++) for (const [md, kind] of HOLIDAYS) assert.equal(holidayNoticeKind(`${y}-${md}`), kind, `${y}-${md}`);
+check("A1. six dates remain classified, but only St Patrick's Day displays a notice, 2026–2035", () => {
+  for (let y = 2026; y <= 2035; y++) for (const [md, kind] of HOLIDAYS) {
+    const day = `${y}-${md}`;
+    assert.equal(holidayNoticeKind(day), kind, day);
+    assert.deepEqual(notices(day), kind === "festive" ? [] : ["st-patricks"], day);
+  }
 });
 check("A2. surrounding dates show nothing, 2026–2035", () => {
   for (let y = 2026; y <= 2035; y++) for (const md of ORDINARY) assert.equal(holidayNoticeKind(`${y}-${md}`), undefined, `${y}-${md}`);
   for (const bad of ["", undefined, null, "25/12/2026", "2026-12-25T10:00"]) assert.equal(holidayNoticeKind(bad), undefined);
 });
-check("A3. return bookings: either leg; one-way ignores a leftover return date", () => {
-  assert.deepEqual(notices("2026-12-23", "2026-12-25"), ["festive"]);
-  assert.deepEqual(notices("2026-12-31", "2027-01-02"), ["festive"]);
-  assert.deepEqual(notices("2026-12-24", "2026-12-26"), ["festive"], "same notice once");
+check("A3. both festive legs hidden; a return St Patrick's Day notice still appears", () => {
+  assert.deepEqual(notices("2026-12-23", "2026-12-25"), []);
+  assert.deepEqual(notices("2026-12-31", "2027-01-02"), []);
+  assert.deepEqual(notices("2026-12-24", "2026-12-26"), [], "both festive legs hidden");
   assert.deepEqual(notices("2027-03-16", "2027-03-17"), ["st-patricks"]);
-  assert.deepEqual(notices("2026-12-31", "2027-03-17"), ["festive", "st-patricks"], "two different holidays: both");
+  assert.deepEqual(notices("2026-12-31", "2027-03-17"), ["st-patricks"], "mixed holiday: only St Patrick's Day");
+  assert.deepEqual(notices("2027-03-17", "2027-12-25"), ["st-patricks"], "festive return hidden");
   assert.deepEqual(notices("2026-12-20", "2026-12-23"), []);
   assert.deepEqual(holidayPricingNotices({ outboundDate: "2026-12-20", returnJourney: false, returnDate: "2026-12-25" }), []);
+  assert.deepEqual(holidayPricingNotices({ outboundDate: "2027-03-16", returnJourney: false, returnDate: "2027-03-17" }), []);
 });
-check("A4. date-specific wording names the customer's holiday; never says doubled or names a surcharge", () => {
+check("A4. St Patrick's Day text and reminder unchanged; festive full/reminder absent", () => {
   const tail = " due to limited driver availability. This rate is already included in your quoted fare.";
-  const one = (d: string) => { const n = texts(d)[0]; const plain = (x: string) => x.replace(/\u00a0/g, " "); return { ...n, title: plain(n.title), text: plain(n.text), reminder: plain(n.reminder) }; };
-  assert.equal(one("2026-12-25").title, "Festive Holiday Pricing");
-  assert.equal(one("2026-12-25").text, "A special festive rate applies to your journey on Christmas Day" + tail);
-  assert.equal(one("2026-12-24").text, "A special festive rate applies to your journey on Christmas Eve" + tail);
-  assert.equal(one("2026-12-26").text, "A special festive rate applies to your journey on Boxing Day" + tail);
-  assert.equal(one("2026-12-31").text, "A special festive rate applies to your journey on New Year’s Eve" + tail);
-  assert.equal(one("2027-01-01").text, "A special festive rate applies to your journey on New Year’s Day" + tail);
-  assert.equal(one("2027-03-17").title, "St Patrick’s Day Pricing");
-  assert.equal(one("2027-03-17").text, "A special holiday rate applies to your journey on St Patrick’s Day" + tail);
-  assert.equal(texts("2026-12-24", "2026-12-26")[0].text, "A special festive rate applies to your journeys on Christmas Eve and Boxing Day" + tail);
-  assert.equal(texts("2026-12-25", "2026-12-25")[0].text, "A special festive rate applies to your journeys on Christmas Day" + tail);
-  assert.equal(texts("2026-12-23", "2026-12-25")[0].text, "A special festive rate applies to your journey on Christmas Day" + tail, "only the festive leg");
-  assert.equal(one("2026-12-25").reminder, "Festive rate included in your fare.");
-  assert.equal(one("2027-03-17").reminder, "St Patrick’s Day rate included in your fare.");
-  assert.ok(texts("2027-03-17")[0].text.includes("St\u00a0Patrick’s"), "St and Patrick’s never split across lines");
-  for (const d of ["2026-12-24", "2026-12-25", "2026-12-26", "2026-12-31", "2027-01-01", "2027-03-17"]) {
-    const n = one(d);
-    assert.ok(!/doubl|100%|twice|surcharge/i.test(n.title + n.text + n.reminder), d);
+  const plain = (x: string) => x.replace(/\u00a0/g, " ");
+  const one = texts("2027-03-17")[0];
+  assert.equal(plain(one.title), "St Patrick’s Day Pricing");
+  assert.equal(plain(one.text), "A special holiday rate applies to your journey on St Patrick’s Day" + tail);
+  assert.equal(plain(one.reminder), "St Patrick’s Day rate included in your fare.");
+  assert.ok(one.text.includes("St\u00a0Patrick’s"), "St and Patrick’s never split across lines");
+  assert.ok(!/doubl|100%|twice|surcharge/i.test(one.title + one.text + one.reminder));
+  for (const [md, kind] of HOLIDAYS) if (kind === "festive") {
+    assert.deepEqual(texts(`2027-${md}`), [], md);
+    assert.deepEqual(texts("2027-02-13", `2027-${md}`), [], md);
+  }
+  assert.equal(plain(texts("2027-03-17", "2027-12-31")[0].text), "A special holiday rate applies to your journey on St Patrick’s Day" + tail);
+});
+
+check("A5. rendered full and reminder notices have no festive markup or empty box", () => {
+  for (const variant of ["full", "reminder"] as const) for (const tone of ["light", "dark"] as const) {
+    const render = (outboundDate: string, returnDate?: string) => renderToStaticMarkup(
+      React.createElement(FestivePricingNotice, { outboundDate, returnDate, returnJourney: Boolean(returnDate), variant, tone })
+    );
+    for (const [md, kind] of HOLIDAYS) if (kind === "festive") {
+      assert.equal(render(`2027-${md}`), "", md);
+      assert.equal(render("2027-02-13", `2027-${md}`), "", md);
+    }
+    const mixed = render("2027-03-17", "2027-12-31");
+    assert.match(mixed, /data-holiday-notice="st-patricks"/);
+    assert.doesNotMatch(mixed, /Festive Holiday Pricing|special festive rate|Festive rate included|New Year/);
   }
 });
 
@@ -170,7 +188,7 @@ check("C4. proposed: return legs priced separately, 5% return discount kept", ()
     assert.equal(money(r.total), money((FARE * 2 + premium) * 0.95), `${out} → ${back}`);
   }
 });
-check("C5. proposed: notice and holiday fare agree on every day of 2027–2030", () => {
+check("C5. proposed: calendar holiday classification and fare agree on every day of 2027–2030", () => {
   for (let t = Date.UTC(2027, 0, 1); t < Date.UTC(2031, 0, 1); t += 86400000) {
     const d = new Date(t).toISOString().slice(0, 10);
     assert.equal(rate(PROPOSED, d) >= 0.5, Boolean(holidayNoticeKind(d)), d);

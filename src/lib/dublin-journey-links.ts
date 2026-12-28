@@ -33,3 +33,16 @@ export const DUBLIN_JOURNEY_LINKS: Record<string, readonly JourneyLink[] | undef
     { href: TO_CITY, label: "Travelling to Dublin city centre?", shortLabel: "To Dublin city centre?" },
   ],
 };
+
+/**
+ * Footer, every page: one plain link to each of the four pages, named for the journey it serves
+ * (owner, 26 Dec 2026). Search Console showed about 30 internal links to each airport page and four
+ * or fewer to each city page, against about 170 to every town page. The wording is the journey
+ * itself, so "airport" searches and "city" searches each have one page that says so.
+ */
+export const DUBLIN_FOOTER_LINKS: readonly JourneyLink[] = [
+  { href: TO_AIRPORT, label: "Belfast to Dublin Airport" },
+  { href: FROM_AIRPORT, label: "Dublin Airport to Belfast" },
+  { href: TO_CITY, label: "Belfast to Dublin city" },
+  { href: FROM_CITY, label: "Dublin city to Belfast" },
+];

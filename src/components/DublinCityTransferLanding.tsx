@@ -122,6 +122,12 @@ export default function DublinCityTransferLanding({
     <section className={cardClass}>
       <h2 className="text-xl font-bold text-white">{page.dublinToBelfastTitle}</h2>
       <p className="mt-4 leading-relaxed text-white/75">{page.dublinToBelfastText}</p>
+      {/* The Belfast to Dublin city page sends this journey to its own page, as that page does the other way. */}
+      {!fromDublin && path === DUBLIN_CITY_TRANSFER_PATH ? (
+        <p className="mt-4 text-sm font-semibold">
+          <Link className="text-emerald underline underline-offset-4" href={DUBLIN_TO_BELFAST_PATH}>Dublin city to Belfast taxi</Link>
+        </p>
+      ) : null}
     </section>
   );
 

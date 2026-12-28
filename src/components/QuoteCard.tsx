@@ -14,7 +14,7 @@ import { listQuoteAirportVisits, quoteConfidenceInclusionLines, quoteWaitingLine
 import TerminalAccessOptions from "@/components/TerminalAccessOptions";
 
 
-import { FormEvent, memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type FocusEvent as ReactFocusEvent } from "react";
+import { FormEvent, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type FocusEvent as ReactFocusEvent } from "react";
 import { flushSync } from "react-dom";
 import AddressInput from "@/components/AddressInput";
 import HomepageQuoteFields from "@/components/HomepageQuoteFields";
@@ -184,6 +184,8 @@ import {
 } from "@/lib/create-payment";
 import {
   checkCustomerSmartAvailability,
+  findVerifiedLaterPickup,
+  type VerifiedLaterPickup,
   CUSTOMER_SMART_AVAILABILITY_UNAVAILABLE_MESSAGE,
   isCustomerSmartAvailabilityBlockMessage,
   rememberCustomerSmartAvailabilityPreview,
@@ -191,12 +193,14 @@ import {
 } from "@/lib/customer-smart-availability-client";
 import {
   formatCustomerClock,
+  DUBLIN_POSITIONING_MESSAGE,
   type CustomerPublicAlternativeTime,
 } from "../../shared/customer-smart-availability";
 import { QUOTE_REQUIRED_FIELD_MESSAGES } from "../../shared/quote-required-field-messages";
 import { planJourneyDirectionDependentReset } from "../../shared/quote-journey-direction";
 import { CustomerSmartAvailabilityBlocked } from "@/components/CustomerSmartAvailabilityBlocked";
 import { SmartJourneyOfferCard } from "@/components/SmartJourneyOfferCard";
+import { SMART_JOURNEY_FARE_GONE_MESSAGE, SmartJourneyQuoteOffer } from "@/components/SmartJourneyQuoteOffer";
 import { fetchSmartJourneyOffer, type SmartJourneyCustomerOffer } from "@/lib/smart-journey-offer-api";
 import { OwnerNoAvailabilityBlocked } from "@/components/OwnerNoAvailabilityBlocked";
 import {
@@ -377,6 +381,7 @@ import {
   savePickupAddressLabel,
 } from "@/lib/address-place-storage";
 import { recordBookingStage, scheduleQuoteContactAlert, scheduleQuoteLeadAlert } from "@/lib/submit-quote-lead";
+import { matchServedAirportCode } from "../../shared/served-airports";
 import { destinationEligibleForStandardAirportPickup } from "../../shared/airport-pickup-service-area";
 import { getPaymentBookingBlockers } from "../../shared/paid-booking-gate";
 import {
@@ -448,6 +453,8 @@ import PromoCodeField from "@/components/PromoCodeField";
 import PromoQuoteBanner from "@/components/PromoQuoteBanner";
 
 const IS_A2A_PRIMARY = SERVICE_FLAGS.addressToAddress;
+/** How long a payment page made at a Smart Journey fare is offered again: its 30-minute window, less a minute in hand. */
+const SMART_JOURNEY_PAGE_PAYABLE_MS = 29 * 60_000;
 
 type TripMode = "airport" | "address";
 type TripDirection = "to-airport" | "from-airport";
@@ -1070,10 +1077,15 @@ function QuoteCard({
   const [suitcasesError, setSuitcasesError] = useState("");
   const [smartAvailabilityBlocked, setSmartAvailabilityBlocked] = useState(false);
   const [ownerNoAvailabilityBlocked, setOwnerNoAvailabilityBlocked] = useState(false);
+  const [availabilityBlock, setAvailabilityBlock] = useState<{ forTrip: string; next: CustomerPublicAlternativeTime | null; leg: "outbound" | "return"; dayFull: boolean; positioningBlocked?: boolean }>({ forTrip: "", next: null, leg: "outbound", dayFull: false });
   const [availabilityAlternatives, setAvailabilityAlternatives] = useState<
     CustomerPublicAlternativeTime[]
   >([]);
   const [selectingAlternativeTime, setSelectingAlternativeTime] = useState<string | null>(null);
+  const [laterPickup, setLaterPickup] = useState<{ key: string; leg: "outbound" | "return"; checking: boolean; next: VerifiedLaterPickup | null } | null>(null);
+  const laterPickupKeyRef = useRef("");
+  const laterPickupGeneration = useRef(0);
+
   /** Returning customer must re-pick Places when restore lacked coords / mismatched text. */
   const [routeReconfirmationRequired, setRouteReconfirmationRequired] = useState(false);
   const [pickupRestoredHint, setPickupRestoredHint] = useState(false);
@@ -1969,9 +1981,21 @@ function QuoteCard({
         search: window.location.search,
         returnOfferToken,
       });
+      // The browser kept the page exactly as it was left: on its way to payment. Free its payment buttons again, which
+      // would otherwise stay on "Preparing your secure payment…" / "Opening secure payment…" (independent review).
+      if (event.persisted && (paymentNavigating.current || hasPaymentHandoff())) {
+        paymentNavigating.current = false;
+        paymentSubmitLock.current = false;
+        setPaymentLoading(false);
+      }
       // Browser Back from our payment page restores the page as it was: keep the journey.
       if (event.persisted && hasPaymentHandoff()) {
         consumePaymentHandoff();
+        // Offer the payment page the customer left, as a fresh load does: same journey and price only (see
+        // activeOpenCheckout). A page made at the Smart Journey fare keeps that fare for its whole payment window
+        // (owner, 22 Dec 2026), which the 20-minute offer alone would not (independent review).
+        const existing = readOpenCheckoutSession();
+        if (existing) setOpenCheckout(existing);
         return;
       }
       if (decision.clearStoredAddresses) {
@@ -2369,6 +2393,8 @@ function QuoteCard({
   const isMinimumNoticeRequest =
     !isMinibusQuote &&
     pickupLeadWindow === "short_notice" &&
+    !availabilityBlock.positioningBlocked &&
+    paymentError !== DUBLIN_POSITIONING_MESSAGE &&
     !ownerNoAvailabilityBlocked &&
     !closedAvailabilityMessage;
   const isMinibusNoticeRequest =
@@ -3050,6 +3076,8 @@ function QuoteCard({
               available: result.smartAvailability.available !== false,
               customerMessage: result.smartAvailability.customerMessage,
               alternativeTimes: result.smartAvailability.alternativeTimes || [],
+              positioningBlocked: result.smartAvailability.positioningBlocked,
+              blockedLeg: result.smartAvailability.blockedLeg,
             });
           }
         }
@@ -3180,6 +3208,46 @@ function QuoteCard({
     }
     void refreshAuthoritativeServerQuote(true);
   }
+
+  // Before the screen is drawn (owner, 25 Dec 2026: steadier quote screen). When the fare for the newly
+  // picked vehicle is already held, it is put back in the same frame as the tap, so the price and the
+  // Continue button do not flash "…" / "Calculating your transfer price…" on every change of vehicle.
+  // Only that one case is handled here: with no held fare this does nothing. The effect below is unchanged
+  // and still decides everything else after the screen is drawn; for a held fare it sets the same values
+  // again, which changes nothing. Same fares, same cache, same requests.
+  useLayoutEffect(() => {
+    if (passengers == null || suitcases == null) return;
+    const held = authoritativeFareCacheRef.current.get(
+      quoteFareRequestKey({
+        pickup: pickupAddress.trim(),
+        dropoff: dropoffAddress.trim(),
+        passengers: effectivePassengers ?? passengers,
+        suitcases,
+        vehicle: quoteVehicle,
+        outboundDate: tripDate.trim(),
+        outboundTime: tripTime.trim(),
+        returnJourney,
+        returnDate,
+        returnTime,
+      }),
+    );
+    if (!held) return;
+    setServerFareParts(held);
+    setServerQuoteUnavailable(false);
+    setVehicleFareUpdating(false);
+  }, [
+    dropoffAddress,
+    passengers,
+    effectivePassengers,
+    pickupAddress,
+    quoteVehicle,
+    returnDate,
+    returnJourney,
+    returnTime,
+    suitcases,
+    tripDate,
+    tripTime,
+  ]);
 
   useEffect(() => {
     quoteVehicleRef.current = quoteVehicle;
@@ -3477,9 +3545,17 @@ function QuoteCard({
   const smartJourneyReceipt = !returnJourney ? currentServerFareParts?.quoteReceipt ?? null : null;
   const [smartJourneyOffer, setSmartJourneyOffer] = useState<SmartJourneyCustomerOffer | null>(null);
   const [smartJourneyChosen, setSmartJourneyChosen] = useState(false);
+  // The customer chose the original fare while the Smart Journey fare was on the quote screen (owner decision,
+  // 22 Dec 2026): it is not offered again at payment. An offer that only arrived after they moved on still is.
+  const [smartJourneyDeclined, setSmartJourneyDeclined] = useState(false);
+  // Which button sent the quote form on (set on click, read by handleSubmit in the same event).
+  const smartJourneyIntentRef = useRef<"chosen" | "original" | null>(null);
+  // Re-render when the offer runs out, so a lapsed Smart Journey fare is never shown or charged.
+  const [, setSmartJourneyClock] = useState(0);
   useEffect(() => {
     setSmartJourneyOffer(null);
     setSmartJourneyChosen(false);
+    setSmartJourneyDeclined(false);
     if (!smartJourneyReceipt) return;
     const controller = new AbortController();
     void fetchSmartJourneyOffer(smartJourneyReceipt, controller.signal).then((offer) => {
@@ -3487,14 +3563,32 @@ function QuoteCard({
     });
     return () => controller.abort();
   }, [smartJourneyReceipt]);
+  useEffect(() => {
+    if (!smartJourneyOffer) return;
+    const left = Date.parse(smartJourneyOffer.expiresAt) - Date.now();
+    if (!(left > 0)) return;
+    const timer = window.setTimeout(() => setSmartJourneyClock((n) => n + 1), Math.min(left + 250, 2_000_000_000));
+    return () => window.clearTimeout(timer);
+  }, [smartJourneyOffer]);
+  const smartJourneyExpired = smartJourneyOffer != null && !(Date.parse(smartJourneyOffer.expiresAt) > Date.now());
   const smartJourneyAvailable =
     smartJourneyOffer != null &&
     !returnJourney &&
     !appliedPromo &&
     !appliedPersonalQuote &&
     testChargeAmount == null &&
-    Date.parse(smartJourneyOffer.expiresAt) > Date.now();
+    !smartJourneyExpired;
   const smartJourneyActive = smartJourneyAvailable && smartJourneyChosen;
+  /** Chosen, then the offer ran out before payment: the normal fare applies and the customer is told why. */
+  const smartJourneyLapsed = smartJourneyChosen && smartJourneyExpired;
+  /**
+   * The outbound pickup as it will be booked. A Smart Journey fare at another pickup time is booked at that time
+   * (the server applies it from the signed offer); an airport collection keeps the flight's landing time.
+   */
+  const smartJourneyPickup =
+    smartJourneyActive && smartJourneyOffer?.timeChanged && !smartJourneyOffer.airportCollection
+      ? { date: smartJourneyOffer.pickupDate, time: smartJourneyOffer.pickupTime }
+      : null;
 
   const previewSkipsServerQuote =
     isBrowserPricingPreview() && previewMinibusQueryEnabled();
@@ -3756,6 +3850,22 @@ function QuoteCard({
       exceedsOnlineCapacity ||
       isEnquiryOnly);
   const quoteResultsReady = resultsCanRender;
+  /**
+   * The Smart Journey fare is on the quote screen (owner decision, 22 Dec 2026): before Book and before any personal
+   * details, only beside a normal instant price that can be booked and paid online now.
+   */
+  const smartJourneyQuoteOfferVisible =
+    quoteStep === 1 &&
+    quoteResultsReady &&
+    smartJourneyAvailable &&
+    smartJourneyOffer != null &&
+    Boolean(liveQuote) &&
+    canPayNowOnline &&
+    !isEnquiryOnly &&
+    !showsRequestQuoteFlow &&
+    !isVehiclePersonalQuote &&
+    !authoritativeQuoteFailed &&
+    !isTooSoonPickup;
 
   // Let site-wide promotions know a booking is under way (they never interrupt it).
   useEffect(() => {
@@ -4328,15 +4438,94 @@ function QuoteCard({
     return applyCustomerAvailabilityResult(result);
   }
 
+  /** The trip an availability answer was for: a "next available" time is never shown for another one. */
+  function availabilityTripKey(): string {
+    return [pickupLabel, dropoffLabel, tripDate, tripTime, returnJourney ? `${returnDate} ${returnTime}` : "", quoteVehicle].join("|");
+  }
+
+  // Readback must belong to the exact route, selected car and both legs, not an earlier edit.
+  function laterPickupKey() {
+    return JSON.stringify(customerAvailabilityBookingInput());
+  }
+  const laterPickupCurrentKey = laterPickupKey();
+  if (laterPickupKeyRef.current !== laterPickupCurrentKey) {
+    laterPickupKeyRef.current = laterPickupCurrentKey;
+    laterPickupGeneration.current++;
+  }
+
+  async function searchLaterPickup(leg: "outbound" | "return", use?: VerifiedLaterPickup) {
+    const key = laterPickupKey();
+    if (activeOpenCheckout || (laterPickup?.key === key && laterPickup.checking)) return;
+    const generation = ++laterPickupGeneration.current;
+    setLaterPickup({ key, leg, checking: true, next: null });
+    const next = await findVerifiedLaterPickup(customerAvailabilityBookingInput(), leg);
+    if (laterPickupKeyRef.current !== key || generation !== laterPickupGeneration.current) return;
+    if (!use || !next || next.flightLanding || next.tripDate !== use.tripDate || next.tripTime !== use.tripTime) {
+      setLaterPickup({ key, leg, checking: false, next });
+      return;
+    }
+    // Customer deliberately selected a freshly verified non-airport pickup. Keep other fields
+    // and go through the normal reprice/check flow rather than opening any payment.
+    if (leg === "return") {
+      setReturnDate(next.tripDate);
+      setReturnTime(next.tripTime);
+      if (returnDateInputRef.current) returnDateInputRef.current.value = next.tripDate;
+      if (returnTimeInputRef.current) returnTimeInputRef.current.value = next.tripTime;
+    } else {
+      setTripDate(next.tripDate);
+      setTripTime(next.tripTime);
+      if (tripDateInputRef.current) tripDateInputRef.current.value = next.tripDate;
+      if (tripTimeInputRef.current) tripTimeInputRef.current.value = next.tripTime;
+    }
+    setServerFareParts(null);
+    setServerQuoteUnavailable(false);
+    setHomepageFareChangeAck(false);
+    setSmartJourneyChosen(false);
+    setSmartJourneyOffer(null);
+    setSmartAvailabilityBlocked(false);
+    setAvailabilityBlock({ forTrip: "", next: null, leg: "outbound", dayFull: false });
+    setAvailabilityAlternatives([]);
+    setPaymentError("");
+    setLaterPickup(null);
+    // Keep the current step and all contact/route data; the existing quote effects
+    // reprice and recheck the new schedule before the next payment action.
+  }
+
+  function renderLaterPickup(leg: "outbound" | "return") {
+    if (!laterPickup || laterPickup.key !== laterPickupKey() || laterPickup.leg !== leg) return null;
+    const { next, checking } = laterPickup;
+    const label = next ? `${formatBookingDate(next.tripDate)} · ${formatCustomerClock(next.tripTime)}` : "";
+    return (
+      <div className="mt-3 space-y-2 rounded-xl border border-[#D5DEE9] bg-white p-4 text-[#071C38]" aria-live="polite" data-verified-later-pickup>
+        {checking ? <p>Checking later pickup times…</p> : next ? <>
+          <p className="font-bold">{next.flightLanding ? "Earliest suitable flight landing" : "Next available pickup"}: {label}</p>
+          <p className="text-sm">{next.flightLanding ? "Enter the actual time your flight lands. For later collection, contact us." : "Your fare will be recalculated for the new time."}</p>
+          {next.requiresApproval ? <p className="text-sm">This booking is subject to confirmation.</p> : null}
+          {!next.flightLanding ? <button type="button" className="min-h-12 w-full rounded-lg bg-[#28B845] px-4 font-semibold text-[#071C38]" onClick={() => void searchLaterPickup(leg, next)}>Use this pickup time</button> : null}
+        </> : <p>We couldn’t verify a later time just now. You can choose a different time or date.</p>}
+        {!checking ? <button type="button" className="min-h-12 w-full rounded-lg border border-[#8A9BB0] px-4 font-semibold" onClick={() => {
+          openTripField("time", leg);
+        }}>Edit pickup time or date</button> : null}
+      </div>
+    );
+  }
+
+  function currentPositioningBlock(): boolean {
+    return smartAvailabilityBlocked && availabilityBlock.positioningBlocked === true &&
+      availabilityBlock.forTrip === availabilityTripKey();
+  }
+
   function applyCustomerAvailabilityResult(result: CustomerSmartAvailabilityCheckResult): boolean {
-    if (result.blocked && !isMinimumNoticeRequest) {
+    if (result.blocked && (!isMinimumNoticeRequest || result.positioningBlocked)) {
       setSmartAvailabilityBlocked(true);
       setAvailabilityAlternatives(result.alternativeTimes);
+      setAvailabilityBlock({ forTrip: availabilityTripKey(), next: result.nextAvailableTime ?? null, leg: result.blockedLeg ?? "outbound", dayFull: result.dayFull === true, positioningBlocked: result.positioningBlocked === true });
       setPaymentError(result.customerMessage || CUSTOMER_SMART_AVAILABILITY_UNAVAILABLE_MESSAGE);
       return true;
     }
     setSmartAvailabilityBlocked(false);
     setAvailabilityAlternatives([]);
+    setAvailabilityBlock({ forTrip: "", next: null, leg: "outbound", dayFull: false });
     setPaymentError((prev) =>
       isCustomerSmartAvailabilityBlockMessage(prev) ? "" : prev,
     );
@@ -4371,33 +4560,38 @@ function QuoteCard({
   }
 
   function handleChooseAnotherTime() {
-    navigateQuoteStep(2);
-    window.setTimeout(() => {
-      const field = tripTimeInputRef.current ?? document.getElementById("time");
-      if (field instanceof HTMLElement) {
-        try {
-          field.focus({ preventScroll: true });
-        } catch {
-          field.focus();
-        }
-        scrollQuoteStage(field);
-      }
-    }, 80);
+    openTripField("time");
   }
 
   function handleChooseAnotherDate() {
-    navigateQuoteStep(2);
-    window.setTimeout(() => {
-      const field = tripDateInputRef.current ?? document.getElementById("date");
-      if (field instanceof HTMLElement) {
-        try {
-          field.focus({ preventScroll: true });
-        } catch {
-          field.focus();
-        }
-        scrollQuoteStage(field);
+    openTripField("date");
+  }
+
+  /**
+   * Back to the journey form, at the time or date box (23 Dec 2026). The boxes are on the first step; these buttons used
+   * to stay on the booking details, where they did nothing. Nothing the customer typed is cleared.
+   */
+  function openTripField(which: "time" | "date", leg = availabilityBlock.leg) {
+    navigateQuoteStep(1);
+    if (desktopWide) setDesktopJourneyEditing(true);
+    else setHomepagePriceRequested(false);
+    let tries = 0;
+    const focusField = () => {
+      const back = leg === "return" && returnJourney;
+      const field =
+        which === "time"
+          ? back ? returnTimeInputRef.current : (tripTimeInputRef.current ?? document.getElementById("time"))
+          : back ? returnDateInputRef.current : (tripDateInputRef.current ?? document.getElementById("date"));
+      if (!(field instanceof HTMLElement) || !field.offsetParent) {
+        if (++tries < 20) window.setTimeout(focusField, 80);
+        return;
       }
-    }, 80);
+      scrollQuoteStage(field);
+      // The scroll helper takes the focus off; put it back so the box is ready to change.
+      field.focus({ preventScroll: true });
+    };
+    // After the step change's own scroll, so the box is what the customer ends up looking at.
+    window.setTimeout(focusField, 450);
   }
 
   useEffect(() => {
@@ -5249,7 +5443,7 @@ function QuoteCard({
       ? Math.round((standardPaymentAmount - smartJourneyOffer.normalFareGbp + smartJourneyOffer.priceGbp) * 100) / 100
       : standardPaymentAmount;
   // A saved payment link is only offered for the same journey and price (see openCheckoutForJourney).
-  const openCheckoutJourneyKey = buildOpenCheckoutJourneyKey({
+  const openCheckoutJourneyKeyAt = (amount: number | null) => buildOpenCheckoutJourneyKey({
     pickupAddress,
     dropoffAddress,
     tripDate,
@@ -5258,7 +5452,7 @@ function QuoteCard({
     returnDate,
     returnTime,
     vehicle: quoteVehicle == null ? null : String(quoteVehicle),
-    amountLabel: formatQuote(paymentAmount ?? liveQuote?.amount ?? 0),
+    amountLabel: formatQuote(amount ?? liveQuote?.amount ?? 0),
     bookingDetails: {
       passengers: effectivePassengers ?? passengers,
       exactPassengers,
@@ -5276,7 +5470,82 @@ function QuoteCard({
       terminalAccessChoices,
     },
   });
-  const activeOpenCheckout = openCheckoutForJourney(openCheckout, openCheckoutJourneyKey);
+  const openCheckoutJourneyKey = openCheckoutJourneyKeyAt(paymentAmount);
+  /**
+   * An unpaid payment page made at the Smart Journey fare keeps that fare for its whole payment window (owner, 22 Dec
+   * 2026): the 20-minute offer only limits when a page can be MADE. The page itself can be paid for 30 minutes; a
+   * minute is kept in hand so the customer is never sent to a page that has just closed.
+   */
+  const openSmartJourneyPage = openCheckout?.smartJourney ? openCheckout : null;
+  const openSmartJourneyPagePayable =
+    openSmartJourneyPage != null && Date.now() - Date.parse(openSmartJourneyPage.openedAt) < SMART_JOURNEY_PAGE_PAYABLE_MS;
+  const openSmartJourneyPageForJourney =
+    openSmartJourneyPage != null && openSmartJourneyPage.smartJourney!.normalKey === openCheckoutJourneyKeyAt(standardPaymentAmount);
+  useEffect(() => {
+    if (!openSmartJourneyPage) return;
+    const left = Date.parse(openSmartJourneyPage.openedAt) + SMART_JOURNEY_PAGE_PAYABLE_MS - Date.now();
+    if (!(left > 0)) return;
+    const timer = window.setTimeout(() => setSmartJourneyClock((n) => n + 1), Math.min(left + 250, 2_000_000_000));
+    return () => window.clearTimeout(timer);
+  }, [openSmartJourneyPage]);
+  /**
+   * The open page for this journey and price. A page made at a Smart Journey fare is the customer's page only while it
+   * can still be paid and while the fare chosen now is that same fare at that same pickup (independent review, 22 Dec
+   * 2026): a different Smart Journey fare, or the normal fare, is a new page, never the old one.
+   */
+  const matchedOpenCheckout = (() => {
+    const page = openCheckoutForJourney(openCheckout, openCheckoutJourneyKey);
+    if (!page?.smartJourney) return page;
+    const held = page.smartJourney;
+    const sameFare =
+      openSmartJourneyPagePayable &&
+      smartJourneyActive &&
+      smartJourneyOffer != null &&
+      held.priceGbp === smartJourneyOffer.priceGbp &&
+      held.normalFareGbp === smartJourneyOffer.normalFareGbp &&
+      (held.pickup?.date ?? null) === (smartJourneyPickup?.date ?? null) &&
+      (held.pickup?.time ?? null) === (smartJourneyPickup?.time ?? null);
+    return sameFare ? page : null;
+  })();
+  /**
+   * Back from a payment page made at the Smart Journey fare, with no Smart Journey fare on offer now (it ran out, or
+   * the page itself holds that drive): the page is offered again with its fare and agreed time while it can be paid.
+   * Never once the customer has chosen the original fare on the quote screen, and never while another fare is on offer
+   * (the customer chooses that one, or the normal fare, on screen).
+   */
+  const smartJourneyOpenPage =
+    openSmartJourneyPage != null &&
+    openSmartJourneyPagePayable &&
+    openSmartJourneyPageForJourney &&
+    !smartJourneyAvailable &&
+    !smartJourneyDeclined
+      ? openSmartJourneyPage
+      : null;
+  const activeOpenCheckout = matchedOpenCheckout ?? smartJourneyOpenPage;
+  /** The Smart Journey page for this journey can no longer be paid: it is let go, and the customer told why. */
+  const smartJourneyOpenPageEnded = openSmartJourneyPage != null && openSmartJourneyPageForJourney && !openSmartJourneyPagePayable && !smartJourneyActive;
+  useEffect(() => {
+    if (!smartJourneyOpenPageEnded || quoteStep === 1) return;
+    clearOpenCheckoutSession();
+    setOpenCheckout(null);
+    if (!smartJourneyDeclined && !smartJourneyAvailable) setPaymentError(SMART_JOURNEY_FARE_GONE_MESSAGE);
+  }, [smartJourneyOpenPageEnded, quoteStep, smartJourneyDeclined, smartJourneyAvailable]);
+  /** The Smart Journey fare that applies on this checkout: the one chosen here, or the one an open payment page holds. */
+  const smartJourneyHeldFare =
+    smartJourneyActive && smartJourneyOffer
+      ? { priceGbp: smartJourneyOffer.priceGbp, normalFareGbp: smartJourneyOffer.normalFareGbp }
+      : smartJourneyOpenPage?.smartJourney ?? null;
+  /** The pickup as booked: the agreed Smart Journey time where the fare moved it. */
+  const bookedSmartJourneyPickup = smartJourneyPickup ?? (smartJourneyActive ? null : smartJourneyOpenPage?.smartJourney?.pickup ?? null);
+  // Chosen, then the fare ran out before a payment page was made: back to the normal fare, and the customer is told
+  // why, in the words used when the server finds the fare gone at payment. Not while a payment page made at the Smart
+  // Journey fare is still open for this journey: that page keeps the agreed fare.
+  useEffect(() => {
+    if (!smartJourneyLapsed || quoteStep === 1 || smartJourneyOpenPage) return;
+    setSmartJourneyChosen(false);
+    setSmartJourneyOffer(null);
+    setPaymentError(SMART_JOURNEY_FARE_GONE_MESSAGE);
+  }, [smartJourneyLapsed, quoteStep, smartJourneyOpenPage]);
   /** Desktop (1200px+) checkout only: whether the fare breakdown lines are unfolded. */
   const checkoutBreakdownShown =
     checkoutBreakdownOpen ??
@@ -5393,7 +5662,7 @@ function QuoteCard({
           ? overnightTooSoonBody()
           : tooSoonRequestBody(minimumShortNoticeLeadHours),
       );
-      handleChooseAnotherTime();
+      void searchLaterPickup("outbound");
       return;
     }
     if (ownerNoAvailabilityBlocked || closedAvailabilityMessage) {
@@ -5663,6 +5932,10 @@ function QuoteCard({
             ...(smartJourneyActive && smartJourneyOffer
               ? { smartJourneyFare: { priceGbp: smartJourneyOffer.priceGbp, normalFareGbp: smartJourneyOffer.normalFareGbp, savingGbp: smartJourneyOffer.savingGbp } }
               : {}),
+            // This browser's copy of what is being paid for (the payment page's journey line, the backup confirmation
+            // email) shows the pickup as booked: the agreed Smart Journey time where the fare moved it. The payment
+            // request itself still sends the time asked for; the server applies the agreed time from the signed offer.
+            ...(smartJourneyPickup ? { tripDate: smartJourneyPickup.date, tripTime: smartJourneyPickup.time } : {}),
           },
         },
         returnToken,
@@ -5676,6 +5949,17 @@ function QuoteCard({
         returnToken,
         openedAt: new Date().toISOString(),
         journeyKey: openCheckoutJourneyKey,
+        // Made at the Smart Journey fare: remembered so the page keeps that fare for its whole payment window.
+        ...(smartJourneyActive && smartJourneyOffer
+          ? {
+              smartJourney: {
+                normalKey: openCheckoutJourneyKeyAt(standardPaymentAmount),
+                priceGbp: smartJourneyOffer.priceGbp,
+                normalFareGbp: smartJourneyOffer.normalFareGbp,
+                ...(smartJourneyPickup ? { pickup: smartJourneyPickup } : {}),
+              },
+            }
+          : {}),
       };
       saveOpenCheckoutSession(session);
 
@@ -5837,6 +6121,8 @@ function QuoteCard({
     setPaymentPopupBlocked(false);
     setPaymentError("");
     setPaymentLoading(true);
+    // As the first Pay does: Back from the payment page brings this journey back (independent review, 22 Dec 2026).
+    markPaymentHandoff();
     openSumUpPayment(activeOpenCheckout.paymentUrl);
   }
 
@@ -6379,6 +6665,13 @@ function QuoteCard({
     setBookingDelivery(null);
 
     if (quoteStep === 1) {
+      if (currentPositioningBlock()) {
+        scrollQuoteStage("quote-positioning-blocked");
+        return;
+      }
+      // Which fare the customer went on with from the quote screen's Smart Journey offer (null: the normal Book).
+      const smartJourneyIntent = smartJourneyIntentRef.current;
+      smartJourneyIntentRef.current = null;
       const step1Cta =
         liveQuote && canPayNowOnline && !isEnquiryOnly && !showsRequestQuoteFlow
           ? "book_now"
@@ -6529,11 +6822,24 @@ function QuoteCard({
         const vehicleStepUpgradeGbp = desktopMeetGreetUpgrades()
           .filter((upgrade) => upgrade.selected && upgrade.inTransferFare)
           .reduce((sum, upgrade) => sum + upgrade.feeGbp, 0);
+        // The normal fare is the baseline even when the Smart Journey fare is chosen: the fare-change check compares
+        // the normal transfer price, so choosing the discount never shows as "your fare has changed".
         provisionalQuotedAmountRef.current =
-          paymentAmount != null && Number.isFinite(paymentAmount)
-            ? paymentAmount + vehicleStepUpgradeGbp
+          standardPaymentAmount != null && Number.isFinite(standardPaymentAmount)
+            ? standardPaymentAmount + vehicleStepUpgradeGbp
             : liveQuote?.amount ?? null;
         setHomepageFareChangeAck(false);
+      }
+      // Smart Journey on the quote screen: carry the customer's choice into booking and payment. Going on with the
+      // original fare (either button) while the offer was showing means it isn't offered again at payment. Back on the
+      // quote screen with the Smart Journey fare already chosen, the normal Book button keeps it: the quote screen's
+      // total shows that fare (independent review, 22 Dec 2026); only "Continue at the original fare" gives it up.
+      if (smartJourneyIntent === "chosen" && smartJourneyQuoteOfferVisible) {
+        setSmartJourneyChosen(true);
+        setSmartJourneyDeclined(false);
+      } else if (smartJourneyQuoteOfferVisible && (smartJourneyIntent === "original" || !smartJourneyChosen)) {
+        setSmartJourneyChosen(false);
+        setSmartJourneyDeclined(true);
       }
       // Blur CTA before DOM swap so iOS does not keep scroll anchored to the old button.
       if (typeof document !== "undefined" && document.activeElement instanceof HTMLElement) {
@@ -7373,7 +7679,15 @@ function QuoteCard({
     if (!openWebsiteFareBreakdown || testChargeAmount !== null) {
       return null;
     }
-    const payable = formatQuote(openWebsiteFareBreakdown.finalAmountPayableGbp);
+    // A chosen Smart Journey fare (back on the quote screen) is a saving line, so the breakdown ends on the same amount
+    // as the quote screen's total (independent review, 22 Dec 2026).
+    const smartJourneyLines =
+      smartJourneyActive && smartJourneyOffer
+        ? [{ label: "Smart Journey saving", gbp: -Math.round((smartJourneyOffer.normalFareGbp - smartJourneyOffer.priceGbp) * 100) / 100 }]
+        : [];
+    const payable = formatQuote(
+      Math.round((openWebsiteFareBreakdown.finalAmountPayableGbp + smartJourneyLines.reduce((sum, line) => sum + line.gbp, 0)) * 100) / 100,
+    );
     return (
       <details
         className="relative rounded-xl quote-panel px-3 py-2.5"
@@ -7418,6 +7732,7 @@ function QuoteCard({
           </div>
           <PromotionalPriceBreakdown
             alwaysShow
+            extraLines={smartJourneyLines}
             breakdown={openWebsiteFareBreakdown}
             service={expressSelection.service ?? "drop-off"}
             freeAirportAccessSelected={
@@ -7708,6 +8023,8 @@ function QuoteCard({
   }
 
   function checkoutPayableLabel(): string | null {
+    // A payment page made at the Smart Journey fare, still open for this journey: its agreed amount stands.
+    if (!smartJourneyActive && smartJourneyOpenPage) return smartJourneyOpenPage.amountLabel;
     if (paymentAmount == null || !Number.isFinite(paymentAmount)) return null;
     return formatQuote(paymentAmount);
   }
@@ -7725,9 +8042,14 @@ function QuoteCard({
       if (notices.length === 0) return null;
       return notices.map((notice) => notice!.body).join(" ");
     }
-    return airportAccessQuote.legs.map((leg) =>
-      `${leg.leg === "return" ? "Return" : "Outbound"} ${leg.airportCode} ${leg.service}: ${leg.option === "meet-greet" ? "Meet & Greet (access included)" : leg.option === "express" ? "Terminal Access" : "Free Airport Access"} — ${formatQuote(leg.chargeGbp)}`
-    ).join(" · ");
+    return airportAccessQuote.legs.map((leg) => {
+      const where = `${leg.leg === "return" ? "Return" : "Outbound"} ${leg.airportCode} ${leg.service}`;
+      // Owner, 25 Dec 2026: Meet & Greet on top of the always-included terminal charge, each at its own price.
+      if (leg.option === "meet-greet" && leg.expressFeeGbp > 0) {
+        return `${where}: Terminal Access — ${formatQuote(leg.expressFeeGbp)} + Meet & Greet — ${formatQuote(leg.meetGreetFeeGbp)}`;
+      }
+      return `${where}: ${leg.option === "meet-greet" ? "Meet & Greet (access included)" : leg.option === "express" ? "Terminal Access" : "Free Airport Access"} — ${formatQuote(leg.chargeGbp)}`;
+    }).join(" · ");
   }
 
   function renderCheckoutPage() {
@@ -7759,8 +8081,13 @@ function QuoteCard({
     // state; no pricing or booking logic. Waiting wording follows the published Terms
     // (AIRPORT_WAITING_FROM_LANDING: 60 minutes from actual landing, with a valid flight
     // number; other pickups 10 minutes) and only names the pickups this booking has.
+    // A Smart Journey fare at another pickup time is booked at that time (bookedSmartJourneyPickup).
     const checkoutWhenLine =
-      tripDate && tripTime ? `${formatBookingDate(tripDate)} · ${formatCustomerClock(tripTime) || tripTime}` : null;
+      tripDate && tripTime
+        ? bookedSmartJourneyPickup
+          ? `${formatBookingDate(bookedSmartJourneyPickup.date)} · ${formatCustomerClock(bookedSmartJourneyPickup.time) || bookedSmartJourneyPickup.time} (Smart Journey)`
+          : `${formatBookingDate(tripDate)} · ${formatCustomerClock(tripTime) || tripTime}`
+        : null;
     const checkoutReturnWhenLine =
       returnJourney && returnDate && returnTime
         ? `${formatBookingDate(returnDate)} · ${formatCustomerClock(returnTime) || returnTime}`
@@ -7819,7 +8146,9 @@ function QuoteCard({
     const design2AccessGbp = Number.isFinite(airportAccessQuote.airportAccessChargeGbp)
       ? airportAccessQuote.airportAccessChargeGbp
       : 0;
-    const design2AccessIsMeetGreet = Object.values(terminalAccessChoices).includes("meet-greet");
+    // Owner, 25 Dec 2026: Meet & Greet is charged on top of the airport access charge, so each has its own line.
+    const design2MeetGreetGbp = Math.min(design2AccessGbp, Math.max(0, airportAccessQuote.meetGreetFeeGbp || 0));
+    const design2OtherAccessGbp = Math.round((design2AccessGbp - design2MeetGreetGbp) * 100) / 100;
     const design2When =
       tripDate && tripTime ? `${formatBookingDate(tripDate)}, ${formatCustomerClock(tripTime) || tripTime}` : "";
     return (
@@ -7855,10 +8184,16 @@ function QuoteCard({
                         : amountLabel ?? "TBC"}
                     </dd>
                   </div>
-                  {design2AccessGbp > 0 ? (
-                    <div>
-                      <dt>{design2AccessIsMeetGreet ? "Meet & Greet" : "Airport pickup / drop-off option"}</dt>
-                      <dd>{formatQuote(design2AccessGbp)}</dd>
+                  {design2OtherAccessGbp > 0 ? (
+                    <div data-d2-pay-access>
+                      <dt>Airport pickup / drop-off option</dt>
+                      <dd>{formatQuote(design2OtherAccessGbp)}</dd>
+                    </div>
+                  ) : null}
+                  {design2MeetGreetGbp > 0 ? (
+                    <div data-d2-pay-meet-greet>
+                      <dt>Meet &amp; Greet</dt>
+                      <dd>{formatQuote(design2MeetGreetGbp)}</dd>
                     </div>
                   ) : null}
                   {bookingMeetGreetEligible ? (
@@ -8201,8 +8536,8 @@ function QuoteCard({
             totalLabel={amountLabel ? `Total ${amountLabel}` : "Total TBC"}
             whenLine={
               tripDate && tripTime
-                ? smartJourneyActive && smartJourneyOffer?.timeChanged && !smartJourneyOffer.airportCollection
-                  ? `${formatBookingDate(smartJourneyOffer.pickupDate)} · ${formatCustomerClock(smartJourneyOffer.pickupTime) || smartJourneyOffer.pickupTime} (Smart Journey)`
+                ? bookedSmartJourneyPickup
+                  ? `${formatBookingDate(bookedSmartJourneyPickup.date)} · ${formatCustomerClock(bookedSmartJourneyPickup.time) || bookedSmartJourneyPickup.time} (Smart Journey)`
                   : `${formatBookingDate(tripDate)} · ${formatCustomerClock(tripTime) || tripTime}`
                 : null
             }
@@ -8257,7 +8592,13 @@ function QuoteCard({
               >
                 <PromotionalPriceBreakdown
                   alwaysShow
-                  extraLines={bookingMeetGreetActive ? [{ label: "Meet & Greet · Dublin Airport", gbp: bookingMeetGreetCharge }] : []}
+                  extraLines={[
+                    ...(bookingMeetGreetActive ? [{ label: "Meet & Greet · Dublin Airport", gbp: bookingMeetGreetCharge }] : []),
+                    // Smart Journey chosen: the breakdown ends on the same amount as the total and the Pay button.
+                    ...(smartJourneyHeldFare
+                      ? [{ label: "Smart Journey saving", gbp: -Math.round((smartJourneyHeldFare.normalFareGbp - smartJourneyHeldFare.priceGbp) * 100) / 100 }]
+                      : []),
+                  ]}
                   breakdown={openWebsiteFareBreakdown}
                   service={expressSelection.service ?? "drop-off"}
                   freeAirportAccessSelected={
@@ -8277,19 +8618,7 @@ function QuoteCard({
               id="customer-smart-availability-blocked"
               className="scroll-mt-44 md:scroll-mt-28"
             >
-              <CustomerSmartAvailabilityBlocked
-                message={
-                  isCustomerSmartAvailabilityBlockMessage(paymentError)
-                    ? paymentError
-                    : CUSTOMER_SMART_AVAILABILITY_UNAVAILABLE_MESSAGE
-                }
-                requestedTripTime={tripTime}
-                alternativeTimes={availabilityAlternatives}
-                onSelectAlternative={(option) => void handleSelectAvailabilityAlternative(option)}
-                onChooseAnotherTime={handleChooseAnotherTime}
-                onChooseAnotherDate={handleChooseAnotherDate}
-                selectingTime={selectingAlternativeTime}
-              />
+              {renderAvailabilityBlockedPanel()}
             </div>
           ) : null}
 
@@ -8377,9 +8706,10 @@ function QuoteCard({
             </div>
           ) : null}
 
-          {/* Smart Journey (Stage 2c): the optional fare, right where the customer decides to pay.
-              The normal quote stays selected unless they choose this. */}
-          {smartJourneyAvailable && smartJourneyOffer && !isTooSoonCheckout ? (
+          {/* Smart Journey: chosen on the quote screen, it shows here as already chosen (no second selection), with
+              the normal fare one tap away. An offer that only arrived after the customer moved on is offered here;
+              one they turned down on the quote screen is not (owner decision, 22 Dec 2026). */}
+          {smartJourneyAvailable && smartJourneyOffer && !isTooSoonCheckout && (smartJourneyChosen || !smartJourneyDeclined) ? (
             <div className="mb-3">
               <SmartJourneyOfferCard
                 offer={smartJourneyOffer}
@@ -8443,11 +8773,14 @@ function QuoteCard({
               />
             </div>
           ) : checkoutBlocked ? null : isTooSoonCheckout ? (
-            <TooSoonCheckoutNotice
-              leadHours={minimumShortNoticeLeadHours}
-              onChooseAnotherTime={handleChooseAnotherTime}
-              overnight={isOvernightTooSoon}
-            />
+            <div>
+              <TooSoonCheckoutNotice
+                leadHours={minimumShortNoticeLeadHours}
+                onChooseAnotherTime={() => void searchLaterPickup("outbound")}
+                overnight={isOvernightTooSoon}
+              />
+              {renderLaterPickup("outbound")}
+            </div>
           ) : payNow && liveQuote ? (
             <div className="space-y-2 sm:space-y-3">
               {!isAvailabilityRequest && !activeOpenCheckout ? (
@@ -8728,8 +9061,8 @@ function QuoteCard({
           !submitted &&
           !activeOpenCheckout ? (
             <>
-              {mobileDesign3 && saveQuoteSettings.enabled && (saveQuoteSettings.emailEnabled || saveQuoteSettings.whatsappEnabled) ? (
-                <p className="hidden" data-d3-send-quote-note>Not ready to book yet?</p>
+              {saveQuoteSettings.enabled && (saveQuoteSettings.emailEnabled || saveQuoteSettings.whatsappEnabled) ? (
+                <p className="text-center text-xs font-medium text-white/80" data-d3-send-quote-note>Save your quote and return to book when you’re ready.</p>
               ) : null}
               <button
                 type="button"
@@ -8739,7 +9072,7 @@ function QuoteCard({
                 data-d3-send-quote={mobileDesign3 ? "" : undefined}
                 className="w-full text-center text-xs font-semibold text-white/70 underline-offset-2 hover:text-white hover:underline"
               >
-                {mobileDesign3 ? "Send me my quote" : "Email my quote"}
+                Save my quote
               </button>
             </>
           ) : null}
@@ -8783,6 +9116,7 @@ function QuoteCard({
           submitted ||
           !quoteChoicesReady ||
           (presentation === "homepage" ? false : scheduleUpFront && !isScheduleComplete) ||
+          currentPositioningBlock() ||
           (instantPriceExpected && !mayPaintNumericFare) ||
           (isEnquiryOnly ||
           isManualQuoteJourney ||
@@ -8795,6 +9129,8 @@ function QuoteCard({
       >
         {submitted
           ? submitInProgressLabel
+          : currentPositioningBlock()
+            ? "Time unavailable"
           : isVehiclePersonalQuote
             ? "REQUEST QUOTE"
           : authoritativeQuoteFailed
@@ -8872,7 +9208,7 @@ function QuoteCard({
             : "btn-secondary w-full"
         }
       >
-        Email my quote
+        Save my quote
       </button>
     );
   }
@@ -9380,7 +9716,7 @@ function QuoteCard({
               disabled={isVehiclePersonalQuote}
               title={isVehiclePersonalQuote ? "Available once your personalised price is confirmed." : undefined}
             >
-              Email quote
+              Save my quote
             </button>
           ) : null}
           <DesktopQuoteEnquiry className="desktop-results-link" journey={desktopEnquiryJourney()} />
@@ -9618,6 +9954,40 @@ function QuoteCard({
     );
   }
 
+  function renderAvailabilityBlockedPanel(positioningOnly = false) {
+    positioningOnly = positioningOnly || currentPositioningBlock();
+    return (
+      <>
+      <CustomerSmartAvailabilityBlocked
+        message={
+          positioningOnly ? DUBLIN_POSITIONING_MESSAGE : isCustomerSmartAvailabilityBlockMessage(paymentError)
+            ? paymentError
+            : CUSTOMER_SMART_AVAILABILITY_UNAVAILABLE_MESSAGE
+        }
+        requestedTripTime={availabilityBlock.leg === "return" ? returnTime : tripTime}
+        alternativeTimes={positioningOnly ? [] : availabilityAlternatives}
+        nextAvailableTime={!positioningOnly && availabilityBlock.forTrip === availabilityTripKey() ? availabilityBlock.next : null}
+        nextTimeIsLanding={matchServedAirportCode(availabilityBlock.leg === "return" ? dropoffLabel : pickupLabel) !== null}
+        blockedLeg={availabilityBlock.leg}
+        dayFull={!positioningOnly && availabilityBlock.dayFull}
+        onSelectAlternative={(option) => void handleSelectAvailabilityAlternative(option)}
+        onChooseAnotherTime={positioningOnly ? () => void searchLaterPickup(availabilityBlock.leg) : handleChooseAnotherTime}
+        onChooseAnotherDate={handleChooseAnotherDate}
+        selectingTime={selectingAlternativeTime}
+      />
+      {positioningOnly ? renderLaterPickup(availabilityBlock.leg) : null}
+      </>
+    );
+  }
+
+  function renderPositioningBlock() {
+    return currentPositioningBlock() ? (
+      <div id="quote-positioning-blocked" className="scroll-mt-44 md:scroll-mt-28">
+        {renderAvailabilityBlockedPanel(true)}
+      </div>
+    ) : null;
+  }
+
   function renderQuoteVehicleChoice() {
     if (passengers == null || suitcases == null) {
       return null;
@@ -9628,6 +9998,9 @@ function QuoteCard({
     const benefitsUnderSelected = presentation === "homepage" && ((design2Home && mobileDesign3) || desktopWide);
     return (
       <>
+      {desktopWide ? null : renderPositioningBlock()}
+      {/* Phones and tablets: at the top of the results. Desktop (1200px+): in the price panel above Continue. */}
+      {desktopWide ? null : renderSmartJourneyQuoteOffer()}
       {renderEmptyRunNotice()}
       {benefitsUnderSelected ? null : renderSeasonalBookingMessage()}
       <QuoteVehicleCategories
@@ -9643,7 +10016,7 @@ function QuoteCard({
         desktopPrices={desktopVehiclePriceLabels()}
         // Owner decision (14 Nov 2026): the request-only 7 Seater shows no "From £…" price.
         desktopRequestPrices={{}}
-        desktopTopNotice={<EventDemandNotice addresses={[pickupAddress, dropoffAddress]} dropoff={dropoffAddress} dates={[tripDate, returnJourney ? returnDate : undefined]} tripDate={tripDate} tripTime={tripTime} fareGbp={pricedFare?.totalGbp ?? null} />}
+        desktopTopNotice={<>{desktopWide ? renderPositioningBlock() : null}<EventDemandNotice addresses={[pickupAddress, dropoffAddress]} dropoff={dropoffAddress} dates={[tripDate, returnJourney ? returnDate : undefined]} tripDate={tripDate} tripTime={tripTime} fareGbp={pricedFare?.totalGbp ?? null} /></>}
         // Phones and tablets (below 1200px, homepage): the holiday notice directly under the selected
         // vehicle card and its price. Only the selected card renders it, so it shows once. Desktop keeps
         // it in the result panel under the total (holidayNote), so there is no second copy.
@@ -9721,20 +10094,28 @@ function QuoteCard({
           : null);
     const priceUpdating =
       vehicleFareUpdating && !authoritativeQuoteFailed && authoritativeTotal == null;
+    // Back on the quote screen with the Smart Journey fare chosen: the total shown is that fare, as on the vehicle, the
+    // sticky footer and at payment (independent review, 22 Dec 2026). Only the transfer price is replaced.
+    const shownTotal =
+      smartJourneyActive && smartJourneyOffer && authoritativeTotal != null && Number.isFinite(authoritativeTotal)
+        ? Math.round((authoritativeTotal - smartJourneyOffer.normalFareGbp + smartJourneyOffer.priceGbp) * 100) / 100
+        : authoritativeTotal;
     const liveLabel =
-      authoritativeTotal != null && Number.isFinite(authoritativeTotal)
-        ? formatQuote(authoritativeTotal)
+      shownTotal != null && Number.isFinite(shownTotal)
+        ? formatQuote(shownTotal)
         : null;
     const amountLabel = authoritativeQuoteFailed
       ? AUTHORITATIVE_QUOTE_UNAVAILABLE_MESSAGE
       : liveLabel
         ? liveLabel
         : "Calculating…";
-    // Pickup 30+ days away: show the 20% deposit right under the price.
+    // Pickup 30+ days away: show the 20% deposit right under the price. Not on a chosen Smart Journey fare, which is
+    // paid in full (as at payment).
     const quoteDepositOffer =
       authoritativeTotal != null &&
       !priceUpdating &&
       !appliedPersonalQuote &&
+      !smartJourneyActive &&
       testChargeAmount == null &&
       !isAvailabilityRequest &&
       cardBalanceDepositEnabled &&
@@ -9798,6 +10179,9 @@ function QuoteCard({
         onDepositSelect={() => {
           setPaymentMethod(PAYMENT_METHOD_DEPOSIT_CARD_BALANCE);
           setCashAgreementAccepted(false);
+          // A deposit is paid on the normal fare (Smart Journey fares are paid in full): going on with a deposit is
+          // going on at the original fare (independent review, 22 Dec 2026).
+          if (smartJourneyQuoteOfferVisible) smartJourneyIntentRef.current = "original";
         }}
         businessClassInclusions={renderBusinessClassInclusions()}
         priceUnavailable={authoritativeQuoteFailed}
@@ -9805,16 +10189,41 @@ function QuoteCard({
         hasAirportCollection={isFromAirport || (returnJourney && Boolean(isAirportTrip || dropoffAirportCode))}
         layoutBusinessClassInclusions={layoutBusinessClassInclusions}
         bookButton={design2Home ? null : renderStep1BookButton({ instantTransferLabel: true })}
+        // Desktop (1200px+): the Smart Journey fare straight above Continue in the price panel. Below 1200px it is at
+        // the top of the results instead (renderQuoteVehicleChoice).
+        smartJourneyOffer={desktopWide ? renderSmartJourneyQuoteOffer() : null}
       />
       {businessClassUpgrade}
       </>
     );
   }
 
+  /**
+   * Smart Journey fare on the quote screen (owner decision, 22 Dec 2026), where the Dublin Empty Run special price
+   * used to show: before Book and before any personal details. Both buttons submit the quote form like Book, so
+   * every existing check still runs; handleSubmit then records which fare the customer went on with.
+   */
+  function renderSmartJourneyQuoteOffer() {
+    if (currentPositioningBlock() || !smartJourneyQuoteOfferVisible || !smartJourneyOffer) return null;
+    const choose = (intent: "chosen" | "original") => {
+      smartJourneyIntentRef.current = intent;
+      // As the Book button: plain booking goes back to the normal payment default if the deposit pill was tapped.
+      if (paymentMethod === PAYMENT_METHOD_DEPOSIT_CARD_BALANCE) setPaymentMethod(PAYMENT_METHOD_DEPOSIT_CASH);
+    };
+    return (
+      <SmartJourneyQuoteOffer
+        offer={smartJourneyOffer}
+        disabled={submitted || (instantPriceExpected && !mayPaintNumericFare)}
+        onChoose={() => choose("chosen")}
+        onContinueOriginal={() => choose("original")}
+      />
+    );
+  }
+
   /** Empty Run: show the saving already applied, or a cheaper time the same day. */
   function renderEmptyRunNotice() {
     const parts = currentServerFareParts;
-    if (!parts || authoritativeQuoteFailed) return null;
+    if (currentPositioningBlock() || !parts || authoritativeQuoteFailed) return null;
     const gbp = (n: number) => `£${n % 1 ? n.toFixed(2) : n.toFixed(0)}`;
     if (parts.emptyRunSavingGbp && parts.emptyRunNormalAmountGbp) {
       return (
@@ -10027,7 +10436,7 @@ function QuoteCard({
               className={`${QUOTE_RESULT_ACTION_CLASS} disabled:cursor-not-allowed disabled:opacity-50`}
             >
               <QuoteResultActionIcon name="save" />
-              <span>Email my quote</span>
+              <span>Save my quote</span>
             </button>
             {startNewQuotePlacement === "results" ? (
               <button type="button" onClick={() => setQuoteActionOpen("restart")}
@@ -10115,6 +10524,9 @@ function QuoteCard({
         .filter((upgrade) => upgrade.selected)
         .reduce((sum, upgrade) => sum + upgrade.feeGbp, 0)) * 100) / 100
     : null;
+  // Sticky bar (phones and tablets): "Save my quote" can be used only beside a price. While it cannot, its
+  // row keeps its place, hidden and switched off, so the bar stays one height (owner, 25 Dec 2026).
+  const stickySaveQuoteUsable = Boolean(liveQuote) && !isVehiclePersonalQuote;
   const eventFareShare = !isVehiclePersonalQuote && !isEnquiryOnly && !isManualQuoteJourney &&
     !isTownGuidePickup && !authoritativeQuoteFailed && testChargeAmount == null
     ? eventFareShareLabel(vehicleStepTotal, { eventTransfer: isEventTrip, passengers: effectivePassengers })
@@ -10934,7 +11346,13 @@ function QuoteCard({
                       <>
                         {renderInstantQuoteResultCard()}
                         {design2Home ? (
-                          <div data-d2-sticky role="region" aria-label="Selected vehicle and continue">
+                          <div
+                            data-d2-sticky
+                            // For the stylesheet only: which of its three states the bar is in.
+                            data-d2-sticky-state={isVehiclePersonalQuote ? "request" : vehicleStepTotal != null ? "price" : "pending"}
+                            role="region"
+                            aria-label="Selected vehicle and continue"
+                          >
                             <div data-d2-sticky-summary>
                               <span data-d2-sticky-label>
                                 {vehicleShortLabel(quoteVehicle)} · {returnJourney ? "return" : "one way"}
@@ -10961,19 +11379,25 @@ function QuoteCard({
                             </div>
                             {renderStep1BookButton({ instantTransferLabel: true })}
                             {mobileDesign3 &&
-                            liveQuote &&
                             !returnOfferToken &&
-                            !isVehiclePersonalQuote &&
                             !appliedPersonalQuote &&
                             saveQuoteSettings.enabled &&
                             (saveQuoteSettings.emailEnabled || saveQuoteSettings.whatsappEnabled) ? (
                               /* Design 3 (phones and tablets): send the quote link to the customer's WhatsApp
-                                 or email so they can finish booking later. Same save-quote handler as before. */
-                              <div data-d3-sticky-save-quote>
-                                <p data-d3-sticky-save-quote-note>Not ready to book?</p>
+                                 or email so they can finish booking later. Same save-quote handler as before.
+                                 Offered in exactly the same cases as before; in the others (no price yet, or a
+                                 vehicle priced on request) the row is kept, invisible and switched off. */
+                              <div
+                                data-d3-sticky-save-quote
+                                data-unavailable={stickySaveQuoteUsable ? undefined : "true"}
+                                aria-hidden={stickySaveQuoteUsable ? undefined : true}
+                                style={stickySaveQuoteUsable ? undefined : { visibility: "hidden" }}
+                              >
+                                <p data-d3-sticky-save-quote-note>Save now, book later</p>
                                 <button
                                   type="button"
                                   data-d3-sticky-send-quote
+                                  disabled={!stickySaveQuoteUsable}
                                   onClick={() => handleSaveQuoteClick()}
                                 >
                                   <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden focusable="false">

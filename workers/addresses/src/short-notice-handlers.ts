@@ -5,7 +5,8 @@ import { updateSaveQuoteSettings } from "./booking-settings-store";
  */
 
 import { decideBookingApprovalForTrip } from "../shared/approval-policy";
-import { releaseShortNoticeHold } from "./short-notice-card-hold";
+import { releaseShortNoticeHold, requiredShortNoticeHoldMatches } from "./short-notice-card-hold";
+import { getCheckoutHoldState, checkoutHoldConfirmedUnpaid } from "./stripe-holds";
 import {
   isPickupTooSoonForOwnerOvernight,
   overnightTooSoonBody,
@@ -73,7 +74,7 @@ import {
 } from "../shared/availability-resource";
 import { findRequestOnlySmartBlock } from "../shared/smart-availability";
 import { getSmartOpsState } from "./smart-ops-store";
-import { bookingClashNeedsRequest } from "./smart-ops-handlers";
+import { bookingClashNeedsRequest, newDublinPositioningGate } from "./smart-ops-handlers";
 
 /** blockingPeriodId used when a booking is held because it clashes with bookings already taken. */
 export const BOOKING_CLASH_HOLD_ID = "booking-clash";
@@ -105,6 +106,7 @@ import {
   listArchivedShortNoticeBookings,
   listOpenShortNoticeBookings,
   saveShortNoticeBooking,
+  ShortNoticeRevisionConflict,
   type ShortNoticeDecisionAction,
 } from "./short-notice-store";
 import { ownerAuthorized, type DriverAuthEnv } from "./driver-auth";
@@ -142,7 +144,7 @@ export function paymentEmailSendKey(base: string, resendOf?: string): string {
 }
 
 export type ShortNoticeEnv = DriverAuthEnv &
-  WorkerEmailEnv & {
+  WorkerEmailEnv & import("./booking-reservations-wiring").ReservationsEnv & {
     TRACKING_STORE: KVNamespace;
     SUMUP_API_KEY?: string;
     SUMUP_MERCHANT_CODE?: string;
@@ -597,7 +599,14 @@ export async function expireShortNoticeResponseIfDue(
     history: appendShortNoticeHistory(latest.history, "request_expired", nowIso),
     updatedAt: nowIso,
   };
-  await saveShortNoticeBooking(store, expired);
+  try {
+    await saveShortNoticeBooking(store, expired);
+  } catch (error) {
+    if (!(error instanceof ShortNoticeRevisionConflict)) throw error;
+    const current = await getShortNoticeByReference(store, record.reference);
+    if (!current) throw error;
+    return { record: current, blocked: isShortNoticeResponseExpiredRecord(current), emailed: false };
+  }
   console.log("Short-notice request expired", JSON.stringify({ reference: expired.reference, at: nowIso }));
   // Release the card authorisation straight away — the customer is never charged.
   await releaseShortNoticeHold(store, expired, "expired");
@@ -612,6 +621,7 @@ export async function expireShortNoticeResponseIfDue(
 export async function processExpiredShortNoticeResponseWindows(
   env: WorkerEmailEnv & { TRACKING_STORE?: KVNamespace },
   now = new Date(Date.now()),
+  cleanupUnpaid?: (reference: string) => Promise<void>,
 ): Promise<{ expired: number; emailed: number; errors: number }> {
   if (!env.TRACKING_STORE) return { expired: 0, emailed: 0, errors: 0 };
   const scoped = { ...env, TRACKING_STORE: env.TRACKING_STORE };
@@ -620,6 +630,9 @@ export async function processExpiredShortNoticeResponseWindows(
   let emailed = 0;
   let errors = 0;
   for (const record of open) {
+    if (cleanupUnpaid && record.cardHoldRequired && record.status === "SHORT_NOTICE_ALTERNATIVE_OFFERED" && !record.cardHoldAlternativeCleanupAt) {
+      try { await cleanupUnpaid(record.reference); } catch { errors += 1; }
+    }
     if (!isShortNoticeResponseWindowDue(record, now) && !isShortNoticeResponseExpiredRecord(record)) {
       continue;
     }
@@ -627,6 +640,8 @@ export async function processExpiredShortNoticeResponseWindows(
       const result = await expireShortNoticeResponseIfDue(scoped, record, now);
       if (result.blocked && result.record.expiryReason === "response_window") expired += 1;
       if (result.emailed) emailed += 1;
+      if (result.record.cardHoldRequired && result.record.status === "SHORT_NOTICE_EXPIRED" &&
+          !result.record.cardHoldCleanupAt) await cleanupUnpaid?.(result.record.reference);
     } catch (error) {
       errors += 1;
       console.error("Short-notice response expiry failed", record.reference, error);
@@ -634,6 +649,12 @@ export async function processExpiredShortNoticeResponseWindows(
   }
   const archived = await listArchivedShortNoticeBookings(scoped.TRACKING_STORE);
   for (const record of archived) {
+    // Cron recovery after crash between provider release and exact slot/promo cleanup.
+    if (cleanupUnpaid && record.cardHoldRequired && !record.cardHoldCleanupAt &&
+      ["SHORT_NOTICE_DECLINED","SHORT_NOTICE_ALTERNATIVE_DECLINED","SHORT_NOTICE_EXPIRED"].includes(record.status)) {
+      try { await cleanupUnpaid(record.reference); }
+      catch { errors += 1; }
+    }
     if (!isShortNoticeResponseExpiredRecord(record) || record.responseExpiryEmailSentAt) continue;
     try {
       const result = await expireShortNoticeResponseIfDue(scoped, record, now);
@@ -789,7 +810,12 @@ async function approveShortNoticeRecord(
 
   // Persist APPROVED before email so a lost concurrent write cannot send a
   // second acceptance after the other decision has already been stored.
-  await saveShortNoticeBooking(env.TRACKING_STORE, record);
+  try {
+    await saveShortNoticeBooking(env.TRACKING_STORE, record);
+  } catch (error) {
+    if (!(error instanceof ShortNoticeRevisionConflict)) throw error;
+    return { error: error.message, status: 409 };
+  }
 
   const latest = (await getShortNoticeByReference(env.TRACKING_STORE, record.reference)) ?? record;
   let nextRecord = latest;
@@ -802,7 +828,7 @@ async function approveShortNoticeRecord(
     !extras.booking &&
     Boolean(latest.cardHold?.authorisedAt) &&
     !latest.cardHold?.releasedAt;
-  if (!heldForThisRequest && shouldAutoSendPaymentLinkEmail(latest, payUrl, now)) {
+  if (!heldForThisRequest && !(latest.cardHoldRequired && !latest.acceptedAlternativeAt) && shouldAutoSendPaymentLinkEmail(latest, payUrl, now)) {
     const send = await sendPaymentLinkEmail(env, latest, payUrl);
     paymentEmailSent = send.sent;
     paymentEmailError = send.error;
@@ -994,6 +1020,7 @@ export async function createShortNoticeRequest(options: {
   now?: Date;
   personalQuoteCode?: string;
   standardWebsiteAmount?: number;
+  requireTimeBasedCardHold?: boolean;
 }): Promise<{
   record: ShortNoticeBookingRecord;
   whatsappUrl: string;
@@ -1086,10 +1113,14 @@ export async function createShortNoticeRequest(options: {
     ? shortNoticeResponseExpiresAtIso(createdAt, confirmationWindowHours, options.booking)
     : undefined;
 
+  const cardHoldRequired = options.requireTimeBasedCardHold === true &&
+    resource === "owner" && underMinimumNotice &&
+    !blocking && !smartBlock && !clashHold && !hasLuggageCapacityHold(holdReasons);
   const record: ShortNoticeBookingRecord = {
     reference,
     paymentToken,
     status: "SHORT_NOTICE_AWAITING_APPROVAL",
+    ...(cardHoldRequired ? { cardHoldRequired: true, awaitingCardHold: true } : {}),
     amount,
     currency: "GBP",
     amountLabel: formatAmountLabel(amount),
@@ -1546,6 +1577,18 @@ export async function handleOwnerApproveShortNotice(
     return { error: "Booking cannot be approved in its current status.", status: 409 };
   }
 
+  if (existing.cardHoldRequired && !existing.acceptedAlternativeAt) {
+    try {
+      const hold = existing.cardHold;
+      if (!hold?.authorisedAt || hold.releasedAt ||
+          !requiredShortNoticeHoldMatches(existing, await getCheckoutHoldState(hold.checkoutId), "authorised")) {
+        return { error: "The customer's card is no longer held for this fare. Do not approve; ask them to make a new request.", status: 409 };
+      }
+    } catch {
+      return { error: "We cannot verify the customer's card hold. Please try again shortly.", status: 503 };
+    }
+  }
+
   const claim = await claimOpenDecisionOrConflict(
     env.TRACKING_STORE,
     reference,
@@ -1616,6 +1659,9 @@ export async function handleOwnerOfferAlternativeTime(
     return { error: SHORT_NOTICE_RESPONSE_EXPIRED_ADMIN_MESSAGE, status: 409 };
   }
   const existing = expiry.record;
+  if (existing.cardHoldRequired && existing.awaitingCardHold) {
+    return { error: "The customer hasn't authorised their card yet.", status: 409 };
+  }
   if (existing.status === "SHORT_NOTICE_PAID") {
     return { error: "Booking is already paid.", status: 409 };
   }
@@ -1700,6 +1746,13 @@ export async function handleOwnerOfferAlternativeTime(
   };
 
   const acceptUrl = buildShortNoticeAcceptUrl(siteOrigin, acceptToken);
+  if (record.cardHoldRequired) {
+    try { await saveShortNoticeBooking(env.TRACKING_STORE, record); }
+    catch (error) {
+      if (!(error instanceof ShortNoticeRevisionConflict)) throw error;
+      return { error: error.message, status: 409 };
+    }
+  }
   const send = await sendAlternativeOfferEmail(env, record, acceptUrl);
   const nextRecord: ShortNoticeBookingRecord = send.sent
     ? {
@@ -1710,6 +1763,16 @@ export async function handleOwnerOfferAlternativeTime(
       }
     : record;
 
+  if (record.cardHoldRequired) {
+    const current = await getShortNoticeByReference(env.TRACKING_STORE, record.reference);
+    if (send.sent && current?.status === "SHORT_NOTICE_ALTERNATIVE_OFFERED" && current.acceptToken === acceptToken) {
+      try { await saveShortNoticeBooking(env.TRACKING_STORE, { ...current,
+        alternativeTimeEmailSentAt: nowIso, alternativeTimeEmailAcceptUrl: acceptUrl }); }
+      catch (error) { if (!(error instanceof ShortNoticeRevisionConflict)) throw error; }
+    }
+    return { ok: true, record: (await getShortNoticeByReference(env.TRACKING_STORE, record.reference)) ?? record,
+      acceptUrl, alternativeEmailSent: send.sent, ...(send.error ? { alternativeEmailError: send.error } : {}) };
+  }
   await saveShortNoticeBooking(env.TRACKING_STORE, nextRecord);
 
   return {
@@ -1803,7 +1866,11 @@ export async function handleOwnerWithdrawAlternativeOffer(
     alternativeTimeEmailAcceptUrl: undefined,
     updatedAt: nowIso,
   };
-  await saveShortNoticeBooking(env.TRACKING_STORE, record);
+  try { await saveShortNoticeBooking(env.TRACKING_STORE, record); }
+  catch (error) {
+    if (!(error instanceof ShortNoticeRevisionConflict)) throw error;
+    return { error: error.message, status: 409 };
+  }
   return { ok: true, record };
 }
 
@@ -1843,6 +1910,10 @@ export async function handlePublicAcceptAlternativeTime(
         "This acceptance link is no longer valid. The offer may have been withdrawn or replaced — contact us on WhatsApp if you still need a pickup.",
       status: 410,
     };
+  }
+
+  if (existing.cardHoldRequired && (!existing.cardHold?.releasedAt || existing.cardHold.capturedAt)) {
+    return { error: "The original card hold is still being checked. Please try again shortly; do not make another payment.", status: 409 };
   }
 
   // Idempotent: already approved after accepting this offer.
@@ -1889,6 +1960,12 @@ export async function handlePublicAcceptAlternativeTime(
   if (existing.acceptToken !== token) {
     return { error: "This acceptance link is no longer valid.", status: 409 };
   }
+
+  const positioning = await newDublinPositioningGate({
+    store: env.TRACKING_STORE, positioningEnv: env,
+    booking: { ...existing.booking, tripDate: existing.offeredDate, tripTime: existing.offeredTime },
+  });
+  if (positioning?.blocked) return { error: positioning.customerMessage || "This pickup time is not available.", status: 409 };
 
   const claim = await claimOpenDecisionOrConflict(env.TRACKING_STORE, existing.reference, "approve");
   if ("error" in claim) return { error: claim.error, status: claim.status };
@@ -2027,7 +2104,11 @@ export async function handlePublicDeclineAlternativeTime(
     ...(customerNote ? { customerResponseNote: customerNote } : {}),
     updatedAt: nowIso,
   };
-  await saveShortNoticeBooking(env.TRACKING_STORE, record);
+  try { await saveShortNoticeBooking(env.TRACKING_STORE, record); }
+  catch (error) {
+    if (!(error instanceof ShortNoticeRevisionConflict)) throw error;
+    return { error: error.message, status: 409 };
+  }
   return { ok: true, record };
 }
 
@@ -2090,6 +2171,10 @@ export async function handleOwnerResendPaymentEmail(
 
   const existing = await getShortNoticeByReference(env.TRACKING_STORE, reference);
   if (!existing) return { error: "Short-notice booking not found.", status: 404 };
+
+  if (existing.cardHoldRequired && !existing.acceptedAlternativeAt) {
+    return { error: "This request requires the original authorised card; no separate payment link is available.", status: 409 };
+  }
 
   if (existing.status === "SHORT_NOTICE_PAID" || existing.paymentReference || existing.paidAt) {
     return { error: "Booking is already paid.", status: 409 };
@@ -2155,6 +2240,24 @@ export async function handleOwnerDeclineShortNotice(
     return { error: SHORT_NOTICE_RESPONSE_EXPIRED_ADMIN_MESSAGE, status: 409 };
   }
   const existing = expiry.record;
+  if (existing.cardHoldRequired && existing.acceptedAlternativeAt && existing.status === "SHORT_NOTICE_APPROVED") {
+    return { error: "The customer accepted this alternative and may be paying. Check payment status before cancelling.", status: 409 };
+  }
+  if (existing.cardHoldRequired && !existing.acceptedAlternativeAt) {
+    if (existing.awaitingCardHold) return { error: "The customer has not authorised their card.", status: 409 };
+    if (existing.status === "SHORT_NOTICE_APPROVED") {
+      // Approval may already have captured the card. Do not send a decline
+      // or release the booking slot while the outcome is uncertain.
+      try {
+        const hold = existing.cardHold;
+        if (!hold || !checkoutHoldConfirmedUnpaid(await getCheckoutHoldState(hold.checkoutId))) {
+          return { error: "Payment is being processed or needs review. Do not decline until the card status is confirmed.", status: 409 };
+        }
+      } catch {
+        return { error: "Payment status cannot be verified. Please check before declining.", status: 503 };
+      }
+    }
+  }
   if (existing.status === "SHORT_NOTICE_PAID") {
     return { error: "Already paid — cannot decline.", status: 409 };
   }
@@ -2206,7 +2309,11 @@ export async function handleOwnerDeclineShortNotice(
   };
   // Persist DECLINED before email so a concurrent approve cannot send
   // acceptance after this decline has already been stored.
-  await saveShortNoticeBooking(env.TRACKING_STORE, record);
+  try { await saveShortNoticeBooking(env.TRACKING_STORE, record); }
+  catch (error) {
+    if (!(error instanceof ShortNoticeRevisionConflict)) throw error;
+    return { error: error.message, status: 409 };
+  }
   const latest = (await getShortNoticeByReference(env.TRACKING_STORE, reference)) ?? record;
   if (!latest.declineEmailSentAt && !latest.declineEmailQueuedAt) {
     const send = await sendDeclineEmail(env, latest);
@@ -2247,6 +2354,14 @@ export async function resolveShortNoticeForPayment(
     ) {
       return { error: SHORT_NOTICE_RESPONSE_EXPIRED_CUSTOMER_MESSAGE, status: 409 };
     }
+  }
+
+  if (record.cardHoldRequired && record.acceptedAlternativeAt &&
+      (!record.cardHold?.releasedAt || record.cardHold.capturedAt)) {
+    return { error: "The original card hold is still being checked. Please try again shortly.", status: 409 };
+  }
+  if (record.cardHoldRequired && !record.acceptedAlternativeAt) {
+    return { error: "This booking uses the card authorised with the original request. No separate payment is required.", status: 409 };
   }
 
   if (record.status === "SHORT_NOTICE_DECLINED") {
@@ -2332,6 +2447,11 @@ export async function gateShortNoticePaidCheckout(
     return { ok: false, error: SHORT_NOTICE_RESPONSE_EXPIRED_CUSTOMER_MESSAGE, status: 409 };
   }
 
+  if (record.cardHoldRequired && !record.acceptedAlternativeAt &&
+      (!record.cardHold?.capturedAt || record.cardHold.releasedAt ||
+       record.cardHold.checkoutId !== input.checkoutId || record.checkoutId !== input.checkoutId)) {
+    return { ok: false, error: "The original full card capture has not been verified.", status: 409 };
+  }
   const currency = input.currency?.trim().toUpperCase();
   if (currency && currency !== "GBP") {
     return { ok: false, error: "Payment currency does not match the approved booking.", status: 409 };
@@ -2736,7 +2856,8 @@ export async function runShortNoticeDeadline(
   if (record.awaitingCardHold) {
     // Card never authorised: the owner never saw it. Close it quietly.
     if (isShortNoticeResponseWindowDue(record, now)) {
-      await releaseShortNoticeHold(store, record, "never_authorised");
+      if (record.cardHoldRequired) await expireShortNoticeResponseIfDue({ ...env, TRACKING_STORE: store }, record, now);
+      else await releaseShortNoticeHold(store, record, "never_authorised");
     }
     return;
   }

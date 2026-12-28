@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import Link from "next/link";
+import Link from "@/components/PageLink";
 import { CANCELLATION_POLICY_PATH, COMPACT_CANCELLATION_REASSURANCE } from "../../shared/cancellation-policy";
 
 type BookingTermsConsentProps = {

@@ -7,6 +7,7 @@
  * so they do not depend on mailbox forwarding — and inbound email classification still
  * ignores quote emails to avoid duplicates.
  */
+import { quoteAcquisitionSourceLabel, type QuoteAcquisitionSource } from "../shared/quote-acquisition-source";
 import { corsHeaders } from "../shared/google-places";
 import { ownerAuthorized, type DriverAuthEnv } from "./driver-auth";
 import {
@@ -92,6 +93,7 @@ export type QuoteInterestPushDetails = {
   dropoffLabel?: string;
   estimatedPrice?: string;
   totalGbp?: number;
+  acquisitionSource?: QuoteAcquisitionSource;
 };
 
 /** Format a known fare for the lock screen — never invent an amount. */
@@ -154,6 +156,7 @@ export function buildQuoteInterestPushNotice(
     if (journey && amount) body = `New quote viewed — ${journey}. ${amount}.`;
     else if (journey) body = `New quote viewed — ${journey}.`;
     else if (amount) body = `New quote viewed — ${amount} transfer.`;
+    body = `Source: ${quoteAcquisitionSourceLabel(details.acquisitionSource)} · ${body}`;
     return { category: "quotes", title: "Quote viewed", body: body.slice(0, 160), url: enquiries, tag: "quote-viewed" };
   }
 

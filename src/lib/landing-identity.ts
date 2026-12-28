@@ -1,3 +1,5 @@
+import { HOMEPAGE_DESKTOP_HERO } from "./homepage-desktop-hero";
+
 /**
  * Landing page identity (owner approved the prototype, 15 Nov 2026).
  * Per page: the hero background photo (laptops/tablets), whether the homepage's
@@ -5,8 +7,14 @@
  * Pages not listed keep today's layout. The quote tool is never changed here.
  */
 export type LandingIdentity = {
+  /**
+   * The home page's own hero (owner, 25 Dec 2026): its corner picture on phones and tablets, and
+   * `heroBackground` on desktops (1200px+) only. The page then shows no second photo lower down, so each
+   * device fetches one picture; the photo's caption stays.
+   */
+  homepageHero?: boolean;
   /** Optimised hero basename shown behind the heading and quote tool (768px+). */
-  heroBackground: { baseName: string; widths: readonly number[] };
+  heroBackground: { baseName: string; widths: readonly number[]; sizes?: string };
   /**
    * Photo behind the heading and quote tool on phones, tablets and desktops, shown the way the airport
    * pages show theirs (Design 3 hero). Without it the top of the page stays plain navy.
@@ -29,10 +37,9 @@ export type LandingIdentity = {
 const LANDING_IDENTITY: Record<string, LandingIdentity> = {
   // Phase 1 prototype: Belfast to Dublin Airport.
   "belfast-to-dublin-airport": {
-    heroBackground: { baseName: "dublin-airport", widths: [960, 1920] },
-    // The phone homepage's Dublin Airport dusk photo, on every screen size (owner, 22 Dec 2026).
-    design3HeroImageUrl: "/images/hero/mobile-dublin-airport-dusk.webp",
-    design3HeroFocus: "100%",
+    // The home page's hero, on every screen size (owner, 25 Dec 2026).
+    homepageHero: true,
+    heroBackground: HOMEPAGE_DESKTOP_HERO,
     showRotatingCards: false,
     headingHighlight: { toAirport: "Dublin Airport", fromAirport: "Belfast" },
     keyFacts: [
@@ -47,11 +54,9 @@ const LANDING_IDENTITY: Record<string, LandingIdentity> = {
     },
   },
   "dublin-airport-to-belfast": {
-    heroBackground: { baseName: "belfast-city", widths: [960, 1920] },
-    // The real Titanic Belfast photo in its own daylight (credited on /photo-credits/) (owner, 23 Dec 2026).
-    design3HeroImageUrl: "/images/hero/optimized/titanic-belfast-hero-960.webp",
-    design3HeroDaylight: true,
-    design3HeroFocus: "0%",
+    // The home page's hero, on every screen size (owner, 25 Dec 2026).
+    homepageHero: true,
+    heroBackground: HOMEPAGE_DESKTOP_HERO,
     showRotatingCards: false,
     headingHighlight: { toAirport: "Belfast", fromAirport: "Belfast" },
     keyFacts: [

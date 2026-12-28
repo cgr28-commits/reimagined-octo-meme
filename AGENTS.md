@@ -91,6 +91,55 @@ Search Console. Quote-result wording C1/C2 (PR #1290) is a separate conversion c
   "Pre-booked private transfers to Belfast International, George Best Belfast City and Dublin Airport, across Northern
   Ireland and Ireland." Only that line changed. Homepage Search Console comparisons start from its live date.
 
+**Airport pickup wording (owner, 25 Dec 2026):** a limited exception to correct statements that stopped being true
+when Belfast airport access became part of every fare. Owner: "All collections now are from the paid locations not
+long stay" and, asked about the pages under the freeze, "Regardless of freeze I want it all corrected". Five passages
+only: two paragraphs of the Belfast International page's own section (`src/app/airports/[slug]/page.tsx`) and three
+FAQ answers in `src/lib/location-pages.ts` (two for Belfast International, one for Belfast City, the last also shown
+on `/airport-transfer-prices/`). Each loses the claim that a free Long Stay or free-area pickup can be chosen in the
+quote. No title, meta description, H1, H2, URL, canonical, internal link or FAQ question changes; the FAQ answers also
+appear in those pages' FAQ structured data. Exact before/after wording and the live date are recorded in the pull
+request (#1328), so the change can be measured in Search Console. These pages are static and do not follow the
+dashboard switch "Always include Belfast airport access charges": if the owner turns it off, a free pickup is offered
+again and these passages need his review. The wider freeze and the 7 January review stay in place for every other
+proposal.
+
+**Belfast ⇄ Dublin route pages (owner, 26 Dec 2026):** a limited exception for one release on the four Belfast ⇄ Dublin
+pages (`/transfers/belfast-to-dublin-airport/`, `/transfers/dublin-airport-to-belfast/`, `/transfers/belfast-to-dublin-city/`,
+`/transfers/dublin-to-belfast/`). Asked whether to lift the freeze for this one release and build the fixes as a draft pull
+request, with nothing going live until he says so, the owner answered "Yes, build the draft". No title, meta description, H1,
+existing H2, URL or canonical changes. Three things only:
+- Internal links: a "Belfast ⇄ Dublin transfers" row in the footer of every page, one link to each of the four pages
+  (`DUBLIN_FOOTER_LINKS` in `src/lib/dublin-journey-links.ts`). The Dublin Airport → Belfast page's closing links now name
+  the Dublin city → Belfast page first.
+- One direction per page: the arrivals page's booking advice and summary line, and the departures page's Business Class note,
+  read for their own direction. The Belfast → Dublin city page no longer presents itself as both directions (eyebrow, intro,
+  first highlight, its "Dublin city to Belfast" paragraph with a link to that page, and one FAQ answer).
+- Private transfer, coach or train: a short factual section on the two airport pages (`comparison` in the route content: no
+  operator names, fares or timetables) and one comparison question in the FAQs of the two airport pages and the
+  Dublin → Belfast page. Those questions and the changed FAQ answer also appear in the pages' FAQ structured data.
+  The owner chose the wording Dot's review recommended (26 Dec 2026): the comparison says how each is priced (a coach per
+  person, a private transfer for the whole vehicle) and makes no claim about which costs more or less.
+`scripts/check-dublin-route-structure.ts` holds the unchanged titles, meta descriptions and H1s and the new structure. Exact
+before/after wording and the live date are recorded in pull request #1345, so the change can be measured in Search Console.
+The plan the owner sent with his decision: one controlled release, independent review and testing before publication, then
+four weeks without SEO changes to these four pages so the result can be measured. Site-wide template wording, policy
+statements and every other page's content are unchanged, apart from the one correction below. The wider freeze and the
+7 January review stay in place for every other proposal, and #1116 stays on hold.
+
+**Dublin Airport collection wording, in the same release (owner, 27 Dec 2026; approach decided by Dot at the owner's
+request):** every Dublin Airport passenger is met in Arrivals (owner, Oct 2026, confirmed 27 Dec 2026: "Dublin airport met
+in arrivals"), which the booking emails already say. Two website passages said otherwise. Pull request #1345 corrects them
+in a separate factual commit, and nothing else:
+- The last sentence of the route pages' "Vehicles, luggage and airport access" paragraph, on the 32 Dublin Airport route
+  pages only: "At Dublin Airport, Saloon, Estate and 7 Seater passengers are met by their driver in Arrivals at Terminal 1
+  or Terminal 2." Every other airport's route pages keep "use the agreed airport pickup point".
+- One passage of the Dublin Airport guide (`/airports/dublin/`), which keeps its warning not to go to the public taxi rank.
+Only Business Class and the paid Meet & Greet add the name board. No title, meta description, H1, H2, URL, canonical, FAQ
+or structured data changes come with this correction. Not included, and each needs its own decision: the home page's
+"Business Class Meet & Greet" card, because its text also generates the WhatsApp assistant's knowledge
+(`shared/whatsapp-knowledge.ts`, Worker code); and the out-of-date example emails in `public/email-previews/`.
+
 **Concerts & Events (owner, 7–8 Dec 2026):** the freeze is lifted only for (1) the artist / tour landing
 pages the owner publishes himself from Owner Dashboard → Tour pages, and (2) the `/events/` meta description
 used while the Events request pages are switched on (its title and H1 do not change). Both are off until the

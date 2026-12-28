@@ -25,6 +25,7 @@ import {
   filterUnavailablePeriodsForResource,
 } from "./availability-resource";
 import { addDaysYmd, londonYmd } from "./upcoming-jobs";
+import { DEFAULT_SAME_AIRPORT_GAP_MINUTES, HANDOVER_COLLECTION_WAIT_MINUTES, handoverAirport, sameAirportHandover, type Handover } from "./same-airport-handover";
 
 export type SmartCoords = { lat: number; lng: number };
 
@@ -54,6 +55,8 @@ export type SmartOccupiedJob = {
   durationEstimated?: boolean;
   /** Stored vehicle label. Missing is owner-operated, never guessed as Minibus. */
   vehicle?: string | null;
+  /** Driven by the owner in another car that day: he would have to change cars, so no same-airport handover. */
+  otherCar?: boolean;
   /** Set when the job is built. Missing falls back to the vehicle label. */
   resource?: "owner" | "minibus" | "executive";
 };
@@ -688,11 +691,18 @@ function conflictAgainstJob(
   requestedDropoffLabel: string,
   occupied: SmartOccupiedJob,
   config: SmartOpsConfig,
+  requestedHandover: Handover | null,
 ): SmartConflictWarning | null {
   const window = jobWindow(occupied, config);
   if (window.start == null || window.end == null || window.pickupMs == null) return null;
   const laterBooking = window.pickupMs >= requestedPickupAt;
   const minTurnaround = config.buffers.minTurnaroundMinutes;
+
+  // One ends at the airport the other starts from: the single same-airport gap replaces every allowance below.
+  const gap = sameAirportGapOf(config);
+  const handover = sameAirportHandover(requestedHandover, handoverOf(occupied), gap);
+  if (handover === "fits") return null;
+  if (handover === "too_close") return positioningWarning(occupied, laterBooking, 0, gap);
 
   if (requestedStart < window.end && requestedEnd > window.start) {
     return {
@@ -725,6 +735,33 @@ function conflictAgainstJob(
   }
 
   return null;
+}
+
+/**
+ * A journey as the same-airport rule sees it. Null when neither end is an airport, or when its length is only a flat
+ * guess (no time known and a place that can't be put on the map): the usual allowances then stay.
+ */
+export function handoverOf(job: SmartRequestedJourney | SmartOccupiedJob): Handover | null {
+  if ("otherCar" in job && job.otherCar) return null;
+  const from = handoverAirport(job.pickupLabel);
+  const to = handoverAirport(job.dropoffLabel);
+  const at = pickupMs(job.tripDate, job.tripTime);
+  if (at == null || (!from && !to)) return null;
+  const pickup = resolvePoint(job.pickup, job.pickupLabel, job.airportCode);
+  const dropoff = resolvePoint(job.dropoff, job.dropoffLabel, job.airportCode);
+  const known = Boolean((job.knownTravelMinutes || 0) > 0 || (job.routeDurationMinutes || 0) > 0 || (job.durationMinutes || 0) > 0);
+  if (!known && !(pickup && dropoff)) return null;
+  let minutes = estimateDurationMinutes(job);
+  // As the ledger does: a time that was not measured for this journey is never shorter than the cautious road estimate.
+  if ((!known || ("durationEstimated" in job && job.durationEstimated)) && pickup && dropoff) {
+    minutes = Math.max(30, minutes, estimateDurationMinutes({ pickup, dropoff, pickupLabel: job.pickupLabel, dropoffLabel: job.dropoffLabel, airportCode: job.airportCode }));
+  }
+  const wait = isAirportPickupJourney(job) ? HANDOVER_COLLECTION_WAIT_MINUTES : 0;
+  return { from, to, pickupMs: at, endsByMs: at + (wait + minutes) * 60_000 };
+}
+
+export function sameAirportGapOf(config: SmartOpsConfig): number {
+  return config.buffers.sameAirportGapMinutes ?? DEFAULT_SAME_AIRPORT_GAP_MINUTES;
 }
 
 export function nextAvailableFrom(job: SmartOccupiedJob, config: SmartOpsConfig): {
@@ -939,6 +976,18 @@ export function evaluateSmartAvailability(input: {
         readyMs + window.preBuffer * 60_000,
       );
     }
+    // Same airport: the owner sees the single gap, measured to the landing.
+    const prevHandover = handoverOf(previous);
+    const gap = sameAirportGapOf(input.config);
+    if (prevHandover && sameAirportHandover(handoverOf(input.requested), prevHandover, gap)) {
+      diagnostics.previousPositioningMinutes = 0;
+      diagnostics.previousPositioningNeededMinutes = gap;
+      diagnostics.earliestReadyAfterPreviousLocal = localFromMs(prevHandover.endsByMs + gap * 60_000);
+      diagnostics.earliestBookablePassengerLocal = diagnostics.earliestReadyAfterPreviousLocal;
+      diagnostics.proposedAirportBufferMinutes = 0;
+      diagnostics.proposedOnSiteDeadlineLocal = localFromMs(start);
+      diagnostics.previousBookingCompletionLocal = localFromMs(prevHandover.endsByMs);
+    }
   }
   if (next) {
     const nextWindow = jobWindow(next, input.config);
@@ -1005,6 +1054,9 @@ export function evaluateSmartAvailability(input: {
     }
   }
 
+  const requestedHandover = handoverOf(input.requested);
+  const sameAirportAs = (job: SmartOccupiedJob | null) =>
+    Boolean(job && sameAirportHandover(requestedHandover, handoverOf(job), sameAirportGapOf(input.config)));
   const warnings: SmartConflictWarning[] = [];
   for (const job of activeJobs) {
     const warning = conflictAgainstJob(
@@ -1018,13 +1070,15 @@ export function evaluateSmartAvailability(input: {
       input.requested.dropoffLabel,
       job,
       input.config,
+      requestedHandover,
     );
     if (warning) warnings.push(warning);
   }
 
   // Same numbers as the diagnostics — never let operational-window padding
   // skip the travel + turnaround requirement that the owner just saw.
-  if (next && window.journeyEnd != null && diagnostics.positioningNeededMinutes != null) {
+  // A same-airport handover was decided above, by its own single gap.
+  if (next && !sameAirportAs(next) && window.journeyEnd != null && diagnostics.positioningNeededMinutes != null) {
     const nextWindow = jobWindow(next, input.config);
     if (
       nextWindow.start != null &&
@@ -1045,7 +1099,7 @@ export function evaluateSmartAvailability(input: {
       );
     }
   }
-  if (previous && diagnostics.previousPositioningMinutes != null) {
+  if (previous && !sameAirportAs(previous) && diagnostics.previousPositioningMinutes != null) {
     const prevWindow = jobWindow(previous, input.config);
     const needed = positioningTimeNeededMinutes(
       diagnostics.previousPositioningMinutes,
@@ -1127,6 +1181,11 @@ export function evaluateSmartAvailability(input: {
         (window.operationalStart - prevWindow.journeyEnd) / 60_000,
       );
     }
+  }
+
+  if (showPreviousHop && previous && sameAirportAs(previous)) {
+    const ends = handoverOf(previous)!.endsByMs;
+    diagnostics.positioningGapMinutes = Math.round((start - ends) / 60_000);
   }
 
   const suggestion = !available && input.searchAlternatives !== false
