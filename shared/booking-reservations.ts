@@ -791,11 +791,16 @@ export function decideDiscountStop(state: LedgerState, stopped: boolean, nowMs: 
  * Gives up a claim: an abandoned or closed checkout, a failed payment, a declined or expired
  * request, or a cancelled booking. Releasing twice is harmless.
  */
-export function decideRelease(state: LedgerState, ref: Ref, reason: string, nowMs: number, opts: { onlyIfHeld?: boolean } = {}): { state: LedgerState; result: { ok: boolean; reservation?: Reservation; message?: string } } {
+export function decideRelease(state: LedgerState, ref: Ref, reason: string, nowMs: number, opts: { onlyIfHeld?: boolean; onlyIfUnpaid?: boolean } = {}): { state: LedgerState; result: { ok: boolean; reservation?: Reservation; message?: string } } {
   const r = findClaim(state, ref);
   if (!r) return { state, result: { ok: false, message: "Reservation not found." } };
   // A replaced page is let go only while still unpaid: if it was paid (or is being paid) meanwhile, it stays.
   if (opts.onlyIfHeld && r.stage !== "held") return { state, result: { ok: false, reservation: r, message: `Not released: ${r.stage}.` } };
+  // A short-notice request reserves time as "requested"; an expired or
+  // replaced authorisation can free only unpaid requested/held entries.
+  if (opts.onlyIfUnpaid && !["held","requested","released","invalidated"].includes(r.stage)) {
+    return { state, result: { ok: false, reservation: r, message: `Not released: ${r.stage}.` } };
+  }
   if (r.stage === "released" || r.stage === "invalidated") return { state, result: { ok: true, reservation: r } };
   const next = withEvent({ ...r, stage: "released", expiresAtMs: null }, nowMs, "released", str(reason, 120) || undefined);
   return { state: replace(state, next, [r.driver]), result: { ok: true, reservation: next } };

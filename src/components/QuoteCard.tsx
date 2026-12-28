@@ -184,6 +184,8 @@ import {
 } from "@/lib/create-payment";
 import {
   checkCustomerSmartAvailability,
+  findVerifiedLaterPickup,
+  type VerifiedLaterPickup,
   CUSTOMER_SMART_AVAILABILITY_UNAVAILABLE_MESSAGE,
   isCustomerSmartAvailabilityBlockMessage,
   rememberCustomerSmartAvailabilityPreview,
@@ -191,6 +193,7 @@ import {
 } from "@/lib/customer-smart-availability-client";
 import {
   formatCustomerClock,
+  DUBLIN_POSITIONING_MESSAGE,
   type CustomerPublicAlternativeTime,
 } from "../../shared/customer-smart-availability";
 import { QUOTE_REQUIRED_FIELD_MESSAGES } from "../../shared/quote-required-field-messages";
@@ -1074,11 +1077,15 @@ function QuoteCard({
   const [suitcasesError, setSuitcasesError] = useState("");
   const [smartAvailabilityBlocked, setSmartAvailabilityBlocked] = useState(false);
   const [ownerNoAvailabilityBlocked, setOwnerNoAvailabilityBlocked] = useState(false);
-  const [availabilityBlock, setAvailabilityBlock] = useState<{ forTrip: string; next: CustomerPublicAlternativeTime | null; leg: "outbound" | "return"; dayFull: boolean }>({ forTrip: "", next: null, leg: "outbound", dayFull: false });
+  const [availabilityBlock, setAvailabilityBlock] = useState<{ forTrip: string; next: CustomerPublicAlternativeTime | null; leg: "outbound" | "return"; dayFull: boolean; positioningBlocked?: boolean }>({ forTrip: "", next: null, leg: "outbound", dayFull: false });
   const [availabilityAlternatives, setAvailabilityAlternatives] = useState<
     CustomerPublicAlternativeTime[]
   >([]);
   const [selectingAlternativeTime, setSelectingAlternativeTime] = useState<string | null>(null);
+  const [laterPickup, setLaterPickup] = useState<{ key: string; leg: "outbound" | "return"; checking: boolean; next: VerifiedLaterPickup | null } | null>(null);
+  const laterPickupKeyRef = useRef("");
+  const laterPickupGeneration = useRef(0);
+
   /** Returning customer must re-pick Places when restore lacked coords / mismatched text. */
   const [routeReconfirmationRequired, setRouteReconfirmationRequired] = useState(false);
   const [pickupRestoredHint, setPickupRestoredHint] = useState(false);
@@ -2386,6 +2393,8 @@ function QuoteCard({
   const isMinimumNoticeRequest =
     !isMinibusQuote &&
     pickupLeadWindow === "short_notice" &&
+    !availabilityBlock.positioningBlocked &&
+    paymentError !== DUBLIN_POSITIONING_MESSAGE &&
     !ownerNoAvailabilityBlocked &&
     !closedAvailabilityMessage;
   const isMinibusNoticeRequest =
@@ -3067,6 +3076,8 @@ function QuoteCard({
               available: result.smartAvailability.available !== false,
               customerMessage: result.smartAvailability.customerMessage,
               alternativeTimes: result.smartAvailability.alternativeTimes || [],
+              positioningBlocked: result.smartAvailability.positioningBlocked,
+              blockedLeg: result.smartAvailability.blockedLeg,
             });
           }
         }
@@ -4432,11 +4443,83 @@ function QuoteCard({
     return [pickupLabel, dropoffLabel, tripDate, tripTime, returnJourney ? `${returnDate} ${returnTime}` : "", quoteVehicle].join("|");
   }
 
+  // Readback must belong to the exact route, selected car and both legs, not an earlier edit.
+  function laterPickupKey() {
+    return JSON.stringify(customerAvailabilityBookingInput());
+  }
+  const laterPickupCurrentKey = laterPickupKey();
+  if (laterPickupKeyRef.current !== laterPickupCurrentKey) {
+    laterPickupKeyRef.current = laterPickupCurrentKey;
+    laterPickupGeneration.current++;
+  }
+
+  async function searchLaterPickup(leg: "outbound" | "return", use?: VerifiedLaterPickup) {
+    const key = laterPickupKey();
+    if (activeOpenCheckout || (laterPickup?.key === key && laterPickup.checking)) return;
+    const generation = ++laterPickupGeneration.current;
+    setLaterPickup({ key, leg, checking: true, next: null });
+    const next = await findVerifiedLaterPickup(customerAvailabilityBookingInput(), leg);
+    if (laterPickupKeyRef.current !== key || generation !== laterPickupGeneration.current) return;
+    if (!use || !next || next.flightLanding || next.tripDate !== use.tripDate || next.tripTime !== use.tripTime) {
+      setLaterPickup({ key, leg, checking: false, next });
+      return;
+    }
+    // Customer deliberately selected a freshly verified non-airport pickup. Keep other fields
+    // and go through the normal reprice/check flow rather than opening any payment.
+    if (leg === "return") {
+      setReturnDate(next.tripDate);
+      setReturnTime(next.tripTime);
+      if (returnDateInputRef.current) returnDateInputRef.current.value = next.tripDate;
+      if (returnTimeInputRef.current) returnTimeInputRef.current.value = next.tripTime;
+    } else {
+      setTripDate(next.tripDate);
+      setTripTime(next.tripTime);
+      if (tripDateInputRef.current) tripDateInputRef.current.value = next.tripDate;
+      if (tripTimeInputRef.current) tripTimeInputRef.current.value = next.tripTime;
+    }
+    setServerFareParts(null);
+    setServerQuoteUnavailable(false);
+    setHomepageFareChangeAck(false);
+    setSmartJourneyChosen(false);
+    setSmartJourneyOffer(null);
+    setSmartAvailabilityBlocked(false);
+    setAvailabilityBlock({ forTrip: "", next: null, leg: "outbound", dayFull: false });
+    setAvailabilityAlternatives([]);
+    setPaymentError("");
+    setLaterPickup(null);
+    // Keep the current step and all contact/route data; the existing quote effects
+    // reprice and recheck the new schedule before the next payment action.
+  }
+
+  function renderLaterPickup(leg: "outbound" | "return") {
+    if (!laterPickup || laterPickup.key !== laterPickupKey() || laterPickup.leg !== leg) return null;
+    const { next, checking } = laterPickup;
+    const label = next ? `${formatBookingDate(next.tripDate)} · ${formatCustomerClock(next.tripTime)}` : "";
+    return (
+      <div className="mt-3 space-y-2 rounded-xl border border-[#D5DEE9] bg-white p-4 text-[#071C38]" aria-live="polite" data-verified-later-pickup>
+        {checking ? <p>Checking later pickup times…</p> : next ? <>
+          <p className="font-bold">{next.flightLanding ? "Earliest suitable flight landing" : "Next available pickup"}: {label}</p>
+          <p className="text-sm">{next.flightLanding ? "Enter the actual time your flight lands. For later collection, contact us." : "Your fare will be recalculated for the new time."}</p>
+          {next.requiresApproval ? <p className="text-sm">This booking is subject to confirmation.</p> : null}
+          {!next.flightLanding ? <button type="button" className="min-h-12 w-full rounded-lg bg-[#28B845] px-4 font-semibold text-[#071C38]" onClick={() => void searchLaterPickup(leg, next)}>Use this pickup time</button> : null}
+        </> : <p>We couldn’t verify a later time just now. You can choose a different time or date.</p>}
+        {!checking ? <button type="button" className="min-h-12 w-full rounded-lg border border-[#8A9BB0] px-4 font-semibold" onClick={() => {
+          openTripField("time", leg);
+        }}>Edit pickup time or date</button> : null}
+      </div>
+    );
+  }
+
+  function currentPositioningBlock(): boolean {
+    return smartAvailabilityBlocked && availabilityBlock.positioningBlocked === true &&
+      availabilityBlock.forTrip === availabilityTripKey();
+  }
+
   function applyCustomerAvailabilityResult(result: CustomerSmartAvailabilityCheckResult): boolean {
-    if (result.blocked && !isMinimumNoticeRequest) {
+    if (result.blocked && (!isMinimumNoticeRequest || result.positioningBlocked)) {
       setSmartAvailabilityBlocked(true);
       setAvailabilityAlternatives(result.alternativeTimes);
-      setAvailabilityBlock({ forTrip: availabilityTripKey(), next: result.nextAvailableTime ?? null, leg: result.blockedLeg ?? "outbound", dayFull: result.dayFull === true });
+      setAvailabilityBlock({ forTrip: availabilityTripKey(), next: result.nextAvailableTime ?? null, leg: result.blockedLeg ?? "outbound", dayFull: result.dayFull === true, positioningBlocked: result.positioningBlocked === true });
       setPaymentError(result.customerMessage || CUSTOMER_SMART_AVAILABILITY_UNAVAILABLE_MESSAGE);
       return true;
     }
@@ -4488,13 +4571,13 @@ function QuoteCard({
    * Back to the journey form, at the time or date box (23 Dec 2026). The boxes are on the first step; these buttons used
    * to stay on the booking details, where they did nothing. Nothing the customer typed is cleared.
    */
-  function openTripField(which: "time" | "date") {
+  function openTripField(which: "time" | "date", leg = availabilityBlock.leg) {
     navigateQuoteStep(1);
     if (desktopWide) setDesktopJourneyEditing(true);
     else setHomepagePriceRequested(false);
     let tries = 0;
     const focusField = () => {
-      const back = availabilityBlock.leg === "return" && returnJourney;
+      const back = leg === "return" && returnJourney;
       const field =
         which === "time"
           ? back ? returnTimeInputRef.current : (tripTimeInputRef.current ?? document.getElementById("time"))
@@ -5579,7 +5662,7 @@ function QuoteCard({
           ? overnightTooSoonBody()
           : tooSoonRequestBody(minimumShortNoticeLeadHours),
       );
-      handleChooseAnotherTime();
+      void searchLaterPickup("outbound");
       return;
     }
     if (ownerNoAvailabilityBlocked || closedAvailabilityMessage) {
@@ -6582,6 +6665,10 @@ function QuoteCard({
     setBookingDelivery(null);
 
     if (quoteStep === 1) {
+      if (currentPositioningBlock()) {
+        scrollQuoteStage("quote-positioning-blocked");
+        return;
+      }
       // Which fare the customer went on with from the quote screen's Smart Journey offer (null: the normal Book).
       const smartJourneyIntent = smartJourneyIntentRef.current;
       smartJourneyIntentRef.current = null;
@@ -8531,23 +8618,7 @@ function QuoteCard({
               id="customer-smart-availability-blocked"
               className="scroll-mt-44 md:scroll-mt-28"
             >
-              <CustomerSmartAvailabilityBlocked
-                message={
-                  isCustomerSmartAvailabilityBlockMessage(paymentError)
-                    ? paymentError
-                    : CUSTOMER_SMART_AVAILABILITY_UNAVAILABLE_MESSAGE
-                }
-                requestedTripTime={availabilityBlock.leg === "return" ? returnTime : tripTime}
-                alternativeTimes={availabilityAlternatives}
-                nextAvailableTime={availabilityBlock.forTrip === availabilityTripKey() ? availabilityBlock.next : null}
-                nextTimeIsLanding={matchServedAirportCode(availabilityBlock.leg === "return" ? dropoffLabel : pickupLabel) !== null}
-                blockedLeg={availabilityBlock.leg}
-                dayFull={availabilityBlock.dayFull}
-                onSelectAlternative={(option) => void handleSelectAvailabilityAlternative(option)}
-                onChooseAnotherTime={handleChooseAnotherTime}
-                onChooseAnotherDate={handleChooseAnotherDate}
-                selectingTime={selectingAlternativeTime}
-              />
+              {renderAvailabilityBlockedPanel()}
             </div>
           ) : null}
 
@@ -8702,11 +8773,14 @@ function QuoteCard({
               />
             </div>
           ) : checkoutBlocked ? null : isTooSoonCheckout ? (
-            <TooSoonCheckoutNotice
-              leadHours={minimumShortNoticeLeadHours}
-              onChooseAnotherTime={handleChooseAnotherTime}
-              overnight={isOvernightTooSoon}
-            />
+            <div>
+              <TooSoonCheckoutNotice
+                leadHours={minimumShortNoticeLeadHours}
+                onChooseAnotherTime={() => void searchLaterPickup("outbound")}
+                overnight={isOvernightTooSoon}
+              />
+              {renderLaterPickup("outbound")}
+            </div>
           ) : payNow && liveQuote ? (
             <div className="space-y-2 sm:space-y-3">
               {!isAvailabilityRequest && !activeOpenCheckout ? (
@@ -8987,8 +9061,8 @@ function QuoteCard({
           !submitted &&
           !activeOpenCheckout ? (
             <>
-              {mobileDesign3 && saveQuoteSettings.enabled && (saveQuoteSettings.emailEnabled || saveQuoteSettings.whatsappEnabled) ? (
-                <p className="hidden" data-d3-send-quote-note>Not ready to book yet?</p>
+              {saveQuoteSettings.enabled && (saveQuoteSettings.emailEnabled || saveQuoteSettings.whatsappEnabled) ? (
+                <p className="text-center text-xs font-medium text-white/80" data-d3-send-quote-note>Save your quote and return to book when you’re ready.</p>
               ) : null}
               <button
                 type="button"
@@ -8998,7 +9072,7 @@ function QuoteCard({
                 data-d3-send-quote={mobileDesign3 ? "" : undefined}
                 className="w-full text-center text-xs font-semibold text-white/70 underline-offset-2 hover:text-white hover:underline"
               >
-                {mobileDesign3 ? "Send me my quote" : "Email my quote"}
+                Save my quote
               </button>
             </>
           ) : null}
@@ -9042,6 +9116,7 @@ function QuoteCard({
           submitted ||
           !quoteChoicesReady ||
           (presentation === "homepage" ? false : scheduleUpFront && !isScheduleComplete) ||
+          currentPositioningBlock() ||
           (instantPriceExpected && !mayPaintNumericFare) ||
           (isEnquiryOnly ||
           isManualQuoteJourney ||
@@ -9054,6 +9129,8 @@ function QuoteCard({
       >
         {submitted
           ? submitInProgressLabel
+          : currentPositioningBlock()
+            ? "Time unavailable"
           : isVehiclePersonalQuote
             ? "REQUEST QUOTE"
           : authoritativeQuoteFailed
@@ -9131,7 +9208,7 @@ function QuoteCard({
             : "btn-secondary w-full"
         }
       >
-        Email my quote
+        Save my quote
       </button>
     );
   }
@@ -9639,7 +9716,7 @@ function QuoteCard({
               disabled={isVehiclePersonalQuote}
               title={isVehiclePersonalQuote ? "Available once your personalised price is confirmed." : undefined}
             >
-              Email quote
+              Save my quote
             </button>
           ) : null}
           <DesktopQuoteEnquiry className="desktop-results-link" journey={desktopEnquiryJourney()} />
@@ -9877,6 +9954,40 @@ function QuoteCard({
     );
   }
 
+  function renderAvailabilityBlockedPanel(positioningOnly = false) {
+    positioningOnly = positioningOnly || currentPositioningBlock();
+    return (
+      <>
+      <CustomerSmartAvailabilityBlocked
+        message={
+          positioningOnly ? DUBLIN_POSITIONING_MESSAGE : isCustomerSmartAvailabilityBlockMessage(paymentError)
+            ? paymentError
+            : CUSTOMER_SMART_AVAILABILITY_UNAVAILABLE_MESSAGE
+        }
+        requestedTripTime={availabilityBlock.leg === "return" ? returnTime : tripTime}
+        alternativeTimes={positioningOnly ? [] : availabilityAlternatives}
+        nextAvailableTime={!positioningOnly && availabilityBlock.forTrip === availabilityTripKey() ? availabilityBlock.next : null}
+        nextTimeIsLanding={matchServedAirportCode(availabilityBlock.leg === "return" ? dropoffLabel : pickupLabel) !== null}
+        blockedLeg={availabilityBlock.leg}
+        dayFull={!positioningOnly && availabilityBlock.dayFull}
+        onSelectAlternative={(option) => void handleSelectAvailabilityAlternative(option)}
+        onChooseAnotherTime={positioningOnly ? () => void searchLaterPickup(availabilityBlock.leg) : handleChooseAnotherTime}
+        onChooseAnotherDate={handleChooseAnotherDate}
+        selectingTime={selectingAlternativeTime}
+      />
+      {positioningOnly ? renderLaterPickup(availabilityBlock.leg) : null}
+      </>
+    );
+  }
+
+  function renderPositioningBlock() {
+    return currentPositioningBlock() ? (
+      <div id="quote-positioning-blocked" className="scroll-mt-44 md:scroll-mt-28">
+        {renderAvailabilityBlockedPanel(true)}
+      </div>
+    ) : null;
+  }
+
   function renderQuoteVehicleChoice() {
     if (passengers == null || suitcases == null) {
       return null;
@@ -9887,6 +9998,7 @@ function QuoteCard({
     const benefitsUnderSelected = presentation === "homepage" && ((design2Home && mobileDesign3) || desktopWide);
     return (
       <>
+      {desktopWide ? null : renderPositioningBlock()}
       {/* Phones and tablets: at the top of the results. Desktop (1200px+): in the price panel above Continue. */}
       {desktopWide ? null : renderSmartJourneyQuoteOffer()}
       {renderEmptyRunNotice()}
@@ -9904,7 +10016,7 @@ function QuoteCard({
         desktopPrices={desktopVehiclePriceLabels()}
         // Owner decision (14 Nov 2026): the request-only 7 Seater shows no "From £…" price.
         desktopRequestPrices={{}}
-        desktopTopNotice={<EventDemandNotice addresses={[pickupAddress, dropoffAddress]} dropoff={dropoffAddress} dates={[tripDate, returnJourney ? returnDate : undefined]} tripDate={tripDate} tripTime={tripTime} fareGbp={pricedFare?.totalGbp ?? null} />}
+        desktopTopNotice={<>{desktopWide ? renderPositioningBlock() : null}<EventDemandNotice addresses={[pickupAddress, dropoffAddress]} dropoff={dropoffAddress} dates={[tripDate, returnJourney ? returnDate : undefined]} tripDate={tripDate} tripTime={tripTime} fareGbp={pricedFare?.totalGbp ?? null} /></>}
         // Phones and tablets (below 1200px, homepage): the holiday notice directly under the selected
         // vehicle card and its price. Only the selected card renders it, so it shows once. Desktop keeps
         // it in the result panel under the total (holidayNote), so there is no second copy.
@@ -10092,7 +10204,7 @@ function QuoteCard({
    * every existing check still runs; handleSubmit then records which fare the customer went on with.
    */
   function renderSmartJourneyQuoteOffer() {
-    if (!smartJourneyQuoteOfferVisible || !smartJourneyOffer) return null;
+    if (currentPositioningBlock() || !smartJourneyQuoteOfferVisible || !smartJourneyOffer) return null;
     const choose = (intent: "chosen" | "original") => {
       smartJourneyIntentRef.current = intent;
       // As the Book button: plain booking goes back to the normal payment default if the deposit pill was tapped.
@@ -10111,7 +10223,7 @@ function QuoteCard({
   /** Empty Run: show the saving already applied, or a cheaper time the same day. */
   function renderEmptyRunNotice() {
     const parts = currentServerFareParts;
-    if (!parts || authoritativeQuoteFailed) return null;
+    if (currentPositioningBlock() || !parts || authoritativeQuoteFailed) return null;
     const gbp = (n: number) => `£${n % 1 ? n.toFixed(2) : n.toFixed(0)}`;
     if (parts.emptyRunSavingGbp && parts.emptyRunNormalAmountGbp) {
       return (
@@ -10324,7 +10436,7 @@ function QuoteCard({
               className={`${QUOTE_RESULT_ACTION_CLASS} disabled:cursor-not-allowed disabled:opacity-50`}
             >
               <QuoteResultActionIcon name="save" />
-              <span>Email my quote</span>
+              <span>Save my quote</span>
             </button>
             {startNewQuotePlacement === "results" ? (
               <button type="button" onClick={() => setQuoteActionOpen("restart")}
@@ -11281,7 +11393,7 @@ function QuoteCard({
                                 aria-hidden={stickySaveQuoteUsable ? undefined : true}
                                 style={stickySaveQuoteUsable ? undefined : { visibility: "hidden" }}
                               >
-                                <p data-d3-sticky-save-quote-note>Not ready to book?</p>
+                                <p data-d3-sticky-save-quote-note>Save now, book later</p>
                                 <button
                                   type="button"
                                   data-d3-sticky-send-quote

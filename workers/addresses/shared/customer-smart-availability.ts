@@ -33,6 +33,9 @@ export const CUSTOMER_SMART_AVAILABILITY_UNAVAILABLE_MESSAGE_LEGACY =
   "Unfortunately, we’re not available at that time. Please choose another time or contact us on WhatsApp.";
 
 export const CUSTOMER_SMART_AVAILABILITY_CODE = "smart_availability_unavailable";
+export const DUBLIN_POSITIONING_REASON = "dublin_positioning";
+export const DUBLIN_POSITIONING_MESSAGE =
+  "We need more time to reach your Dublin pickup. Please choose a later time or contact us.";
 
 export const CUSTOMER_OTHER_TIMES_HEADING = "We can offer these nearby times:";
 
@@ -124,7 +127,8 @@ export function isCustomerSmartAvailabilityUnavailableMessage(message?: string |
   if (
     text === CUSTOMER_SMART_AVAILABILITY_UNAVAILABLE_MESSAGE ||
     text === CUSTOMER_SMART_AVAILABILITY_UNAVAILABLE_MESSAGE_LEGACY ||
-    text === CUSTOMER_SMART_AVAILABILITY_NO_TIMES_LEFT_MESSAGE
+    text === CUSTOMER_SMART_AVAILABILITY_NO_TIMES_LEFT_MESSAGE ||
+    text === DUBLIN_POSITIONING_MESSAGE
   ) {
     return true;
   }
@@ -457,6 +461,8 @@ export type PublicCustomerSmartAvailability = {
   nextAvailableTime?: CustomerPublicAlternativeTime;
   blockedLeg?: "outbound" | "return";
   dayFull?: boolean;
+  /** Public safety flag; cannot be bypassed by the ordinary short-notice request flow. */
+  positioningBlocked?: boolean;
 };
 
 function emptyGate(partial: Omit<CustomerSmartAvailabilityGate, "alternativeTimes">): CustomerSmartAvailabilityGate {
@@ -478,6 +484,7 @@ export function toPublicCustomerSmartAvailability(
     ...(gate.blocked && gate.nextAvailableTime ? { nextAvailableTime: gate.nextAvailableTime } : {}),
     ...(gate.blocked && gate.blockedLeg ? { blockedLeg: gate.blockedLeg } : {}),
     ...(gate.blocked && gate.dayFull ? { dayFull: true } : {}),
+    ...(gate.blocked && gate.reason === DUBLIN_POSITIONING_REASON ? { positioningBlocked: true } : {}),
   };
 }
 

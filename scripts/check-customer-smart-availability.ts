@@ -1114,7 +1114,7 @@ console.log("\n=== Public booking/payment routes cannot bypass the worker gate =
   assert.match(payments, /isWithinMinimumBookingNotice\(/);
   assert.match(payments, /settings\.minimumBookingNoticeHours/);
   const quoteCardWiring = read("src/components/QuoteCard.tsx");
-  assert.match(quoteCardWiring, /result\.blocked && !isMinimumNoticeRequest/);
+  assert.match(quoteCardWiring, /result\.blocked && \(!isMinimumNoticeRequest \|\| result\.positioningBlocked\)/);
   assert.match(quoteCardWiring, /!smartAvailabilityBlocked \|\| isMinimumNoticeRequest/);
   const shortNoticeGateIdx = payments.indexOf("shortNoticeBlocked");
   const shortNoticeReuseIdx = payments.indexOf(

@@ -88,7 +88,11 @@ const PROTECTED: Array<[string, string]> = [
   // needs Colin's approval): the checkout summary shows the airport charge and Meet & Greet on a line each, and the
   // access summary text names both amounts. Display only: the amounts come from the shared calculator
   // (shared/meet-greet.ts). No Ads, golf, tracking or payment code changed; scripts/check-meet-greet-on-top.ts asserts it.
-  ["src/components/QuoteCard.tsx", "380a869606df5f3bdc7e251b5440ba14699d4952b7675440bbf499a3d26d0e83"],
+  // Owner, 27 Dec 2026: Dublin physical lead-time safety signal; prevents the short-notice UI
+  // exemption from overriding a hard positioning refusal. No pricing/payment/Ads/tracking changes.
+  // #1359: explicit verified later-pickup search only; retain every payment gate.
+  // Owner, 27 Dec 2026: saved-quote result/checkout labels and hints only; saving, booking, and tracking unchanged.
+  ["src/components/QuoteCard.tsx", "4c7014a523949eca5fc497b3d95a1bb2f722a96ee520e5576d5920376c5c9068"],
   // Email migration stage 3 (owner order, 8 Dec 2026: branded paid confirmations): one routing hook
   // around the existing customer confirmation send, plus two imports. No tracking, pricing,
   // payment or Ads code changed; scripts/check-paid-confirmation.ts asserts the hook.

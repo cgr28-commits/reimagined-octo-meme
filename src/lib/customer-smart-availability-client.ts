@@ -87,6 +87,7 @@ export type CustomerSmartAvailabilityCheckResult = {
   /** Which journey can't be done, and whether that day has nothing left for it. */
   blockedLeg?: "outbound" | "return";
   dayFull?: boolean;
+  positioningBlocked?: boolean;
   minimumBookingNoticeHours?: number;
   ownerAvailability?: PublicOwnerAvailability;
   /** The server answered. Missing when the check could not run: nothing is known, so nothing shown is taken down. */
@@ -145,6 +146,7 @@ export async function checkCustomerSmartAvailability(
         nextAvailableTime: parsePublicCustomerAlternativeTimes([payload.nextAvailableTime])[0] ?? null,
         blockedLeg: payload.blockedLeg === "return" ? "return" : "outbound",
         dayFull: payload.dayFull === true,
+        positioningBlocked: payload.positioningBlocked === true,
         ownerAvailability,
         ...(noticeHoursFromPayload(payload)
           ? { minimumBookingNoticeHours: noticeHoursFromPayload(payload) }
@@ -161,4 +163,30 @@ export async function checkCustomerSmartAvailability(
   } catch {
     return failOpenAvailability();
   }
+}
+
+export type VerifiedLaterPickup = CustomerPublicAlternativeTime & {
+  flightLanding: boolean;
+  requiresApproval: boolean;
+};
+
+/** Explicit customer action only; a network failure never becomes a free time. */
+export async function findVerifiedLaterPickup(
+  booking: CustomerBookingAvailabilityInput, leg: "outbound" | "return",
+): Promise<VerifiedLaterPickup | null> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 5000);
+  try {
+    const response = await fetch(`${WORKER_BASE}/quote/availability`, {
+      method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({ ...booking, findVerifiedNextTime: true, nextTimeLeg: leg }),
+      signal: controller.signal, cache: "no-store",
+    });
+    if (!response.ok) return null;
+    const payload = await response.json();
+    const next = parsePublicCustomerAlternativeTimes([payload?.next])[0];
+    if (!next || typeof payload.next.flightLanding !== "boolean" || typeof payload.next.requiresApproval !== "boolean") return null;
+    return { ...next, flightLanding: payload.next.flightLanding, requiresApproval: payload.next.requiresApproval };
+  } catch { return null; }
+  finally { clearTimeout(timeout); }
 }

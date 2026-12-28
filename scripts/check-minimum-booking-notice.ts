@@ -332,7 +332,7 @@ check("Smart Availability rest-of-day does not hard-block under-12h checkout", (
 
   assert.match(gate, /shouldBypassSmartAvailabilityHardBlockForShortNotice/);
   assert.match(gate, /under_minimum_notice_owner_review/);
-  assert.match(card, /result\.blocked && !isMinimumNoticeRequest/);
+  assert.match(card, /result\.blocked && \(!isMinimumNoticeRequest \|\| result\.positioningBlocked\)/);
   assert.match(card, /!isMinimumNoticeRequest &&/);
   assert.match(card, /!smartAvailabilityBlocked \|\| isMinimumNoticeRequest/);
   assert.match(card, /Book Now — /);

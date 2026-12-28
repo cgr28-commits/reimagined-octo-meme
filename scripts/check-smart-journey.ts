@@ -512,6 +512,9 @@ async function main() {
         ...dashboardTypeUsers,
         "workers/addresses/src/index.ts",
         "workers/addresses/src/smart-journey-handlers.ts",
+        // Dublin positioning: the public availability gate reads the existing owner travel
+        // choice and confirmed diary context; it does not calculate a fare or modify Smart Journey.
+        "workers/addresses/src/smart-ops-handlers.ts",
         // Stage 2c: the optional customer offer (off unless switched on), the shared reservations'
         // manual-journey protection, and their owner activation route.
         "workers/addresses/src/smart-journey-offers.ts",
@@ -525,7 +528,7 @@ async function main() {
         "workers/addresses/src/booking-reservations-do.ts",
         "shared/manual-journeys-store.ts",
       ].sort(),
-      "only the owner routes, the Stage 2c offer and reservation modules (and the dashboard's types) use Smart Journey; no website page, quote or payment code does",
+      "only the owner routes, existing Stage 2c/reservation/read-only positioning modules (and dashboard types) use Smart Journey; no website page directly imports the engine",
     );
     for (const f of dashboardTypeUsers) {
       const src = readFileSync(f, "utf8");

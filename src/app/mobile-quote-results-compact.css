@@ -73,7 +73,7 @@
     /* Shorter sticky booking panel: one-line Continue button, slimmer Save my quote row. */
     html:root:root:root:root:root:root:root:root[data-mobile-d3] [data-d2-sticky] {
       padding: 0.4rem 1rem calc(0.4rem + env(safe-area-inset-bottom, 0px)) !important;
-      gap: 0.2rem 0.75rem !important;
+      gap: 0.625rem 0.75rem !important;
     }
     html:root:root:root:root:root:root:root:root[data-mobile-d3] [data-d2-sticky] [data-d2-sticky-price] strong { font-size: 1.25rem !important; line-height: 1.1 !important; }
     html:root:root:root:root:root:root:root:root[data-mobile-d3] [data-d2-sticky] [data-d2-sticky-label] { line-height: 1.1 !important; }
@@ -86,7 +86,7 @@
       min-height: 1.875rem !important;
     }
     html:root:root:root:root:root:root:root:root[data-mobile-d3]:has([data-d3-sticky-save-quote]) body {
-      padding-bottom: calc(5.5rem + env(safe-area-inset-bottom, 0px)) !important;
+      padding-bottom: calc(5.9375rem + env(safe-area-inset-bottom, 0px)) !important;
     }
   }
 }
@@ -102,7 +102,7 @@
 
    Now the action is one width whatever it says, the vehicle, total and Price details take the rest of
    the row, and the "Not ready to book?" row keeps its place while it cannot be used (QuoteCard keeps
-   it, invisible and switched off). One height (91px on phones and tablets) in every state. Layout
+   it, invisible and switched off). One stable height on phones and tablets in every state. Layout
    only: no wording, price or booking change. */
 @media (max-width: 1199.98px) {
   @layer base {

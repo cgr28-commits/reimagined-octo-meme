@@ -3,9 +3,9 @@
  * Customer quote responses are never rewritten here.
  */
 
-import { refuseIfTakingPayment } from "./availability-known";
+import { paymentStore, refuseIfTakingPayment } from "./availability-known";
 import { withSingleDriverJobs } from "../shared/event-instant-booking";
-import { filterUnavailablePeriodsForResource } from "../shared/availability-resource";
+import { availabilityResourceForVehicle, filterUnavailablePeriodsForResource } from "../shared/availability-resource";
 import { ownerPricingEngineOptions } from "../shared/owner-pricing-config";
 import { getOwnerPricingSettings } from "./owner-pricing-store";
 import { ownerAuthorized, type DriverAuthEnv } from "./driver-auth";
@@ -14,6 +14,7 @@ import type { PaidBookingRecord } from "../shared/paid-booking-record";
 import { addDaysYmd, londonYmd } from "../shared/upcoming-jobs";
 import {
   normalizeSmartOpsConfig,
+  DEFAULT_SMART_OPS_CONFIG,
   type SmartOpsConfig,
 } from "../shared/smart-ops-config";
 import {
@@ -21,6 +22,7 @@ import {
   buildUntilAvailableRule,
   clearActiveQuickBlocks,
   expandSmartAvailabilityIntervals,
+  findRequestOnlySmartBlock,
   generateSmartRuleId,
   normalizeSmartAvailabilityException,
   normalizeSmartAvailabilityRule,
@@ -59,17 +61,30 @@ import { OPERATING_BASE } from "./operating-base";
 import {
   customerSmartAvailabilityPreviewRequested as previewRequestedFromRequest,
   decideCustomerSmartAvailabilityGate,
+  DUBLIN_POSITIONING_REASON,
+  DUBLIN_POSITIONING_MESSAGE,
   shouldEnforceCustomerSmartAvailability,
   shouldOfferCustomerAlternativeTimes,
   type CustomerBookingAvailabilityInput,
   type CustomerSmartAvailabilityGate,
+  requestedJourneysFromCustomerBooking,
+  type CustomerPublicAlternativeTime,
 } from "../shared/customer-smart-availability";
-import { occupancyClaimsForBooking } from "../shared/booking-occupancy";
+import { occupancyClaimsForBooking, OWNER_DRIVER } from "../shared/booking-occupancy";
+import { nearDublinPositioningLegs, dublinPriorCandidate, dublinLocalConnectionFits, type DublinPositioningLeg, type DublinPriorCandidate } from "../shared/dublin-positioning";
+import { namedAsOwner, ownerDriverVerdict, identityOfTrackingJob } from "./owner-driver-identity";
+import { listTrackingJobsForDate } from "./tracking-store";
+import type { SjStoredChoice } from "../shared/smart-journey-records";
+import type { ReservationsEnv } from "./booking-reservations-wiring";
 import { competes } from "../shared/booking-reservations";
-import { getBookingSettings } from "./booking-settings-store";
+import { getBookingSettings, normalizeBookingSettings } from "./booking-settings-store";
+import { classifyPickupLeadWindow, evaluateOwnerNoAvailability, findRequestOnlyBlockingPeriod } from "../shared/booking-notice";
+import { legStartsAtAirport } from "../shared/airport-time-safety";
+import { formatLondonClockTime, parseLondonLocalDateTime } from "../shared/uk-time";
 import {
   appendSmartShadowRecord,
   getSmartOpsState,
+  normalizeSmartOpsState,
   listSmartShadowRecords,
   reassessSmartReturnsForCancelledParent,
   saveSmartOpsState,
@@ -214,6 +229,274 @@ async function reservationsFit(env: object, days: string[], gapMinutes: number):
       .every((c) => !live.some((r) => competes(r, { ...c, sameAirportGapMinutes: gapMinutes })));
 }
 
+/** Existing confirmed owner job + ledger + current diary choice, not a GPS assumption. */
+async function verifiedDublinPrior(
+  store: KVNamespace,
+  env: ReservationsEnv | undefined,
+  candidate: DublinPriorCandidate,
+  leg: DublinPositioningLeg,
+  now: Date,
+): Promise<boolean> {
+  if (!env?.BOOKING_RESERVATIONS) return false;
+  const { job, startMs, endMs } = candidate;
+  const ref = job.id.replace(/:return$/, "");
+  try {
+    const [{ SJ_CHOICES_KEY }, { listReservationsForMonitoring, reservationsMode }, tracking] = await Promise.all([
+      import("./smart-journey-handlers"),
+      import("./booking-reservations-wiring"),
+      listTrackingJobsForDate(store, job.tripDate),
+    ]);
+    if (reservationsMode(env) !== "enforce") return false;
+    const t = tracking.find(item => item.paymentReference === ref && (item.journeyLeg ?? "outbound") === (job.leg ?? "outbound"));
+    if (!t || t.refundedAt || t.unsuccessfulPickup || t.assignmentStatus === "pending") return false;
+    // The actual default-owner tracking job is valid; a missing tracking job is not proof.
+    const defaultOwner = (!t.assignmentStatus || t.assignmentStatus === "unassigned") && !t.assignedDriverName;
+    const id = identityOfTrackingJob(t);
+    const explicitlyOwner = namedAsOwner(id) ||
+      (Boolean(id.email || id.mobile || id.registration) && await ownerDriverVerdict(store, id) === "owner");
+    if (!defaultOwner && !(t.assignmentStatus === "accepted" && explicitlyOwner)) return false;
+    const doc = await store.get<{ items?: Record<string, SjStoredChoice> }>(SJ_CHOICES_KEY, "json");
+    const choices = Object.entries(doc?.items ?? {}).filter(([key]) => key.startsWith(`${job.id}>`));
+    const ordered = choices.map(([, plan]) => plan).sort((a, b) => String(b.setAt ?? "").localeCompare(String(a.setAt ?? "")));
+    const latest = ordered[0];
+    if (latest?.choice === "return_home" || latest?.choice === "reposition"
+      || ordered.some(plan => plan.setAt === latest?.setAt && plan.choice !== latest?.choice)) return false;
+    // Once the planned journey is over, require an actual recently recorded completion and
+    // an explicit stay/direct choice. A finished job alone never establishes present location.
+    const completed = Date.parse(t.journeyCompletedAt ?? "");
+    if (endMs < now.getTime() || t.journeyStatus === "completed" || Number.isFinite(completed)) {
+      if (!Number.isFinite(completed) || completed > now.getTime() || now.getTime() - completed > 120 * 60_000
+        || !(latest?.choice === "stay" || latest?.choice === "direct")) return false;
+      candidate.endMs = Math.max(endMs, completed);
+    }
+    // The existing reservation ledger must still protect that paid journey on the owner;
+    // any intervening commitment (including a manual one) prevents assuming his location.
+    const listed = await listReservationsForMonitoring(env, startMs - 60 * 60_000, leg.pickupMs + 1);
+    if ((listed.invalidSources ?? []).some(source => source.sourceRef === ref || source.sourceRef === job.id)) return false;
+    const ownerLive = listed.reservations.filter(r => r.live && r.driver === OWNER_DRIVER);
+    const prior = ownerLive.find(r => r.stage === "confirmed" && r.paymentReference === ref
+      && r.startMs <= startMs && r.endMs >= candidate.endMs && !r.conflict);
+    if (!prior) return false;
+    return !ownerLive.some(r => r.id !== prior.id && r.startMs < leg.pickupMs && r.endMs > candidate.endMs);
+  } catch {
+    // No diary proof means use the conservative Belfast lead time, never a guessed location.
+    return false;
+  }
+}
+
+function dublinHardGate(leg: DublinPositioningLeg): CustomerSmartAvailabilityGate {
+  return {
+    enforce: true, available: false, blocked: true, reason: DUBLIN_POSITIONING_REASON,
+    customerMessage: DUBLIN_POSITIONING_MESSAGE, decision: null, alternativeTimes: [], blockedLeg: leg.leg,
+  };
+}
+
+/**
+ * New customer requests, checkout pages and alternative acceptance only. Capturing an
+ * already-authorised unchanged hold on owner approval is not a new checkout; its existing
+ * lifecycle is unchanged. Never invent a fresh payment page from an insufficient lead.
+ */
+export async function newDublinPositioningGate(input: {
+  store?: KVNamespace;
+  booking: CustomerBookingAvailabilityInput;
+  positioningEnv?: ReservationsEnv;
+  now?: Date;
+  /** Reuse the already read occupancy/settings for the ordinary gate, when present. */
+  state?: Awaited<ReturnType<typeof getSmartOpsState>>;
+  occupied?: SmartOccupiedJob[];
+  settings?: Awaited<ReturnType<typeof getBookingSettings>>;
+}): Promise<CustomerSmartAvailabilityGate | null> {
+  const now = input.now ?? new Date(Date.now());
+  // Avoid any extra reads on other routes or journeys clearly beyond even the maximum buffer.
+  const possible = nearDublinPositioningLegs(input.booking, now, 90);
+  if (!possible.length) return null;
+  let legs = nearDublinPositioningLegs(input.booking, now, DEFAULT_SMART_OPS_CONFIG.buffers.airportPickupBufferMinutes);
+  if (!input.store) return legs[0] ? dublinHardGate(legs[0]) : null;
+  try {
+    const state = input.state ?? await getSmartOpsState(input.store);
+    legs = nearDublinPositioningLegs(input.booking, now, state.config.buffers.airportPickupBufferMinutes);
+    if (!legs.length) return null;
+    const settings = input.settings ?? await getBookingSettings(input.store);
+    const day = legs[0].journey.tripDate;
+    const occupied = input.occupied ?? (await loadOccupied(input.store, {
+      fromYmd: addDaysYmd(day, -1), toYmd: addDaysYmd(day, 1),
+    })).occupied;
+    for (const leg of legs) {
+      const previous = dublinPriorCandidate(leg, occupied);
+      if (!previous || !await verifiedDublinPrior(input.store, input.positioningEnv, previous, leg, now)
+        || !dublinLocalConnectionFits({ leg, previous, occupied, config: state.config, rules: state.rules,
+          exceptions: state.exceptions, legacyPeriods: settings.unavailablePeriods, now, priorVerified: true })) {
+        return dublinHardGate(leg);
+      }
+    }
+    return null;
+  } catch {
+    return (legs[0] ?? possible[0]) ? dublinHardGate(legs[0] ?? possible[0]) : null;
+  }
+}
+
+/** A separate, on-demand suggestion: no payment, reservation or normal availability-gate mutation. */
+export async function findVerifiedLaterPickup(input: {
+  store?: KVNamespace;
+  env?: ReservationsEnv;
+  booking: CustomerBookingAvailabilityInput;
+  leg: "outbound" | "return";
+  now?: Date;
+}): Promise<(CustomerPublicAlternativeTime & { flightLanding: boolean; requiresApproval: boolean }) | null> {
+  const { booking, env, leg } = input;
+  if (!input.store || !env || booking.isRefundTest || !booking.pickupLabel || !booking.dropoffLabel
+    || availabilityResourceForVehicle(booking.vehicle) !== "owner"
+    || !(Number(booking.routeDurationMinutes) > 0)) return null;
+  const now = input.now ?? new Date(Date.now());
+  const asked = parseLondonLocalDateTime(
+    String(leg === "return" ? booking.returnDate : booking.tripDate),
+    String(leg === "return" ? booking.returnTime : booking.tripTime),
+  );
+  if (!asked || (leg === "return" && !booking.returnJourney)) return null;
+  const original = requestedJourneysFromCustomerBooking(booking);
+  if (original.length !== (booking.returnJourney ? 2 : 1)
+    || original.some(j => !parseLondonLocalDateTime(j.tripDate, j.tripTime))) return null;
+  const index = leg === "return" ? 1 : 0;
+  const limit = Date.now() + NEXT_TIME_READ_MS;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), NEXT_TIME_READ_MS); }),
+      (async () => {
+        const { reservationsMode, listReservationsForMonitoring } = await import("./booking-reservations-wiring");
+        if (reservationsMode(env) !== "enforce" || !env.BOOKING_RESERVATIONS) return null;
+        // Reuse the payment step's strict input validation, but never call getSmartOpsState:
+        // it can save signed-off flags. Missing documents are not evidence of free time.
+        const checkedStore = paymentStore(input.store!);
+        // The normal diary reader skips missing records and malformed day indexes. A suggestion
+        // must not mistake these failures for a free slot. An absent index can be an empty day;
+        // a present corrupt index or missing referenced booking is unknown.
+        const store = new Proxy(checkedStore, {
+          get(target, name) {
+            if (name !== "get") return Reflect.get(target, name);
+            return async (key: string, ...args: unknown[]) => {
+              const value: unknown = await (target.get as (...args: unknown[]) => Promise<unknown>)(key, ...args);
+              if (key.startsWith("booking:trip:") && value !== null
+                && !(Array.isArray(value) && value.every(ref => typeof ref === "string" && ref.trim()))) {
+                throw new Error("incomplete diary index");
+              }
+              if (key.startsWith("booking:ref:") &&
+                (!value || typeof value !== "object" || !("paymentReference" in value)
+                  || value.paymentReference !== key.slice("booking:ref:".length)
+                  || !("tripDate" in value) || !("tripTime" in value)
+                  || !parseLondonLocalDateTime(String(value.tripDate), String(value.tripTime))
+                  || ("returnJourney" in value && value.returnJourney === true
+                    && (!("returnDate" in value) || !("returnTime" in value)
+                      || !parseLondonLocalDateTime(String(value.returnDate), String(value.returnTime)))))) {
+                throw new Error("incomplete indexed booking");
+              }
+              return value;
+            };
+          },
+        }) as KVNamespace;
+        const [rawState, rawSettings] = await Promise.all([
+          store.get("smart-ops:state", "json"), store.get("booking:settings", "json"),
+        ]);
+        if (!rawState || !rawSettings || typeof rawState !== "object" || typeof rawSettings !== "object"
+          || !("config" in rawState) || !rawState.config || typeof rawState.config !== "object" || Array.isArray(rawState.config)
+          || !("minimumBookingNoticeHours" in rawSettings)
+          || !("minimumShortNoticeLeadHours" in rawSettings)
+          || typeof rawSettings.minimumBookingNoticeHours !== "number"
+          || typeof rawSettings.minimumShortNoticeLeadHours !== "number") return null;
+        const state = normalizeSmartOpsState(rawState);
+        const settings = normalizeBookingSettings(rawSettings as Parameters<typeof normalizeBookingSettings>[0]);
+        const start = Math.max(asked.getTime() + 1, now.getTime());
+        const end = start + 24 * 60 * 60_000;
+        const days = new Set([londonYmd(new Date(start)), londonYmd(new Date(end)),
+          ...original.map(j => j.tripDate)]);
+        const snapshots = await Promise.all([...days].map(async day => {
+          const center = Date.parse(day + "T12:00:00Z");
+          if (!Number.isFinite(center)) throw new Error("invalid day");
+          const [diary, ledger] = await Promise.all([
+            loadOccupied(store, { fromYmd: addDaysYmd(day, -2), toYmd: addDaysYmd(day, 2) }),
+            listReservationsForMonitoring(env, center - 2 * 86_400_000, center + 2 * 86_400_000),
+          ]);
+          if (diary.bookings.length >= 400 || !Array.isArray(ledger.reservations)
+            || !Array.isArray(ledger.invalidSources)
+            || ledger.reservations.some(r => !r || typeof r.id !== "string" || !r.id.trim() || typeof r.live !== "boolean"
+              || (r.live && (typeof r.driver !== "string" || !r.driver.trim() || typeof r.vehicle !== "string" || !r.vehicle.trim()
+                || !Number.isFinite(r.startMs) || !Number.isFinite(r.endMs) || r.endMs <= r.startMs
+                || (r.driver === OWNER_DRIVER && r.conflict))))
+            || ledger.invalidSources.some(r => !r || typeof r.sourceRef !== "string")) {
+            throw new Error("incomplete snapshot");
+          }
+          return { diary, ledger };
+        }));
+        const occupied = [...new Map(snapshots.flatMap(x => x.diary.occupied).map(j => [j.id, j])).values()];
+        const reserved = [...new Map(snapshots.flatMap(x => x.ledger.reservations).filter(r => r.live).map(r => [r.id, r])).values()];
+        const activeRefs = new Set(occupied.flatMap(j => [j.id, j.id.replace(/:return$/, "")]));
+        if (snapshots.some(x => x.ledger.invalidSources.some(r => activeRefs.has(r.sourceRef)))) return null;
+        const ownerVersions = new Set(snapshots.map(x => x.ledger.driverVersions?.[OWNER_DRIVER] ?? 0));
+        if (ownerVersions.size !== 1) return null;
+        const localProof = new Map<string, { verified: boolean; endMs: number }>();
+        const gap = state.config.buffers.sameAirportGapMinutes;
+        const periods = filterUnavailablePeriodsForResource(settings.unavailablePeriods, "owner");
+        // Five-minute increments, no same-day-only assumption; verify every candidate rather than
+        // treating the owner-review bypass or a disabled ledger as proof of availability.
+        for (let ms = Math.ceil(start / 300_000) * 300_000; ms <= end && Date.now() < limit; ms += 300_000) {
+          const date = londonYmd(new Date(ms)), time = formatLondonClockTime(new Date(ms));
+          // Do not advertise a duplicate/ambiguous DST time as a different instant.
+          if (parseLondonLocalDateTime(date, time)?.getTime() !== ms) continue;
+          const moved = leg === "return" ? { ...booking, returnDate: date, returnTime: time }
+            : { ...booking, tripDate: date, tripTime: time };
+          const journeys = requestedJourneysFromCustomerBooking(moved);
+          const modes = journeys.map(j => classifyPickupLeadWindow(j.tripDate, j.tripTime, now,
+            settings.minimumBookingNoticeHours, settings.minimumShortNoticeLeadHours));
+          if (modes.some(m => m === "too_soon" || m === "unknown")) continue;
+          if (journeys.length === 2 && parseLondonLocalDateTime(journeys[0].tripDate, journeys[0].tripTime)!.getTime() >=
+            parseLondonLocalDateTime(journeys[1].tripDate, journeys[1].tripTime)!.getTime()) continue;
+          if (evaluateOwnerNoAvailability(moved, periods, now).blocked) continue;
+          const claims = occupancyClaimsForBooking(moved as never, { reference: "next-time" })
+            .map(c => ({ ...c, sameAirportGapMinutes: gap }));
+          if (claims.length !== journeys.length || claims.some(c => c.durationSource === "unknown"
+              || reserved.some(r => competes(r, c))) || (claims.length === 2 && competes(claims[0], claims[1]))) continue;
+          if (journeys.some(j => !evaluateSmartAvailability({
+            requested: j, occupied: withSingleDriverJobs(occupied, j.tripDate),
+            config: state.config, rules: state.rules, exceptions: state.exceptions,
+            legacyPeriods: periods, searchAlternatives: false, now,
+          }).available)) continue;
+          // The same previously confirmed Dublin leg is verified at most once per search.
+          // Reapply the local-connection and intervening-ledger checks at each new candidate.
+          let positioningFits = true;
+          for (const near of nearDublinPositioningLegs(moved, now, state.config.buffers.airportPickupBufferMinutes)) {
+            const prior = dublinPriorCandidate(near, occupied);
+            if (!prior) { positioningFits = false; break; }
+            let proof = localProof.get(prior.job.id);
+            if (!proof) {
+              const verified = await verifiedDublinPrior(store, env, prior, near, now);
+              proof = { verified, endMs: prior.endMs };
+              localProof.set(prior.job.id, proof);
+            }
+            prior.endMs = Math.max(prior.endMs, proof.endMs);
+            const ref = prior.job.id.replace(/:return$/, "");
+            const ledgerPrior = reserved.find(r => r.driver === OWNER_DRIVER && r.stage === "confirmed"
+              && r.paymentReference === ref && r.startMs <= prior.startMs && r.endMs >= prior.endMs && !r.conflict);
+            if (!proof.verified || !ledgerPrior || reserved.some(r => r.driver === OWNER_DRIVER
+              && r.id !== ledgerPrior.id && r.startMs < near.pickupMs && r.endMs > prior.endMs)
+              || !dublinLocalConnectionFits({ leg: near, previous: prior, occupied, config: state.config,
+                rules: state.rules, exceptions: state.exceptions, legacyPeriods: periods, now, priorVerified: true })) {
+              positioningFits = false; break;
+            }
+          }
+          if (!positioningFits) continue;
+          if (Date.now() >= limit) return null;
+          const requestOnly = journeys.some(j => Boolean(findRequestOnlyBlockingPeriod(j.tripDate, j.tripTime, periods, now)
+            || findRequestOnlySmartBlock({ rules: state.rules, exceptions: state.exceptions, tripDate: j.tripDate, tripTime: j.tripTime })));
+          return { tripDate: date, tripTime: time, flightLanding: legStartsAtAirport(journeys[index]),
+            requiresApproval: requestOnly || modes.some(m => m === "short_notice") };
+        }
+        return null;
+      })(),
+    ]);
+  } catch { return null; }
+  finally { if (timer) clearTimeout(timer); }
+}
+
 /**
  * Customer payment/quote gate. Flag OFF and non-preview → allow.
  * Fail-open on unexpected errors so quoting cannot break. The payment step is refused instead (availability-known.ts).
@@ -225,6 +508,8 @@ export async function enforceCustomerSmartAvailabilityGate(input: {
   previewRequested?: boolean;
   previewWorkerEnforce?: boolean;
   now?: Date;
+  /** Existing bounded ledger read only for a possible Dublin local connection. */
+  positioningEnv?: ReservationsEnv;
   /** The page's own check: also work out the next time that can be booked, with the reservations read from here. */
   nextTimeFrom?: object;
 }): Promise<CustomerSmartAvailabilityGate> {
@@ -237,6 +522,10 @@ export async function enforceCustomerSmartAvailabilityGate(input: {
     decision: null,
     alternativeTimes: [],
   };
+  // Check the physical lead before the generic short-notice request bypass and even if the optional
+  // conflict display is off. Only new Dublin owner-car pickups are affected.
+  const positioning = input.positioningEnv ? await newDublinPositioningGate(input) : null;
+  if (positioning) return positioning;
   if (!input.store) return allow;
   try {
     const state = await getSmartOpsState(input.store);

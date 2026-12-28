@@ -92,7 +92,7 @@ async function main() {
   });
   assert.equal(viewed.category, "quotes");
   assert.equal(viewed.title, "Quote viewed");
-  assert.equal(viewed.body, "New quote viewed — Belfast International Airport transfer. £65.");
+  assert.equal(viewed.body, "Source: Direct / unknown · New quote viewed — Belfast International Airport transfer. £65.");
   assert.doesNotMatch(viewed.body, /sarah|@|077|mobile|email|name/i);
   assert.equal(
     buildQuoteInterestPushNotice("booking_started", { estimatedPrice: "£65.00", totalGbp: 65 }).body,
@@ -108,7 +108,7 @@ async function main() {
   );
   assert.equal(
     buildQuoteInterestPushNotice("viewed", { pickupLabel: "Town A", dropoffLabel: "Town B" }).body,
-    "New quote viewed — Town A to Town B.",
+    "Source: Direct / unknown · New quote viewed — Town A to Town B.",
   );
 
   // Which emails alert the phone.
