@@ -22,6 +22,7 @@ import {
   buildUntilAvailableRule,
   clearActiveQuickBlocks,
   expandSmartAvailabilityIntervals,
+  findRequestOnlySmartBlock,
   generateSmartRuleId,
   normalizeSmartAvailabilityException,
   normalizeSmartAvailabilityRule,
@@ -31,7 +32,6 @@ import {
 import {
   customerAvailabilityMessage,
   evaluateSmartAvailability,
-  isAirportPickupJourney,
   occupiedJobsFromPaidBooking,
   runningJobsFromPaidBooking,
   type SmartOccupiedJob,
@@ -78,7 +78,8 @@ import type { SjStoredChoice } from "../shared/smart-journey-records";
 import type { ReservationsEnv } from "./booking-reservations-wiring";
 import { competes } from "../shared/booking-reservations";
 import { getBookingSettings, normalizeBookingSettings } from "./booking-settings-store";
-import { classifyPickupLeadWindow, evaluateOwnerNoAvailability } from "../shared/booking-notice";
+import { classifyPickupLeadWindow, evaluateOwnerNoAvailability, findRequestOnlyBlockingPeriod } from "../shared/booking-notice";
+import { legStartsAtAirport } from "../shared/airport-time-safety";
 import { formatLondonClockTime, parseLondonLocalDateTime } from "../shared/uk-time";
 import {
   appendSmartShadowRecord,
@@ -366,15 +367,43 @@ export async function findVerifiedLaterPickup(input: {
         if (reservationsMode(env) !== "enforce" || !env.BOOKING_RESERVATIONS) return null;
         // Reuse the payment step's strict input validation, but never call getSmartOpsState:
         // it can save signed-off flags. Missing documents are not evidence of free time.
-        const store = paymentStore(input.store!);
+        const checkedStore = paymentStore(input.store!);
+        // The normal diary reader skips missing records and malformed day indexes. A suggestion
+        // must not mistake these failures for a free slot. An absent index can be an empty day;
+        // a present corrupt index or missing referenced booking is unknown.
+        const store = new Proxy(checkedStore, {
+          get(target, name) {
+            if (name !== "get") return Reflect.get(target, name);
+            return async (key: string, ...args: unknown[]) => {
+              const value: unknown = await (target.get as (...args: unknown[]) => Promise<unknown>)(key, ...args);
+              if (key.startsWith("booking:trip:") && value !== null
+                && !(Array.isArray(value) && value.every(ref => typeof ref === "string" && ref.trim()))) {
+                throw new Error("incomplete diary index");
+              }
+              if (key.startsWith("booking:ref:") &&
+                (!value || typeof value !== "object" || !("paymentReference" in value)
+                  || value.paymentReference !== key.slice("booking:ref:".length)
+                  || !("tripDate" in value) || !("tripTime" in value)
+                  || !parseLondonLocalDateTime(String(value.tripDate), String(value.tripTime))
+                  || ("returnJourney" in value && value.returnJourney === true
+                    && (!("returnDate" in value) || !("returnTime" in value)
+                      || !parseLondonLocalDateTime(String(value.returnDate), String(value.returnTime)))))) {
+                throw new Error("incomplete indexed booking");
+              }
+              return value;
+            };
+          },
+        }) as KVNamespace;
         const [rawState, rawSettings] = await Promise.all([
           store.get("smart-ops:state", "json"), store.get("booking:settings", "json"),
         ]);
         if (!rawState || !rawSettings || typeof rawState !== "object" || typeof rawSettings !== "object"
           || !("config" in rawState) || !("minimumBookingNoticeHours" in rawSettings)
-          || !("minimumShortNoticeLeadHours" in rawSettings)) return null;
+          || !("minimumShortNoticeLeadHours" in rawSettings)
+          || typeof rawSettings.minimumBookingNoticeHours !== "number"
+          || typeof rawSettings.minimumShortNoticeLeadHours !== "number") return null;
         const state = normalizeSmartOpsState(rawState);
-        const settings = normalizeBookingSettings(rawSettings);
+        const settings = normalizeBookingSettings(rawSettings as Parameters<typeof normalizeBookingSettings>[0]);
         const start = Math.max(asked.getTime() + 1, now.getTime());
         const end = start + 24 * 60 * 60_000;
         const days = new Set([londonYmd(new Date(start)), londonYmd(new Date(end)),
@@ -386,11 +415,24 @@ export async function findVerifiedLaterPickup(input: {
             loadOccupied(store, { fromYmd: addDaysYmd(day, -2), toYmd: addDaysYmd(day, 2) }),
             listReservationsForMonitoring(env, center - 2 * 86_400_000, center + 2 * 86_400_000),
           ]);
-          if (diary.bookings.length >= 400 || !Array.isArray(ledger.reservations)) throw new Error("incomplete snapshot");
+          if (diary.bookings.length >= 400 || !Array.isArray(ledger.reservations)
+            || !Array.isArray(ledger.invalidSources)
+            || ledger.reservations.some(r => !r || typeof r.id !== "string" || typeof r.live !== "boolean"
+              || (r.live && (typeof r.driver !== "string" || typeof r.vehicle !== "string"
+                || !Number.isFinite(r.startMs) || !Number.isFinite(r.endMs) || r.endMs <= r.startMs
+                || (r.driver === OWNER_DRIVER && r.conflict))))
+            || ledger.invalidSources.some(r => !r || typeof r.sourceRef !== "string")) {
+            throw new Error("incomplete snapshot");
+          }
           return { diary, ledger };
         }));
         const occupied = [...new Map(snapshots.flatMap(x => x.diary.occupied).map(j => [j.id, j])).values()];
         const reserved = [...new Map(snapshots.flatMap(x => x.ledger.reservations).filter(r => r.live).map(r => [r.id, r])).values()];
+        const activeRefs = new Set(occupied.flatMap(j => [j.id, j.id.replace(/:return$/, "")]));
+        if (snapshots.some(x => x.ledger.invalidSources.some(r => activeRefs.has(r.sourceRef)))) return null;
+        const ownerVersions = new Set(snapshots.map(x => x.ledger.driverVersions?.[OWNER_DRIVER] ?? 0));
+        if (ownerVersions.size !== 1) return null;
+        const localProof = new Map<string, { verified: boolean; endMs: number }>();
         const gap = state.config.buffers.sameAirportGapMinutes;
         const periods = filterUnavailablePeriodsForResource(settings.unavailablePeriods, "owner");
         // Five-minute increments, no same-day-only assumption; verify every candidate rather than
@@ -417,10 +459,35 @@ export async function findVerifiedLaterPickup(input: {
             config: state.config, rules: state.rules, exceptions: state.exceptions,
             legacyPeriods: periods, searchAlternatives: false, now,
           }).available)) continue;
-          if (await newDublinPositioningGate({ store, positioningEnv: env, booking: moved, now, state, settings, occupied })) continue;
+          // The same previously confirmed Dublin leg is verified at most once per search.
+          // Reapply the local-connection and intervening-ledger checks at each new candidate.
+          let positioningFits = true;
+          for (const near of nearDublinPositioningLegs(moved, now, state.config.buffers.airportPickupBufferMinutes)) {
+            const prior = dublinPriorCandidate(near, occupied);
+            if (!prior) { positioningFits = false; break; }
+            let proof = localProof.get(prior.job.id);
+            if (!proof) {
+              const verified = await verifiedDublinPrior(store, env, prior, near, now);
+              proof = { verified, endMs: prior.endMs };
+              localProof.set(prior.job.id, proof);
+            }
+            prior.endMs = Math.max(prior.endMs, proof.endMs);
+            const ref = prior.job.id.replace(/:return$/, "");
+            const ledgerPrior = reserved.find(r => r.driver === OWNER_DRIVER && r.stage === "confirmed"
+              && r.paymentReference === ref && r.startMs <= prior.startMs && r.endMs >= prior.endMs && !r.conflict);
+            if (!proof.verified || !ledgerPrior || reserved.some(r => r.driver === OWNER_DRIVER
+              && r.id !== ledgerPrior.id && r.startMs < near.pickupMs && r.endMs > prior.endMs)
+              || !dublinLocalConnectionFits({ leg: near, previous: prior, occupied, config: state.config,
+                rules: state.rules, exceptions: state.exceptions, legacyPeriods: periods, now, priorVerified: true })) {
+              positioningFits = false; break;
+            }
+          }
+          if (!positioningFits) continue;
           if (Date.now() >= limit) return null;
-          return { tripDate: date, tripTime: time, flightLanding: isAirportPickupJourney(journeys[index]),
-            requiresApproval: modes.some(m => m === "short_notice") };
+          const requestOnly = journeys.some(j => Boolean(findRequestOnlyBlockingPeriod(j.tripDate, j.tripTime, periods, now)
+            || findRequestOnlySmartBlock({ rules: state.rules, exceptions: state.exceptions, tripDate: j.tripDate, tripTime: j.tripTime })));
+          return { tripDate: date, tripTime: time, flightLanding: legStartsAtAirport(journeys[index]),
+            requiresApproval: requestOnly || modes.some(m => m === "short_notice") };
         }
         return null;
       })(),

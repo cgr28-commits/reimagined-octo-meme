@@ -4487,8 +4487,8 @@ function QuoteCard({
     setAvailabilityAlternatives([]);
     setPaymentError("");
     setLaterPickup(null);
-    // Stay on the results/pricing step, retaining contact and route data.
-    if (quoteStep === 3) navigateQuoteStep(2);
+    // Keep the current step and all contact/route data; the existing quote effects
+    // reprice and recheck the new schedule before the next payment action.
   }
 
   function renderLaterPickup(leg: "outbound" | "return") {
@@ -4500,7 +4500,7 @@ function QuoteCard({
         {checking ? <p>Checking later pickup times…</p> : next ? <>
           <p className="font-bold">{next.flightLanding ? "Earliest suitable flight landing" : "Next available pickup"}: {label}</p>
           <p className="text-sm">{next.flightLanding ? "Enter the actual time your flight lands. For later collection, contact us." : "Your fare will be recalculated for the new time."}</p>
-          {next.requiresApproval ? <p className="text-sm">Short-notice booking subject to confirmation.</p> : null}
+          {next.requiresApproval ? <p className="text-sm">This booking is subject to confirmation.</p> : null}
           {!next.flightLanding ? <button type="button" className="min-h-12 w-full rounded-lg bg-[#28B845] px-4 font-semibold text-[#071C38]" onClick={() => void searchLaterPickup(leg, next)}>Use this pickup time</button> : null}
         </> : <p>We couldn’t verify a later time just now. You can choose a different time or date.</p>}
         {!checking ? <button type="button" className="min-h-12 w-full rounded-lg border border-[#8A9BB0] px-4 font-semibold" onClick={() => {

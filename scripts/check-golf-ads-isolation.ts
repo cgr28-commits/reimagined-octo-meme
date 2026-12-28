@@ -91,7 +91,7 @@ const PROTECTED: Array<[string, string]> = [
   // Owner, 27 Dec 2026: Dublin physical lead-time safety signal; prevents the short-notice UI
   // exemption from overriding a hard positioning refusal. No pricing/payment/Ads/tracking changes.
   // #1359: explicit verified later-pickup search only; retain every payment gate.
-  ["src/components/QuoteCard.tsx", "fa07091bd0946ef9dab3400110c8889ba14f6496928a87af263ffba8a4e9c96a"],
+  ["src/components/QuoteCard.tsx", "fa2f0bf569c124f9cc8e66572d2ca6922a034adf34a65ea99de1f2ba60f7bd3c"],
   // Email migration stage 3 (owner order, 8 Dec 2026: branded paid confirmations): one routing hook
   // around the existing customer confirmation send, plus two imports. No tracking, pricing,
   // payment or Ads code changed; scripts/check-paid-confirmation.ts asserts the hook.
