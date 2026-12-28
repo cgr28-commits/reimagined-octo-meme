@@ -437,12 +437,16 @@ export { ShortNoticeDecisionCoordinator } from "./short-notice-decision-coordina
 export { BookingReservations } from "./booking-reservations-do";
 // Social Media Centre Stage 2: owner-only drafts. Off unless SOCIAL_CENTRE_ENABLED = "1"; cannot publish.
 export { SocialCentre } from "./social-centre-do";
+// Accommodation Partner Programme: approved partners, their guest links, and quotations and bookings made through them.
+export { AccommodationPartners } from "./accommodation-partners-do";
 // Google review sequence (owner brief, 19 Dec 2026): sequence records, click tokens and stop lists.
 // Inert until the owner switches the sequence on in the dashboard; today's single request is unchanged.
 export { ReviewSequences } from "./review-sequence-do";
 import { processDueReviewStages, recordBookingReviewNotice, refreshReviewSequenceStatuses, retryQueuedBookingReviewNotices, runReviewDailyTasks } from "./review-sequence";
 import { handleReviewSequenceRequest, isReviewSequencePath } from "./review-sequence-routes";
 import { handleSocialCentreRoute, isSocialCentrePath } from "./social-centre";
+import { checkPartnerForWebsiteBooking, handleAccommodationPartnersRoute, isAccommodationPartnersPath } from "./accommodation-partners";
+import { PARTNER_REJECT_MESSAGE } from "../shared/accommodation-partners";
 import { runSocialConnectionWatch, SOCIAL_WATCH_CRON } from "./social-connection-watch";
 import { setShortNoticeDeadlineRunner } from "./short-notice-decision-coordinator";
 import {
@@ -835,6 +839,7 @@ type Env = {
   /** Social Media Centre (owner only, off unless "1"). Holds drafts; has no publishing code. */
   SOCIAL_CENTRE_ENABLED?: string;
   SOCIAL_CENTRE?: DurableObjectNamespace;
+  ACCOMMODATION_PARTNERS?: DurableObjectNamespace;
   /** Google review sequence store (one Durable Object). Unused until the owner switches the sequence on. */
   REVIEW_SEQUENCES?: DurableObjectNamespace;
   /** "1" only when the website build shows the booking-form line (owner approval needed). Unset = off. */
@@ -2483,6 +2488,17 @@ async function preparePaymentRequest(
       origin,
     );
   }
+  // Accommodation guest link (open website bookings only). The browser sends the link's key and nothing else; the
+  // partner, the journey, the vehicle, the dates and the amount are all checked again below. Never with another offer.
+  const partnerToken = String(body.partnerToken ?? "").trim();
+  const partnerRejected = (reason: keyof typeof PARTNER_REJECT_MESSAGE) =>
+    json({ error: PARTNER_REJECT_MESSAGE[reason], code: "partner_rejected", partnerReason: reason }, 409, origin);
+  if (partnerToken) {
+    if (promoCodeRequested || returnOfferToken || body.smartJourneyOffer != null) return partnerRejected("not_combinable");
+    if (shortNoticeToken || a2aQuoteToken || personalQuoteCodeRaw || quickQuoteIdRaw || savedQuoteTokenRaw) return partnerRejected("not_eligible_booking");
+  }
+  let partnerBookingFields: { accommodationPartnerId: string; accommodationPartnerName: string } | null = null;
+  let partnerDiscountRate = 0;
   /** Set once the code is checked and held for this checkout (see reservePromoForCheckout). */
   let promoReservation: { code: string; key: string } | null = null;
   let promoTerms: PromoTerms | null = null;
@@ -3770,9 +3786,9 @@ async function preparePaymentRequest(
       }
     }
 
-    if (promoCodeRequested) {
+    if (promoCodeRequested || partnerToken) {
       // A signed quote receipt already carries any Empty Run (special price) saving; check
-      // whether this journey gets one so a promo code is never stacked on top of it.
+      // whether this journey gets one so a promo code or guest discount is never stacked on top of it.
       if (receiptClaims && !emptyRunAppliedToFare) {
         const special = await evaluateEmptyRunSafely({
           store: env.TRACKING_STORE,
@@ -3799,6 +3815,26 @@ async function preparePaymentRequest(
         });
         if (special?.applied) emptyRunAppliedToFare = true;
       }
+    }
+    if (partnerToken) {
+      const partnerCheck = await checkPartnerForWebsiteBooking(env, {
+        token: partnerToken,
+        pickupLabel: booking.pickupLabel,
+        dropoffLabel: booking.dropoffLabel,
+        vehicle: booking.vehicle,
+        journeyDates: [booking.tripDate, booking.returnJourney ? booking.returnDate : null],
+        otherOfferApplied: emptyRunAppliedToFare || Boolean(smartJourneyCheckout) || returnOfferDiscountRate > 0,
+        resolveEnds: async () => {
+          if (routeOutcome.pickup && routeOutcome.dropoff) return { pickup: routeOutcome.pickup, dropoff: routeOutcome.dropoff };
+          const resolved = await resolvePaymentRoute();
+          return resolved.ok ? { pickup: resolved.pickup, dropoff: resolved.dropoff } : { pickup: null, dropoff: null };
+        },
+      });
+      if (!partnerCheck.ok) return partnerRejected(partnerCheck.reason);
+      partnerDiscountRate = partnerCheck.discountRate;
+      partnerBookingFields = { accommodationPartnerId: partnerCheck.partner.id, accommodationPartnerName: partnerCheck.partner.businessName };
+    }
+    if (promoCodeRequested) {
       const promoReturnBlocked = promoBlockedByReturnDiscount(
         Boolean(booking.returnJourney),
         ownerPricingEngineOptions(pricing).returnDiscountRate,
@@ -3848,6 +3884,7 @@ async function preparePaymentRequest(
       returnJourney: Boolean(booking.returnJourney),
       ...(returnOfferDiscountRate > 0 ? { returnOfferDiscountRate } : {}),
       ...(promoTerms ? { promoCode: promoTerms } : {}),
+      ...(partnerDiscountRate > 0 ? { partnerDiscountRate, returnDiscountRate: pricingOptions.returnDiscountRate } : {}),
       ...(isExecutiveVehicle(vehicleType)
         ? {
             businessClassMinimumFareGbp: pricingOptions.executiveMinimumFareGbp,
@@ -3961,6 +3998,7 @@ async function preparePaymentRequest(
       outboundAirportAccessChargeGbp: persisted.outboundAirportAccessChargeGbp,
       returnAirportAccessChargeGbp: persisted.returnAirportAccessChargeGbp,
       ...promoFieldsFromFareBreakdown(breakdown),
+      ...(partnerBookingFields && breakdown.partnerDiscountSavingGbp > 0 ? partnerBookingFields : {}),
       meetGreetFeeGbp: quotedAccess.meetGreetFeeGbp + optionalMeetGreetFee || undefined,
       // Persist the amount the customer accepted and your card will be charged.
       finalAmountPayableGbp: sumUpChargeGbp,
@@ -5987,6 +6025,9 @@ export default {
     // Social Media Centre: inert (404) unless SOCIAL_CENTRE_ENABLED = "1".
     if (isSocialCentrePath(url.pathname)) {
       return handleSocialCentreRoute(request, env, origin);
+    }
+    if (isAccommodationPartnersPath(url.pathname)) {
+      return handleAccommodationPartnersRoute(request, env, origin);
     }
     if (isBespokeDeliveryWebhookPath(url.pathname)) {
       return handleBespokeDeliveryWebhook(request, env);

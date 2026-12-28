@@ -2686,6 +2686,14 @@ export async function savePaidBookingRecordFromConfirm(input: {
             : {}),
         }
       : {}),
+    ...(input.booking.accommodationPartnerId?.trim() && Number.isFinite(input.booking.partnerDiscountSavingGbp)
+      ? {
+          accommodationPartnerId: input.booking.accommodationPartnerId.trim(),
+          accommodationPartnerName: input.booking.accommodationPartnerName,
+          partnerDiscountRate: input.booking.partnerDiscountRate,
+          partnerDiscountSavingGbp: Math.round(Number(input.booking.partnerDiscountSavingGbp) * 100) / 100,
+        }
+      : {}),
     // Empty Run special price: kept for the owner's records (validated; absent on other bookings).
     ...readEmptyRunBookingFields(input.booking),
     // Smart Journey fare (Stage 2c): validated; absent on other bookings.
@@ -2710,6 +2718,15 @@ export async function savePaidBookingRecordFromConfirm(input: {
       // booking was cancelled while this customer was paying (the agreed price stands).
       const { recordEmptyRunBookingConfirmed } = await import("./empty-run-dependents");
       await recordEmptyRunBookingConfirmed(input.env as never, record);
+    } catch {
+      // Never blocks a confirmed payment.
+    }
+  }
+  if (record.accommodationPartnerId && !record.isRefundTest) {
+    try {
+      // Accommodation guest link: added to that partner's record, once per payment.
+      const { recordPartnerBooking } = await import("./accommodation-partners");
+      await recordPartnerBooking(input.env as never, { booking: input.booking, paymentReference: record.paymentReference, bookingReference: customerReference || record.paymentReference, amountGbp: Number(record.totalFare ?? record.amount) || 0 });
     } catch {
       // Never blocks a confirmed payment.
     }

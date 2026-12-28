@@ -147,6 +147,11 @@ export type PaidBookingDetails = {
   promoCodeDiscountRate?: number;
   promoCodeSavingGbp?: number;
   promoEligibleVehicleFareGbp?: number;
+  /** Accommodation guest link (server-set only). */
+  accommodationPartnerId?: string;
+  accommodationPartnerName?: string;
+  partnerDiscountRate?: number;
+  partnerDiscountSavingGbp?: number;
   /** Optional per-leg fares — persisted on the paid record when both are known. */
   outboundFare?: number;
   returnFare?: number;

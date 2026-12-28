@@ -449,6 +449,7 @@ import {
   promoBlackoutMessage,
   promoRejectMessage,
 } from "../../shared/promo-code";
+import { checkGuestDiscount } from "@/lib/accommodation-partners-api";
 import PromoCodeField from "@/components/PromoCodeField";
 import PromoQuoteBanner from "@/components/PromoQuoteBanner";
 
@@ -806,6 +807,8 @@ type QuoteCardProps = {
   maxPassengers?: number;
   /** Secure follow-up return-offer token — server applies the 5% saving. */
   returnOfferToken?: string;
+  /** Accommodation guest link: the Worker decides whether this journey may have the partner's guest discount. */
+  partnerOffer?: { token: string; name: string } | null;
   /**
    * Quote-ready pickup from a validated Return Offer token only.
    * Never pass URL/query-string address text here.
@@ -906,6 +909,7 @@ function QuoteCard({
   pageType = "main",
   maxPassengers = MAX_ONLINE_PASSENGERS,
   returnOfferToken = "",
+  partnerOffer = null,
   initialPickupPlace = null,
   initialGuidePickup = null,
   initialDropoffPlace = null,
@@ -1209,13 +1213,16 @@ function QuoteCard({
   const [childSeatsPanelOpen, setChildSeatsPanelOpen] = useState(false);
   const [childSeatNotesError, setChildSeatNotesError] = useState("");
   const [saveQuoteSettings, setSaveQuoteSettings] = useState({ ...DEFAULT_SAVE_QUOTE_SETTINGS, enabled: false });
+  const guestLinkInUse = Boolean(partnerOffer);
   useEffect(() => {
+    // A saved quote is kept at the standard fare, so it isn't offered on an accommodation guest link.
+    if (guestLinkInUse) return;
     const controller = new AbortController();
     fetch(`${savedQuoteWorkerBaseUrl()}/saved-quotes/settings`, { signal: controller.signal, cache: "no-store" })
       .then(r => { if (!r.ok) throw new Error("Settings unavailable"); return r.json(); })
       .then(v => setSaveQuoteSettings(normalizeSaveQuoteSettings(v))).catch(() => {});
     return () => controller.abort();
-  }, []);
+  }, [guestLinkInUse]);
   const [saveQuoteOpen, setSaveQuoteOpen] = useState(false);
   const [initialWhatsAppRequest, setInitialWhatsAppRequest] = useState<Promise<SaveQuoteResult> | null>(null);
   const [saveQuotePrompt, setSaveQuotePrompt] = useState("");
@@ -3542,7 +3549,29 @@ function QuoteCard({
 
   // Smart Journey (Stage 2c): an optional fare offered beside the normal quote. Asked for only
   // with the signed receipt of the quote shown; the normal quote stays selected unless chosen.
-  const smartJourneyReceipt = !returnJourney ? currentServerFareParts?.quoteReceipt ?? null : null;
+  // Accommodation guest link: ask the Worker about each signed quote. Yes covers this journey's Saloon and Estate fares.
+  const guestJourneyKey = [pickupAddress, dropoffAddress, tripDate, returnJourney ? returnDate : ""].join("|");
+  const [guestDiscount, setGuestDiscount] = useState<{ key: string; rate: number; message: string } | null>(null);
+  const guestToken = partnerOffer?.token ?? "";
+  const guestStandardVehicle = quoteVehicle !== MINIBUS_VEHICLE_TYPE && !isExecutiveVehicle(quoteVehicle);
+  const guestFareParts = partnerOffer && guestStandardVehicle ? currentServerFareParts : null;
+  useEffect(() => {
+    if (!guestToken || !guestFareParts) return;
+    let live = true;
+    void checkGuestDiscount(guestToken, guestFareParts.quoteReceipt, {
+      pickupAddress, dropoffAddress, pickupPlaceId: pickupPlace?.placeId ?? "", dropoffPlaceId: dropoffPlace?.placeId ?? "", vehicleType: String(guestFareParts.vehicleType),
+      outboundDate: tripDate, outboundTime: tripTime, returnJourney, returnDate, returnTime, passengers: Number(guestFareParts.passengers) || 1, suitcases: Number(guestFareParts.suitcases) || 0,
+    }).then((r) => {
+      if (live) setGuestDiscount({ key: guestJourneyKey, rate: r.ok ? r.discountRate : 0, message: r.ok ? "" : r.message });
+    });
+    return () => { live = false; };
+    // Asked once for each priced quote. The journey is already part of that quote, so its fields aren't listed again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [guestToken, guestFareParts, guestJourneyKey]);
+  const guestDecision = guestDiscount?.key === guestJourneyKey ? guestDiscount : null;
+  const guestRate = partnerOffer && !(Number(currentServerFareParts?.emptyRunSavingGbp) > 0) ? guestDecision?.rate ?? 0 : 0;
+  const guestRateForVehicle = guestStandardVehicle ? guestRate : 0;
+  const smartJourneyReceipt = !returnJourney && !partnerOffer ? currentServerFareParts?.quoteReceipt ?? null : null;
   const [smartJourneyOffer, setSmartJourneyOffer] = useState<SmartJourneyCustomerOffer | null>(null);
   const [smartJourneyChosen, setSmartJourneyChosen] = useState(false);
   // The customer chose the original fare while the Smart Journey fare was on the quote screen (owner decision,
@@ -3695,6 +3724,7 @@ function QuoteCard({
       !promoBlackoutFor([tripDate, returnJourney ? returnDate : null], promoConfig?.blackoutDates)
         ? { promoCode: appliedPromo }
         : {}),
+      ...(guestRateForVehicle > 0 ? { partnerDiscountRate: guestRateForVehicle } : {}),
       ...(businessClass
         ? {
             businessClassMinimumFareGbp:
@@ -3711,6 +3741,7 @@ function QuoteCard({
         : {}),
     });
   }, [
+    guestRateForVehicle,
     appliedPromo,
     promoConfig?.blackoutDates,
     tripDate,
@@ -5359,9 +5390,27 @@ function QuoteCard({
     setPromoMessage("");
   }
 
+  /** Accommodation guest link: the discount applied, or why this journey is at the standard fare. */
+  function renderGuestDiscountNote(className: string) {
+    if (!partnerOffer || !openWebsiteFareBreakdown) return null;
+    const saving = openWebsiteFareBreakdown.partnerDiscountSavingGbp;
+    const text = saving > 0
+      ? `${partnerOffer.name} guest discount applied: you save ${formatQuote(saving)}.`
+      : !guestStandardVehicle
+        ? "The guest discount applies to Saloon and Estate fares. This vehicle is at its standard fare."
+        : guestDecision
+          ? guestDecision.message || "Your journey already has a better price, so the guest discount isn’t needed."
+          : "Checking your guest discount…";
+    return (
+      <p role="status" data-guest-discount={saving > 0 ? "applied" : guestDecision || !guestStandardVehicle ? "none" : "checking"} className={`${className} rounded-xl border border-emerald/40 bg-emerald/10 px-3 py-2 text-sm font-semibold text-white`}>
+        {text}
+      </p>
+    );
+  }
+
   /** "Have a promo code?" in the checkout summary (open website instant bookings only). */
   function renderPromoCodeField() {
-    if (!promoConfig?.enabled || !openWebsiteFareBreakdown || appliedPersonalQuote || testChargeAmount != null) {
+    if (partnerOffer || !promoConfig?.enabled || !openWebsiteFareBreakdown || appliedPersonalQuote || testChargeAmount != null) {
       return null;
     }
     // Owner, 17 Nov 2026: no discount-code box at all on excluded dates. (If a code was applied and
@@ -5849,6 +5898,7 @@ function QuoteCard({
               ...(openWebsiteFareBreakdown?.promoCodeStatus === "applied" && openWebsiteFareBreakdown.promoCode
                 ? { promoCode: openWebsiteFareBreakdown.promoCode }
                 : {}),
+              ...(partnerOffer && (openWebsiteFareBreakdown?.partnerDiscountSavingGbp ?? 0) > 0 ? { partnerToken: partnerOffer.token } : {}),
               ...(currentServerFareParts?.quoteReceipt
                 ? { quoteReceipt: currentServerFareParts.quoteReceipt }
                 : {}),
@@ -6018,6 +6068,15 @@ function QuoteCard({
         // The optional fare has gone; the normal quote is selected again and nothing was charged.
         setSmartJourneyChosen(false);
         setSmartJourneyOffer(null);
+        setPaymentError((error as Error).message);
+        setPaymentLoading(false);
+        return;
+      }
+      if ((error as { code?: unknown })?.code === "partner_rejected") {
+        // The server refused the guest discount (for example the link was switched off): show the standard fare, and why.
+        setGuestDiscount({ key: guestJourneyKey, rate: 0, message: (error as Error).message });
+        setTermsAccepted(false);
+        setTermsError("Your price has changed. Please review it and accept the terms again.");
         setPaymentError((error as Error).message);
         setPaymentLoading(false);
         return;
@@ -8568,6 +8627,7 @@ function QuoteCard({
               <FestivePricingNotice variant="reminder" className="mt-2" outboundDate={tripDate} returnJourney={returnJourney} returnDate={returnDate} />
             ) : null}
             {bookingMeetGreetActive ? <p className="mt-1 text-sm font-semibold" data-meet-greet-summary>Meet &amp; Greet: {formatMeetGreetGbp(bookingMeetGreetCharge)}</p> : null}
+            {renderGuestDiscountNote("mt-2")}
             {smartJourneyActive ? null : renderPromoCodeField()}
             {/* Desktop (1200px+) only: the fare breakdown beside the summary (vehicle fare,
                 airport access, return discount, total) — same breakdown as the quote. */}
@@ -9064,6 +9124,7 @@ function QuoteCard({
               {saveQuoteSettings.enabled && (saveQuoteSettings.emailEnabled || saveQuoteSettings.whatsappEnabled) ? (
                 <p className="text-center text-xs font-medium text-white/80" data-d3-send-quote-note>Save your quote and return to book when you’re ready.</p>
               ) : null}
+              {partnerOffer ? null : (
               <button
                 type="button"
                 onClick={() => handleSaveQuoteClick()}
@@ -9074,6 +9135,7 @@ function QuoteCard({
               >
                 Save my quote
               </button>
+              )}
             </>
           ) : null}
 
@@ -9558,7 +9620,8 @@ function QuoteCard({
     const offerSaving = pence(fare.returnOfferSavingGbp);
     const specialSaving = pence(currentServerFareParts?.emptyRunSavingGbp ?? 0);
     const promoSaving = pence(fare.promoCodeSavingGbp ?? 0);
-    const vehicleFare = pence(paymentAmount - access - fixed + returnSaving + offerSaving + specialSaving + promoSaving);
+    const guestSaving = pence(fare.partnerDiscountSavingGbp);
+    const vehicleFare = pence(paymentAmount - access - fixed + returnSaving + offerSaving + specialSaving + promoSaving + guestSaving);
     if (!(vehicleFare > 0)) return null;
     const total = pence(paymentAmount + upgrades.reduce((sum, upgrade) => sum + upgrade.feeGbp, 0));
     const vehicleName = quoteVehicle === ESTATE_VEHICLE ? "Estate" : vehicleShortLabel(quoteVehicle);
@@ -9566,6 +9629,7 @@ function QuoteCard({
       [fare.returnJourney ? `${vehicleName} fare, both journeys` : `${vehicleName} fare`, formatQuote(vehicleFare)],
       ...(specialSaving > 0 ? [["Special price saving", `−${formatQuote(specialSaving)}`] as [string, string]] : []),
       ...(returnSaving > 0 ? [["Return discount", `−${formatQuote(returnSaving)}`] as [string, string]] : []),
+      ...(guestSaving > 0 ? [["Accommodation guest discount", `−${formatQuote(guestSaving)}`] as [string, string]] : []),
       ...(offerSaving > 0 ? [["Return journey saving", `−${formatQuote(offerSaving)}`] as [string, string]] : []),
       ...(promoSaving > 0 && fare.promoCode ? [[`Promo code (${fare.promoCode})`, `−${formatQuote(promoSaving)}`] as [string, string]] : []),
       ...(fixed > 0 ? [["Airport charges", `+${formatQuote(fixed)}`] as [string, string]] : []),
@@ -9915,6 +9979,7 @@ function QuoteCard({
         returnAirportAccessChargeGbp: airportAccessQuote.returnAirportAccessChargeGbp,
         returnJourney,
         ...(applyReturnOffer ? { returnOfferDiscountRate: RETURN_OFFER_CONFIG.discountRate } : {}),
+        ...(guestRate > 0 && vehicleType !== MINIBUS_VEHICLE_TYPE && !isExecutiveVehicle(vehicleType) ? { partnerDiscountRate: guestRate } : {}),
       });
     const total = breakdown?.finalAmountPayableGbp;
     return typeof total === "number" && Number.isFinite(total) ? total : null;
@@ -11324,7 +11389,8 @@ function QuoteCard({
                       </div>
                     ) : null}
                     {renderQuoteVehicleChoice()}
-                    {promoConfig?.enabled && openWebsiteFareBreakdown && !appliedPersonalQuote && !promoUnavailableReason() && !promoBlackoutNotice() ? (
+                    {renderGuestDiscountNote("mt-3")}
+                    {!partnerOffer && promoConfig?.enabled && openWebsiteFareBreakdown && !appliedPersonalQuote && !promoUnavailableReason() && !promoBlackoutNotice() ? (
                       <PromoQuoteBanner config={promoConfig} className="mt-3" />
                     ) : null}
                     {renderDesktopMeetGreetUpgrades()}
@@ -11895,7 +11961,8 @@ function QuoteCard({
               aria-hidden="true"
             />
             {renderQuoteVehicleChoice()}
-            {promoConfig?.enabled && openWebsiteFareBreakdown && !appliedPersonalQuote && !promoUnavailableReason() && !promoBlackoutNotice() ? (
+            {renderGuestDiscountNote("mt-3")}
+                    {!partnerOffer && promoConfig?.enabled && openWebsiteFareBreakdown && !appliedPersonalQuote && !promoUnavailableReason() && !promoBlackoutNotice() ? (
               <PromoQuoteBanner config={promoConfig} className="mt-3" />
             ) : null}
             {renderBookingErrorHelp("results")}

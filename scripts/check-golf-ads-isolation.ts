@@ -92,7 +92,10 @@ const PROTECTED: Array<[string, string]> = [
   // exemption from overriding a hard positioning refusal. No pricing/payment/Ads/tracking changes.
   // #1359: explicit verified later-pickup search only; retain every payment gate.
   // Owner, 27 Dec 2026: saved-quote result/checkout labels and hints only; saving, booking, and tracking unchanged.
-  ["src/components/QuoteCard.tsx", "4c7014a523949eca5fc497b3d95a1bb2f722a96ee520e5576d5920376c5c9068"],
+  // Accommodation Partner Programme (owner's brief, 28 Dec 2026; prepared for review, merge needs his approval): on
+  // /guest-booking/ only, asks the Worker about the guest discount, shows it, and sends the link's key at payment. No Ads,
+  // golf or tracking code changed; scripts/check-accommodation-partners.ts.
+  ["src/components/QuoteCard.tsx", "82c3806cd5b72d43f99516be2b89e766260436db44b03dd463461d28f588734d"],
   // Email migration stage 3 (owner order, 8 Dec 2026: branded paid confirmations): one routing hook
   // around the existing customer confirmation send, plus two imports. No tracking, pricing,
   // payment or Ads code changed; scripts/check-paid-confirmation.ts asserts the hook.
@@ -150,13 +153,17 @@ const PROTECTED: Array<[string, string]> = [
   // No Ads, golf or tracking code changed; scripts/check-special-date-fares.ts asserts the behaviour.
   ["shared/special-date-fares.ts", "63f7664ca7809cdbb056d88c671911444e6564445f6d25bd2a5cdbd9df08df74"],
   ["shared/universal-distance-pricing.ts", "62b7e5fdef40f0f875417304f746fdc25cd6986fd931ea088585316ed5352716"],
-  ["shared/website-fare-breakdown.ts", "d91f577b9e9965be3e2b1765ad67d41b7c1c3c656b5b37bdade5e3f121bd8a47"],
+  // Accommodation Partner Programme (28 Dec 2026, merge needs Colin's approval): an optional partner rate the Worker supplies;
+  // every fare without one is identical, which scripts/check-accommodation-partners.ts asserts. No Ads, golf or tracking code.
+  ["shared/website-fare-breakdown.ts", "4824d0165cd09d5031f9667e8a1f907117ddcb7ffb8828dc979da114b7cb63dd"],
     // Owner-approved 9 Dec 2026 (PR #1154, confirmation display): customer invoice row formatters only
   // (no Evening/Night/Weekend row, Meet & Greet once after Journey fare, two-decimal amounts).
   // No fare calculation, payment or Ads code changed; scripts/check-no-surcharge-in-confirmation.ts asserts the rows.
   // Owner request 19 Dec 2026 (return-offer price breakdown; go-live needs Colin's approval): the invoice row label
   // "Return journey saving 5%" becomes "Return journey saving". Label text only: amounts and fare calculation unchanged.
-  ["shared/website-promo-pricing.ts", "1f31fdaf973db464a853e8caeed3cffcf15c015b91208261f911dc0a3550d9d3"],
+  // Accommodation Partner Programme (28 Dec 2026, merge needs Colin's approval): an optional partner rate the Worker supplies;
+  // every fare without one is identical, which scripts/check-accommodation-partners.ts asserts. No Ads, golf or tracking code.
+  ["shared/website-promo-pricing.ts", "a15afe4ba30b2af750c1d8a01d792ef13455489809ff4bb19bf87b2a090aadf7"],
   // Owner-approved 14 Dec 2026 (Smart Journey Stage 2c, staging only until activated): QuoteCard shows an
   // optional Smart Journey fare beside the normal quote (off unless the server allows offers); finalisation
   // confirms the shared reservation once per payment; Stripe sessions can be given a 30-minute life when

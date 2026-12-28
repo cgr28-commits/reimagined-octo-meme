@@ -108,6 +108,12 @@ export type WebsiteFareBreakdownInput = {
    * airport access or Meet & Greet). Ignored below the code's minimum vehicle fare.
    */
   promoCode?: { code: string; discountRate: number; minimumVehicleFareGbp: number } | null;
+  /**
+   * Accommodation Partner Programme (28 Dec 2026): the rate the Worker approved for a guest who arrived by a partner's
+   * own link (e.g. 0.1). Vehicle fare only, never tolls, airport costs or access. It never adds to another offer: with a
+   * return offer or a promo code it is ignored, and on a return booking it replaces the return discount.
+   */
+  partnerDiscountRate?: number | null;
 };
 
 export type WebsiteFareBreakdown = {
@@ -146,6 +152,9 @@ export type WebsiteFareBreakdown = {
    * rounding), so the saving line and the total always agree.
    */
   promoCodeSavingGbp: number;
+  /** Exact drop in the amount payable from the accommodation guest discount (0 when none). */
+  partnerDiscountSavingGbp: number;
+  partnerDiscountRate?: number;
   /** Vehicle fare the promo was assessed on (journey fare, both legs, excl. airport charges). */
   promoEligibleVehicleFareGbp: number;
   /** "applied" | "below_minimum" when a code was supplied; "none" otherwise. */
@@ -174,7 +183,7 @@ export function composeWebsiteFareBreakdown(
   const vehicleFareBeforeReturnDiscountGbp = returnJourney
     ? getUndiscountedReturnJourneyFareGbp(discountedVehicleFareGbp, returnRate)
     : discountedVehicleFareGbp;
-  const returnJourneySavingGbp = returnJourney
+  let returnJourneySavingGbp = returnJourney
     ? roundGbp(vehicleFareBeforeReturnDiscountGbp - discountedVehicleFareGbp)
     : 0;
   const journeyFareBeforeReturnDiscountGbp = returnJourney
@@ -225,7 +234,7 @@ export function composeWebsiteFareBreakdown(
   const transferFareAfterPromotionsGbp = roundGbp(
     journeyFareAfterPromotionsGbp + airportFixedCostsGbp,
   );
-  const totalPromotionalSavingGbp = roundGbp(
+  let totalPromotionalSavingGbp = roundGbp(
     returnJourneySavingGbp + returnOfferSavingGbp,
   );
   // Keep the existing vehicle-fare rounding; optional services retain their exact price.
@@ -275,6 +284,28 @@ export function composeWebsiteFareBreakdown(
     }
   }
 
+  // Accommodation guest discount: off the full vehicle fare, in place of (never on top of) the return discount. The
+  // saving is the exact drop in the amount payable, so the rows always add up. Skipped when it wouldn't be the better price.
+  let partnerDiscountSavingGbp = 0;
+  const partnerRate = Number(input.partnerDiscountRate);
+  if (Number.isFinite(partnerRate) && partnerRate > 0 && partnerRate < 1 && !applyReturnOffer && !input.promoCode) {
+    const payable = (transfer: number) =>
+      roundGbp((input.preserveFixedFarePence ? roundGbp : roundCustomerPayableGbp)(transfer) + airportAccessChargeGbp);
+    const fullTransfer = roundGbp(transferFareAfterPromotionsAdjusted + returnJourneySavingGbp);
+    const fullVehicleFare = Math.max(0, fullTransfer - airportFixedCostsGbp - dublinTollsGbp);
+    const afterPartner = payable(roundGbp(Math.max(0, fullTransfer - roundGbp(fullVehicleFare * partnerRate))));
+    if (afterPartner < finalAmountPayableGbp) {
+      partnerDiscountSavingGbp = roundGbp(payable(fullTransfer) - afterPartner);
+      returnJourneySavingGbp = 0;
+      totalPromotionalSavingGbp = 0;
+      finalAmountPayableGbp = afterPartner;
+      journeyFareBeforePromotionsAdjusted = roundGbp(fullTransfer - airportFixedCostsGbp);
+      transferFareAfterPromotionsAdjusted = roundGbp(fullTransfer - partnerDiscountSavingGbp);
+      journeyFareAfterPromotionsAdjusted = roundGbp(transferFareAfterPromotionsAdjusted - airportFixedCostsGbp);
+      journeyFareDisplayAdjusted = transferFareAfterPromotionsAdjusted;
+    }
+  }
+
   // Email promo code: last, on the vehicle fare only. The saving is the exact drop in the
   // amount payable after the usual whole-pound rounding, so the rows always add up.
   const promoEligibleVehicleFareGbp = roundGbp(
@@ -312,6 +343,8 @@ export function composeWebsiteFareBreakdown(
   }
 
   return {
+    partnerDiscountSavingGbp,
+    ...(partnerDiscountSavingGbp > 0 ? { partnerDiscountRate: partnerRate } : {}),
     promoCodeSavingGbp,
     promoEligibleVehicleFareGbp,
     promoCodeStatus,
@@ -338,7 +371,7 @@ export function composeWebsiteFareBreakdown(
     returnAirportAccessChargeGbp,
     bookingValueBeforePromotionsGbp,
     journeyFareDisplayGbp: journeyFareDisplayAdjusted,
-    totalPromotionalSavingGbp: roundGbp(totalPromotionalSavingGbp + promoCodeSavingGbp),
+    totalPromotionalSavingGbp: roundGbp(totalPromotionalSavingGbp + promoCodeSavingGbp + partnerDiscountSavingGbp),
     originalEligibleJourneyPriceGbp: journeyFareBeforeReturnDiscountAdjusted,
     finalAmountPayableGbp,
   };

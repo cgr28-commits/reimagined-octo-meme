@@ -28,6 +28,7 @@ export type OwnerDashboardToolTab =
   | "empty-legs"
   | "smart-journey"
   | "social-media"
+  | "accommodation-partners"
   | "name-board"
   | "tap-scan";
 
@@ -70,6 +71,7 @@ export const OWNER_MORE_DESTINATIONS: {
     hint: "Automatic WhatsApp messages: Save our details (switch, wording, preview, test, history)",
   },
   { id: "marketing", label: "Promo Codes & Email Marketing", hint: "10% email codes, redemptions and customers who opted in to marketing" },
+  { id: "accommodation-partners", label: "Accommodation Partners", hint: "Hotel and B&B applications, guest discount links, listings and results" },
   { id: "google-ads", label: "Google Ads", hint: "Ad spend on Money, and the daily booking file Google Ads collects" },
   { id: "tracking", label: "Tracking", hint: "Driver tracking jobs and acceptance" },
   { id: "pricing", label: "Pricing", hint: "Fares and vehicle pricing" },

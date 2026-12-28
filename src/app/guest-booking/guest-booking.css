@@ -1,0 +1,14 @@
+/* Guest booking page only. The banner and messages sit on navy on every device, so the light phone and tablet design must
+   not darken their text. */
+html body main[data-guest-booking][data-guest-booking] [data-guest-link] :is(p, strong, h1),
+html body main[data-guest-booking][data-guest-booking] > p { color: #ffffff !important; -webkit-text-fill-color: #ffffff; }
+html body main[data-guest-booking][data-guest-booking] [data-guest-direction][aria-pressed="false"] {
+  background: transparent !important; border: 1px solid rgba(255, 255, 255, 0.55) !important; color: #ffffff !important; -webkit-text-fill-color: #ffffff;
+}
+/* A guest's return gets the guest discount instead of the usual return discount, so that badge would mislead here. */
+html body main[data-guest-booking] [data-return-discount-badge] { display: none !important; }
+/* Changing direction starts again, so it isn't offered once a price or the booking details are showing. */
+main[data-guest-booking] section:has([data-quote-results="ready"], [data-checkout-aside]) [data-guest-link] [role="group"] { display: none; }
+@media (min-width: 1200px) {
+  main[data-guest-booking] [data-checkout-aside] [data-guest-discount] { margin-inline: 1.25rem; }
+}

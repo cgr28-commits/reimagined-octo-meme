@@ -103,6 +103,9 @@ import {
 } from "../../../shared/arrival-whatsapp";
 import { driverProfileComplete } from "../../../shared/driver-vehicle";
 
+/** Accommodation Partner Programme (owner only): fetched when its screen is opened. */
+const OwnerAccommodationPartnersPanel = dynamic(() => import("@/components/OwnerAccommodationPartnersPanel"), { ssr: false });
+
 /**
  * Smart Journey (owner-only planning diary). Loaded only in builds with
  * NEXT_PUBLIC_SMART_JOURNEY_DASHBOARD=1; the flag is read inline so production builds leave the
@@ -3730,6 +3733,12 @@ export default function DriverPageClient({
                   <OwnerChristmasVideoPanel ownerKey={savedKey} />
                   <OwnerPromoCodesPanel ownerKey={savedKey} />
                   <OwnerMarketingPanel ownerKey={savedKey} />
+                </div>
+              ) : null}
+
+              {isOwnerView && savedKey && ownerToolTab === "accommodation-partners" ? (
+                <div id="owner-tool-panel-accommodation-partners" role="tabpanel" aria-label="Accommodation Partners">
+                  <OwnerAccommodationPartnersPanel ownerKey={savedKey} />
                 </div>
               ) : null}
 

@@ -5,6 +5,7 @@
 
 import type { WebsiteFareBreakdown } from "./website-fare-breakdown";
 import { formatGbpAmountExact as formatGbpFare } from "./gbp";
+import { PARTNER_DISCOUNT_LABEL, PARTNER_DISCOUNT_RATE } from "./accommodation-partners";
 
 export type WebsitePromoPricingFields = {
   /** Journey fare after return discount, before Express. */
@@ -29,6 +30,11 @@ export type WebsitePromoPricingFields = {
   promoCodeDiscountRate?: number;
   promoCodeSavingGbp?: number;
   promoEligibleVehicleFareGbp?: number;
+  /** Accommodation guest discount (server-set only): which partner's link was used and what it saved. */
+  accommodationPartnerId?: string;
+  accommodationPartnerName?: string;
+  partnerDiscountRate?: number;
+  partnerDiscountSavingGbp?: number;
 };
 
 export function promoFieldsFromFareBreakdown(
@@ -46,6 +52,9 @@ export function promoFieldsFromFareBreakdown(
     journeyFareAfterPromotionsGbp: breakdown.journeyFareAfterPromotionsGbp,
     nightWeekendSurchargeGbp: breakdown.nightWeekendSurchargeGbp,
     finalAmountPayableGbp: breakdown.finalAmountPayableGbp,
+    ...(breakdown.partnerDiscountSavingGbp > 0
+      ? { partnerDiscountRate: breakdown.partnerDiscountRate, partnerDiscountSavingGbp: breakdown.partnerDiscountSavingGbp }
+      : {}),
     ...(breakdown.promoCodeStatus === "applied" && breakdown.promoCode
       ? {
           promoCode: breakdown.promoCode,
@@ -80,6 +89,9 @@ export function parseWebsitePromoPricingFields(
     nightWeekendSurchargeGbp: num("nightWeekendSurchargeGbp"),
     airportFixedCostsGbp: num("airportFixedCostsGbp"),
     finalAmountPayableGbp: num("finalAmountPayableGbp"),
+    ...(input.partnerDiscountSavingGbp != null
+      ? { partnerDiscountRate: num("partnerDiscountRate"), partnerDiscountSavingGbp: num("partnerDiscountSavingGbp") }
+      : {}),
     ...(typeof input.promoCode === "string" && /^MATNI-[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(input.promoCode)
       ? {
           promoCode: input.promoCode,
@@ -89,6 +101,11 @@ export function parseWebsitePromoPricingFields(
         }
       : {}),
   };
+}
+
+/** e.g. "Accommodation guest discount (10%)". */
+export function partnerDiscountRowLabel(rate: number | undefined): string {
+  return `${PARTNER_DISCOUNT_LABEL} (${Math.round(Number(rate ?? PARTNER_DISCOUNT_RATE) * 1000) / 10}%)`;
 }
 
 function promoCodeRowLabel(fields: WebsitePromoPricingFields): string {
@@ -133,7 +150,8 @@ function resolveCustomerRows(fields: WebsitePromoPricingFields): {
   const savings =
     (fields.returnJourneySavingGbp ?? 0) +
     (fields.returnOfferSavingGbp ?? 0) +
-    (fields.promoCodeSavingGbp ?? 0);
+    (fields.promoCodeSavingGbp ?? 0) +
+    (fields.partnerDiscountSavingGbp ?? 0);
 
   const rowsFor = (mgInsideAccess: boolean): { meetGreetGbp: number; accessRows: CustomerRow[] } => {
     if (!mgInsideAccess) {
@@ -206,6 +224,12 @@ export function formatCustomerPromoPricingHtmlRows(
     rows.push({
       label: promoCodeRowLabel(fields),
       value: `−${formatGbpFare(fields.promoCodeSavingGbp ?? 0)}`,
+    });
+  }
+  if ((fields.partnerDiscountSavingGbp ?? 0) > 0) {
+    rows.push({
+      label: partnerDiscountRowLabel(fields.partnerDiscountRate),
+      value: `−${formatGbpFare(fields.partnerDiscountSavingGbp ?? 0)}`,
     });
   }
   if ((fields.returnOfferSavingGbp ?? 0) > 0) {
