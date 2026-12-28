@@ -5556,6 +5556,9 @@ a[data-call-us-pill="compact"] [data-phone-number] { display: none; }
   /* Payment, availability and address errors: dark red on pale red, readable on the light design (Safari too). */
   html[data-mobile-light] .quote-flow [role="alert"]:is(.text-red-100, :has(> .text-red-100)) { background-color: #fef3f2 !important; border-color: #fda29b !important; }
   html[data-mobile-light] .quote-flow [role="alert"]:is(.text-red-100, .text-red-100 *, :has(> .text-red-100)), html[data-mobile-light] .quote-flow [role="alert"] .text-red-100 { color: #b42318 !important; -webkit-text-fill-color: #b42318; }
+  /* "Add a house number or building name to your drop-off": dark amber on pale amber on the light design (#1372). */
+  html[data-mobile-light] .quote-flow [data-incomplete-dropoff-address] { background-color: #fff7e6 !important; border-color: #e0b45c !important; }
+  html[data-mobile-light] .quote-flow [data-incomplete-dropoff-address] p { color: #7a4b00 !important; -webkit-text-fill-color: #7a4b00; }
   html[data-mobile-light] .btn-primary:disabled, html[data-mobile-light] .btn-primary[aria-disabled="true"] { background: #d6eadb !important; color: #4a6a55 !important; box-shadow: none !important; }
 
   /* Section furniture */
