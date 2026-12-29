@@ -16,7 +16,11 @@
  *   7. The round button that swaps the two addresses is white with navy arrows at every size, keeps its size and
  *      place, and a chosen address stops short of it on phones and tablets.
  *   8. Desktop: the house-number prompt is held inside its address box instead of spilling over the rows beneath.
- *   9. In a built site, when one is present: one page carries the hook and links the stylesheet.
+ *   9. Wording layout: the introduction's place names and short phrases are marked as groups without changing
+ *      a word, and a group is held on one line only while its box is wide enough to hold it. Captions and
+ *      labels that take two lines split them evenly.
+ *  10. In a built site, when one is present: one page carries the hook and links the stylesheet, and only that
+ *      page's introduction carries the groups.
  *
  * Styling only. What the browser draws is covered by scripts/check-homepage-white-canvas-browser.mjs.
  * Run: npm run test:safe -- scripts/check-homepage-white-canvas.ts
@@ -24,6 +28,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { HOMEPAGE_INTRO_KEEP, joinKeepParts, splitKeepGroups, type KeepPart } from "../src/lib/keep-together";
 
 const root = path.resolve(import.meta.dirname, "..");
 const read = (rel: string) => fs.readFileSync(path.join(root, rel), "utf8");
@@ -111,7 +116,8 @@ function hasInsideHas(selector: string): boolean {
   return false;
 }
 
-type Rule = { media: string; selectors: string[]; declarations: string[] };
+/** `container` is set for a rule inside a container block: it applies only while that box is wide enough. */
+type Rule = { media: string; container?: string; selectors: string[]; declarations: string[] };
 
 /** Phones under 350px wide: one rule, the address hint's size. */
 const NARROW_PHONE = "(max-width: 349.98px)";
@@ -120,6 +126,13 @@ const TABLET = "(min-width: 768px) and (max-width: 1199.98px)";
 const BELOW_DESKTOP = "(max-width: 1199.98px)";
 const DESKTOP = "(min-width: 1200px)";
 
+/**
+ * The at-rule that opens a container block. Written in two halves on purpose: Tailwind reads every source file
+ * for class names, this one included, and the whole word in one piece is one of its classes. It would add that
+ * class to the stylesheet every page shares.
+ */
+const BOX_BLOCK = "@" + "container";
+
 const rules: Rule[] = [];
 const mediaBlocks = blocks(css);
 for (const media of mediaBlocks) {
@@ -127,14 +140,20 @@ for (const media of mediaBlocks) {
   const layers = blocks(media.body);
   assert.equal(layers.length, 1, `${media.prelude}: one layer inside`);
   assert.equal(layers[0].prelude, "@layer brand-override", `${media.prelude}: rules sit in the brand-override layer`);
-  for (const rule of blocks(layers[0].body)) {
+  const screen = media.prelude.replace(/^@media\s+/, "").replace(/\s+/g, " ");
+  const add = (rule: Block, container?: string) => {
     assert.doesNotMatch(rule.prelude, /^@/, `no nested at-rules: ${rule.prelude.slice(0, 60)}`);
     assert.doesNotMatch(rule.body, /\{/, `no nested rules: ${rule.prelude.slice(0, 60)}`);
-    rules.push({
-      media: media.prelude.replace(/^@media\s+/, "").replace(/\s+/g, " "),
-      selectors: splitOutside(rule.prelude, ","),
-      declarations: splitOutside(rule.body, ";"),
-    });
+    rules.push({ media: screen, container, selectors: splitOutside(rule.prelude, ","), declarations: splitOutside(rule.body, ";") });
+  };
+  for (const rule of blocks(layers[0].body)) {
+    // The one kind of block allowed inside: rules that depend on the width of the introduction's own box.
+    if (rule.prelude.startsWith(`${BOX_BLOCK} `)) {
+      const container = rule.prelude.slice(BOX_BLOCK.length).replace(/\s+/g, " ").trim();
+      const inside = blocks(rule.body);
+      assert.ok(inside.length > 0, `not empty: the container block for ${container}`);
+      for (const inner of inside) add(inner, container);
+    } else add(rule);
   }
 }
 const selectors = rules.flatMap((rule) => rule.selectors.map((selector) => ({ media: rule.media, selector })));
@@ -367,7 +386,131 @@ console.log("\n=== 8. Desktop: the house-number prompt stays inside its address 
   console.log("OK  an open house-number prompt makes its box grow; its label and help line are dark on the white box");
 }
 
-console.log("\n=== 9. Built site (when present) ===");
+console.log("\n=== 9. Wording layout: place names and short phrases stay on one line ===");
+{
+  const FIRST = "Pre-booked private transfers to Belfast International, George Best Belfast City and Dublin Airport, across Northern Ireland and Ireland.";
+  const SECOND = "Whether you’re travelling to the airport, attending an event or planning a longer journey, you get your own vehicle and driver at a fixed price.";
+  const hero = read("src/components/HeroSlideshow.tsx");
+  const intro = /const HOMEPAGE_INTRO =\s*"([^"]+)";/.exec(hero)?.[1] ?? "";
+  assert.equal(intro, `${FIRST} ${SECOND}`, "the introduction's two sentences are word for word what they were");
+  assert.doesNotMatch(intro, /[\u00a0\u2011\u2060\n]/, "no non-breaking spaces, hyphens or line breaks written into the words");
+
+  // Marking the groups cannot change the words, whatever text it is given.
+  const groupsIn = (parts: readonly KeepPart[]): { keep: string; words: string }[] =>
+    parts.flatMap((part) => (typeof part === "string" ? [] : [{ keep: part.keep, words: joinKeepParts([part]) }, ...groupsIn(part.parts)]));
+  for (const text of [intro, FIRST, SECOND, ` ${SECOND}`, "", "Belfast to Dublin", "an event an event", "Northern Ireland and Ireland. across", FIRST.toUpperCase()]) {
+    assert.equal(joinKeepParts(splitKeepGroups(text, HOMEPAGE_INTRO_KEEP)), text, `the pieces spell the text they came from: "${text.slice(0, 40)}"`);
+  }
+  assert.deepEqual(splitKeepGroups("Belfast to Dublin", HOMEPAGE_INTRO_KEEP), ["Belfast to Dublin"], "text without any of the groups is left whole");
+  assert.deepEqual(
+    groupsIn(splitKeepGroups(FIRST, HOMEPAGE_INTRO_KEEP)),
+    [
+      { keep: "phrase", words: "to Belfast International," },
+      { keep: "phrase", words: "George Best Belfast City" },
+      { keep: "phrase", words: "and Dublin Airport," },
+      { keep: "clause", words: "across Northern Ireland and Ireland." },
+      { keep: "phrase", words: "Northern Ireland" },
+    ],
+    "first sentence: each airport's name is a group, and the closing clause holds Northern Ireland as a group of its own",
+  );
+  assert.deepEqual(
+    groupsIn(splitKeepGroups(SECOND, HOMEPAGE_INTRO_KEEP)).map((group) => `${group.keep}: ${group.words}`),
+    ["to the airport,", "an event", "or planning", "a longer journey,", "you get", "your own vehicle", "and driver", "at a fixed price."].map((words) => `phrase: ${words}`),
+    "second sentence: short phrases only, so no line ends on a stray a, an, or, and, at, you or your",
+  );
+  // Short groups, not whole sentences: the longest is the closing clause.
+  for (const group of groupsIn(splitKeepGroups(intro, HOMEPAGE_INTRO_KEEP))) {
+    assert.ok(group.words.length <= (group.keep === "clause" ? 36 : 25), `a group is a few words, not a sentence: "${group.words}"`);
+  }
+
+  // The page: the three places the white home page shows these sentences, and nowhere else.
+  assert.equal(hero.match(/<KeepTogether /g)?.length, 3, "the first sentence on phones and tablets, the second sentence, and the first sentence on desktop");
+  assert.ok(hero.includes(`<KeepTogether text="${FIRST}" groups={HOMEPAGE_INTRO_KEEP} />`), "desktop: the same first sentence, written out as before");
+  assert.match(hero, /\{introSplit \? \(\s*<KeepTogether text=\{introLead\} groups=\{HOMEPAGE_INTRO_KEEP\} \/>\s*\) : \(\s*<FromAirportText text=\{introLead\} fromAirportText=\{introFromAirport\} fromValue=\{introFromValue\} \/>\s*\)\}/, "the home page alone (it passes no introduction of its own); every other page's introduction is rendered as before");
+  const component = read("src/components/KeepTogether.tsx");
+  assert.doesNotMatch(component, /<br|\\n|&nbsp;|\u00a0|dangerouslySetInnerHTML/, "the component writes no line breaks of its own");
+  const users: string[] = [];
+  const walk = (dir: string) => {
+    for (const entry of fs.readdirSync(path.join(root, dir), { withFileTypes: true })) {
+      const rel = `${dir}/${entry.name}`;
+      if (entry.isDirectory()) walk(rel);
+      else if (/\.(tsx?|jsx?|mjs|css)$/.test(entry.name) && /KeepTogether|data-keep|HOMEPAGE_INTRO_KEEP|splitKeepGroups/.test(read(rel))) users.push(rel);
+    }
+  };
+  walk("src");
+  assert.deepEqual(users.sort(), [STYLESHEET, "src/components/HeroSlideshow.tsx", "src/components/KeepTogether.tsx", "src/lib/keep-together.ts"].sort(), "nothing else marks or styles these groups");
+
+  // The stylesheet: each sentence measures its own box, and a group is held together only inside that measure.
+  const P = `[data-mobile-d3] ${HOOK} > .homepage-hero${FIRST_STEP} #homepage-booking-intro > [data-d3-intro-sub]`;
+  const LEAD = `${P} > [data-d3-intro-lead]`;
+  const MORE = `${P} > [data-d3-intro-more]`;
+  const DESKTOP_INTRO = `html:not([data-mobile-d3]) ${HOOK} > .homepage-hero[data-desktop-split]${FIRST_STEP} #homepage-booking-intro > p[data-homepage-intro]`;
+  const measured = rules.filter((rule) => rule.declarations.some((d) => /^container(-type|-name)?\s*:/.test(d)));
+  assert.deepEqual(
+    measured.map((rule) => ({ media: rule.media, container: rule.container, selectors: rule.selectors, declarations: rule.declarations })),
+    [
+      { media: BELOW_DESKTOP, container: undefined, selectors: [LEAD, MORE], declarations: ["container: home-intro / inline-size !important"] },
+      { media: DESKTOP, container: undefined, selectors: [DESKTOP_INTRO], declarations: ["container: home-intro / inline-size !important", "text-wrap: wrap !important"] },
+    ],
+    "the two sentences on phones and tablets, and the introduction on desktop, each measure their own width",
+  );
+  // Lines are filled the plain way, so every browser ends them at the same places. "pretty" and "balance" move
+  // words between lines differently from one browser to the next, and the groups already do their job.
+  for (const sentence of [LEAD, MORE, DESKTOP_INTRO]) {
+    const wraps = rules.flatMap((rule) => (rule.selectors.includes(sentence) ? rule.declarations.filter((d) => /^text-wrap(-style)?\s*:/.test(d)) : []));
+    assert.deepEqual(wraps, ["text-wrap: wrap !important"], `plain wrapping for ${short(sentence.slice(-70))}`);
+  }
+  const PHRASE = "home-intro (min-width: 13em)";
+  const CLAUSE = "home-intro (min-width: 19em)";
+  const inBox = rules.filter((rule) => rule.container);
+  assert.deepEqual(
+    inBox.map((rule) => ({ media: rule.media, container: rule.container, selectors: rule.selectors })),
+    [
+      { media: BELOW_DESKTOP, container: PHRASE, selectors: [`${LEAD} [data-keep="phrase"]`, `${MORE} [data-keep="phrase"]`] },
+      { media: BELOW_DESKTOP, container: CLAUSE, selectors: [`${LEAD} [data-keep="clause"]`] },
+      { media: DESKTOP, container: PHRASE, selectors: [`${DESKTOP_INTRO} [data-keep="phrase"]`] },
+      { media: DESKTOP, container: CLAUSE, selectors: [`${DESKTOP_INTRO} [data-keep="clause"]`] },
+    ],
+    "a phrase is held together from 13 times the text size, the closing clause from 19 times: both wider than the group itself",
+  );
+  for (const rule of inBox) assert.deepEqual(rule.declarations, ["white-space: nowrap !important"], "holding a group together is all these rules do");
+  // Never held together without that measure: on a box too narrow for it, a forced line would run off the page.
+  for (const rule of rules) {
+    if (rule.container) continue;
+    for (const selector of rule.selectors) assert.ok(!selector.includes("data-keep"), `a group is styled outside its box's measure: ${short(selector)}`);
+  }
+
+  // Phones: the first sentence's size follows the screen; the second stays at 14px.
+  const sized = (media: string, selector: string) => rules.filter((rule) => rule.media === media && !rule.container && rule.selectors.includes(selector) && rule.declarations.some((d) => d.startsWith("font-size")));
+  assert.deepEqual(sized(PHONE, LEAD).map((rule) => rule.declarations), [["font-size: clamp(11.5px, calc((100vw - 32px) / 26), 14px) !important"]], "phones: first sentence between 11.5px and 14px, following the screen's width");
+  assert.ok(sized(PHONE, MORE).length === 1 && sized(PHONE, MORE)[0].declarations.includes("font-size: 0.875rem !important"), "phones: second sentence stays at 14px");
+
+  // Benefits under the card.
+  const LIST = `[data-mobile-d3] ${HOOK} > .homepage-hero${FIRST_STEP} #quote > [data-d2="journey"] [data-d2-benefits]`;
+  const only = (media: string, selector: string, property: RegExp) => rules.filter((rule) => rule.media === media && rule.selectors.length === 1 && rule.selectors[0] === selector && rule.declarations.some((d) => property.test(d)));
+  const [row] = only(PHONE, LIST, /^grid-template-columns/);
+  assert.deepEqual(row?.declarations, ["left: -15px !important", "right: -15px !important", "grid-template-columns: minmax(0, 68fr) minmax(0, 63fr) minmax(0, 82fr) minmax(0, 71fr) !important"], "phones: the row is as wide as the card and each column's share follows its caption's longest line");
+  const [caption] = only(PHONE, `${LIST} > li > span`, /^font-size/);
+  assert.deepEqual(caption?.declarations, ["font-size: clamp(11px, calc((100vw - 48px) / 24.3), 12px) !important", "max-width: 7em !important"], "phones: captions of 12px (a little less under 340px), at most 7 times their text size wide");
+  const [tabletCaption] = only(TABLET, `${LIST} > li > span`, /^font-size/);
+  assert.deepEqual(tabletCaption?.declarations, ["font-size: 0.875rem !important", "text-wrap: balance !important"], "tablets: a caption on two lines splits them evenly");
+  const [desktopBenefit] = rules.filter((rule) => rule.media === DESKTOP && rule.selectors.length === 1 && rule.selectors[0].endsWith("[data-desktop-benefits-list] > li strong"));
+  assert.ok(desktopBenefit?.declarations.includes("text-wrap: balance !important"), "desktop: a benefit on two lines splits them evenly");
+  // The suitcases label is one line on most phones because it is told not to wrap. "text-wrap: balance" would
+  // also say "wrap", so the label gets the part that only says how to split lines it already has.
+  const [label] = rules.filter((rule) => rule.selectors.some((s) => s.endsWith("[data-d2-stepper-label]")));
+  assert.equal(label?.media, PHONE);
+  assert.deepEqual(label?.declarations, ["text-wrap-style: balance !important"], "the label's lines are split evenly where it has two; where it has one, nothing changes");
+  for (const rule of rules) {
+    for (const declaration of rule.declarations) {
+      if (!/^text-wrap\s*:/.test(declaration)) continue;
+      for (const selector of rule.selectors) assert.ok(!/stepper-label|data-keep|\bh1\b|button|quick-pick/.test(selector), `"${declaration}" would let words wrap that are told to stay on one line: ${short(selector)}`);
+    }
+  }
+  console.log(`OK  ${groupsIn(splitKeepGroups(intro, HOMEPAGE_INTRO_KEEP)).length} groups marked in the introduction without changing a word; each is held on one line only while its box is 13 (19) times the text size wide; captions and labels split two lines evenly`);
+}
+
+console.log("\n=== 10. Built site (when present) ===");
 {
   const out = path.join(root, "out");
   if (!fs.existsSync(path.join(out, "index.html"))) {
@@ -390,7 +533,42 @@ console.log("\n=== 9. Built site (when present) ===");
     const linked = pages.filter((page) => fs.readFileSync(page, "utf8").includes(`<link rel="stylesheet" href="/_next/static/css/${built[0]}`)).map((page) => path.relative(out, page));
     assert.deepEqual(marked, ["index.html"], "only the home page carries the hook");
     assert.deepEqual(linked, ["index.html"], "only the home page links the stylesheet");
-    console.log(`OK  ${pages.length} built pages: the home page alone carries the hook and links ${built[0]}`);
+    const grouped = pages.filter((page) => fs.readFileSync(page, "utf8").includes("data-keep=")).map((page) => path.relative(out, page));
+    assert.deepEqual(grouped, ["index.html"], "only the home page's introduction carries the word groups");
+    // The home page's words, read without the markup, are the sentences as written.
+    const home = fs.readFileSync(path.join(out, "index.html"), "utf8");
+    const markupOf = (attribute: string) => {
+      const open = new RegExp(`<span[^>]*\\s${attribute}(=""|=\"true\"|\\s|>)[^>]*>|<span ${attribute}>`).exec(home);
+      assert.ok(open, `the built home page has ${attribute}`);
+      let depth = 1;
+      let at = open.index + open[0].length;
+      const from = at;
+      while (depth > 0) {
+        const next = home.indexOf("<span", at);
+        const close = home.indexOf("</span>", at);
+        assert.ok(close >= 0, `${attribute} closes`);
+        if (next >= 0 && next < close) {
+          depth++;
+          at = next + 5;
+        } else {
+          depth--;
+          at = close + 7;
+        }
+      }
+      return home.slice(from, at - 7);
+    };
+    const wordsOf = (attribute: string) => markupOf(attribute).replace(/<!--[\s\S]*?-->|<[^>]+>/g, "").replace(/&amp;/g, "&").replace(/&#x27;/g, "'").trim();
+    const FIRST = "Pre-booked private transfers to Belfast International, George Best Belfast City and Dublin Airport, across Northern Ireland and Ireland.";
+    const SECOND = "Whether you’re travelling to the airport, attending an event or planning a longer journey, you get your own vehicle and driver at a fixed price.";
+    assert.equal(wordsOf("data-d3-intro-lead"), FIRST, "built page, phones and tablets: first sentence word for word");
+    assert.equal(wordsOf("data-d3-intro-more"), SECOND, "built page, phones and tablets: second sentence word for word");
+    assert.equal(wordsOf("data-intro-desktop"), FIRST, "built page, desktop: first sentence word for word");
+    assert.equal(home.match(/data-keep="(phrase|clause)"/g)?.length, 18, "five groups in each copy of the first sentence and eight in the second");
+    for (const attribute of ["data-d3-intro-lead", "data-d3-intro-more", "data-intro-desktop"]) {
+      assert.doesNotMatch(markupOf(attribute), /<br\b|<wbr\b|&nbsp;|&#160;|\u00a0/, `${attribute}: no line breaks or non-breaking spaces written into the sentence`);
+      assert.doesNotMatch(markupOf(attribute).replace(/<span data-keep="(?:phrase|clause)">|<\/span>|<!-- -->/g, ""), /</, `${attribute}: the groups are the only markup inside the sentence`);
+    }
+    console.log(`OK  ${pages.length} built pages: the home page alone carries the hook, links ${built[0]} and marks the groups; its sentences read word for word as before`);
   }
 }
 

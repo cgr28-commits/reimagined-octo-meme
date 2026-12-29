@@ -13,7 +13,13 @@
  *     size and tap area, still swaps, and a chosen address stops short of it on phones and tablets;
  *   - the house-number prompt (after a postcode on its own) stays inside its address box at every size, so it
  *     never lies over the drop-off box or the One way / Return buttons;
- *   - the design steps aside as soon as a price or the checkout shows, and never reaches another page.
+ *   - the design steps aside as soon as a price or the checkout shows, and never reaches another page;
+ *   - where each line of wording ends (owner, 29 Dec 2026): read from the page word by word, the heading is two
+ *     lines, no place name in the introduction is split between lines ("Northern" / "Ireland and Ireland."),
+ *     no line is left with one stray word or ends on "to", "and" or "across", and nothing runs outside its
+ *     box. The introduction's box is then narrowed a pixel at a time, which stands in for every window size,
+ *     zoom and font: the same must hold at every width, and with the word groups switched off the same reading
+ *     must report the split, so it is known to catch it.
  *
  * Styling only: it presses nothing that asks for a price. Outside requests are refused; the price settings
  * are invented (scripts/playwright-schedule-pricing.mjs), and so is the one address lookup answered here (a
@@ -22,6 +28,8 @@
  *
  *   TEST_BASE_URL=http://127.0.0.1:3000 node --import tsx scripts/check-homepage-white-canvas-browser.mjs
  *   PLAYWRIGHT_BROWSER=chromium (or webkit) runs one engine; both run by default.
+ *   WHITE_HOME_PART=wording reads the wording alone, which is quicker while working on it. Everything runs
+ *   by default, and in the review workflow.
  */
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
@@ -33,6 +41,7 @@ const base = (process.env.TEST_BASE_URL || 'http://127.0.0.1:3000').replace(/\/$
 const engines = process.env.PLAYWRIGHT_BROWSER
   ? { [process.env.PLAYWRIGHT_BROWSER]: { chromium, webkit }[process.env.PLAYWRIGHT_BROWSER] }
   : { chromium, webkit };
+const wordingOnly = process.env.WHITE_HOME_PART === 'wording';
 await mkdir('test-results/homepage-white-canvas', { recursive: true });
 
 const WHITE = 'rgb(255, 255, 255)';
@@ -50,6 +59,266 @@ const POSTCODE = 'BT99 9ZZ';
 const FRAMED_PHOTO = /\/images\/hero\/optimized\/desktop-three-airports-dusk-960\.(avif|webp|jpg)$/;
 /** The photograph's frame, width to height, at every size. */
 const FRAME = 32 / 9;
+
+/** The introduction, word for word. */
+const FIRST_SENTENCE = 'Pre-booked private transfers to Belfast International, George Best Belfast City and Dublin Airport, across Northern Ireland and Ireland.';
+const SECOND_SENTENCE = 'Whether you’re travelling to the airport, attending an event or planning a longer journey, you get your own vehicle and driver at a fixed price.';
+/** Place names, and the pair that closes the first sentence: never split between two lines where they fit. */
+const PLACE_NAMES = ['Northern Ireland', 'Belfast International', 'George Best Belfast City', 'Dublin Airport', 'Northern Ireland and Ireland'];
+/** Words that must not be left at the end of a line, away from what they belong to. */
+const STRAY_ENDINGS = ['to', 'and', 'across', 'a', 'an', 'or', 'at', 'the', 'you', 'your'];
+/** A group of words is held on one line while its sentence's box is this many times the text size wide. */
+const HOLD_PHRASE = 13;
+const HOLD_CLAUSE = 19;
+/** The four benefits under the card on phones, as they should read line by line in the site's own font. */
+const PHONE_CAPTIONS = [
+  ['Fixed price,', 'no meter'],
+  ['Flight', 'monitoring'],
+  ['Up to 60 mins', 'free airport', 'waiting'],
+  ['Free', 'cancellation', 'up to 24 hrs'],
+];
+/** Sizes at which the wording is read: phones, tablets, each side of the desktop breakpoint, and a 1536 x 695 laptop. */
+const WORDING_SIZES = [[320, 640], [360, 740], [375, 667], [390, 844], [430, 932], [768, 1024], [820, 1180], [1199, 800], [1200, 800], [1201, 800], [1280, 800], [1440, 900], [1536, 695]];
+
+/**
+ * Runs in the page. Reads wording the way a visitor sees it: every word's own rectangle (DOM Range), grouped into
+ * the lines it is drawn on. Put on window so the other page functions can use it.
+ */
+function installLineReader() {
+  const drawn = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
+  window.__lines = {
+    drawn,
+    first: (selector) => [...document.querySelectorAll(selector)].find(drawn) || null,
+    all: (selector) => [...document.querySelectorAll(selector)].filter(drawn),
+    /** The part of an element its words may use: inside its padding and border. */
+    box(el) {
+      const r = el.getBoundingClientRect();
+      const cs = getComputedStyle(el);
+      const left = r.left + parseFloat(cs.borderLeftWidth) + parseFloat(cs.paddingLeft);
+      const right = r.right - parseFloat(cs.borderRightWidth) - parseFloat(cs.paddingRight);
+      return { left, right, width: right - left };
+    },
+    /** How wide some words are on one line, in the element's own font. */
+    widthOf(el, words) {
+      const probe = document.createElement('span');
+      probe.textContent = words;
+      probe.style.cssText = 'position:absolute;left:0;top:0;visibility:hidden;white-space:nowrap;';
+      el.appendChild(probe);
+      const width = probe.getBoundingClientRect().width;
+      probe.remove();
+      return width;
+    },
+    /** Each word with its rectangle, in reading order. Letters either side of a tag's edge with no space between are one word. */
+    words(el) {
+      const words = [];
+      let joins = false;
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const text = node.nodeValue;
+        if (!/\S/.test(text)) { if (text.length) joins = false; continue; }
+        const pattern = /\S+/g;
+        for (let m = pattern.exec(text); m; m = pattern.exec(text)) {
+          const range = document.createRange();
+          range.setStart(node, m.index);
+          range.setEnd(node, m.index + m[0].length);
+          const rects = [...range.getClientRects()].filter((r) => r.width > 0 && r.height > 0);
+          if (!rects.length) continue;
+          const middle = (r) => (r.top + r.bottom) / 2;
+          const broken = rects.some((r) => Math.abs(middle(r) - middle(rects[0])) > rects[0].height / 2);
+          const left = Math.min(...rects.map((r) => r.left));
+          const right = Math.max(...rects.map((r) => r.right));
+          // Letters that carry on from the last tag on the same line are the same word ("Ireland" + "."). After a
+          // forced line break they start a new one.
+          if (joins && m.index === 0 && words.length && Math.abs(middle(rects[0]) - (words[words.length - 1].top + words[words.length - 1].bottom) / 2) <= rects[0].height / 2) {
+            const last = words[words.length - 1];
+            last.text += m[0];
+            last.right = Math.max(last.right, right);
+            last.broken = last.broken || broken;
+          } else words.push({ text: m[0], left, right, top: rects[0].top, bottom: rects[0].bottom, broken });
+          joins = m.index + m[0].length === text.length;
+        }
+        if (/\s$/.test(text)) joins = false;
+      }
+      return words;
+    },
+    /** The lines those words sit on, top to bottom. Each word is given the number of its line. */
+    lines(el) {
+      const words = this.words(el);
+      const lines = [];
+      for (const word of words) {
+        const middle = (word.top + word.bottom) / 2;
+        let line = lines.find((l) => middle > l.top && middle < l.bottom);
+        if (!line) { line = { top: word.top, bottom: word.bottom, left: word.left, right: word.right, words: [] }; lines.push(line); }
+        line.words.push(word);
+        line.left = Math.min(line.left, word.left);
+        line.right = Math.max(line.right, word.right);
+      }
+      lines.sort((a, b) => a.top - b.top);
+      lines.forEach((line, index) => line.words.forEach((word) => { word.line = index; }));
+      return { words, lines: lines.map((line) => ({ text: line.words.map((w) => w.text).join(' '), left: line.left, right: line.right, count: line.words.length })) };
+    },
+    /** Which of the given phrases are split between lines. Words are compared without their commas and full stops. */
+    split(words, phrases) {
+      const plain = words.map((w) => w.text.replace(/[.,]+$/, ''));
+      const found = [];
+      for (const phrase of phrases) {
+        const want = phrase.split(' ');
+        for (let i = 0; i + want.length <= plain.length; i++) {
+          if (want.every((w, k) => plain[i + k] === w) && words[i].line !== words[i + want.length - 1].line) found.push(phrase);
+        }
+      }
+      return found;
+    },
+  };
+}
+
+/** Runs in the page: where every line of the heading, introduction, benefits and labels ends. */
+function wording({ names }) {
+  const L = window.__lines;
+  // `words` is the element holding the sentence, `holder` the element whose box it wraps in (the same one unless given).
+  const sentence = (wordsSelector, holderSelector) => {
+    const el = L.first(wordsSelector);
+    if (!el) return null;
+    const holder = holderSelector ? el.closest(holderSelector) : el;
+    const { words, lines } = L.lines(el);
+    const box = L.box(holder);
+    const size = parseFloat(getComputedStyle(holder).fontSize);
+    return {
+      text: el.textContent.replace(/\s+/g, ' ').trim(),
+      lines,
+      size,
+      box,
+      // How lines are filled: "auto" (or "wrap", in a browser that only knows the short form) is the plain way.
+      filled: getComputedStyle(holder).textWrapStyle || getComputedStyle(holder).textWrap || 'auto',
+      top: Math.min(...words.map((w) => w.top)) + scrollY,
+      bottom: Math.max(...words.map((w) => w.bottom)) + scrollY,
+      broken: words.filter((w) => w.broken).map((w) => w.text),
+      split: L.split(words, names).filter((name) => L.widthOf(el, name) <= box.width),
+      groups: [...el.querySelectorAll('[data-keep]')].map((group) => ({
+        kind: group.getAttribute('data-keep'),
+        words: group.textContent,
+        held: getComputedStyle(group).whiteSpace === 'nowrap',
+        lines: new Set(L.words(group).map((w) => Math.round((w.top + w.bottom) / 2))).size,
+        width: L.widthOf(el, group.textContent),
+      })),
+    };
+  };
+  const caption = (el) => {
+    const { words, lines } = L.lines(el);
+    const text = el.textContent.replace(/\s+/g, ' ').trim();
+    const room = L.box(el.closest('li') || el.parentElement).width;
+    const limit = parseFloat(getComputedStyle(el).maxWidth);
+    // The width of every run of whole words, so the check can tell which lines fit the caption's room.
+    const all = text.split(' ');
+    const runs = {};
+    for (let i = 0; i < all.length; i++) for (let j = i + 1; j <= all.length; j++) runs[all.slice(i, j).join(' ')] = L.widthOf(el, all.slice(i, j).join(' '));
+    return { text, lines: lines.map((l) => l.text), left: Math.min(...lines.map((l) => l.left)), right: Math.max(...lines.map((l) => l.right)), broken: words.some((w) => w.broken), room: Number.isFinite(limit) ? Math.min(room, limit) : room, runs, size: parseFloat(getComputedStyle(el).fontSize), limit: Number.isFinite(limit) ? limit : null };
+  };
+  // The row of benefits under the card on phones and tablets, against the card it hangs from.
+  const list = L.first('#quote [data-d2-benefits]');
+  const card = L.first('#quote > [data-quote-presentation="homepage"]');
+  const row = list && card ? { left: list.getBoundingClientRect().left, right: list.getBoundingClientRect().right, cardLeft: card.getBoundingClientRect().left, cardRight: card.getBoundingClientRect().right, columns: [...list.children].map((li) => li.getBoundingClientRect().width) } : null;
+  const h1 = L.first('#homepage-booking-intro > h1');
+  const label = L.first('#quote-section-suitcases-label');
+  return {
+    title: h1 ? L.lines(h1).lines.map((l) => l.text) : null,
+    titleTop: h1 ? h1.getBoundingClientRect().top + scrollY : 0,
+    lead: sentence('[data-d3-intro-lead]'),
+    more: sentence('[data-d3-intro-more]'),
+    desktopIntro: sentence('[data-intro-desktop]', 'p[data-homepage-intro]'),
+    captions: L.all('#quote [data-d2-benefits] > li > span').map(caption),
+    desktopBenefits: L.all('#quote aside[data-desktop-quote-benefits] [data-desktop-benefits-list] > li strong').map(caption),
+    label: label ? L.lines(label).lines.map((l) => l.text) : null,
+    row,
+    page: document.documentElement.clientWidth,
+    overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  };
+}
+
+/**
+ * Runs in the page: narrows one sentence's box a pixel at a time and reads its lines at every width. A line of
+ * words breaks where it does because of how wide its box is against the size of its text, so this stands in for
+ * every window size, zoom level and font the sentence can meet. With groups: false the word groups are switched
+ * off first, which is the page as it was before the groups were marked.
+ */
+function squeeze({ selector, names, strays, holdPhrase, holdClause, holdAll, groups, floor }) {
+  const L = window.__lines;
+  const el = L.first(selector);
+  const marked = [...el.querySelectorAll('[data-keep]')];
+  if (!groups) for (const group of marked) { group.setAttribute('data-keep-off', group.getAttribute('data-keep')); group.removeAttribute('data-keep'); }
+  const size = parseFloat(getComputedStyle(el).fontSize);
+  const full = Math.floor(L.box(el).width);
+  const widest = Math.max(...L.words(el).map((w) => L.widthOf(el, w.text)));
+  const nameWidths = Object.fromEntries(names.map((name) => [name, L.widthOf(el, name)]));
+  const pad = el.getBoundingClientRect().width - L.box(el).width;
+  const problems = [];
+  const splits = {};
+  let widths = 0;
+  let stray = 0;
+  let lone = 0;
+  for (let width = full; width >= floor; width--) {
+    el.style.setProperty('max-width', `${width + pad}px`, 'important');
+    const box = L.box(el);
+    if (Math.abs(box.width - width) > 0.6) { problems.push(`could not set the box to ${width}px (it is ${box.width.toFixed(1)}px)`); break; }
+    const { words, lines } = L.lines(el);
+    widths++;
+    const at = `${width}px wide (${(width / size).toFixed(1)} times the text size)`;
+    const show = lines.map((l) => l.text).join(' / ');
+    // Nothing outside the box, as long as the box can hold the longest single word.
+    if (width >= widest + 1) {
+      for (const line of lines) if (line.right > box.right + 1 || line.left < box.left - 1) problems.push(`${at}: "${line.text}" runs outside its box by ${(line.right - box.right).toFixed(1)}px`);
+      for (const word of words) if (word.broken) problems.push(`${at}: "${word.text}" is broken across two lines`);
+    }
+    const fitting = L.split(words, names).filter((name) => nameWidths[name] <= width);
+    for (const name of fitting) (splits[name] = splits[name] || []).push(width);
+    const endings = lines.slice(0, -1).map((l) => l.text.split(' ').pop().toLowerCase()).filter((w) => strays.includes(w));
+    if (endings.length) stray++;
+    if (lines.length > 1 && lines[lines.length - 1].count === 1) lone++;
+    if (!groups) continue;
+    // With the groups on: every promise the stylesheet makes for a box this wide.
+    const ratio = width / size;
+    for (const group of marked) {
+      const kind = group.getAttribute('data-keep');
+      const from = kind === 'clause' ? holdClause : holdPhrase;
+      if (Math.abs(ratio - from) < 0.15) continue; // within a pixel or two of the step itself
+      const held = getComputedStyle(group).whiteSpace === 'nowrap';
+      if (held !== ratio > from) problems.push(`${at}: "${group.textContent}" is ${held ? '' : 'not '}held on one line, but should ${ratio > from ? '' : 'not '}be`);
+      if (held && new Set(L.words(group).map((w) => Math.round((w.top + w.bottom) / 2))).size > 1) problems.push(`${at}: "${group.textContent}" is held together yet sits on two lines`);
+    }
+    if (ratio > holdAll + 0.15) {
+      if (fitting.length) problems.push(`${at}: ${fitting.map((n) => `"${n}"`).join(', ')} split between lines: ${show}`);
+      if (endings.length) problems.push(`${at}: a line ends on "${endings[0]}": ${show}`);
+      if (lines.length > 1 && lines[lines.length - 1].count === 1) problems.push(`${at}: one word alone on the last line: ${show}`);
+    } else if (ratio > holdPhrase + 0.15) {
+      // Between the two steps the closing clause may wrap, so the pair inside it may too; each place name is still whole.
+      const whole = fitting.filter((name) => !name.includes(' and '));
+      if (whole.length) problems.push(`${at}: ${whole.map((n) => `"${n}"`).join(', ')} split between lines: ${show}`);
+    }
+  }
+  el.style.removeProperty('max-width');
+  if (!groups) for (const group of marked) { group.setAttribute('data-keep', group.getAttribute('data-keep-off')); group.removeAttribute('data-keep-off'); }
+  return { from: full, to: floor, widths, size, problems: problems.slice(0, 6), problemCount: problems.length, splits, stray, lone };
+}
+
+/**
+ * Runs in the page: puts "Ireland and Ireland." on a line of its own under "Northern", which is the break the
+ * owner photographed, and reports what the reading makes of it. Then puts the sentence back.
+ */
+function reportedSplit({ selector, names }) {
+  const L = window.__lines;
+  const el = L.first(selector);
+  const group = [...el.querySelectorAll('[data-keep="phrase"]')].find((g) => g.textContent === 'Northern Ireland');
+  const clause = group.closest('[data-keep="clause"]');
+  const before = el.innerHTML;
+  clause.removeAttribute('data-keep');
+  group.removeAttribute('data-keep');
+  group.innerHTML = 'Northern<br>Ireland';
+  const { words, lines } = L.lines(el);
+  const split = L.split(words, names);
+  el.innerHTML = before;
+  const after = L.lines(el);
+  return { lines: lines.map((l) => l.text), split, restored: after.words.map((w) => w.text).join(' '), splitAfter: L.split(after.words, names) };
+}
 
 /** Everything the assertions need, read from the page in one go. */
 function measure() {
@@ -209,7 +478,7 @@ function housePrompt() {
 for (const [name, engine] of Object.entries(engines)) {
   const browser = await engine.launch();
   try {
-    for (const width of [320, 375, 390, 430, 768, 820, 1280, 1440]) {
+    for (const width of wordingOnly ? [] : [320, 375, 390, 430, 768, 820, 1280, 1440]) {
       const phone = width < 768;
       const desktop = width >= 1200;
       const context = await browser.newContext({ viewport: { width, height: 900 }, isMobile: phone, hasTouch: phone, locale: 'en-GB' });
@@ -421,8 +690,143 @@ for (const [name, engine] of Object.entries(engines)) {
       await context.close();
     }
 
+    // Where each line of wording ends, read word by word from the page.
+    let exactCaptions = 0;
+    let captionsSeen = 0;
+    for (const [width, height] of WORDING_SIZES) {
+      const phone = width < 768;
+      const desktop = width >= 1200;
+      const context = await browser.newContext({ viewport: { width, height }, isMobile: phone, hasTouch: phone, locale: 'en-GB' });
+      await skipCookieConsent(context);
+      await routeWithSchedulePricing(context, base);
+      const page = await context.newPage();
+      await page.goto(`${base}/`);
+      await page.locator('#date').waitFor();
+      await page.evaluate(() => document.fonts.ready);
+      if (!desktop) await page.waitForFunction(() => document.querySelector('#quote > [data-quote-presentation="homepage"]')?.getAttribute('data-d2') === 'journey');
+      await page.evaluate(installLineReader);
+      const w = await page.evaluate(wording, { names: PLACE_NAMES });
+      const at = `${name} ${width}x${height}`;
+      const sentences = desktop
+        ? [['introduction', w.desktopIntro, FIRST_SENTENCE, '#homepage-booking-intro > p[data-homepage-intro]']]
+        : [['first sentence', w.lead, FIRST_SENTENCE, '[data-d3-intro-lead]'], ['second sentence', w.more, SECOND_SENTENCE, '[data-d3-intro-more]']];
+
+      assert.deepEqual(w.title, ['Belfast & Dublin', 'Airport Transfers'], `${at}: the heading is two lines, each whole`);
+      assert.ok(w.overflow <= 0, `${at}: no sideways scrolling (${w.overflow}px)`);
+      for (const [what, sentence, text] of sentences) {
+        assert.ok(sentence, `${at}: the ${what} shows`);
+        assert.equal(sentence.text, text, `${at}: the ${what} reads word for word as before`);
+        const lines = sentence.lines.map((line) => line.text).join(' / ');
+        assert.ok(['auto', 'wrap'].includes(sentence.filled), `${at}: ${what}: lines are filled the plain way, the same in every browser (found "${sentence.filled}")`);
+        assert.deepEqual(sentence.split, [], `${at}: ${what}: a place name is split between two lines: ${lines}`);
+        assert.deepEqual(sentence.broken, [], `${at}: ${what}: a word is broken across two lines: ${lines}`);
+        for (const line of sentence.lines) assert.ok(line.right <= sentence.box.right + 1 && line.left >= sentence.box.left - 1, `${at}: ${what}: "${line.text}" stays inside its box`);
+        // Every real screen gives the sentence a box wide enough for all of its groups.
+        assert.ok(sentence.box.width / sentence.size > HOLD_CLAUSE + 0.5, `${at}: the ${what}'s box is ${(sentence.box.width / sentence.size).toFixed(1)} times its text size, wide enough for every group`);
+        assert.equal(sentence.groups.length, text === FIRST_SENTENCE ? 5 : 8, `${at}: ${what}: its groups are marked`);
+        for (const group of sentence.groups) {
+          const from = group.kind === 'clause' ? HOLD_CLAUSE : HOLD_PHRASE;
+          assert.ok(group.held && group.lines === 1, `${at}: ${what}: "${group.words}" is held on one line`);
+          // Narrower than the narrowest box it is held in, so holding it can never push it off the page.
+          assert.ok(group.width < from * sentence.size, `${at}: ${what}: "${group.words}" is ${(group.width / sentence.size).toFixed(2)} times the text size wide, under the ${from} its box must reach before it is held`);
+        }
+        if (sentence.lines.length > 1) {
+          assert.ok(sentence.lines[sentence.lines.length - 1].count > 1, `${at}: ${what}: one word alone on the last line: ${lines}`);
+          for (const line of sentence.lines.slice(0, -1)) {
+            const last = line.text.split(' ').pop().toLowerCase();
+            assert.ok(!STRAY_ENDINGS.includes(last), `${at}: ${what}: a line ends on "${last}": ${lines}`);
+          }
+        }
+      }
+
+      // Text sizes: the first sentence follows the screen on phones, so it keeps its three lines down to 320px.
+      if (phone) {
+        const sized = Math.min(14, Math.max(11.5, (width - 32) / 26));
+        assert.ok(Math.abs(w.lead.size - sized) < 0.06, `${at}: the first sentence is ${w.lead.size}px; this screen should give ${sized.toFixed(2)}px`);
+        assert.ok(Math.abs(w.more.size - 14) < 0.01, `${at}: the second sentence stays at 14px (${w.more.size}px)`);
+      } else if (!desktop) {
+        assert.ok(Math.abs(w.lead.size - 16) < 0.01 && Math.abs(w.more.size - 16) < 0.01, `${at}: both sentences are 16px on tablets (${w.lead.size}px, ${w.more.size}px)`);
+      }
+
+      // Benefits and labels.
+      if (phone) {
+        assert.deepEqual(w.captions.map((c) => c.text), PHONE_CAPTIONS.map((wanted) => wanted.join(' ')), `${at}: the four benefits read as before (the columns are sized for these words)`);
+        // The row is as wide as the card, each column has its caption's share of it, and a caption is at most
+        // seven times its text size wide: together these are what give the captions their lines.
+        assert.ok(w.row && Math.abs(w.row.left - w.row.cardLeft) <= 0.6 && Math.abs(w.row.right - w.row.cardRight) <= 0.6, `${at}: the benefits row is as wide as the card (${w.row?.left.toFixed(1)} to ${w.row?.right.toFixed(1)}px, card ${w.row?.cardLeft.toFixed(1)} to ${w.row?.cardRight.toFixed(1)}px)`);
+        const shares = [68, 63, 82, 71];
+        const shared = w.row.columns.reduce((sum, column) => sum + column, 0);
+        w.row.columns.forEach((column, index) => assert.ok(Math.abs(column - (shared * shares[index]) / 284) <= 0.6, `${at}: benefit column ${index + 1} is ${column.toFixed(1)}px wide, not its share of the row (${((shared * shares[index]) / 284).toFixed(1)}px)`));
+        const captionSize = Math.min(12, Math.max(11, (width - 48) / 24.3));
+        for (const c of w.captions) {
+          assert.ok(Math.abs(c.size - captionSize) < 0.06, `${at}: "${c.text}" is ${c.size}px; this screen should give ${captionSize.toFixed(2)}px`);
+          assert.ok(c.limit !== null && Math.abs(c.limit - 7 * c.size) < 0.1, `${at}: "${c.text}" may be at most seven times its text size wide (${c.limit}px)`);
+        }
+        w.captions.forEach((c, index) => {
+          assert.ok(!c.broken, `${at}: "${c.text}": no word broken across lines`);
+          assert.ok(c.left >= -0.5 && c.right <= w.page + 0.5, `${at}: "${c.text}" stays on the page`);
+          assert.ok(c.lines.length <= 4, `${at}: "${c.text}" takes ${c.lines.length} lines`);
+          // The designed lines are what a browser must draw whenever each of them fits the caption's room and
+          // the next word does not fit beside it. A stand-in font can be too wide for that on the narrowest
+          // phones; the caption then wraps as ordinary text, which the three checks above still cover.
+          const wanted = PHONE_CAPTIONS[index];
+          const words = c.text.split(' ');
+          let designed = true;
+          let used = 0;
+          for (const line of wanted) {
+            used += line.split(' ').length;
+            if (c.runs[line] > c.room - 0.75) designed = false;
+            if (used < words.length && c.runs[`${line} ${words[used]}`] < c.room + 0.75) designed = false;
+          }
+          captionsSeen++;
+          if (designed) {
+            exactCaptions++;
+            assert.deepEqual(c.lines, wanted, `${at}: "${c.text}" reads ${wanted.join(' / ')}`);
+          }
+        });
+        if (w.label && w.label.length > 1) assert.ok(w.label[w.label.length - 1].split(' ').length > 1, `${at}: the suitcases label's second line is not one word alone: ${w.label.join(' / ')}`);
+      }
+      for (const c of phone ? [] : [...w.captions, ...w.desktopBenefits]) {
+        assert.ok(!c.broken, `${at}: "${c.text}": no word broken across lines`);
+        assert.ok(c.right <= w.page + 0.5, `${at}: "${c.text}" stays on the page`);
+        assert.ok(c.lines.length <= 2, `${at}: "${c.text}" takes ${c.lines.length} lines`);
+        if (c.lines.length === 2) assert.ok(c.lines[1].split(' ').length > 1, `${at}: "${c.text}": one word alone on its second line: ${c.lines.join(' / ')}`);
+      }
+      if (!desktop) assert.equal(w.captions.length, 4, `${at}: four benefits under the card`);
+
+      // The text area as drawn, for the eye: heading and introduction (and, under the card, the benefits and second sentence).
+      const first = sentences[0][1];
+      await page.screenshot({ path: `test-results/homepage-white-canvas/${name}-${width}x${height}-wording.png`, fullPage: true, clip: { x: 0, y: Math.max(0, Math.floor(w.titleTop) - 16), width, height: Math.ceil(first.bottom - w.titleTop) + 32 } });
+
+      // Narrow each sentence's box a pixel at a time: every width, zoom and font it can meet.
+      let narrowed = '';
+      if ([390, 820, 1280].includes(width)) {
+        for (const [what, , text, selector] of sentences) {
+          const args = { selector, names: PLACE_NAMES, strays: STRAY_ENDINGS, holdPhrase: HOLD_PHRASE, holdClause: HOLD_CLAUSE, holdAll: text === FIRST_SENTENCE ? HOLD_CLAUSE : HOLD_PHRASE, floor: 60 };
+          const kept = await page.evaluate(squeeze, { ...args, groups: true });
+          assert.equal(kept.problemCount, 0, `${at}: ${what}, box narrowed from ${kept.from}px to ${kept.to}px: ${kept.problemCount} faults, first: ${kept.problems.join(' | ')}`);
+          assert.ok(kept.widths > 200, `${at}: ${what}: ${kept.widths} widths read`);
+          // The same reading with the groups switched off: the page as it was. It has to find the faults.
+          const loose = await page.evaluate(squeeze, { ...args, groups: false });
+          const splitNames = Object.keys(loose.splits);
+          if (text === FIRST_SENTENCE) assert.ok(splitNames.length > 0, `${at}: with the groups switched off, narrowing the ${what} splits a place name at some width, so this reading does catch a split`);
+          else assert.ok(loose.stray > 0, `${at}: with the groups switched off, narrowing the ${what} leaves a stray word at a line's end at some width, so this reading does catch one`);
+          narrowed += `; ${what} narrowed ${kept.from} to ${kept.to}px: clean at all ${kept.widths} widths (groups off: ${text === FIRST_SENTENCE ? `${splitNames.length} place names split, "Northern Ireland" at ${(loose.splits['Northern Ireland'] || []).length} widths` : `stray line endings at ${loose.stray} widths`})`;
+        }
+        // The break in the owner's photograph, put back on purpose: this reading must report it.
+        const reported = await page.evaluate(reportedSplit, { selector: sentences[0][3], names: PLACE_NAMES });
+        assert.ok(reported.lines.some((line) => line.endsWith('Northern')) && reported.lines.some((line) => line.startsWith('Ireland and Ireland.')), `${at}: the photographed break is set up: ${reported.lines.join(' / ')}`);
+        assert.ok(reported.split.includes('Northern Ireland'), `${at}: "Northern" at the end of one line with "Ireland and Ireland." on the next is reported as a split place name`);
+        assert.equal(reported.restored, FIRST_SENTENCE, `${at}: the sentence is put back`);
+        assert.deepEqual(reported.splitAfter, [], `${at}: and reads whole again`);
+      }
+      console.log(`PASS ${at} wording: ${sentences.map(([what, sentence]) => `${what} on ${sentence.lines.length} lines`).join(', ')}; no place name split, no stray word${narrowed}`);
+      await context.close();
+    }
+    console.log(`     ${name}: ${exactCaptions} of ${captionsSeen} phone captions had room for their designed lines in this font and matched them`);
+
     // Another page built on the same hero and quote tool keeps its own design.
-    for (const width of [390, 1280]) {
+    for (const width of wordingOnly ? [] : [390, 1280]) {
       const context = await browser.newContext({ viewport: { width, height: 900 }, isMobile: width < 768, hasTouch: width < 768, locale: 'en-GB' });
       await skipCookieConsent(context);
       await routeWithSchedulePricing(context, base);
@@ -444,4 +848,4 @@ for (const [name, engine] of Object.entries(engines)) {
     await browser.close();
   }
 }
-console.log(`White home page browser check passed (${Object.keys(engines).join(', ')}).`);
+console.log(`White home page browser check passed (${Object.keys(engines).join(', ')})${wordingOnly ? ': the wording part alone, as asked' : ''}.`);

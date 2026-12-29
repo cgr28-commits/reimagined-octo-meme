@@ -11,6 +11,10 @@
  * arrows at every size, and a chosen address stops short of it; on desktop the house-number prompt makes
  * its box grow instead of spilling over the rows beneath. All of it is looks only, on this page only.
  *
+ * And from the wording review that followed (again as passed on in #1388): where each line of the
+ * introduction, the benefits and the labels ends. Place names and short phrases stay on one line, and no
+ * line is left holding a single stray word. The words are the same; only where they wrap changes.
+ *
  * What does not change: the wording, the heading and every search field (title, description, H1,
  * links, structured data); the quote tool's fields, validation, prices and booking steps; every
  * other page. Later booking steps (vehicle, details, payment) keep the design they already have.
@@ -35,8 +39,8 @@
  * with border #143d60; light blue help text #bcd6ee; pale green #e6f7ea with dark green #15803c.
  *
  * Guarded by scripts/check-homepage-white-canvas.ts (scope, layer, colours and contrast, the photograph, the
- * swap button, the address boxes) and scripts/check-homepage-white-canvas-browser.mjs (what Chrome's and
- * Safari's engines draw).
+ * swap button, the address boxes, the wording layout) and scripts/check-homepage-white-canvas-browser.mjs
+ * (what Chrome's and Safari's engines draw, including where each line of wording ends).
  */
 
 /* ---------- Phones (up to 767.98px): the photograph ---------- */
@@ -149,7 +153,7 @@
     color: #334659 !important;
     -webkit-text-fill-color: #334659 !important;
     text-shadow: none !important;
-    text-wrap: pretty !important;
+    text-wrap: wrap !important;
   }
 
   /* 3. The photograph, in a rounded frame as wide as the column (file and frame per breakpoint above). */
@@ -179,7 +183,32 @@
     color: #334659 !important;
     -webkit-text-fill-color: #334659 !important;
     text-shadow: none !important;
-    text-wrap: pretty !important;
+    text-wrap: wrap !important;
+  }
+
+  /* Wording layout (owner, 29 Dec 2026): in the introduction a place name or short phrase stays on one line,
+     so a line never ends on "Northern" with "Ireland and Ireland." under it, or on a stray "to", "and" or
+     "across". The groups are marked in the page (src/lib/keep-together.ts); the words are unchanged and no line
+     breaks are written in. Each sentence measures its own box: a group is held together only while that box is
+     at least 13 times the text size wide (19 times for the closing clause, the longest group), which is wider
+     than the group itself in the site's font or its stand-in. Narrower than that, the words wrap as ordinary
+     text, so nothing can be pushed off the page. Lines are filled in the plain way (text-wrap: wrap, set on
+     each sentence above), so every browser breaks them at the same places: with the groups marked there is no
+     stray last word left for "pretty" wrapping to tidy, and browsers do not agree on what else it moves. */
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > [data-d3-intro-sub] > [data-d3-intro-lead],
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > [data-d3-intro-sub] > [data-d3-intro-more] {
+    container: home-intro / inline-size !important;
+  }
+  @container home-intro (min-width: 13em) {
+    [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > [data-d3-intro-sub] > [data-d3-intro-lead] [data-keep="phrase"],
+    [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > [data-d3-intro-sub] > [data-d3-intro-more] [data-keep="phrase"] {
+      white-space: nowrap !important;
+    }
+  }
+  @container home-intro (min-width: 19em) {
+    [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > [data-d3-intro-sub] > [data-d3-intro-lead] [data-keep="clause"] {
+      white-space: nowrap !important;
+    }
   }
 
   /* 6. Google reviews: a white pill with gold stars and navy words. */
@@ -394,10 +423,15 @@
   [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-d2="journey"] :is(#pickup, #dropoff)::placeholder {
     font-size: clamp(12.5px, 3.5vw, 14px) !important;
   }
-  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > [data-d3-intro-sub] > :is([data-d3-intro-lead], [data-d3-intro-more]) {
-    font-size: 0.875rem !important;
+  /* The first sentence sits on three lines, one for each part of what it says, on every phone from 320px:
+     its size follows the screen (14px from 396px wide, 13.8px at 390px, 12.6px at 360px, 11.5px at 320px).
+     From 331px up its longest line has about 6% to spare, so the three lines hold in the stand-in font too
+     and nothing moves when the site's own font arrives. The second sentence, under the card, stays at 14px. */
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > [data-d3-intro-sub] > [data-d3-intro-lead] {
+    font-size: clamp(11.5px, calc((100vw - 32px) / 26), 14px) !important;
   }
   [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > [data-d3-intro-sub] > [data-d3-intro-more] {
+    font-size: 0.875rem !important;
     margin-top: 20px !important;
   }
 
@@ -452,8 +486,24 @@
     height: 34px !important;
     padding: 7px !important;
   }
+  /* Four short captions, each on lines that read as phrases: "Fixed price, / no meter", "Flight / monitoring",
+     "Up to 60 mins / free airport / waiting", "Free / cancellation / up to 24 hrs". The row is as wide as the
+     card, each column's share follows its caption's longest line (68, 63, 82 and 71px at 12px), and a caption
+     is at most 7 times its text size wide, so "no" or "up" never joins the line above. Under 340px the text
+     steps down a little (11.2px at 320px) so "Fixed price," and "Up to 60 mins" still fit their columns. */
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-d2="journey"] [data-d2-benefits] {
+    left: -15px !important;
+    right: -15px !important;
+    grid-template-columns: minmax(0, 68fr) minmax(0, 63fr) minmax(0, 82fr) minmax(0, 71fr) !important;
+  }
   [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-d2="journey"] [data-d2-benefits] > li > span {
-    font-size: 0.75rem !important;
+    font-size: clamp(11px, calc((100vw - 48px) / 24.3), 12px) !important;
+    max-width: 7em !important;
+  }
+  /* "Suitcases / Large Bags" takes two lines on the narrowest phones: "Suitcases /" over "Large Bags", not
+     "Bags" on a line of its own. Where the label is one line (from 341px) this changes nothing. */
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-d2="journey"] [data-d2-stepper-label] {
+    text-wrap-style: balance !important;
   }
 }
 }
@@ -510,8 +560,10 @@
     height: 40px !important;
     padding: 9px !important;
   }
+  /* A caption that takes two lines splits them evenly: "Fixed price, / no meter", not "meter" on its own. */
   [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-d2="journey"] [data-d2-benefits] > li > span {
     font-size: 0.875rem !important;
+    text-wrap: balance !important;
   }
 }
 }
@@ -577,6 +629,25 @@
     text-shadow: none !important;
   }
 
+  /* Wording layout, as on phones and tablets: the introduction's place names and short phrases stay whole
+     wherever its box is wide enough. At every desktop width that gives the same three lines, one for each
+     part of the sentence, where "George" used to be left at the end of the first line between 1200px and
+     1318px wide, and "Ireland" could drop from the end of the second. */
+  html:not([data-mobile-d3]) main[data-home-white] > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > p[data-homepage-intro] {
+    container: home-intro / inline-size !important;
+    text-wrap: wrap !important;
+  }
+  @container home-intro (min-width: 13em) {
+    html:not([data-mobile-d3]) main[data-home-white] > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > p[data-homepage-intro] [data-keep="phrase"] {
+      white-space: nowrap !important;
+    }
+  }
+  @container home-intro (min-width: 19em) {
+    html:not([data-mobile-d3]) main[data-home-white] > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > p[data-homepage-intro] [data-keep="clause"] {
+      white-space: nowrap !important;
+    }
+  }
+
   /* Left column, row 2: the photograph in a rounded frame. */
   html:not([data-mobile-d3]) main[data-home-white] > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) > .homepage-hero-media {
     display: block !important;
@@ -609,10 +680,13 @@
     grid-column: 1 !important;
     grid-row: 3 !important;
   }
+  /* A benefit that takes two lines splits them evenly ("Up to 60 mins free / airport waiting"), instead of
+     leaving "waiting" or "hrs" on a line of its own, as happened up to 1333px wide. */
   html:not([data-mobile-d3]) main[data-home-white] > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > aside[data-desktop-quote-benefits] [data-desktop-benefits-list] > li strong {
     color: #0a2642 !important;
     -webkit-text-fill-color: #0a2642 !important;
     text-shadow: none !important;
+    text-wrap: balance !important;
   }
   html:not([data-mobile-d3]) main[data-home-white] > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > aside[data-desktop-quote-benefits] [data-desktop-benefit-icon] {
     display: inline-flex !important;

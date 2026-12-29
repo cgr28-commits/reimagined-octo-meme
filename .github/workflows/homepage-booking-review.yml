@@ -38,6 +38,8 @@ on:
       - 'src/app/page.tsx'
       - 'src/app/home-white-canvas.css'
       - 'src/lib/homepage-hero-preload.ts'
+      - 'src/components/KeepTogether.tsx'
+      - 'src/lib/keep-together.ts'
       - 'scripts/check-homepage-white-canvas-browser.mjs'
       - '.github/workflows/homepage-booking-review.yml'
 permissions:
