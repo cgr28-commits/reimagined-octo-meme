@@ -144,6 +144,13 @@ export type QuoteValueMessage = {
   closing: string;
 };
 
+/**
+ * The four points the owner asked to emphasise (29 Dec 2026, 19:53): a 24/7 service, guaranteed
+ * collection for confirmed bookings, the driver's contact details 24 hours before pickup, and a
+ * fixed fare whatever the traffic. The guarantee is only ever said of a confirmed booking.
+ */
+export const COLLECTION_GUARANTEED = "Our service runs 24/7, and once your booking is confirmed your collection is guaranteed, day or night.";
+
 /** Driver details: the owner's wording, with the short-notice form inside 24 hours. */
 export const DRIVER_DETAILS_NORMAL = "We normally send your driver's contact details 24 hours before pickup";
 export const DRIVER_DETAILS_SHORT_NOTICE = "We send your driver's contact details as soon as your driver is assigned";
@@ -151,7 +158,7 @@ export const DRIVER_DETAILS_SHORT_NOTICE = "We send your driver's contact detail
 export function quoteValueReassurance(hoursUntilPickup?: number | null): string {
   const shortNotice = typeof hoursUntilPickup === "number" && Number.isFinite(hoursUntilPickup) && hoursUntilPickup < 24;
   return (
-    "Book with confidence. Once your booking is confirmed, your driver is arranged for your agreed pickup, day or night. " +
+    `Book with confidence. ${COLLECTION_GUARANTEED} ` +
     `${shortNotice ? DRIVER_DETAILS_SHORT_NOTICE : DRIVER_DETAILS_NORMAL}, and your agreed fare stays fixed regardless of traffic.`
   );
 }
@@ -521,19 +528,41 @@ function spokenComparison(message: QuoteValueMessage): string {
     : `For comparison, the legal maximum meter fare for a taxi in Northern Ireland would be ${range}${scope}. ${assumptions} It's only an estimate of the maximum, not a quote, and real metered fares vary.`;
 }
 
+const asSpeech = (text: string) => spoken(text).replace(/24\/7/g, "24 hours a day, 7 days a week").replace(/–/g, " to ").replace(/\s+/g, " ").trim();
+
+/** The reassurance as it is spoken, on its own (for a quotation whose price has just been said). */
+export function quoteValueSpokenReassurance(message: QuoteValueMessage): string {
+  return asSpeech(
+    message.reassurance
+      .replace(/^Book with confidence\. /, "")
+      .replace("your agreed fare stays fixed regardless of traffic", "the agreed fare stays fixed whatever the traffic"),
+  );
+}
+
+/** The out-of-area sentence as it is spoken, or empty when the quotation does not support it. */
+export function quoteValueSpokenOutOfArea(message: QuoteValueMessage): string {
+  return message.outOfArea ? OUT_OF_AREA_PICKUP_SPOKEN : "";
+}
+
+/** The estimate as it is spoken, with its tariff, waiting assumption, scope and limits, or empty. */
+export function quoteValueSpokenComparison(message: QuoteValueMessage): string {
+  return asSpeech(spokenComparison(message));
+}
+
 /**
  * The same message for the phone assistant: short sentences, "we" and "our", no brand name, no
  * list, and never the letters "NI". The hypothetical bank-holiday illustration is left to the
  * written channels: a call carries one estimate, with its limits said in full.
  */
 export function renderQuoteValueVoice(message: QuoteValueMessage): string {
-  const reassurance = message.reassurance
-    .replace(/^Book with confidence\. /, "")
-    .replace("your agreed fare stays fixed regardless of traffic", "the agreed fare stays fixed whatever the traffic");
   const price = message.price.replace(/ \(a saving of ([^)]+)\)/, ", a saving of $1").replace(/(\d+)%/g, "$1 percent");
-  const outOfArea = message.outOfArea ? OUT_OF_AREA_PICKUP_SPOKEN : "";
-  return spoken([message.trigger === "price_objection" ? "I understand." : "", reassurance, price, outOfArea, spokenComparison(message)].filter(Boolean).join(" "))
-    .replace(/–/g, " to ")
-    .replace(/\s+/g, " ")
-    .trim();
+  return asSpeech(
+    [
+      message.trigger === "price_objection" ? "I understand." : "",
+      quoteValueSpokenReassurance(message),
+      price,
+      quoteValueSpokenOutOfArea(message),
+      quoteValueSpokenComparison(message),
+    ].filter(Boolean).join(" "),
+  );
 }

@@ -169,6 +169,33 @@ export type QuickQuoteRecord = {
    * page shows the change, and payment is refused while their page still shows the old price.
    */
   specialPriceEnded?: QuickQuoteSpecialPriceEnded;
+  /**
+   * How the calculator's price divides between the journeys, and the passenger's own route (#1390).
+   * Kept only while the fare explanation is switched on (shared/fare-explanation.ts), only for prices
+   * the calculator made. Never sent to the browser and never an input to a price.
+   */
+  fareParts?: QuickQuoteFareParts;
+};
+
+/** The calculator's own figures for a Quick Quote. A figure it did not give is left out, never zero. */
+export type QuickQuoteFareParts = {
+  outboundOneWayBeforeAccessGbp?: number;
+  returnOneWayBeforeAccessGbp?: number;
+  outboundFixedGbp?: number;
+  returnFixedGbp?: number;
+  /** Airport access charges in the quoted total, for each journey (0 when the journey has none). */
+  outboundAccessGbp?: number;
+  returnAccessGbp?: number;
+  returnDiscountRate?: number;
+  wholePoundTotal: boolean;
+  /** The passenger's journey by road, one way. The return is priced on the same road distance. Never empty running. */
+  routeDistanceKm?: number;
+  routeDurationMinutes?: number;
+  /**
+   * True only when the calculator's drive-to-pickup charge is inside this fare. Yes or no: the
+   * charge, the miles and the base address are never kept here or shown.
+   */
+  travelToPickupInFare: boolean;
 };
 
 export type QuickQuoteSpecialPriceEnded = {
@@ -274,6 +301,8 @@ export function buildQuickQuoteWhatsAppReply(input: {
   eventName?: string;
   /** Set for short holds (a few hours): the customer is told when the price goes. */
   heldUntil?: string | null;
+  /** The festive-date fare explanation (shared/fare-explanation.ts). Omitted: the message is as before. */
+  fareNote?: string | null;
 }): string {
   const included = input.journey
     ? `*What's included:*\n${formatQuoteBenefitLines(quoteBenefitsForQuotedJourney(input.journey, input.now)).join("\n")}\n\n`
@@ -284,6 +313,7 @@ export function buildQuickQuoteWhatsAppReply(input: {
     `Hi, thanks for contacting My Airport Taxi NI.\n\n` +
     `Your fixed fare for ${trip} is ${input.amountLabel}.${input.fareShare ? ` ${input.fareShare}.` : ""}\n\n` +
     included +
+    (input.fareNote ? `${input.fareNote}\n\n` : "") +
     held +
     `You can review the journey details, confirm your booking and pay securely here:\n\n` +
     `${input.bookingUrl}`

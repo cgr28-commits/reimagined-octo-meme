@@ -41,7 +41,9 @@ import {
   type QuickQuoteRecord,
 } from "../shared/quick-quote";
 import { createPricedQuickQuote } from "./quick-quote-handlers";
-import { saveQuickQuote } from "./quick-quote-store";
+import { buildFareExplanationEmailSection, explainQuickQuote, isFestiveQuotation } from "../shared/fare-explanation";
+import { readFareExplanationSettings } from "./fare-explanation";
+import { getQuickQuote, saveQuickQuote } from "./quick-quote-store";
 import { mainQuoteRequestBody, priceWithMainQuoteTool, type MainQuoteEnv } from "./main-quote-pricing";
 import {
   buildSavedQuoteFinalReminderEmail,
@@ -639,6 +641,31 @@ export function savedQuoteEmailNotAfter(record: SavedQuoteRecord, now: Date): st
  * "quote_saved" is a live type (one per saved quote: the send key). Otherwise the existing
  * sender runs exactly as before.
  */
+/**
+ * The fare explanation for a "Quote saved" email (#1390): a journey on one of the four festive dates,
+ * whose price is held by a Quick Quote the calculator made, while the owner's email switch is on.
+ * Null in every other case, and on any error: the email is then exactly the usual one.
+ */
+export async function savedQuoteFareExplanation(
+  env: SavedQuoteEnv,
+  record: SavedQuoteRecord,
+  now: Date,
+): Promise<{ title: string; paragraphs: string[] } | null> {
+  try {
+    const held = activeSavedQuoteHeldPrice(record, now);
+    if (!held) return null;
+    if ((await readFareExplanationSettings(env.TRACKING_STORE)).email !== "on") return null;
+    const quote = await getQuickQuote(env.TRACKING_STORE, held.quickQuoteId);
+    // Only for the price this email shows: never a figure for another amount.
+    if (!quote || !isFestiveQuotation(quote.journey) || Math.abs(quote.quotedAmount - held.amount) > 0.004) return null;
+    const clarity = explainQuickQuote(quote, "festive_quotation", now);
+    return clarity ? buildFareExplanationEmailSection(clarity) : null;
+  } catch (err) {
+    console.warn("[saved-quote] fare explanation left out", err instanceof Error ? err.message : err);
+    return null;
+  }
+}
+
 export async function sendSavedQuoteInitialEmail(
   env: SavedQuoteEnv,
   record: SavedQuoteRecord,
@@ -654,7 +681,10 @@ export async function sendSavedQuoteInitialEmail(
       to: recipient.to,
       toName: recipient.name,
       ref: record.reference,
-      email: buildSavedQuoteInitialBrandedEmail(record, { origin: siteOrigin(env) }),
+      email: buildSavedQuoteInitialBrandedEmail(record, {
+        origin: siteOrigin(env),
+        fareExplanation: await savedQuoteFareExplanation(env, record, deps.now ? deps.now() : new Date()),
+      }),
       ownerCopy: true,
       // Never a late "Quote saved": a held email is skipped, not sent, after one hour, or once its
       // held price or the quote has expired, so it can never advertise an expired price.

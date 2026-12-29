@@ -22,6 +22,9 @@ import { btDistrict, isVoiceOutOfAreaJourney, VOICE_OUT_OF_AREA_SAY } from "../s
 import { servedAirportFromPlaceId } from "../shared/served-airports";
 import { parseHouseNumberPlaceId, withCallerHouseNumber } from "../shared/voice-address-guards";
 import { createPricedQuickQuote } from "./quick-quote-handlers";
+import { buildFestiveQuotationSpoken, explainQuickQuote, isFestiveQuotation } from "../shared/fare-explanation";
+import { renderQuoteValueVoice } from "../shared/quote-value-message";
+import { readFareExplanationSettings } from "./fare-explanation";
 import { consumeQuickQuoteCreateQuota } from "./quick-quote-store";
 import { checkWhatsAppAvailability, sendWhatsAppQuoteFormTo, type WhatsAppEnv } from "./whatsapp-handlers";
 import { sendQuoteLinkWhatsApp, tripWhen, type WhatsAppTemplateEnv } from "./whatsapp-templates";
@@ -245,6 +248,10 @@ export async function handleVoiceQuote(request: Request, env: Env): Promise<Resp
     bookingUrl: priced.bookingUrl,
   };
   await store.put(memoKey(priced.record.id), JSON.stringify(memo), { expirationTtl: MEMO_TTL_SECONDS });
+  // Fare explanation (#1390; off unless the owner switched it on). Off: the reply is exactly as before.
+  const explaining = (await readFareExplanationSettings(store)).phone === "on";
+  const objection = explaining ? explainQuickQuote(priced.record, "price_objection") : null;
+  const festive = explaining && isFestiveQuotation(priced.record.journey) ? explainQuickQuote(priced.record, "festive_quotation") : null;
   return reply({
     ok: true,
     quoteId: priced.record.id,
@@ -256,7 +263,16 @@ export async function handleVoiceQuote(request: Request, env: Env): Promise<Resp
     bookingLink: priced.bookingUrl,
     smsText: smsText(memo, priced.bookingUrl),
     vehicle: priced.record.journey.vehicleType ?? null,
-    say: voiceQuoteSay({ amount, draft, vehicle: priced.record.journey.vehicleType, requestOnly, shortNotice }),
+    say: voiceQuoteSay({
+      amount,
+      draft,
+      vehicle: priced.record.journey.vehicleType,
+      requestOnly,
+      shortNotice,
+      ...(festive ? { explanation: buildFestiveQuotationSpoken(festive) } : {}),
+    }),
+    // Spoken only if the caller says the price is too high (review copy of the prompt, not pasted into fonio).
+    ...(objection ? { priceObjectionSay: renderQuoteValueVoice(objection.message) } : {}),
   });
 }
 

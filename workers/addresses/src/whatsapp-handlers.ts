@@ -21,7 +21,15 @@
  */
 
 import { sendWhatsAppQuoteCard, whatsAppQuoteCardEnabledFor } from "../shared/whatsapp-quote-card-send";
-import type { QuoteCardMessageInput } from "../shared/whatsapp-quote-card";
+import {
+  buildFestiveQuotationNote,
+  buildPriceObjectionText,
+  explainQuickQuote,
+  isFestiveQuotation,
+} from "../shared/fare-explanation";
+import { fareExplanationAllowedOnWhatsApp } from "../shared/fare-explanation-settings";
+import { readFareExplanationSettings } from "./fare-explanation";
+import { QUOTE_CARD_BUTTON_LABEL, buildQuoteCardInteractive, type QuoteCardMessageInput } from "../shared/whatsapp-quote-card";
 import { recordWhatsAppOptOutMessage } from "./tap-wifi-invite";
 import { recordCentreStatus, whatsAppAutomaticMessagesHeld } from "./whatsapp-centre-store";
 import { handleReviewWhatsAppReply, recordReviewWhatsAppStatus } from "./review-sequence";
@@ -39,6 +47,7 @@ import {
   sendWhatsAppList,
   sendWhatsAppLocation,
   sendWhatsAppText,
+  postWhatsAppMessage,
   update360dialogBusinessProfile,
   upload360dialogProfilePicture,
   verify360dialogWebhookSecret,
@@ -249,6 +258,8 @@ export type WhatsAppEnv = WhatsAppCloudEnv & WorkerEmailEnv & {
   WHATSAPP_QUOTE_FORM_ID?: string;
   /** "draft" to send the form before it's published (testing); otherwise published. */
   WHATSAPP_QUOTE_FORM_MODE?: string;
+  /** The owner's verified mobile: who gets the fare explanation while its switch is "Owner only". */
+  OWNER_APPROVAL_WHATSAPP?: string;
 };
 
 /** Pilot switch: unset/"off" nobody, "all" everyone, else comma-separated numbers. */
@@ -1226,6 +1237,11 @@ async function handleInboundMessage(
   let quoteBanner = false;
   /** Set when this reply is a priced quotation that may go as the picture message instead. */
   let quoteCard: (QuoteCardMessageInput & { bookingUrl: string; picture: boolean }) | undefined;
+  // Fare explanation (#1390; off unless the owner switched it on). Off: everything below is as before.
+  /** The reply to a price objection, sent with a Book now button (or its link) in place of the usual wording. */
+  let explainedReply: BookNowMessage | undefined;
+  /** The note for a festive-date quotation, sent straight after the quotation itself. */
+  let festiveNote: BookNowMessage | undefined;
   // Only set when asking for a journey detail; the quote/discount/handoff paths never carry one.
   let list: WhatsAppReplyList | undefined = decision.list;
 
@@ -1288,7 +1304,12 @@ async function handleInboundMessage(
     }
   }
 
-  if (decision.action === "answer") {
+  // "Any discount?", "cheaper elsewhere": not the 5% offer's trigger, so the fare is explained without one.
+  if (decision.action === "answer" && decision.ai?.priceObjection && (await fareExplanationOnFor(env, store, phone))) {
+    explainedReply = await explainQuotedFare(store, conversation);
+  }
+
+  if (decision.action === "answer" && !explainedReply) {
     const answered = await answerCustomerQuestion(env, store, phone, message.text, conversation, decision.ai ?? {});
     if (answered) {
       text = answered.text;
@@ -1318,6 +1339,7 @@ async function handleInboundMessage(
     const offer = await createWhatsAppDiscountOffer(env, store, phone, conversation);
     if (offer) {
       const previousAmountLabel = conversation.lastQuoteAmountLabel;
+      const previousQuoteUrl = conversation.lastQuoteUrl;
       conversation.discountOffered = true;
       conversation.lastQuoteUrl = offer.bookingUrl;
       conversation.lastQuoteAmountLabel = offer.amountLabel;
@@ -1325,6 +1347,24 @@ async function handleInboundMessage(
       text = buildWhatsAppDiscountOfferReply({ ...offer, previousAmountLabel, journey: offer.journey });
       buttons = WHATSAPP_QUOTED_BUTTONS;
       quoteBanner = true;
+      // The same offer, price, link and trigger; with the switch on, the fare is explained beside it.
+      // Already explained under this quotation (a festive date): the offer goes in its usual words.
+      const explainedAlready = conversation.fareExplainedFor != null && quickQuoteIdFromUrl(previousQuoteUrl) === conversation.fareExplainedFor;
+      if (!explainedAlready && (await fareExplanationOnFor(env, store, phone))) {
+        const clarity = explainQuickQuote(offer.record, "price_objection");
+        if (clarity) {
+          explainedReply = {
+            body: buildPriceObjectionText(clarity, {
+              percent: WHATSAPP_BOOK_NOW_DISCOUNT_PERCENT,
+              amountLabel: offer.amountLabel,
+              previousAmountLabel,
+            }),
+            bookingUrl: offer.bookingUrl,
+            linkHours: offer.linkHours,
+          };
+          conversation.fareExplainedFor = offer.quoteId;
+        }
+      }
       if (followUpDelay) {
         const draft = conversation.draft;
         const place = (label?: string) => (label ?? "").split(",")[0]!.trim();
@@ -1346,6 +1386,7 @@ async function handleInboundMessage(
     } else {
       text = buildWhatsAppPriceValueReply(conversation.draft);
       buttons = WHATSAPP_QUOTED_BUTTONS;
+      if (await fareExplanationOnFor(env, store, phone)) explainedReply = await explainQuotedFare(store, conversation);
     }
   }
 
@@ -1486,6 +1527,19 @@ async function handleInboundMessage(
           airportCode: priced.record.journey.airportCode ?? null,
           requestOnly: availability.requestOnly,
         });
+        if (isFestiveQuotation(pricedJourney) && (await fareExplanationOnFor(env, store, phone))) {
+          const clarity = explainQuickQuote(priced.record, "festive_quotation");
+          if (clarity) {
+            festiveNote = {
+              body: buildFestiveQuotationNote(clarity),
+              // A request we confirm first keeps its own booking wording above: no second Book now button.
+              ...(availability.requestOnly
+                ? {}
+                : { bookingUrl: priced.bookingUrl, linkHours: whatsAppQuoteLinkHours(conversation.draft) }),
+            };
+            conversation.fareExplainedFor = priced.record.id;
+          }
+        }
         if (followUpDelay && !availability.requestOnly) {
           const draft = conversation.draft;
           const place = (label?: string) => (label ?? "").split(",")[0]!.trim();
@@ -1522,6 +1576,10 @@ async function handleInboundMessage(
   await store.put(conversationKey(phone), JSON.stringify(conversation), {
     expirationTtl: CONVERSATION_TTL_SECONDS,
   });
+  if (explainedReply && (await sendBookNowMessage(env, store, phone, explainedReply))) {
+    logEvent("whatsapp_fare_explained", phone, { offer: decision.action === "discount" });
+    return;
+  }
   if (text && quoteCard) {
     // One quotation, one message: the picture message, or (only when WhatsApp refused it) the ordinary one.
     const card = await sendWhatsAppQuoteCard(env, phone, { ...quoteCard, staticBannerUrl: WHATSAPP_BRAND_HEADER_URL });
@@ -1540,6 +1598,7 @@ async function handleInboundMessage(
         from: "assistant",
         text: `${card.body}\n[${card.header === "picture" ? "Quotation picture" : "Banner"} | Button: Book now]`,
       });
+      if (festiveNote) await sendBookNowMessage(env, store, phone, festiveNote);
       return;
     }
     if (!card.safeToFallBack) {
@@ -1549,6 +1608,76 @@ async function handleInboundMessage(
     }
   }
   if (text) await reply(env, phone, text, buttons, list, quoteBanner ? WHATSAPP_BRAND_HEADER_URL : undefined);
+  if (text && festiveNote) await sendBookNowMessage(env, store, phone, festiveNote);
+}
+
+/** A message whose action is booking the quotation. Without a link it is plain text. */
+type BookNowMessage = { body: string; bookingUrl?: string; linkHours?: number };
+
+async function fareExplanationOnFor(env: WhatsAppEnv, store: KVNamespace, phone: string): Promise<boolean> {
+  return fareExplanationAllowedOnWhatsApp(await readFareExplanationSettings(store), phone, env.OWNER_APPROVAL_WHATSAPP);
+}
+
+/** The Quick Quote id in one of our own booking links ("/book-quote/?id=…"). */
+function quickQuoteIdFromUrl(url: string | undefined): string | null {
+  try {
+    return url ? new URL(url).searchParams.get("id") : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The explanation for the quotation the customer already has, at its own price and with its own
+ * link. Undefined when there is nothing to explain: two one-way prices, an expired or changed
+ * quotation, or one already explained in this chat. The usual reply then goes instead.
+ */
+async function explainQuotedFare(store: KVNamespace, conversation: WhatsAppConversation): Promise<BookNowMessage | undefined> {
+  const id = quickQuoteIdFromUrl(conversation.lastQuoteUrl);
+  if (!id || conversation.splitQuote || conversation.fareExplainedFor === id) return undefined;
+  const record = await getQuickQuote(store, id).catch(() => null);
+  const clarity = record ? explainQuickQuote(record, "price_objection") : null;
+  if (!record || !clarity) return undefined;
+  conversation.fareExplainedFor = id;
+  const hoursLeft = record.expiresAt ? Math.floor((Date.parse(record.expiresAt) - Date.now()) / 3_600_000) : undefined;
+  return { body: buildPriceObjectionText(clarity), bookingUrl: conversation.lastQuoteUrl, linkHours: hoursLeft };
+}
+
+/**
+ * Sends an explanation with its Book now button (the brand banner is left out so the words and the
+ * button stay together), or the text with the link when picture quotations are off or WhatsApp
+ * refused the button. True when the customer has it, or may have it: nothing else is then sent.
+ */
+async function sendBookNowMessage(env: WhatsAppEnv, store: KVNamespace, phone: string, message: BookNowMessage): Promise<boolean> {
+  const hours = message.linkHours;
+  const valid = hours != null && hours >= 1 ? `${hours} hour${hours === 1 ? "" : "s"}` : null;
+  if (message.bookingUrl && whatsAppQuoteCardEnabledFor(env, phone)) {
+    const sent = await postWhatsAppMessage(
+      env,
+      phone,
+      buildQuoteCardInteractive({
+        body: message.body,
+        footer: valid ? `Tap Book now to pay securely. Link valid for ${valid}.` : "Tap Book now to pay securely.",
+        button: QUOTE_CARD_BUTTON_LABEL,
+        url: message.bookingUrl,
+      }),
+      fetch,
+    );
+    if (sent.sent) {
+      await recordDiag(store, { lastReplyOkAt: nowIso() });
+      await appendWhatsAppChat(store, phone, { from: "assistant", text: `${message.body}\n[Button: Book now]` });
+      return true;
+    }
+    logEvent("whatsapp_book_now_failed", phone, { error: sent.error });
+    if (!/^HTTP \d{3}/.test(sent.error ?? "")) {
+      // No answer from WhatsApp: it may have arrived, so nothing else is sent.
+      await appendWhatsAppChat(store, phone, { from: "assistant", text: message.body, failed: true });
+      return true;
+    }
+  }
+  const link = message.bookingUrl ? `\n\nBook here${valid ? ` (link valid for ${valid})` : ""}:\n${message.bookingUrl}` : "";
+  await reply(env, phone, `${message.body}${link}`);
+  return true;
 }
 
 /**
@@ -1564,6 +1693,8 @@ async function createWhatsAppDiscountOffer(
   bookingUrl: string;
   amountLabel: string;
   quoteId: string;
+  /** The offered quotation as stored (for the fare explanation). */
+  record: QuickQuoteRecord;
   /** The discounted journey as priced (for the benefits listed with the offer). */
   journey: WhatsAppBenefitsJourney;
   optionalExpressFeeLabel: string | null;
@@ -1608,6 +1739,7 @@ async function createWhatsAppDiscountOffer(
       bookingUrl: priced.bookingUrl,
       amountLabel: priced.record.quotedAmountLabel,
       quoteId: priced.record.id,
+      record: priced.record,
     };
   } catch (err) {
     logEvent("whatsapp_discount_failed", phone, { error: err instanceof Error ? err.message : String(err) });

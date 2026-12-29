@@ -78,16 +78,17 @@ export type QuoteClarityStatus = "bookable" | "awaiting_owner_approval" | "expir
  * What the server's own record of a quotation says about the driver's travel to the pickup
  * (owner refinement, 29 Dec 2026). Every field comes from the server: the quote engine's result as
  * the Worker stored it. Nothing here is worked out from an address, a distance or a price, and a
- * browser never supplies it. The amount is only ever tested for being above zero: it, the mileage
- * and the base address are never shown to a customer.
+ * browser never supplies it. The amount, the mileage and the base address are never kept with the
+ * quotation or shown to a customer.
  */
 export type QuotePositioningRecord = {
   /**
-   * The drive-to-pickup charge actually inside the quoted fare, in pounds. 0 when none was applied:
-   * the charge is switched off, the address is inside the free radius, the route could not be
-   * measured, or a corridor fare replaced the mileage fare and the charge with it.
+   * True only when the drive-to-pickup charge is actually inside the quoted fare. False when none was
+   * applied: the charge is switched off, the address is inside the free radius, the route could not be
+   * measured, or a corridor fare replaced the mileage fare and the charge with it. Yes or no only: the
+   * amount and the mileage are not kept with a quotation.
    */
-  appliedChargeGbp?: number | null;
+  chargeInFare?: boolean | null;
   /**
    * The end of the journey the charge was measured to. "pickup": the passenger's pickup is that end
    * (an address to an airport; an address-to-address journey whose pickup is the further end).
@@ -110,8 +111,7 @@ export type QuotePositioningRecord = {
  */
 export function pickupPositioningFact(record: QuotePositioningRecord | null | undefined, returnJourney: boolean): QuotePickupPositioning {
   if (!record || record.fareBasis !== "engine") return null;
-  const charge = record.appliedChargeGbp;
-  if (typeof charge !== "number" || !Number.isFinite(charge) || !(charge > 0)) return null;
+  if (record.chargeInFare !== true) return null;
   if (record.measuredTo !== "pickup" && record.measuredTo !== "dropoff") return null;
   // A return collects at both ends in turn, so one of its two pickups is the end the charge was measured to.
   if (returnJourney) return "from_belfast";

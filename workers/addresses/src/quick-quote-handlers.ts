@@ -8,7 +8,7 @@
 import { eventFareShareLabel } from "../shared/event-fare-share";
 import { parseClientRouteMetrics } from "./parse-route-metrics";
 import { corsHeaders } from "../shared/google-places";
-import { mainQuoteRequestBody, priceWithMainQuoteTool, type MainQuoteEnv } from "./main-quote-pricing";
+import { mainQuoteRequestBody, priceWithMainQuoteTool, type MainQuoteEnv, type MainQuoteResult } from "./main-quote-pricing";
 import {
   QUICK_QUOTE_CREATE_RATE_LIMIT,
   applyQuickQuoteManualDiscount,
@@ -30,6 +30,7 @@ import {
   toQuickQuotePublicSummary,
   type QuickQuoteAirportCode,
   type QuickQuoteDiscountType,
+  type QuickQuoteFareParts,
   type QuickQuoteJourney,
   type QuickQuotePriceSource,
   type QuickQuoteRecord,
@@ -72,6 +73,11 @@ import {
   type EmptyRunPriceSnapshot,
 } from "../shared/empty-run-record";
 import { emptyRunPreviewForced, recheckEmptyRunPrice } from "./empty-run-handlers";
+import { RETURN_JOURNEY_DISCOUNT_RATE } from "../shared/return-journey-discount";
+import { buildFestiveQuotationNote, explainQuickQuote, isFestiveQuotation } from "../shared/fare-explanation";
+import { fareExplanationInUse } from "../shared/fare-explanation-settings";
+import { quickQuoteFareParts, readFareExplanationSettings } from "./fare-explanation";
+import { withQuoteInternals } from "./quote-handlers";
 
 /**
  * Whole-pound vehicle fare, as the public quote tool charges it (after any discount).
@@ -250,6 +256,8 @@ type QuickQuotePricing = {
   terminalAccessAlwaysIncluded: boolean;
   /** Dashboard Terminal Access amounts used for this quote (stored on it). */
   terminalAccessFeesGbp: { bfsGbp: number; bhdGbp: number };
+  /** Kept with the quotation only while the fare explanation is switched on (#1390). */
+  fareParts: QuickQuoteFareParts | null;
 };
 
 /**
@@ -273,11 +281,12 @@ export async function createPricedQuickQuote(
   const priced = await priceQuickQuoteBody(body, env, meta);
   if (!priced.ok) return priced;
   const { journey, vehicleTypeLabel, pricingSource, discounted, expressFields, composed, ttlSeconds, emptyRunSnapshot,
-    terminalAccessAlwaysIncluded, terminalAccessFeesGbp } = priced.pricing;
+    terminalAccessAlwaysIncluded, terminalAccessFeesGbp, fareParts } = priced.pricing;
 
   const record = await createQuickQuoteRecord(env.TRACKING_STORE, {
     // A special price is re-checked against the live diary before it is shown again or charged.
     ...(emptyRunSnapshot ? { emptyRun: emptyRunSnapshot } : {}),
+    ...(fareParts ? { fareParts } : {}),
     journey: {
       ...journey,
       vehicleType: vehicleTypeLabel,
@@ -304,7 +313,13 @@ export async function createPricedQuickQuote(
   const bookingUrl = buildQuickQuoteCustomerUrl(record.id, siteOrigin(env));
   // A short hold (e.g. 2 hours) is spelt out, so the customer knows to pay in time.
   const shortHold = record.expiresAt != null && Date.parse(record.expiresAt) - Date.now() <= 12 * 60 * 60 * 1000;
+  // Owner's own Quick Quote for a festive date, WhatsApp switch fully on: the same note the assistant sends.
+  const festiveClarity =
+    meta.createdByOwner && fareParts && isFestiveQuotation(record.journey) && (await readFareExplanationSettings(env.TRACKING_STORE)).whatsapp === "on"
+      ? explainQuickQuote(record, "festive_quotation")
+      : null;
   const whatsappReply = buildQuickQuoteWhatsAppReply({
+    ...(festiveClarity ? { fareNote: buildFestiveQuotationNote(festiveClarity) } : {}),
     journey: record.journey,
     amountLabel: record.quotedAmountLabel,
     fareShare: eventFareShareLabel(record.quotedAmount, record.journey),
@@ -353,6 +368,10 @@ async function priceQuickQuoteBody(
   /** Priced by the public quote tool: charge whole pounds like it does. Owner-typed prices stay exact. */
   let wholePoundLikeQuoteTool = false;
   let emptyRunSnapshot: EmptyRunPriceSnapshot | null = null;
+  /** Fare explanation on: keep the calculator's own figures with the quotation. Changes no price. */
+  const keepFareParts = pricingSource !== "owner-manual" && fareExplanationInUse(await readFareExplanationSettings(env.TRACKING_STORE));
+  let engineQuote: Extract<MainQuoteResult, { ok: true }> | null = null;
+  let travelInFare = false;
   // Live owner settings (website pricing, and the Belfast airport access switch for every quote).
   const ownerPricing = await loadOwnerPricingOrDefault(env);
   const terminalAccessAlwaysIncluded = isTerminalAccessAlwaysIncluded(ownerPricing.terminalAccess);
@@ -393,9 +412,10 @@ async function priceQuickQuoteBody(
           ? { vehicleChoice: "Minibus" }
           : { vehicleType: resolveVehicle(journey.vehicleChoice, journey.passengers, journey.suitcases) }),
       }),
-      env,
+      keepFareParts ? withQuoteInternals(env, { onTravelInFare: (inFare) => { travelInFare = inFare; } }) : env,
       meta.request ? { forwardAuthFrom: meta.request } : {},
     );
+    if (keepFareParts && quote.ok) engineQuote = quote;
     if (!quote.ok) {
       return { ok: false, status: 422, error: quote.message, reason: quote.reason };
     }
@@ -500,9 +520,21 @@ async function priceQuickQuoteBody(
     expressDropOffFeeGbp: executivePayableIncludesAccess ? 0 : expressFields.expressDropOffFee,
   });
 
+  // Business Class fares hold the airport charge inside them, so their figures are not kept.
+  const fareParts =
+    engineQuote && !executivePayableIncludesAccess
+      ? quickQuoteFareParts(engineQuote, {
+          outboundAccessGbp: expressSelection.outboundFeeGbp,
+          returnAccessGbp: expressSelection.returnFeeGbp,
+          returnDiscountRate: ownerPricingEngineOptions(ownerPricing).returnDiscountRate ?? RETURN_JOURNEY_DISCOUNT_RATE,
+          wholePoundTotal: wholePoundLikeQuoteTool,
+          travelInFare,
+        })
+      : null;
+
   return {
     ok: true,
-    pricing: { journey, vehicleTypeLabel, pricingSource, discounted, expressFields, composed, ttlSeconds, emptyRunSnapshot,
+    pricing: { journey, vehicleTypeLabel, pricingSource, discounted, expressFields, composed, ttlSeconds, emptyRunSnapshot, fareParts,
       terminalAccessAlwaysIncluded: accessAlwaysAdded,
       terminalAccessFeesGbp: { bfsGbp: ownerPricing.terminalAccess.bfsGbp, bhdGbp: ownerPricing.terminalAccess.bhdGbp } },
   };
@@ -767,6 +799,7 @@ export async function rescheduleQuickQuote(
   };
   let calculated: number | null = null;
   let emptyRunSnapshot: EmptyRunPriceSnapshot | null = null;
+  let fareParts: QuickQuoteFareParts | null = null;
   if (record.pricingSource === "website-pricing-engine") {
     const priced = await priceQuickQuoteBody(
       {
@@ -781,6 +814,7 @@ export async function rescheduleQuickQuote(
     if (priced.ok) {
       calculated = priced.pricing.discounted.calculatedFare;
       emptyRunSnapshot = priced.pricing.emptyRunSnapshot;
+      fareParts = priced.pricing.fareParts;
     }
   }
   if (calculated == null) {
@@ -820,6 +854,8 @@ export async function rescheduleQuickQuote(
       discountAmount: discounted.discountAmount,
       // The new price carries its own special-price record, or none.
       emptyRun: emptyRunSnapshot ?? undefined,
+      // And its own figures for each journey, or none: figures from the old price are never kept.
+      fareParts: fareParts ?? undefined,
       specialPriceEnded: undefined,
       // Any unpaid SumUp session was for the old price.
       status: "open",

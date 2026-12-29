@@ -258,6 +258,8 @@ export function voiceQuoteSay(input: {
   vehicle?: string;
   requestOnly: boolean;
   shortNotice: boolean;
+  /** Festive-date fare explanation (shared/fare-explanation.ts), said before the booking question. Omitted: as before. */
+  explanation?: string;
 }): string {
   const { draft } = input;
   const trip = draft.returnJourney ? "for the return journey" : "one way";
@@ -271,6 +273,7 @@ export function voiceQuoteSay(input: {
     `The fixed price is ${spokenGbp(input.amount)} ${trip}, and that's everything included.`,
     voiceVehicleSentence(input.vehicle, draft.suitcases ?? 0),
     waiting,
+    ...(input.explanation ? [input.explanation] : []),
   ];
   // Owner decision (15 Nov 2026): the phone never turns a journey away or says "too soon".
   // The customer books on the link; the website and the dashboard settings decide the rest,

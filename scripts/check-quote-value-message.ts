@@ -10,6 +10,7 @@ import { readFileSync } from "node:fs";
 import { kmToDeciYards, niMeterFarePence } from "../shared/ni-taxi-meter";
 import { buildQuoteClarity, meterJurisdictionOf, pickupPositioningFact, type QuoteClarityInput, type QuotePositioningRecord } from "../shared/quote-clarity";
 import {
+  COLLECTION_GUARANTEED,
   DRIVER_DETAILS_NORMAL,
   DRIVER_DETAILS_SHORT_NOTICE,
   OUT_OF_AREA_PICKUP,
@@ -83,12 +84,14 @@ check("reassurance comes first, then the fixed price, then the comparison, in ev
   const result = clarity(AIRPORT_RETURN);
   assert.equal(result.message.comparison.length > 0, true);
   for (const text of all(result.message)) {
-    const reassurance = text.indexOf("Once your booking is confirmed");
+    const reassurance = text.indexOf("once your booking is confirmed your collection is guaranteed");
     const price = text.indexOf("Your fixed return fare is");
     const comparison = text.search(/For comparison/);
     assert.ok(reassurance >= 0 && price > reassurance && comparison > price, text.slice(0, 200));
   }
-  assert.match(result.message.reassurance, /^Book with confidence\. Once your booking is confirmed, your driver is arranged for your agreed pickup, day or night\./);
+  // The owner's four points, 29 Dec 2026 (19:53): 24/7 service, guaranteed collection once confirmed, driver details, fixed fare.
+  assert.equal(COLLECTION_GUARANTEED, "Our service runs 24/7, and once your booking is confirmed your collection is guaranteed, day or night.");
+  assert.ok(result.message.reassurance.startsWith(`Book with confidence. ${COLLECTION_GUARANTEED} `));
   assert.ok(result.message.reassurance.includes(DRIVER_DETAILS_NORMAL));
   assert.match(result.message.reassurance, /your agreed fare stays fixed regardless of traffic\.$/);
 });
@@ -221,8 +224,11 @@ check("the fixed fare is never called cheaper, and nothing is promised that the 
   for (const result of cases) {
     assert.ok(result.message.comparison.length > 0);
     for (const text of all(result.message)) {
-      assert.doesNotMatch(text, /cheaper|cheapest|save money|saving you|less than a (?:metered )?taxi|beat|guarantee|Wi-?Fi|charging|instant|24\/7 (?:driver|staff)|always available|discount code|% off if/i, text);
+      assert.doesNotMatch(text, /cheaper|cheapest|save money|saving you|less than a (?:metered )?taxi|beat|Wi-?Fi|charging|instant|24\/7 (?:driver|staff)|always available|discount code|% off if/i, text);
       assert.match(text, /Your fixed return fare is/);
+      // "Guaranteed" is said once, and only of a confirmed booking (owner's instruction, 29 Dec 2026).
+      assert.equal(text.match(/guarantee/gi)?.length, 1);
+      assert.match(text, /once your booking is confirmed your collection is guaranteed/);
     }
   }
   // "book online 24/7" is the approved wording; drivers are never described as 24/7.
@@ -568,7 +574,7 @@ check("WhatsApp, email and phone wording", () => {
   assert.match(festive, /\n✓ Live driver updates – on the way & arrived\n/);
 
   const html = renderQuoteValueEmailHtml(result.message, BRAND);
-  assert.match(html, /^<p [^>]*color:#071C38;font-weight:bold;[^>]*>Book with confidence<\/p>\n<p [^>]*>Once your booking is confirmed/);
+  assert.match(html, /^<p [^>]*color:#071C38;font-weight:bold;[^>]*>Book with confidence<\/p>\n<p [^>]*>Our service runs 24\/7, and once your booking is confirmed/);
   assert.doesNotMatch(html, /<script|javascript:|onerror=|<table/i);
   assert.match(renderQuoteValueEmailHtml(clarity({ ...AIRPORT_RETURN, trigger: "festive_quotation" }).message, BRAND), /<table role="presentation"/);
   assert.match(renderQuoteValueEmailHtml({ ...result.message, price: "Your fixed fare is £41 <b>&</b>." }, BRAND), /&lt;b&gt;&amp;&lt;\/b&gt;/);
@@ -578,7 +584,7 @@ check("WhatsApp, email and phone wording", () => {
 check("the spoken version: the estimate is never said without its tariff, waiting assumption, what it leaves out and its limits", () => {
   const result = clarity(AIRPORT_RETURN);
   const voice = renderQuoteValueVoice(result.message);
-  assert.match(voice, /^I understand\. Once your booking is confirmed/);
+  assert.match(voice, /^I understand\. Our service runs 24 hours a day, 7 days a week, and once your booking is confirmed your collection is guaranteed/);
   assert.match(voice, /82 pounds, including your 5 percent return discount, a saving of 4 pounds\. Outbound 39 pounds 10; return 42 pounds 90\./);
   assert.match(
     voice,
@@ -638,7 +644,7 @@ check("an out-of-area pickup: said only on the server's own record of the quotat
     engine: { outboundOneWayBeforeAccessGbp: 118, returnOneWayBeforeAccessGbp: 120, outboundFixedGbp: 0, returnFixedGbp: 0 },
     route: { distanceKm: 84, durationMinutes: 66 },
   };
-  const record: QuotePositioningRecord = { appliedChargeGbp: 22, measuredTo: "pickup", fareBasis: "engine" };
+  const record: QuotePositioningRecord = { chargeInFare: true, measuredTo: "pickup", fareBasis: "engine" };
   const without = clarity(base);
   const withIt = clarity({ ...base, positioning: record });
 
@@ -691,17 +697,16 @@ check("an out-of-area pickup: said only on the server's own record of the quotat
   const silent: Array<[string, QuotePositioningRecord | null | undefined, boolean]> = [
     ["no record", undefined, true],
     ["no record", null, true],
-    ["no charge in the fare", { ...record, appliedChargeGbp: 0 }, true],
-    ["charge not known", { ...record, appliedChargeGbp: null }, true],
+    ["no charge in the fare", { ...record, chargeInFare: false }, true],
+    ["charge not known", { ...record, chargeInFare: null }, true],
     ["charge missing", { measuredTo: "pickup", fareBasis: "engine" }, true],
-    ["charge not a number", { ...record, appliedChargeGbp: Number.NaN }, true],
-    ["charge as text", { ...record, appliedChargeGbp: "22" as unknown as number }, true],
-    ["a negative figure", { ...record, appliedChargeGbp: -5 }, true],
+    ["an amount instead of yes or no", { ...record, chargeInFare: 22 as unknown as boolean }, true],
+    ["charge as text", { ...record, chargeInFare: "yes" as unknown as boolean }, true],
     ["a Smart Journey fare: the driver is already on the way", { ...record, fareBasis: "smart_journey" }, true],
     ["a special price", { ...record, fareBasis: "special_price" }, true],
     ["an owner-typed price", { ...record, fareBasis: "owner_entered" }, true],
     ["how the fare was set is not recorded", { ...record, fareBasis: null }, true],
-    ["how the fare was set is missing", { appliedChargeGbp: 22, measuredTo: "pickup" }, true],
+    ["how the fare was set is missing", { chargeInFare: true, measuredTo: "pickup" }, true],
     ["which end is not recorded", { ...record, measuredTo: null }, true],
     ["a one-way collection at the airport: the far end is the drop-off", { ...record, measuredTo: "dropoff" }, false],
   ];
@@ -722,20 +727,27 @@ check("an out-of-area pickup: said only on the server's own record of the quotat
   assert.equal(buildQuoteClarity({ ...base, positioning: record, status: "expired" }), null);
 });
 
-check("not connected to any message, email or call: only the website's journey rows use any of these modules", () => {
-  // The meter estimate and the value message are read-only modules with previews and tests only.
-  // The website price breakdown shows the two journey rows (scripts/check-website-return-legs.ts); nothing else is connected.
-  const users = [
+check("connected only through the switched fare explanation: no channel builds an estimate, a journey amount or the wording itself", () => {
+  // scripts/check-fare-explanation.ts runs each channel with the switches off (today's messages) and on.
+  const direct = [
     "shared/whatsapp-quote-bot.ts", "shared/whatsapp-quote-card.ts", "shared/quick-quote.ts", "shared/voice-quote.ts",
-    "shared/saved-quote-emails.ts", "shared/website-fare-breakdown.ts", "shared/booking-notifications.ts",
-    "workers/addresses/src/whatsapp-handlers.ts", "workers/addresses/src/quick-quote-handlers.ts", "workers/addresses/src/voice-quote.ts",
+    "shared/saved-quote-emails.ts", "shared/saved-quote-branded.ts", "shared/website-fare-breakdown.ts", "shared/booking-notifications.ts",
+    "workers/addresses/src/whatsapp-handlers.ts", "workers/addresses/src/quick-quote-handlers.ts",
     "workers/addresses/src/quote-handlers.ts", "workers/addresses/src/saved-quote-handlers.ts", "workers/addresses/src/index.ts",
     "src/components/QuoteCard.tsx", "src/components/QuoteFareTrust.tsx",
   ];
-  for (const file of users) {
+  for (const file of direct) {
     const source = readFileSync(file, "utf8");
-    assert.doesNotMatch(source, /quote-clarity|quote-value-message|ni-taxi-meter/, `${file} must not use the estimate or the value message yet`);
+    assert.doesNotMatch(source, /from "[^"]*(?:quote-clarity|quote-value-message|ni-taxi-meter)"/, `${file} must go through shared/fare-explanation.ts`);
     if (file !== "src/components/QuoteFareTrust.tsx") assert.doesNotMatch(source, /return-leg-breakdown/, `${file} must not work out journey amounts`);
+  }
+  // Every Worker channel that uses it reads the owner's switch first.
+  for (const file of ["whatsapp-handlers", "quick-quote-handlers", "saved-quote-handlers", "voice-quote"]) {
+    assert.match(readFileSync(`workers/addresses/src/${file}.ts`, "utf8"), /readFareExplanationSettings\(/, file);
+  }
+  // Follow-ups, reminders and the follow-up email are untouched: they never use it.
+  for (const file of ["whatsapp-follow-up", "quote-contact-followup", "voice-followup", "unfinished-payment"]) {
+    assert.doesNotMatch(readFileSync(`workers/addresses/src/${file}.ts`, "utf8"), /fare-explanation|quote-value-message|ni-taxi-meter/, file);
   }
 });
 

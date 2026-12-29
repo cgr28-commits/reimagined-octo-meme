@@ -1,0 +1,119 @@
+/**
+ * Owner switches for the fare explanation (#1390), and the figures kept with a quotation for it.
+ *
+ *   GET  /owner/whatsapp-centre/fare-explanation   settings, whether the owner mobile is set, recent changes
+ *   POST /owner/whatsapp-centre/fare-explanation   save { settings: { whatsapp, email, phone } }
+ *
+ * Owner key only (checked in index.ts). Saving never sends anything. Settings that cannot be read
+ * count as off, so a storage problem can only mean today's messages.
+ */
+import {
+  FARE_EXPLANATION_OFF,
+  FARE_EXPLANATION_SETTINGS_KEY,
+  parseFareExplanationSettings,
+  type FareExplanationSettings,
+} from "../shared/fare-explanation-settings";
+import type { QuickQuoteFareParts } from "../shared/quick-quote";
+import type { MainQuoteResult } from "./main-quote-pricing";
+
+export const FARE_EXPLANATION_AUDIT_KEY = "fare-explanation:audit";
+const AUDIT_LIMIT = 50;
+
+export async function readFareExplanationSettings(store: KVNamespace | undefined): Promise<FareExplanationSettings> {
+  if (!store) return { ...FARE_EXPLANATION_OFF };
+  try {
+    return parseFareExplanationSettings(await store.get(FARE_EXPLANATION_SETTINGS_KEY, "json"));
+  } catch {
+    return { ...FARE_EXPLANATION_OFF };
+  }
+}
+
+const figure = (value: unknown): number | undefined =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
+
+/**
+ * The calculator's own figures for a quotation, from its reply. A figure it did not give is left
+ * out (never zero), so an amount or estimate that rests on it is simply not shown.
+ */
+export function quickQuoteFareParts(
+  quote: Extract<MainQuoteResult, { ok: true }>,
+  facts: {
+    outboundAccessGbp: number;
+    returnAccessGbp: number;
+    returnDiscountRate: number;
+    wholePoundTotal: boolean;
+    travelInFare: boolean;
+  },
+): QuickQuoteFareParts {
+  const payload = quote.payload;
+  const diagnostics = (payload.diagnostics ?? {}) as Record<string, unknown>;
+  const optional: Partial<QuickQuoteFareParts> = {
+    outboundOneWayBeforeAccessGbp: figure(payload.outboundOneWayBeforeAccessGbp),
+    returnOneWayBeforeAccessGbp: figure(payload.returnOneWayBeforeAccessGbp),
+    outboundFixedGbp: figure(payload.outboundFixedGbp),
+    returnFixedGbp: figure(payload.returnFixedGbp),
+    outboundAccessGbp: figure(facts.outboundAccessGbp),
+    returnAccessGbp: figure(facts.returnAccessGbp),
+    returnDiscountRate: figure(facts.returnDiscountRate),
+    routeDistanceKm: figure(diagnostics.distanceKm),
+    routeDurationMinutes: figure(diagnostics.routeDurationMinutes),
+  };
+  for (const key of Object.keys(optional) as (keyof QuickQuoteFareParts)[]) if (optional[key] === undefined) delete optional[key];
+  return { ...optional, wholePoundTotal: facts.wholePoundTotal, travelToPickupInFare: facts.travelInFare };
+}
+
+export type FareExplanationAuditEntry = { at: string; change: string };
+
+const MODE_NAMES = { off: "Off", owner: "Owner only", on: "On" } as const;
+const CHANNEL_NAMES = { whatsapp: "WhatsApp", email: "Quote saved email", phone: "Phone (Olivia)" } as const;
+
+function describeChange(before: FareExplanationSettings, after: FareExplanationSettings): string {
+  return (["whatsapp", "email", "phone"] as const)
+    .filter((channel) => before[channel] !== after[channel])
+    .map((channel) => `${CHANNEL_NAMES[channel]}: ${MODE_NAMES[before[channel]]} → ${MODE_NAMES[after[channel]]}`)
+    .join("; ") || "No change";
+}
+
+async function readAudit(store: KVNamespace): Promise<FareExplanationAuditEntry[]> {
+  const raw = (await store.get(FARE_EXPLANATION_AUDIT_KEY, "json").catch(() => null)) as unknown;
+  return Array.isArray(raw)
+    ? (raw as FareExplanationAuditEntry[]).filter((e) => e && typeof e.at === "string" && typeof e.change === "string")
+    : [];
+}
+
+export async function saveFareExplanationSettings(
+  store: KVNamespace,
+  next: Record<string, unknown>,
+  now: Date = new Date(),
+): Promise<{ settings: FareExplanationSettings; change: string }> {
+  const before = await readFareExplanationSettings(store);
+  const after = parseFareExplanationSettings({ ...next, updatedAt: now.toISOString() });
+  const change = describeChange(before, after);
+  if (change === "No change") return { settings: before, change };
+  await store.put(FARE_EXPLANATION_SETTINGS_KEY, JSON.stringify(after));
+  await store.put(FARE_EXPLANATION_AUDIT_KEY, JSON.stringify([{ at: now.toISOString(), change }, ...(await readAudit(store))].slice(0, AUDIT_LIMIT)));
+  return { settings: after, change };
+}
+
+export async function handleOwnerFareExplanation(
+  request: Request,
+  env: { TRACKING_STORE?: KVNamespace; OWNER_APPROVAL_WHATSAPP?: string },
+): Promise<Response> {
+  const headers = { "Cache-Control": "no-store" };
+  const store = env.TRACKING_STORE;
+  if (!store) return Response.json({ error: "Storage not available" }, { status: 503, headers });
+  if (request.method === "POST") {
+    const body = (await request.json().catch(() => null)) as { settings?: Record<string, unknown> } | null;
+    const s = body?.settings;
+    const valid = s && ["off", "owner", "on"].includes(String(s.whatsapp)) && ["off", "on"].includes(String(s.email)) && ["off", "on"].includes(String(s.phone));
+    if (!valid) return Response.json({ error: "Choose a setting for WhatsApp, email and phone" }, { status: 400, headers });
+    const saved = await saveFareExplanationSettings(store, s);
+    return Response.json({ ok: true, settings: saved.settings, change: saved.change }, { headers });
+  }
+  if (request.method !== "GET") return Response.json({ error: "Method not allowed" }, { status: 405, headers });
+  const [settings, audit] = await Promise.all([readFareExplanationSettings(store), readAudit(store)]);
+  return Response.json(
+    { settings, ownerReady: Boolean(env.OWNER_APPROVAL_WHATSAPP?.trim()), audit: audit.slice(0, 20) },
+    { headers },
+  );
+}
