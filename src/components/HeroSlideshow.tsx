@@ -3,6 +3,7 @@ import { EVENTS_HUB_PATH, EVENTS_HUB_PUBLIC_ENABLED } from "@/lib/bespoke-public
 import { AirportQuickPicksProvider } from "./AirportQuickPicks";
 import GoogleReviewsBadge from "./GoogleReviewsBadge";
 import HubHeadingText from "./HubHeadingText";
+import TwoWayHeadingText from "./TwoWayHeadingText";
 import FromAirportText from "./FromAirportText";
 import KeepTogether from "./KeepTogether";
 import DesktopQuoteBenefits from "./DesktopQuoteBenefits";
@@ -39,6 +40,8 @@ type Props = {
   heading?: ReactNode;
   /** Exact place or service to accent in a plain text landing-page heading. */
   headingSubject?: string;
+  /** Route headings: show ⇄ in place of "to". The wording stays in the page. */
+  twoWay?: boolean;
   /** Landing pages: the page's own short introduction. Omit for the homepage wording. */
   intro?: string;
   /** Town-to-airport landing pages: intro shown instead when opened with ?from=airport. */
@@ -146,7 +149,7 @@ const HOMEPAGE_INTRO =
  * Tablet keeps the Belfast International photograph. Desktop uses a static navy
  * gradient; phones retain their existing navy background.
  */
-export default function HeroSlideshow({ heading, headingSubject, intro, introFromAirport, introFromValue, journey, eventChoices, navId, restore, belowIntro, homepageQuickPicks = false, airportQuickPicks = false, heroBackground, heroBackgroundFrom = 768, heroImageSrc, design3TownHero = false, design3HeroImageUrl, morePhoto = false, photoFocus, showRotatingCards = false, desktopRoomy = false, quoteCardTitle, benefits, journeyLinks }: Props = {}) {
+export default function HeroSlideshow({ heading, headingSubject, twoWay = false, intro, introFromAirport, introFromValue, journey, eventChoices, navId, restore, belowIntro, homepageQuickPicks = false, airportQuickPicks = false, heroBackground, heroBackgroundFrom = 768, heroImageSrc, design3TownHero = false, design3HeroImageUrl, morePhoto = false, photoFocus, showRotatingCards = false, desktopRoomy = false, quoteCardTitle, benefits, journeyLinks }: Props = {}) {
   const introText = intro ?? HOMEPAGE_INTRO;
   const benefitType: JourneyBenefitType =
     benefits ?? (!journey?.airportCode ? "general" : journey.direction === "from-airport" ? "airport-collection" : "airport-departure");
@@ -227,7 +230,7 @@ export default function HeroSlideshow({ heading, headingSubject, intro, introFro
             {heading ? (
               <span className="text-white">
                 {typeof heading === "string" && headingSubject
-                  ? <HubHeadingText text={heading} subject={headingSubject} />
+                  ? twoWay ? <TwoWayHeadingText text={heading} subject={headingSubject} /> : <HubHeadingText text={heading} subject={headingSubject} />
                   : heading}
               </span>
             ) : (

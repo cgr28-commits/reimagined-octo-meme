@@ -46,6 +46,7 @@ export default function CorkTransferLanding({ direction }: { direction: CorkTran
         <HeroSlideshow
           heading={page.title}
           headingSubject={direction === "belfast-to-cork" ? "Cork" : "Belfast"}
+          twoWay
           intro={firstSentence(page.intro)}
           benefits="city"
         />

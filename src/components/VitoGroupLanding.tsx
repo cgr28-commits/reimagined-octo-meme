@@ -55,6 +55,7 @@ export default function VitoGroupLanding({ page }: { page: VitoPageContent }) {
         <HeroSlideshow
           heading={page.h1}
           headingSubject={page.headingSubject}
+          twoWay={page.slug.includes("-to-")}
           intro={firstSentence(page.intro)}
           benefits={page.airportCode || page.slug.includes("airport") ? undefined : "city"}
           journey={{ airportCode: page.airportCode, direction: page.direction, preferMinibus: true }}

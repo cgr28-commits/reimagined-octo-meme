@@ -157,6 +157,7 @@ export default function DublinCityTransferLanding({
           <HeroSlideshow
             heading={page.h1}
             headingSubject="Belfast"
+            twoWay
             intro={firstSentence(page.intro)}
             quoteCardTitle="Get Your Fixed Price"
             benefits="city"
@@ -167,7 +168,7 @@ export default function DublinCityTransferLanding({
           />
         ) : (
           <HeroSlideshow
-            heading={<FromAirportText text={page.h1} fromAirportText="Dublin City to Belfast Taxi" fromValue="dublin" highlight={headingSubject} fromAirportHighlight="Belfast" twoWay={path === CHRISTMAS_PATH} />}
+            heading={<FromAirportText text={page.h1} fromAirportText="Dublin City to Belfast Taxi" fromValue="dublin" highlight={headingSubject} fromAirportHighlight="Belfast" twoWay />}
             intro={firstSentence(page.intro)}
             introFromAirport="Fixed-price private taxi from Dublin city to anywhere in Belfast, door to door from your hotel, home or office."
             introFromValue="dublin"

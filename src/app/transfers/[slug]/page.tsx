@@ -25,7 +25,6 @@ import {
   getTownHubByTownSlug,
   getTransferRoutePage,
   getTransferStaticSlugs,
-  isTwoWayTransferRoute,
   TOWN_HUB_PAGES,
   TRANSFER_ROUTE_PAGES,
 } from "@/lib/location-pages";
@@ -234,10 +233,10 @@ export default async function TransferRoutePage({ params }: Props) {
                 fromAirportText={`${page.airport.name} to ${page.town.name} Taxi`}
                 highlight={identity?.headingHighlight?.toAirport ?? (page.h1.includes(page.airport.name) ? page.airport.name : page.airport.shortName)}
                 fromAirportHighlight={identity?.headingHighlight?.fromAirport ?? page.town.name}
-                twoWay={isTwoWayTransferRoute(page)}
+                twoWay
               />
             ) : (
-              <FromAirportText text={page.h1} highlight={identity?.headingHighlight?.fromAirport ?? page.town.name} />
+              <FromAirportText text={page.h1} highlight={identity?.headingHighlight?.fromAirport ?? page.town.name} twoWay />
             )
           }
           intro={quoteFirstLede ?? firstSentence(page.intro)}

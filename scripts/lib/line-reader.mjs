@@ -32,6 +32,8 @@ export function installLineReader() {
       let joins = false;
       const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
       for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        // Words kept for screen readers only (the "to" behind a two-way arrow) are not drawn, so they have no line.
+        if (node.parentElement.closest('.sr-only')) { joins = false; continue; }
         const text = node.nodeValue;
         if (!/\S/.test(text)) { if (text.length) joins = false; continue; }
         const pattern = /\S+/g;
