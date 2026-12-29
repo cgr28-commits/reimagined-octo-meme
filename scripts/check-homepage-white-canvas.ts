@@ -482,16 +482,18 @@ console.log("\n=== 9. Wording layout: place names and short phrases stay on one 
 
   // Phones: the first sentence's size follows the screen; the second stays at 14px.
   const sized = (media: string, selector: string) => rules.filter((rule) => rule.media === media && !rule.container && rule.selectors.includes(selector) && rule.declarations.some((d) => d.startsWith("font-size")));
-  assert.deepEqual(sized(PHONE, LEAD).map((rule) => rule.declarations), [["font-size: clamp(11.5px, calc((100vw - 32px) / 26), 14px) !important"]], "phones: first sentence between 11.5px and 14px, following the screen's width");
+  assert.deepEqual(sized(PHONE, LEAD).map((rule) => rule.declarations), [["font-size: clamp(11.5px, calc((100vw - 32px) / 25.5), 14px) !important"]], "phones: first sentence between 11.5px and 14px, following the screen's width");
   assert.ok(sized(PHONE, MORE).length === 1 && sized(PHONE, MORE)[0].declarations.includes("font-size: 0.875rem !important"), "phones: second sentence stays at 14px");
 
   // Benefits under the card.
   const LIST = `[data-mobile-d3] ${HOOK} > .homepage-hero${FIRST_STEP} #quote > [data-d2="journey"] [data-d2-benefits]`;
   const only = (media: string, selector: string, property: RegExp) => rules.filter((rule) => rule.media === media && rule.selectors.length === 1 && rule.selectors[0] === selector && rule.declarations.some((d) => property.test(d)));
   const [row] = only(PHONE, LIST, /^grid-template-columns/);
-  assert.deepEqual(row?.declarations, ["left: -15px !important", "right: -15px !important", "grid-template-columns: minmax(0, 68fr) minmax(0, 63fr) minmax(0, 82fr) minmax(0, 71fr) !important"], "phones: the row is as wide as the card and each column's share follows its caption's longest line");
+  assert.deepEqual(row?.declarations, ["left: -15px !important", "right: -15px !important", "grid-template-columns: minmax(0, 65fr) minmax(0, 64fr) minmax(0, 78fr) minmax(0, 72fr) !important"], "phones: the row is as wide as the card and each column's share follows its caption's longest line");
   const [caption] = only(PHONE, `${LIST} > li > span`, /^font-size/);
-  assert.deepEqual(caption?.declarations, ["font-size: clamp(11px, calc((100vw - 48px) / 24.3), 12px) !important", "max-width: 7em !important"], "phones: captions of 12px (a little less under 340px), at most 7 times their text size wide");
+  // 6.69: between "Up to 60 mins" (6.52 times the text size in the site's font, which must fit on a line) and
+  // "Fixed price, no" (6.86, which must not, or "meter" is left on a line of its own).
+  assert.deepEqual(caption?.declarations, ["font-size: clamp(11px, calc((100vw - 48px) / 24.5), 12px) !important", "max-width: 6.69em !important"], "phones: captions of 12px (a little less under 342px), at most 6.69 times their text size wide");
   const [tabletCaption] = only(TABLET, `${LIST} > li > span`, /^font-size/);
   assert.deepEqual(tabletCaption?.declarations, ["font-size: 0.875rem !important", "text-wrap: balance !important"], "tablets: a caption on two lines splits them evenly");
   const [desktopBenefit] = rules.filter((rule) => rule.media === DESKTOP && rule.selectors.length === 1 && rule.selectors[0].endsWith("[data-desktop-benefits-list] > li strong"));

@@ -717,8 +717,8 @@ for (const [name, engine] of Object.entries(engines)) {
         assert.ok(sentence, `${at}: the ${what} shows`);
         assert.equal(sentence.text, text, `${at}: the ${what} reads word for word as before`);
         const lines = sentence.lines.map((line) => line.text).join(' / ');
-        assert.ok(['auto', 'wrap'].includes(sentence.filled), `${at}: ${what}: lines are filled the plain way, the same in every browser (found "${sentence.filled}")`);
         assert.deepEqual(sentence.split, [], `${at}: ${what}: a place name is split between two lines: ${lines}`);
+        assert.ok(['auto', 'wrap'].includes(sentence.filled), `${at}: ${what}: lines are filled the plain way, the same in every browser (found "${sentence.filled}")`);
         assert.deepEqual(sentence.broken, [], `${at}: ${what}: a word is broken across two lines: ${lines}`);
         for (const line of sentence.lines) assert.ok(line.right <= sentence.box.right + 1 && line.left >= sentence.box.left - 1, `${at}: ${what}: "${line.text}" stays inside its box`);
         // Every real screen gives the sentence a box wide enough for all of its groups.
@@ -741,7 +741,7 @@ for (const [name, engine] of Object.entries(engines)) {
 
       // Text sizes: the first sentence follows the screen on phones, so it keeps its three lines down to 320px.
       if (phone) {
-        const sized = Math.min(14, Math.max(11.5, (width - 32) / 26));
+        const sized = Math.min(14, Math.max(11.5, (width - 32) / 25.5));
         assert.ok(Math.abs(w.lead.size - sized) < 0.06, `${at}: the first sentence is ${w.lead.size}px; this screen should give ${sized.toFixed(2)}px`);
         assert.ok(Math.abs(w.more.size - 14) < 0.01, `${at}: the second sentence stays at 14px (${w.more.size}px)`);
       } else if (!desktop) {
@@ -752,15 +752,15 @@ for (const [name, engine] of Object.entries(engines)) {
       if (phone) {
         assert.deepEqual(w.captions.map((c) => c.text), PHONE_CAPTIONS.map((wanted) => wanted.join(' ')), `${at}: the four benefits read as before (the columns are sized for these words)`);
         // The row is as wide as the card, each column has its caption's share of it, and a caption is at most
-        // seven times its text size wide: together these are what give the captions their lines.
+        // 6.69 times its text size wide: together these are what give the captions their lines.
         assert.ok(w.row && Math.abs(w.row.left - w.row.cardLeft) <= 0.6 && Math.abs(w.row.right - w.row.cardRight) <= 0.6, `${at}: the benefits row is as wide as the card (${w.row?.left.toFixed(1)} to ${w.row?.right.toFixed(1)}px, card ${w.row?.cardLeft.toFixed(1)} to ${w.row?.cardRight.toFixed(1)}px)`);
-        const shares = [68, 63, 82, 71];
+        const shares = [65, 64, 78, 72];
         const shared = w.row.columns.reduce((sum, column) => sum + column, 0);
-        w.row.columns.forEach((column, index) => assert.ok(Math.abs(column - (shared * shares[index]) / 284) <= 0.6, `${at}: benefit column ${index + 1} is ${column.toFixed(1)}px wide, not its share of the row (${((shared * shares[index]) / 284).toFixed(1)}px)`));
-        const captionSize = Math.min(12, Math.max(11, (width - 48) / 24.3));
+        w.row.columns.forEach((column, index) => assert.ok(Math.abs(column - (shared * shares[index]) / 279) <= 0.6, `${at}: benefit column ${index + 1} is ${column.toFixed(1)}px wide, not its share of the row (${((shared * shares[index]) / 279).toFixed(1)}px)`));
+        const captionSize = Math.min(12, Math.max(11, (width - 48) / 24.5));
         for (const c of w.captions) {
           assert.ok(Math.abs(c.size - captionSize) < 0.06, `${at}: "${c.text}" is ${c.size}px; this screen should give ${captionSize.toFixed(2)}px`);
-          assert.ok(c.limit !== null && Math.abs(c.limit - 7 * c.size) < 0.1, `${at}: "${c.text}" may be at most seven times its text size wide (${c.limit}px)`);
+          assert.ok(c.limit !== null && Math.abs(c.limit - 6.69 * c.size) < 0.1, `${at}: "${c.text}" may be at most 6.69 times its text size wide (${c.limit}px)`);
         }
         w.captions.forEach((c, index) => {
           assert.ok(!c.broken, `${at}: "${c.text}": no word broken across lines`);

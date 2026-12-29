@@ -424,11 +424,12 @@
     font-size: clamp(12.5px, 3.5vw, 14px) !important;
   }
   /* The first sentence sits on three lines, one for each part of what it says, on every phone from 320px:
-     its size follows the screen (14px from 396px wide, 13.8px at 390px, 12.6px at 360px, 11.5px at 320px).
-     From 331px up its longest line has about 6% to spare, so the three lines hold in the stand-in font too
-     and nothing moves when the site's own font arrives. The second sentence, under the card, stays at 14px. */
+     its size follows the screen (14px from 389px wide, 13.5px at 375px, 12.9px at 360px, 11.5px at 320px).
+     Its longest line is 24 times the text size in the site's own font; the box is kept at least 25.5 times
+     (25 at 320px), so the three lines hold in a slightly wider stand-in font too and nothing moves when the
+     site's own font arrives. The second sentence, under the card, stays at 14px. */
   [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > [data-d3-intro-sub] > [data-d3-intro-lead] {
-    font-size: clamp(11.5px, calc((100vw - 32px) / 26), 14px) !important;
+    font-size: clamp(11.5px, calc((100vw - 32px) / 25.5), 14px) !important;
   }
   [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > [data-d3-intro-sub] > [data-d3-intro-more] {
     font-size: 0.875rem !important;
@@ -488,17 +489,18 @@
   }
   /* Four short captions, each on lines that read as phrases: "Fixed price, / no meter", "Flight / monitoring",
      "Up to 60 mins / free airport / waiting", "Free / cancellation / up to 24 hrs". The row is as wide as the
-     card, each column's share follows its caption's longest line (68, 63, 82 and 71px at 12px), and a caption
-     is at most 7 times its text size wide, so "no" or "up" never joins the line above. Under 340px the text
-     steps down a little (11.2px at 320px) so "Fixed price," and "Up to 60 mins" still fit their columns. */
+     card and each column's share follows its caption's longest line in the site's own font (65, 64, 78 and
+     72px at 12px). A caption is at most 6.69 times its text size wide: "Up to 60 mins" needs 6.52 and fits,
+     "Fixed price, no" needs 6.86 and does not, so "no" stays with "meter" on any phone. Under 342px the text
+     steps down a little (11.1px at 320px) so each caption's longest line still fits its column. */
   [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-d2="journey"] [data-d2-benefits] {
     left: -15px !important;
     right: -15px !important;
-    grid-template-columns: minmax(0, 68fr) minmax(0, 63fr) minmax(0, 82fr) minmax(0, 71fr) !important;
+    grid-template-columns: minmax(0, 65fr) minmax(0, 64fr) minmax(0, 78fr) minmax(0, 72fr) !important;
   }
   [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-d2="journey"] [data-d2-benefits] > li > span {
-    font-size: clamp(11px, calc((100vw - 48px) / 24.3), 12px) !important;
-    max-width: 7em !important;
+    font-size: clamp(11px, calc((100vw - 48px) / 24.5), 12px) !important;
+    max-width: 6.69em !important;
   }
   /* "Suitcases / Large Bags" takes two lines on the narrowest phones: "Suitcases /" over "Large Bags", not
      "Bags" on a line of its own. Where the label is one line (from 341px) this changes nothing. */
