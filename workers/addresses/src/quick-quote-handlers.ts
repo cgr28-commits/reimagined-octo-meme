@@ -317,8 +317,8 @@ export async function createPricedQuickQuote(
   const explaining = meta.createdByOwner && fareParts && isFestiveQuotation(record.journey) ? await readFareExplanationSettings(env.TRACKING_STORE) : null;
   const festiveClarity = explaining?.whatsapp === "on" ? explainQuickQuote(record, "festive_quotation", { whenAbove: explaining.whenAbove }) : null;
   const whatsappReply = buildQuickQuoteWhatsAppReply({
-    ...(festiveClarity ? { fareNote: buildFestiveQuotationNote(festiveClarity) } : {}),
     journey: record.journey,
+    ...(festiveClarity ? { fareNote: buildFestiveQuotationNote(festiveClarity) } : {}),
     amountLabel: record.quotedAmountLabel,
     fareShare: eventFareShareLabel(record.quotedAmount, record.journey),
     bookingUrl,

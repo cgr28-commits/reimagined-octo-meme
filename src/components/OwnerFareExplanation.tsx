@@ -115,7 +115,7 @@ export function OwnerFareExplanation({ ownerKey }: { ownerKey: string }) {
                     setStatus("");
                     setDraft({ ...draft, [channel]: m.mode });
                   }}
-                  className={`flex min-h-11 flex-1 items-center justify-center rounded-lg border px-2 text-sm font-bold text-white disabled:opacity-60 ${selected ? "border-2 border-[#2FBF4A] bg-[#2FBF4A]/15" : "border-white/20"}`}
+                  className={`flex min-h-11 flex-1 items-center justify-center whitespace-nowrap rounded-lg border px-1 text-sm font-bold text-white disabled:opacity-60 ${selected ? "border-2 border-[#2FBF4A] bg-[#2FBF4A]/15" : "border-white/20"}`}
                 >
                   {m.label}
                 </button>

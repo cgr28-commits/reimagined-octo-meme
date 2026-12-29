@@ -10,7 +10,7 @@
 import { defaultOwnerPricingSettings, type OwnerPricingSettings } from "../../shared/owner-pricing-config";
 import { FARE_EXPLANATION_SETTINGS_KEY, type FareExplanationSettings } from "../../shared/fare-explanation-settings";
 import type { WhatsAppConversation, WhatsAppQuoteDraft } from "../../shared/whatsapp-quote-bot";
-import { defaultProfitabilitySettings } from "../../src/lib/owner-profitability-settings";
+import { defaultProfitabilitySettings, type ProfitabilitySettings } from "../../src/lib/owner-profitability-settings";
 import { saveOwnerPricingSettings } from "../../workers/addresses/src/owner-pricing-store";
 import { processWhatsAppWebhook } from "../../workers/addresses/src/whatsapp-handlers";
 import { fictionalCustomer } from "../fixtures/fictional-customers";
@@ -131,7 +131,7 @@ export async function channelEnv(channels: Channels, options: { driveCharge?: bo
   clockOffsetMs += 11_000;
   const store = memoryKv();
   const pricing: OwnerPricingSettings = structuredClone(defaultOwnerPricingSettings());
-  pricing.profitability = Object.assign(defaultProfitabilitySettings(), pricing.profitability, {
+  (pricing as { profitability?: ProfitabilitySettings }).profitability = Object.assign(defaultProfitabilitySettings(), {
     positioningChargeEnabled: options.driveCharge === true,
     positioningFreeMiles: 20,
     positioningRatePerMileGbp: 0.5,
