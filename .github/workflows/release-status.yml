@@ -12,6 +12,8 @@ name: Release status
       - Deploy Cloudflare Worker
       - Restore production worker email
       - Sync worker address secrets
+      # Separate Tours Worker: owner-gated by its environment, outside the queue; only flagged when run off main.
+      - Deploy Private Tours Worker (production, manual)
     types: [completed]
 
 permissions:

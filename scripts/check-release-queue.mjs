@@ -466,9 +466,10 @@ await check("W4 the watchdog's redeploy uses the watchdog override", () => {
 });
 
 await check("W5 status and audit workflows: names match, minimal permissions, never in the release group", () => {
-  for (const name of ["Deploy GitHub Pages", "Deploy Cloudflare Worker"]) {
+  for (const name of ["Deploy GitHub Pages", "Deploy Cloudflare Worker", "Deploy Private Tours Worker (production, manual)"]) {
     assert.ok(statusWf.includes(`- ${name}\n`), `release-status listens to ${name}`);
   }
+  assert.match(read(".github/workflows/deploy-tours-production.yml"), /^name: Deploy Private Tours Worker \(production, manual\)$/m, "the Tours workflow name matches");
   assert.match(pages, /^name: Deploy GitHub Pages$/m);
   assert.match(worker, /^name: Deploy Cloudflare Worker$/m);
   assert.match(read(".github/workflows/restore-worker-email.yml"), /^name: Restore production worker email$/m);
