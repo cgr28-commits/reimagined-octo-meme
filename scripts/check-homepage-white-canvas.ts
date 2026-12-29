@@ -10,8 +10,10 @@
  *   3. Every rule can take effect: right layer, every declaration !important, no :has() inside
  *      :has() (a browser drops such a rule without saying so).
  *   4. The colours are the agreed ones and each pair of text and background is readable.
- *   5. The framed photograph has a plain line for iPhones on iOS 16.
- *   6. In a built site, when one is present: one page carries the hook and links the stylesheet.
+ *   5. The framed photograph: the smallest copy, a plain line for iPhones on iOS 16, and one 32:9 frame that
+ *      shows the same slice of the picture at every size.
+ *   6. On phones the address hints show in full without touching the size of typed words.
+ *   7. In a built site, when one is present: one page carries the hook and links the stylesheet.
  *
  * Styling only. What the browser draws is covered by scripts/check-homepage-white-canvas-browser.mjs.
  * Run: npm run test:safe -- scripts/check-homepage-white-canvas.ts
@@ -28,7 +30,7 @@ const HOME_PAGE = "src/app/page.tsx";
 const HOOK = "main[data-home-white]";
 /** The first quote step: nothing priced yet and no checkout. Written this way in every existing design. */
 const FIRST_STEP = ":not(:has([data-quote-results], [data-checkout-aside]))";
-const FRAMED_PHOTO = "/images/hero/optimized/desktop-belfast-dublin-airports-dusk-960.avif";
+const FRAMED_PHOTO = "/images/hero/optimized/desktop-three-airports-dusk-960.avif";
 
 const source = read(STYLESHEET);
 const css = source.replace(/\/\*[\s\S]*?\*\//g, "");
@@ -252,16 +254,44 @@ console.log("\n=== 5. The framed photograph: one file, with a line for iOS 16 ==
     assert.equal(backgrounds.length, 2, `${rule.media}: a plain line, then the image-set line`);
     assert.ok(!backgrounds[0].includes("image-set(") && backgrounds[0].includes(`url("${FRAMED_PHOTO}")`), `${rule.media}: the first line is a plain url() for browsers without image-set type()`);
     assert.ok(backgrounds[1].includes("image-set("), `${rule.media}: the second line offers AVIF, WebP and JPEG`);
+    for (const background of backgrounds) assert.ok(background.includes("center 22% / cover no-repeat"), `${rule.media}: the frame shows the slice with all three terminals (center 22%, cover)`);
+    assert.ok(rule.declarations.includes("aspect-ratio: 32 / 9 !important"), `${rule.media}: the frame is 32:9 at every width`);
+    // A least height would widen the frame through its ratio and push it off a narrow screen.
+    assert.ok(rule.declarations.includes("min-height: 0 !important") && rule.declarations.includes("min-width: 0 !important"), `${rule.media}: the frame has no least height or width`);
     const files = [...backgrounds.join(" ").matchAll(/url\("([^"]+)"\)/g)].map((m) => m[1]);
     for (const file of files) {
-      assert.match(file, /^\/images\/hero\/optimized\/desktop-belfast-dublin-airports-dusk-960\.(avif|webp|jpg)$/, `${rule.media}: only the smallest copy of the home page photograph, found ${file}`);
+      assert.match(file, /^\/images\/hero\/optimized\/desktop-three-airports-dusk-960\.(avif|webp|jpg)$/, `${rule.media}: only the smallest copy of the home page photograph, found ${file}`);
       assert.ok(fs.existsSync(path.join(root, "public", file)), `${file} exists`);
     }
   }
-  console.log("OK  phones and tablets draw the 960px copy only, with a plain fallback before image-set()");
+  // Desktop: the page's own <picture>, in the same frame and showing the same slice.
+  const desktopFrame = rules.filter((rule) => rule.media === DESKTOP && rule.selectors.some((s) => s.endsWith("> .homepage-hero-media")) && rule.declarations.some((d) => d.startsWith("aspect-ratio")));
+  assert.equal(desktopFrame.length, 1, "desktop frames the page's own picture");
+  assert.ok(desktopFrame[0].declarations.includes("aspect-ratio: 32 / 9 !important"), "desktop frame is 32:9 as well");
+  assert.ok(rules.some((rule) => rule.media === DESKTOP && rule.selectors.some((s) => s.endsWith(".homepage-hero-photo")) && rule.declarations.includes("object-position: center 22% !important")), "desktop shows the same slice (center 22%)");
+  console.log("OK  phones and tablets draw the 960px copy only, with a plain fallback before image-set(); one 32:9 frame at every size");
 }
 
-console.log("\n=== 6. Built site (when present) ===");
+console.log("\n=== 6. Phone address hints: shown in full, typed words still 16px ===");
+{
+  const phoneRules = rules.filter((rule) => rule.media === PHONE);
+  const room = phoneRules.filter((rule) => rule.selectors.some((s) => s.endsWith(":is(#pickup, #dropoff):placeholder-shown")));
+  assert.equal(room.length, 1, "an empty address box gives its hint the room kept for the clear button");
+  assert.deepEqual(room[0].declarations, ["padding-right: 12px !important"], "and changes nothing else about the box");
+  const size = phoneRules.filter((rule) => rule.selectors.some((s) => s.endsWith(":is(#pickup, #dropoff)::placeholder")));
+  assert.equal(size.length, 1, "the hint steps down a little on narrower phones");
+  assert.deepEqual(size[0].declarations, ["font-size: clamp(12.5px, 3.6vw, 14px) !important"], "between 12.5px and today's 14px, and nothing else");
+  // An iPhone zooms into a box whose own text is under 16px: only the hint may be smaller.
+  for (const rule of rules) {
+    if (!rule.declarations.some((d) => d.startsWith("font-size"))) continue;
+    for (const selector of rule.selectors) {
+      assert.ok(!/(#pickup|#dropoff|\binput|\bselect|\btextarea)[^ ]*$/.test(selector) || selector.endsWith("::placeholder"), `sets the text size of a box people type in, which makes iPhones zoom: ${short(selector)}`);
+    }
+  }
+  console.log("OK  hints get the clear button's room when the box is empty and step down to 12.5px at most; no typing box has its text size changed");
+}
+
+console.log("\n=== 7. Built site (when present) ===");
 {
   const out = path.join(root, "out");
   if (!fs.existsSync(path.join(out, "index.html"))) {

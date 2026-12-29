@@ -6,7 +6,7 @@
  * reads the homepage's HTML. Nothing here changes how a page looks.
  *
  * 1. The phone hero photo is preloaded, with the same file, type and breakpoint as its stylesheet. The home
- *    page's photo is the framed picture of both airports (white home page, #1386, 29 Dec 2026), drawn by
+ *    page's photo is the framed picture of the three airports (white home page, #1386, 29 Dec 2026), drawn by
  *    src/app/home-white-canvas.css; the airport hub still shows the corner picture, drawn by
  *    src/app/mobile-home-mockup.css. Each page preloads the file its own stylesheet draws, and only that one.
  * 2. The quote result vehicle photos are not in any page's HTML: they are fetched in the browser once

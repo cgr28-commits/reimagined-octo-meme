@@ -4,9 +4,11 @@
  * Looks at the home page's first screen on phones, tablets and desktop, in Chrome's engine and in Safari's:
  *   - white page, solid navy header, navy and green heading, readable introduction;
  *   - navy quote card with white labels, white boxes, and the One way / Return buttons as designed;
- *   - phones and tablets: heading, first sentence, one framed photograph, quote card, four benefits,
- *     second sentence, reviews, in that order, and exactly one hero picture downloaded;
+ *   - phones and tablets: heading, first sentence, one framed photograph of the three airports, quote card,
+ *     four benefits, second sentence, reviews, in that order, and exactly one hero picture downloaded;
  *   - desktop: the photograph and benefits beside the card, card in the right-hand column;
+ *   - the photograph's frame is 32:9 at every size, so the same slice of the picture always shows;
+ *   - phones: the address hints show in full from 360px wide, and typed words stay at 16px;
  *   - the design steps aside as soon as a price or the checkout shows, and never reaches another page.
  *
  * Styling only: it presses nothing that asks for a price. Outside requests are refused; the price settings
@@ -37,7 +39,9 @@ const TEXT = 'rgb(51, 70, 89)';
 const SELECTED = 'rgb(13, 53, 88)';
 const SELECTED_OUTLINE = 'rgb(220, 235, 248)';
 const LINK_ON_CARD = 'rgb(155, 231, 173)';
-const FRAMED_PHOTO = /\/images\/hero\/optimized\/desktop-belfast-dublin-airports-dusk-960\.(avif|webp|jpg)$/;
+const FRAMED_PHOTO = /\/images\/hero\/optimized\/desktop-three-airports-dusk-960\.(avif|webp|jpg)$/;
+/** The photograph's frame, width to height, at every size. */
+const FRAME = 32 / 9;
 
 /** Everything the assertions need, read from the page in one go. */
 function measure() {
@@ -78,7 +82,7 @@ function measure() {
     lead: { box: box(q('[data-d3-intro-lead]')), colour: style(q('[data-d3-intro-lead]'))?.color },
     phoneOnlyIntro: shown(q('[data-d3-intro-phone]')),
     desktopIntro: { box: box(q('[data-intro-desktop]')), colour: style(q('[data-intro-desktop]'))?.color },
-    photo: layout && { drawn: !off(layout, '::before'), height: parseFloat(style(layout, '::before').height), image: style(layout, '::before').backgroundImage, radius: style(layout, '::before').borderTopLeftRadius },
+    photo: layout && { drawn: !off(layout, '::before'), width: parseFloat(style(layout, '::before').width), height: parseFloat(style(layout, '::before').height), image: style(layout, '::before').backgroundImage, radius: style(layout, '::before').borderTopLeftRadius },
     media: { box: box(q('.homepage-hero-media')), radius: style(q('.homepage-hero-media'))?.borderTopLeftRadius, loaded: Boolean(picture && picture.complete && picture.naturalWidth > 1), source: picture ? picture.currentSrc : '' },
     card: card && { background: style(card).backgroundColor, border: style(card).borderTopColor, radius: parseFloat(style(card).borderTopLeftRadius), stage: card.getAttribute('data-d2'), box: box(card) },
     title: [q('[data-d3-card-head-title]'), q('[data-desktop-card-head-title]')].filter(shown).map((el) => style(el).color),
@@ -92,6 +96,15 @@ function measure() {
       while (surface.parentElement && getComputedStyle(surface).backgroundColor === 'rgba(0, 0, 0, 0)') surface = surface.parentElement;
       const [a, b] = [luminance(getComputedStyle(el).color), luminance(getComputedStyle(surface).backgroundColor)];
       return { id, surface: getComputedStyle(surface).backgroundColor, contrast: (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) };
+    }),
+    // The address boxes' hint text: the size of typed words, the room for the hint and the width the hint needs.
+    hints: ['pickup', 'dropoff'].map((id) => {
+      const el = document.getElementById(id);
+      const own = getComputedStyle(el);
+      const hint = getComputedStyle(el, '::placeholder');
+      const pen = document.createElement('canvas').getContext('2d');
+      pen.font = `${hint.fontWeight} ${hint.fontSize} ${hint.fontFamily}`;
+      return { id, text: el.placeholder, typed: parseFloat(own.fontSize), room: el.getBoundingClientRect().width - parseFloat(own.paddingLeft) - parseFloat(own.paddingRight), needs: pen.measureText(el.placeholder).width };
     }),
     button: [...document.querySelectorAll('#quote button')].filter((el) => /Get My Fixed Price/.test(el.textContent) && shown(el)).map(box),
     phoneBenefits: { box: box(phoneBenefits), items: phoneBenefits ? [...phoneBenefits.children].filter(shown).map(box) : [], labelColour: firstBenefitText ? style(firstBenefitText).color : null },
@@ -142,8 +155,9 @@ for (const [name, engine] of Object.entries(engines)) {
       const heroFiles = new Map();
       context.on('response', (response) => {
         const path = new URL(response.url()).pathname;
-        // The home page's own hero photograph, in any of its sizes and formats (phone corner picture included).
-        if (path.includes('/images/hero/') && path.includes('belfast-dublin-airports-dusk')) heroFiles.set(path, response.status());
+        // The home page's own hero photographs, in any size and format: the three-airport picture, the two-airport
+        // one it replaced, and the older phone corner picture.
+        if (path.includes('/images/hero/') && path.includes('airports-dusk')) heroFiles.set(path, response.status());
       });
       const page = await context.newPage();
       await page.goto(`${base}/`);
@@ -204,10 +218,14 @@ for (const [name, engine] of Object.entries(engines)) {
 
         // One framed photograph, between the introduction and the card.
         assert.ok(m.photo.drawn, `${at}: the framed photograph is drawn`);
-        if (phone) assert.equal(m.photo.height, 100, `${at}: photograph 100px high`);
-        else assert.ok(m.photo.height >= 150 && m.photo.height <= 190, `${at}: photograph 150 to 190px high (${m.photo.height}px)`);
+        // A 32:9 frame as wide as the quote card, so the same slice of the picture (all three terminals) shows at
+        // every width: about 100px high on most phones, about 175px on tablets.
+        assert.ok(Math.abs(m.photo.width / m.photo.height - FRAME) < 0.03, `${at}: photograph frame is 32:9 (${m.photo.width} x ${m.photo.height})`);
+        assert.ok(Math.abs(m.photo.width - m.card.box.width) <= 1, `${at}: photograph as wide as the quote card (${m.photo.width}px, card ${m.card.box.width}px)`);
+        assert.ok(m.photo.width <= m.viewport, `${at}: photograph fits the screen`);
+        if (phone) assert.ok(m.photo.height >= 80 && m.photo.height <= 125, `${at}: photograph about 100px high on a phone (${m.photo.height}px)`);
         assert.equal(m.photo.radius, phone ? '12px' : '16px', `${at}: photograph corners`);
-        assert.ok(m.photo.image.includes('desktop-belfast-dublin-airports-dusk-960.'), `${at}: the smallest copy of the home page photograph (${m.photo.image.slice(0, 120)})`);
+        assert.ok(m.photo.image.includes('desktop-three-airports-dusk-960.'), `${at}: the smallest copy of the home page photograph (${m.photo.image.slice(0, 120)})`);
         assert.ok(m.card.box.top - m.lead.box.bottom >= m.photo.height, `${at}: the photograph has its room between the introduction and the card`);
         const files = [...heroFiles.keys()];
         assert.equal(files.length, 1, `${at}: exactly one hero picture downloaded (${files.join(', ') || 'none'})`);
@@ -227,6 +245,14 @@ for (const [name, engine] of Object.entries(engines)) {
         assert.equal(m.card.radius, 18, `${at}: quote card 18px corners`);
 
         if (phone) {
+          // The address hints keep their wording and show in full from 360px wide. Typed words stay at 16px or
+          // more, or an iPhone zooms into the box. The fit is measured in Chrome's engine only: Safari's does
+          // not report the hint's own text size to a script.
+          assert.deepEqual(m.hints.map((hint) => hint.text), ['Pickup address, postcode or airport', 'Destination address, postcode or airport'], `${at}: address hints keep their wording`);
+          for (const hint of m.hints) {
+            assert.ok(hint.typed >= 16, `${at}: words typed into #${hint.id} are at least 16px (${hint.typed}px)`);
+            if (name === 'chromium' && width >= 360) assert.ok(hint.needs <= hint.room, `${at}: the #${hint.id} hint shows in full (needs ${hint.needs.toFixed(1)}px, has ${hint.room.toFixed(1)}px)`);
+          }
           // "Need help? WhatsApp us" inside the card, a full-size touch target.
           assert.ok(m.help.box, `${at}: WhatsApp help shows`);
           assert.ok(m.help.box.top >= m.button[0].bottom && m.help.box.bottom <= m.card.box.bottom + 1, `${at}: WhatsApp help sits inside the card, under the button`);
@@ -238,12 +264,13 @@ for (const [name, engine] of Object.entries(engines)) {
         assert.equal(m.desktopIntro.colour, TEXT, `${at}: introduction colour`);
         assert.ok(m.card.box.left > m.viewport / 2, `${at}: quote card in the right-hand column`);
         assert.ok(m.media.box && m.media.loaded, `${at}: the photograph shows and has loaded`);
-        assert.match(m.media.source, /desktop-belfast-dublin-airports-dusk-\d+\.(avif|webp|jpg)$/, `${at}: the home page's own photograph`);
+        assert.match(m.media.source, /desktop-three-airports-dusk-\d+\.(avif|webp|jpg)$/, `${at}: the home page's own photograph`);
         assert.equal(m.media.radius, '18px', `${at}: photograph in a rounded frame`);
+        assert.ok(Math.abs(m.media.box.width / m.media.box.height - FRAME) < 0.03, `${at}: photograph frame is 32:9 (${m.media.box.width} x ${m.media.box.height})`);
         assert.ok(m.media.box.right <= m.card.box.left, `${at}: photograph in the left-hand column`);
         assert.ok(m.media.box.top >= m.desktopIntro.box.bottom, `${at}: photograph under the introduction`);
         assert.ok(m.desktopBenefits && m.desktopBenefits.top >= m.media.box.bottom && m.desktopBenefits.right <= m.card.box.left, `${at}: benefits under the photograph, beside the card`);
-        assert.ok(![...heroFiles.keys()].some((file) => file.includes('mobile-')), `${at}: no phone picture downloaded`);
+        assert.ok(![...heroFiles.keys()].some((file) => file.includes('mobile-') || file.includes('belfast-dublin')), `${at}: no phone picture and no two-airport picture downloaded`);
       }
 
       // The design lets go when a price or the checkout shows, and comes back when they are gone.

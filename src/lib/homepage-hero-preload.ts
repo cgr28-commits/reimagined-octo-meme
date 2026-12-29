@@ -13,9 +13,9 @@ export const HOMEPAGE_PHONE_HERO_PRELOAD = {
 } as const;
 
 /**
- * The home page's own photograph on phones (white home page, #1386, 29 Dec 2026): a framed picture of both
- * airports above the quote card. It is the smallest copy of the desktop home page picture
- * (src/lib/homepage-desktop-hero.ts), drawn as a CSS background by src/app/home-white-canvas.css, so the
+ * The home page's own photograph on phones (white home page, #1386, 29 Dec 2026): a framed picture of the three
+ * airports above the quote card. It is the smallest copy of the home page's picture (THREE_AIRPORTS_HERO in
+ * src/lib/homepage-desktop-hero.ts), drawn as a CSS background by src/app/home-white-canvas.css, so the
  * home page preloads this file for phones instead of the corner picture above. Pages that still show the
  * corner picture on phones (the airport hub) keep HOMEPAGE_PHONE_HERO_PRELOAD.
  *
@@ -23,7 +23,7 @@ export const HOMEPAGE_PHONE_HERO_PRELOAD = {
  * scripts/check-homepage-load-speed.ts fails if they drift.
  */
 export const HOMEPAGE_FRAMED_PHOTO_PRELOAD = {
-  href: "/images/hero/optimized/desktop-belfast-dublin-airports-dusk-960.avif",
+  href: "/images/hero/optimized/desktop-three-airports-dusk-960.avif",
   type: "image/avif",
   media: "(max-width: 767.98px)",
 } as const;

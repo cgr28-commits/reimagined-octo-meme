@@ -2,8 +2,9 @@
  * Home page: white canvas, navy quote card (preview for #1386, owner brief of 29 Dec 2026).
  *
  * What changes: the look of the home page's first screen, on phones, tablets and desktop. The page
- * around the quote tool is white, the heading is navy and green, the existing photograph of the two
- * airports sits in a rounded frame, and the quote tool is a navy card with white boxes.
+ * around the quote tool is white, the heading is navy and green, the photograph of the three airports
+ * (Belfast International, Dublin, Belfast City; owner, 29 Dec 2026) sits in a rounded frame, and the
+ * quote tool is a navy card with white boxes.
  *
  * What does not change: the wording, the heading and every search field (title, description, H1,
  * links, structured data); the quote tool's fields, validation, prices and booking steps; every
@@ -19,7 +20,8 @@
  * !important in this layer would lose, which is why every declaration carries it. Every selector
  * uses :has(), like the designs it restyles, so a browser too old for those sees none of this.
  *
- * The photograph on phones and tablets is the smallest copy of the desktop home page picture. The
+ * The photograph on phones and tablets is the smallest copy of the home page's picture
+ * (THREE_AIRPORTS_HERO, src/lib/homepage-desktop-hero.ts). The
  * home page preloads it for phones (HOMEPAGE_FRAMED_PHOTO_PRELOAD, src/lib/homepage-hero-preload.ts);
  * keep the file, type and phone breakpoint below in step with it (scripts/check-homepage-load-speed.ts).
  * On desktop the photograph is still the page's own <picture>.
@@ -35,13 +37,20 @@
 @media (max-width: 767.98px) {
 @layer brand-override {
   [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) .homepage-hero-layout::before {
-    height: 100px !important;
+    /* A 32:9 frame at every width (about 100px high on most iPhones), so the same slice of the picture shows
+       everywhere: the three terminals from the Belfast International sign down to the forecourt. */
+    /* As wide as its column (the shared rule below), its height from the ratio. No least height or width: a least
+       height would widen the frame through its ratio and push it off a narrow screen. */
+    min-width: 0 !important;
+    height: auto !important;
+    min-height: 0 !important;
+    aspect-ratio: 32 / 9 !important;
     margin: 12px 0 12px !important;
     border-radius: 12px !important;
     /* The first line is for iPhones on iOS 16, which cannot read the second; newer browsers use the second.
        Both name the same file, so either way one photograph is downloaded: the one the page preloads. */
-    background: #0b2a47 url("/images/hero/optimized/desktop-belfast-dublin-airports-dusk-960.avif") center 22% / cover no-repeat !important;
-    background: #0b2a47 image-set(url("/images/hero/optimized/desktop-belfast-dublin-airports-dusk-960.avif") type("image/avif"), url("/images/hero/optimized/desktop-belfast-dublin-airports-dusk-960.webp") type("image/webp"), url("/images/hero/optimized/desktop-belfast-dublin-airports-dusk-960.jpg") type("image/jpeg")) center 22% / cover no-repeat !important;
+    background: #0b2a47 url("/images/hero/optimized/desktop-three-airports-dusk-960.avif") center 22% / cover no-repeat !important;
+    background: #0b2a47 image-set(url("/images/hero/optimized/desktop-three-airports-dusk-960.avif") type("image/avif"), url("/images/hero/optimized/desktop-three-airports-dusk-960.webp") type("image/webp"), url("/images/hero/optimized/desktop-three-airports-dusk-960.jpg") type("image/jpeg")) center 22% / cover no-repeat !important;
   }
 }
 }
@@ -50,13 +59,17 @@
 @media (min-width: 768px) and (max-width: 1199.98px) {
 @layer brand-override {
   [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) .homepage-hero-layout::before {
-    height: clamp(150px, 20vw, 190px) !important;
+    /* The same 32:9 frame as on phones: about 175px high in the tablet column. */
+    min-width: 0 !important;
+    height: auto !important;
+    min-height: 0 !important;
+    aspect-ratio: 32 / 9 !important;
     margin: 18px 0 18px !important;
     border-radius: 16px !important;
     /* The same file the page's own <picture> has already fetched at this width, so nothing more is downloaded.
        As on phones, the first line is for iPads on iOS 16. */
-    background: #0b2a47 url("/images/hero/optimized/desktop-belfast-dublin-airports-dusk-960.avif") center 24% / cover no-repeat !important;
-    background: #0b2a47 image-set(url("/images/hero/optimized/desktop-belfast-dublin-airports-dusk-960.avif") type("image/avif"), url("/images/hero/optimized/desktop-belfast-dublin-airports-dusk-960.webp") type("image/webp"), url("/images/hero/optimized/desktop-belfast-dublin-airports-dusk-960.jpg") type("image/jpeg")) center 24% / cover no-repeat !important;
+    background: #0b2a47 url("/images/hero/optimized/desktop-three-airports-dusk-960.avif") center 22% / cover no-repeat !important;
+    background: #0b2a47 image-set(url("/images/hero/optimized/desktop-three-airports-dusk-960.avif") type("image/avif"), url("/images/hero/optimized/desktop-three-airports-dusk-960.webp") type("image/webp"), url("/images/hero/optimized/desktop-three-airports-dusk-960.jpg") type("image/jpeg")) center 22% / cover no-repeat !important;
   }
 }
 }
@@ -133,7 +146,7 @@
     text-wrap: pretty !important;
   }
 
-  /* 3. The photograph, in a rounded frame (file and size per breakpoint above). */
+  /* 3. The photograph, in a rounded frame as wide as the column (file and frame per breakpoint above). */
   [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) .homepage-hero-layout::before {
     content: "" !important;
     order: 3 !important;
@@ -334,6 +347,15 @@
     font-size: clamp(1.45rem, 6.9vw, 1.85rem) !important;
     white-space: nowrap !important;
   }
+  /* The address hints show in full on phones from 360px wide ("Destination address, postcode or airport" was
+     cut short at 390px). An empty box gives the hint the room it keeps for its clear button, and the hint steps
+     down a little on narrower phones. Typed words stay at 16px, so an iPhone does not zoom into the box. */
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-d2="journey"] :is(#pickup, #dropoff):placeholder-shown {
+    padding-right: 12px !important;
+  }
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-d2="journey"] :is(#pickup, #dropoff)::placeholder {
+    font-size: clamp(12.5px, 3.6vw, 14px) !important;
+  }
   [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > [data-d3-intro-sub] > :is([data-d3-intro-lead], [data-d3-intro-more]) {
     font-size: 0.875rem !important;
   }
@@ -517,7 +539,9 @@
     grid-row: 2 !important;
     width: 100% !important;
     max-width: 40rem !important;
-    height: clamp(160px, 21vh, 210px) !important;
+    /* The same 32:9 frame as on phones and tablets: 180px high at the column's full 640px. */
+    height: auto !important;
+    aspect-ratio: 32 / 9 !important;
     border-radius: 18px !important;
     overflow: hidden !important;
     background: #0b2a47 !important;

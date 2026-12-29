@@ -1,5 +1,5 @@
 /**
- * Make the web copies of the three-airport picture (not yet used by any page).
+ * Make the web copies of the three-airport picture (the home page's, THREE_AIRPORTS_HERO in src/lib/homepage-desktop-hero.ts).
  * Run: node scripts/optimize-three-airports-hero.mjs
  *
  * Reads  public/images/hero/desktop-three-airports-dusk.jpg  (the 1920 x 1080 master, made by
