@@ -1,3 +1,4 @@
+import { readOwnerPanel, saveOwnerPanel } from "@/lib/owner-panel-fetch";
 import { resolveWorkerBaseUrl } from "@/lib/worker-api";
 import {
   parsePictureCardSettings,
@@ -21,7 +22,7 @@ function headers(ownerKey: string): HeadersInit {
 }
 
 export async function fetchPictureCards(ownerKey: string): Promise<PictureCardsReport> {
-  const response = await fetch(resolveWorkerBaseUrl() + PATH, { headers: headers(ownerKey), cache: "no-store" });
+  const response = await readOwnerPanel(resolveWorkerBaseUrl() + PATH, headers(ownerKey));
   if (response.status === 401) throw new Error("Unauthorized");
   const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
   if (!response.ok || !payload) throw new Error(String(payload?.error ?? "Could not load picture cards."));
@@ -38,7 +39,7 @@ export async function savePictureCards(
   ownerKey: string,
   settings: { mode: PictureCardMode; kinds: PictureCardSettings["kinds"] },
 ): Promise<string> {
-  const response = await fetch(resolveWorkerBaseUrl() + PATH, { method: "POST", headers: headers(ownerKey), body: JSON.stringify({ settings }) });
+  const response = await saveOwnerPanel(resolveWorkerBaseUrl() + PATH, headers(ownerKey), { settings });
   const payload = (await response.json().catch(() => null)) as { change?: string; error?: string } | null;
   if (!response.ok) throw new Error(payload?.error ?? "Could not save.");
   return payload?.change ?? "Saved.";

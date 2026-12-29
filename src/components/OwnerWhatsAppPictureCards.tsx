@@ -78,6 +78,24 @@ export function OwnerWhatsAppPictureCards({ ownerKey }: { ownerKey: string }) {
         </p>
       </div>
 
+      {/* At the top: at the foot of the panel the owner saw only locked buttons (29 Dec 2026). */}
+      {!report && !status ? <p role="status" data-panel-loading className="text-sm text-white/80">Loading your settings…</p> : null}
+      {!report && status ? (
+        <div data-panel-load-failed className="space-y-2 rounded-lg border border-[#e0b44c] bg-[#fff4d6] p-3">
+          <p role="alert" className="text-sm font-semibold text-[#5c3d00]">{status}</p>
+          <button
+            type="button"
+            onClick={() => {
+              setStatus("");
+              load().catch((error) => setStatus(error instanceof Error ? error.message : "Could not load picture cards."));
+            }}
+            className="min-h-11 rounded-lg border border-[#5c3d00] bg-white px-4 text-sm font-bold text-[#5c3d00]"
+          >
+            Try again
+          </button>
+        </div>
+      ) : null}
+
       {/* Buttons, not radio inputs inside a disabled fieldset: on iPhone Safari a fieldset that starts
           disabled (while loading) can leave its radios untappable after it is enabled (owner, 20 Dec 2026). */}
       <div role="radiogroup" aria-label="Picture cards" className="grid gap-2 sm:grid-cols-3">
@@ -112,19 +130,6 @@ export function OwnerWhatsAppPictureCards({ ownerKey }: { ownerKey: string }) {
           );
         })}
       </div>
-      {!report && !status ? <p className="text-xs text-white/60">Loading…</p> : null}
-      {!report && status ? (
-        <button
-          type="button"
-          onClick={() => {
-            setStatus("");
-            load().catch((error) => setStatus(error instanceof Error ? error.message : "Could not load picture cards."));
-          }}
-          className="min-h-11 rounded-lg border border-white/25 px-4 text-sm font-semibold text-white"
-        >
-          Try again
-        </button>
-      ) : null}
       {report && !report.ownerReady ? (
         <p className="rounded-lg border border-[#e0b44c] bg-[#fff4d6] px-3 py-2 text-xs font-semibold text-[#5c3d00]">
           Your verified owner mobile isn’t set on the server yet, so “Owner only” would reach nobody. Add it as the GitHub secret OWNER_APPROVAL_WHATSAPP; the next Worker deploy sets it.
@@ -168,7 +173,7 @@ export function OwnerWhatsAppPictureCards({ ownerKey }: { ownerKey: string }) {
         </button>
         {dirty ? <span className="text-xs text-white/65">Not saved yet</span> : null}
       </div>
-      {status ? <p role="status" className="rounded-lg bg-white/10 px-3 py-2 text-sm text-white">{status}</p> : null}
+      {report && status ? <p role="status" className="rounded-lg bg-white/10 px-3 py-2 text-sm text-white">{status}</p> : null}
 
       {report?.audit.length ? (
         <details className="text-xs text-white/70">

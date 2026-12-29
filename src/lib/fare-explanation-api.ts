@@ -1,3 +1,4 @@
+import { readOwnerPanel, saveOwnerPanel } from "@/lib/owner-panel-fetch";
 import { resolveWorkerBaseUrl } from "@/lib/worker-api";
 import { parseFareExplanationSettings, type FareExplanationSettings } from "../../shared/fare-explanation-settings";
 
@@ -14,7 +15,7 @@ function headers(ownerKey: string): HeadersInit {
 }
 
 export async function fetchFareExplanation(ownerKey: string): Promise<FareExplanationReport> {
-  const response = await fetch(resolveWorkerBaseUrl() + PATH, { headers: headers(ownerKey), cache: "no-store" });
+  const response = await readOwnerPanel(resolveWorkerBaseUrl() + PATH, headers(ownerKey));
   if (response.status === 401) throw new Error("Unauthorized");
   const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
   if (!response.ok || !payload) throw new Error(String(payload?.error ?? "Could not load the fare explanation switches."));
@@ -26,7 +27,7 @@ export async function fetchFareExplanation(ownerKey: string): Promise<FareExplan
 }
 
 export async function saveFareExplanation(ownerKey: string, settings: Pick<FareExplanationSettings, "whatsapp" | "email" | "phone" | "whenAbove" | "dublin">): Promise<string> {
-  const response = await fetch(resolveWorkerBaseUrl() + PATH, { method: "POST", headers: headers(ownerKey), body: JSON.stringify({ settings }) });
+  const response = await saveOwnerPanel(resolveWorkerBaseUrl() + PATH, headers(ownerKey), { settings });
   const payload = (await response.json().catch(() => null)) as { change?: string; error?: string } | null;
   if (!response.ok) throw new Error(payload?.error ?? "Could not save.");
   return payload?.change === "No change" ? "No change." : `Saved. ${payload?.change ?? ""}`.trim();

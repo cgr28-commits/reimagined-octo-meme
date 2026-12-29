@@ -95,6 +95,24 @@ export function OwnerFareExplanation({ ownerKey }: { ownerKey: string }) {
         </p>
       </div>
 
+      {/* At the top: at the foot of the panel the owner saw only locked buttons (29 Dec 2026). */}
+      {!report && !status ? <p role="status" data-panel-loading className="text-sm text-white/80">Loading your settings…</p> : null}
+      {!report && status ? (
+        <div data-panel-load-failed className="space-y-2 rounded-lg border border-[#e0b44c] bg-[#fff4d6] p-3">
+          <p role="alert" className="text-sm font-semibold text-[#5c3d00]">{status}</p>
+          <button
+            type="button"
+            onClick={() => {
+              setStatus("");
+              load().catch((error) => setStatus(error instanceof Error ? error.message : "Could not load the fare explanation switches."));
+            }}
+            className="min-h-11 rounded-lg border border-[#5c3d00] bg-white px-4 text-sm font-bold text-[#5c3d00]"
+          >
+            Try again
+          </button>
+        </div>
+      ) : null}
+
       {CHANNELS.map(({ channel, label, help, modes }) => (
         <div key={channel} className="space-y-2">
           <p className="text-sm font-bold text-white">{label}</p>
@@ -174,19 +192,6 @@ export function OwnerFareExplanation({ ownerKey }: { ownerKey: string }) {
         </div>
       </div>
 
-      {!report && !status ? <p className="text-xs text-white/60">Loading…</p> : null}
-      {!report && status ? (
-        <button
-          type="button"
-          onClick={() => {
-            setStatus("");
-            load().catch((error) => setStatus(error instanceof Error ? error.message : "Could not load the fare explanation switches."));
-          }}
-          className="min-h-11 rounded-lg border border-white/25 px-4 text-sm font-semibold text-white"
-        >
-          Try again
-        </button>
-      ) : null}
       {report && !report.ownerReady && draft.whatsapp === "owner" ? (
         <p className="rounded-lg border border-[#e0b44c] bg-[#fff4d6] px-3 py-2 text-xs font-semibold text-[#5c3d00]">
           Your verified owner mobile isn’t set on the server yet, so “Owner only” would reach nobody.
@@ -199,7 +204,7 @@ export function OwnerFareExplanation({ ownerKey }: { ownerKey: string }) {
         </button>
         {dirty ? <span className="text-xs text-white/65">Not saved yet</span> : null}
       </div>
-      {status ? <p role="status" className="rounded-lg bg-white/10 px-3 py-2 text-sm text-white">{status}</p> : null}
+      {report && status ? <p role="status" className="rounded-lg bg-white/10 px-3 py-2 text-sm text-white">{status}</p> : null}
 
       {report?.audit.length ? (
         <details className="text-xs text-white/70">
