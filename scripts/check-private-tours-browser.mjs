@@ -117,6 +117,8 @@ async function run(size) {
   assert.deepEqual([first.pickupZoneId, first.dropoffZoneId, first.separateFinish, first.dropoffNote, first.luggage.large], ['bfs', 'belfast-centre', true, OTHER_HOTEL, 2]);
   assert.deepEqual(first.flights, { arrival: { number: 'ZZ123', time: '09:00' } });
   assert.ok(!/staging/i.test(await page.locator('.pt-ok').innerText()));
+  // The customer must actually see the confirmation, not be left lower down the page.
+  await page.waitForFunction(() => { const r = document.querySelector('.pt-ok').getBoundingClientRect(); return r.top >= 60 && r.top < innerHeight / 2; }, null, { timeout: 5000 });
   await shot('request-received');
 
   // 5. Changing the airport clears the old flight, at either end, including through "same as pick-up" and a cruise.
