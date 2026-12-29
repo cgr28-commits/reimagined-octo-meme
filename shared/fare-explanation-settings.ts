@@ -12,10 +12,16 @@ export type FareExplanationSettings = {
   whatsapp: FareExplanationMode;
   email: "off" | "on";
   phone: "off" | "on";
+  /**
+   * What to do with the meter figure when our fixed fare is above it. "show" is the owner's decision
+   * of 29 Dec 2026 (a fair comparison whichever is higher). "omit" leaves the figure out in that
+   * case only: the fixed price and the four points still go, and nothing is said about a meter.
+   */
+  whenAbove: "show" | "omit";
   updatedAt: string | null;
 };
 
-export const FARE_EXPLANATION_OFF: FareExplanationSettings = { whatsapp: "off", email: "off", phone: "off", updatedAt: null };
+export const FARE_EXPLANATION_OFF: FareExplanationSettings = { whatsapp: "off", email: "off", phone: "off", whenAbove: "show", updatedAt: null };
 
 /** Anything unreadable is off. */
 export function parseFareExplanationSettings(raw: unknown): FareExplanationSettings {
@@ -26,6 +32,7 @@ export function parseFareExplanationSettings(raw: unknown): FareExplanationSetti
     whatsapp: value.whatsapp === "owner" ? "owner" : onOff(value.whatsapp),
     email: onOff(value.email),
     phone: onOff(value.phone),
+    whenAbove: value.whenAbove === "omit" ? "omit" : "show",
     updatedAt: typeof value.updatedAt === "string" ? value.updatedAt : null,
   };
 }

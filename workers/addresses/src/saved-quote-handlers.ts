@@ -654,11 +654,12 @@ export async function savedQuoteFareExplanation(
   try {
     const held = activeSavedQuoteHeldPrice(record, now);
     if (!held) return null;
-    if ((await readFareExplanationSettings(env.TRACKING_STORE)).email !== "on") return null;
+    const settings = await readFareExplanationSettings(env.TRACKING_STORE);
+    if (settings.email !== "on") return null;
     const quote = await getQuickQuote(env.TRACKING_STORE, held.quickQuoteId);
     // Only for the price this email shows: never a figure for another amount.
     if (!quote || !isFestiveQuotation(quote.journey) || Math.abs(quote.quotedAmount - held.amount) > 0.004) return null;
-    const clarity = explainQuickQuote(quote, "festive_quotation", now);
+    const clarity = explainQuickQuote(quote, "festive_quotation", { whenAbove: settings.whenAbove, now });
     return clarity ? buildFareExplanationEmailSection(clarity) : null;
   } catch (err) {
     console.warn("[saved-quote] fare explanation left out", err instanceof Error ? err.message : err);

@@ -284,6 +284,32 @@ async function main() {
     assert.deepEqual(Object.keys(record.fareParts!).filter((k) => /charge|base|positioning/i.test(k)), []);
   });
 
+  await check("our fare above the meter figure: shown by default (owner's decision), or left out by his switch, in every channel", async () => {
+    const christmas = nextFestive("12-25");
+    const run = async (whenAbove: "show" | "omit") => {
+      const env = await channelEnv({ whatsapp: "on", phone: "on", whenAbove }, { holidayRate: 1 });
+      const [, note] = await firstQuotation(env, alex.whatsappId, toBfs(alex.address, christmas, "10:00"));
+      const { reply } = await quoteThenObjection(env, casey.whatsappId, toBfs(alex.address)); // £46, above the estimate even after the offer
+      const newry = await firstQuotation(env, taylor.whatsappId, toBfs(taylor.address, christmas, "10:00"));
+      const voice = await handleVoiceQuote(
+        new Request("https://internal.invalid/voice/quote", { method: "POST", body: JSON.stringify({ pickup: alex.address, dropoff: "Belfast International Airport", date: christmas, time: "10:00", passengers: 2, suitcases: 2 }) }),
+        env as never,
+      );
+      return { note: note!.body, reply: reply[0]!.body, newry: newry[1]!.body, voice: (await voice.json()) as Record<string, string> };
+    };
+    const [shown, left] = [await run("show"), await run("omit")];
+    for (const text of [shown.note, shown.reply]) assert.match(text, /maximum-meter fare is around/);
+    assert.match(String(shown.voice.priceObjectionSay), /meter fare/);
+    for (const text of [left.note, left.reply, left.voice.priceObjectionSay!, left.voice.say!]) {
+      assert.doesNotMatch(text, /meter|Rate \d|Illustration|comparison/i, "nothing at all about a meter, not even the illustration");
+      assert.match(text, /collection is guaranteed/);
+    }
+    assert.match(left.reply, OFFER);
+    // Where the fare is inside the estimate, the switch changes nothing.
+    assert.equal(left.newry, shown.newry);
+    assert.match(left.newry, /maximum-meter fare is around/);
+  });
+
   await check("Owner only: the owner's mobile gets it, customers get today's messages", async () => {
     const env = await channelEnv({ whatsapp: "owner" });
     const owner = OWNER_PHONE.replace(/\s/g, "").replace(/^0/, "44");
@@ -374,7 +400,7 @@ async function main() {
         new Request("https://internal.invalid/voice/quote", { method: "POST", body: JSON.stringify({ pickup: alex.address, dropoff: "Belfast International Airport", date, time: "10:00", passengers: 2, suitcases: 2, ...extra }) }),
         env as never,
       );
-      const body = (await response.json()) as Record<string, any>;
+      const body = (await response.json()) as { ok: boolean; say: string; priceGbp: number; priceObjectionSay: string };
       assert.equal(body.ok, true, JSON.stringify(body));
       return body;
     };
@@ -399,16 +425,17 @@ async function main() {
     const store = memoryKv();
     const sent = outbox.length;
     const post = (settings: unknown) => handleOwnerFareExplanation(new Request("https://internal.invalid/owner/whatsapp-centre/fare-explanation", { method: "POST", body: JSON.stringify({ settings }) }), { TRACKING_STORE: store });
-    assert.equal((await post({ whatsapp: "everyone", email: "on", phone: "on" })).status, 400);
+    assert.equal((await post({ whatsapp: "everyone", email: "on", phone: "on", whenAbove: "show" })).status, 400);
     assert.equal((await post({ whatsapp: "owner", email: "off" })).status, 400);
-    assert.equal(((await (await post({ whatsapp: "owner", email: "off", phone: "off" })).json()) as { change: string }).change, "WhatsApp: Off → Owner only");
+    assert.equal(((await (await post({ whatsapp: "owner", email: "off", phone: "off", whenAbove: "show" })).json()) as { change: string }).change, "WhatsApp: Off → Owner only");
     const saved = await saveFareExplanationSettings(store, { whatsapp: "on", email: "on", phone: "off" });
     assert.equal(saved.change, "WhatsApp: Owner only → On; Quote saved email: Off → On");
     assert.equal((await saveFareExplanationSettings(store, { whatsapp: "on", email: "on", phone: "off" })).change, "No change");
-    const report = (await (await handleOwnerFareExplanation(new Request("https://internal.invalid/x"), { TRACKING_STORE: store, OWNER_APPROVAL_WHATSAPP: OWNER_PHONE })).json()) as Record<string, any>;
+    assert.equal((await saveFareExplanationSettings(store, { whatsapp: "on", email: "on", phone: "off", whenAbove: "omit" })).change, "Meter figure when our fare is higher: left out");
+    const report = (await (await handleOwnerFareExplanation(new Request("https://internal.invalid/x"), { TRACKING_STORE: store, OWNER_APPROVAL_WHATSAPP: OWNER_PHONE })).json()) as { settings: { whatsapp: string }; ownerReady: boolean; audit: unknown[] };
     assert.equal(report.settings.whatsapp, "on");
     assert.equal(report.ownerReady, true);
-    assert.equal(report.audit.length, 2);
+    assert.equal(report.audit.length, 3);
     assert.doesNotMatch(JSON.stringify(report), /07700/, "the owner's number is never sent to the page");
     assert.equal(outbox.length, sent);
     const index = readFileSync("workers/addresses/src/index.ts", "utf8");

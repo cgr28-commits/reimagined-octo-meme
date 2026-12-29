@@ -249,9 +249,10 @@ export async function handleVoiceQuote(request: Request, env: Env): Promise<Resp
   };
   await store.put(memoKey(priced.record.id), JSON.stringify(memo), { expirationTtl: MEMO_TTL_SECONDS });
   // Fare explanation (#1390; off unless the owner switched it on). Off: the reply is exactly as before.
-  const explaining = (await readFareExplanationSettings(store)).phone === "on";
-  const objection = explaining ? explainQuickQuote(priced.record, "price_objection") : null;
-  const festive = explaining && isFestiveQuotation(priced.record.journey) ? explainQuickQuote(priced.record, "festive_quotation") : null;
+  const settings = await readFareExplanationSettings(store);
+  const explaining = settings.phone === "on" ? { whenAbove: settings.whenAbove } : null;
+  const objection = explaining ? explainQuickQuote(priced.record, "price_objection", explaining) : null;
+  const festive = explaining && isFestiveQuotation(priced.record.journey) ? explainQuickQuote(priced.record, "festive_quotation", explaining) : null;
   return reply({
     ok: true,
     quoteId: priced.record.id,

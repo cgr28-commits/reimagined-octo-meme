@@ -9,8 +9,8 @@ import { useEffect, useState } from "react";
 import type { FareExplanationMode, FareExplanationSettings } from "../../shared/fare-explanation-settings";
 import { fetchFareExplanation, saveFareExplanation, type FareExplanationReport } from "@/lib/fare-explanation-api";
 
-type Draft = Pick<FareExplanationSettings, "whatsapp" | "email" | "phone">;
-type Channel = keyof Draft;
+type Draft = Pick<FareExplanationSettings, "whatsapp" | "email" | "phone" | "whenAbove">;
+type Channel = "whatsapp" | "email" | "phone";
 
 const CHANNELS: { channel: Channel; label: string; help: string; modes: { mode: FareExplanationMode; label: string }[] }[] = [
   {
@@ -50,7 +50,7 @@ function when(iso: string): string {
 
 export function OwnerFareExplanation({ ownerKey }: { ownerKey: string }) {
   const [report, setReport] = useState<FareExplanationReport | null>(null);
-  const [draft, setDraft] = useState<Draft>({ whatsapp: "off", email: "off", phone: "off" });
+  const [draft, setDraft] = useState<Draft>({ whatsapp: "off", email: "off", phone: "off", whenAbove: "show" });
   const [confirmOn, setConfirmOn] = useState(false);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
@@ -58,7 +58,7 @@ export function OwnerFareExplanation({ ownerKey }: { ownerKey: string }) {
   async function load() {
     const next = await fetchFareExplanation(ownerKey);
     setReport(next);
-    setDraft({ whatsapp: next.settings.whatsapp, email: next.settings.email, phone: next.settings.phone });
+    setDraft({ whatsapp: next.settings.whatsapp, email: next.settings.email, phone: next.settings.phone, whenAbove: next.settings.whenAbove });
   }
   useEffect(() => {
     load().catch((error) => setStatus(error instanceof Error ? error.message : "Could not load the fare explanation switches."));
@@ -67,6 +67,7 @@ export function OwnerFareExplanation({ ownerKey }: { ownerKey: string }) {
 
   const changed = report ? CHANNELS.filter(({ channel }) => report.settings[channel] !== draft[channel]) : [];
   const turningOn = changed.some(({ channel }) => draft[channel] === "on");
+  const dirty = Boolean(report) && (changed.length > 0 || report?.settings.whenAbove !== draft.whenAbove);
 
   async function save() {
     if (turningOn && !confirmOn) {
@@ -124,6 +125,26 @@ export function OwnerFareExplanation({ ownerKey }: { ownerKey: string }) {
         </div>
       ))}
 
+      <label className="flex min-h-11 items-start gap-3 rounded-lg border border-white/20 p-3 text-sm text-white">
+        <input
+          type="checkbox"
+          data-fare-explanation-when-above
+          className="mt-0.5 h-5 w-5 flex-none accent-[#2FBF4A]"
+          disabled={!report || busy}
+          checked={draft.whenAbove === "omit"}
+          onChange={(event) => {
+            setStatus("");
+            setDraft({ ...draft, whenAbove: event.target.checked ? "omit" : "show" });
+          }}
+        />
+        <span>
+          <span className="block font-bold">Leave the meter figure out when your fare is higher</span>
+          <span className="mt-1 block text-xs text-white/65">
+            Unticked: customers see the estimate even when it is below your price, which is most short journeys. Ticked: in those cases they get your fixed price and the four points only.
+          </span>
+        </span>
+      </label>
+
       {!report && !status ? <p className="text-xs text-white/60">Loading…</p> : null}
       {!report && status ? (
         <button
@@ -144,10 +165,10 @@ export function OwnerFareExplanation({ ownerKey }: { ownerKey: string }) {
       ) : null}
 
       <div className="flex flex-wrap items-center gap-2">
-        <button type="button" disabled={!report || busy || !changed.length} onClick={() => void save()} className="min-h-11 rounded-lg bg-[#2FBF4A] px-4 text-sm font-bold text-[#071C38] disabled:opacity-50">
+        <button type="button" disabled={!report || busy || !dirty} onClick={() => void save()} className="min-h-11 rounded-lg bg-[#2FBF4A] px-4 text-sm font-bold text-[#071C38] disabled:opacity-50">
           {confirmOn ? "Tap again to turn on for customers" : "Save"}
         </button>
-        {changed.length ? <span className="text-xs text-white/65">Not saved yet</span> : null}
+        {dirty ? <span className="text-xs text-white/65">Not saved yet</span> : null}
       </div>
       {status ? <p role="status" className="rounded-lg bg-white/10 px-3 py-2 text-sm text-white">{status}</p> : null}
 

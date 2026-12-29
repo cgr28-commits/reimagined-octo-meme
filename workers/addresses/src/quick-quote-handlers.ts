@@ -314,10 +314,8 @@ export async function createPricedQuickQuote(
   // A short hold (e.g. 2 hours) is spelt out, so the customer knows to pay in time.
   const shortHold = record.expiresAt != null && Date.parse(record.expiresAt) - Date.now() <= 12 * 60 * 60 * 1000;
   // Owner's own Quick Quote for a festive date, WhatsApp switch fully on: the same note the assistant sends.
-  const festiveClarity =
-    meta.createdByOwner && fareParts && isFestiveQuotation(record.journey) && (await readFareExplanationSettings(env.TRACKING_STORE)).whatsapp === "on"
-      ? explainQuickQuote(record, "festive_quotation")
-      : null;
+  const explaining = meta.createdByOwner && fareParts && isFestiveQuotation(record.journey) ? await readFareExplanationSettings(env.TRACKING_STORE) : null;
+  const festiveClarity = explaining?.whatsapp === "on" ? explainQuickQuote(record, "festive_quotation", { whenAbove: explaining.whenAbove }) : null;
   const whatsappReply = buildQuickQuoteWhatsAppReply({
     ...(festiveClarity ? { fareNote: buildFestiveQuotationNote(festiveClarity) } : {}),
     journey: record.journey,

@@ -1305,8 +1305,8 @@ async function handleInboundMessage(
   }
 
   // "Any discount?", "cheaper elsewhere": not the 5% offer's trigger, so the fare is explained without one.
-  if (decision.action === "answer" && decision.ai?.priceObjection && (await fareExplanationOnFor(env, store, phone))) {
-    explainedReply = await explainQuotedFare(store, conversation);
+  if (decision.action === "answer" && decision.ai?.priceObjection) {
+    explainedReply = await explainQuotedFare(store, conversation, await fareExplanationFor(env, store, phone));
   }
 
   if (decision.action === "answer" && !explainedReply) {
@@ -1350,8 +1350,9 @@ async function handleInboundMessage(
       // The same offer, price, link and trigger; with the switch on, the fare is explained beside it.
       // Already explained under this quotation (a festive date): the offer goes in its usual words.
       const explainedAlready = conversation.fareExplainedFor != null && quickQuoteIdFromUrl(previousQuoteUrl) === conversation.fareExplainedFor;
-      if (!explainedAlready && (await fareExplanationOnFor(env, store, phone))) {
-        const clarity = explainQuickQuote(offer.record, "price_objection");
+      const explaining = explainedAlready ? null : await fareExplanationFor(env, store, phone);
+      if (explaining) {
+        const clarity = explainQuickQuote(offer.record, "price_objection", explaining);
         if (clarity) {
           explainedReply = {
             body: buildPriceObjectionText(clarity, {
@@ -1386,7 +1387,7 @@ async function handleInboundMessage(
     } else {
       text = buildWhatsAppPriceValueReply(conversation.draft);
       buttons = WHATSAPP_QUOTED_BUTTONS;
-      if (await fareExplanationOnFor(env, store, phone)) explainedReply = await explainQuotedFare(store, conversation);
+      explainedReply = await explainQuotedFare(store, conversation, await fareExplanationFor(env, store, phone));
     }
   }
 
@@ -1527,8 +1528,9 @@ async function handleInboundMessage(
           airportCode: priced.record.journey.airportCode ?? null,
           requestOnly: availability.requestOnly,
         });
-        if (isFestiveQuotation(pricedJourney) && (await fareExplanationOnFor(env, store, phone))) {
-          const clarity = explainQuickQuote(priced.record, "festive_quotation");
+        const explaining = isFestiveQuotation(pricedJourney) ? await fareExplanationFor(env, store, phone) : null;
+        if (explaining) {
+          const clarity = explainQuickQuote(priced.record, "festive_quotation", explaining);
           if (clarity) {
             festiveNote = {
               body: buildFestiveQuotationNote(clarity),
@@ -1614,8 +1616,10 @@ async function handleInboundMessage(
 /** A message whose action is booking the quotation. Without a link it is plain text. */
 type BookNowMessage = { body: string; bookingUrl?: string; linkHours?: number };
 
-async function fareExplanationOnFor(env: WhatsAppEnv, store: KVNamespace, phone: string): Promise<boolean> {
-  return fareExplanationAllowedOnWhatsApp(await readFareExplanationSettings(store), phone, env.OWNER_APPROVAL_WHATSAPP);
+/** How to explain the fare to this customer, or null while the owner's WhatsApp switch does not cover them. */
+async function fareExplanationFor(env: WhatsAppEnv, store: KVNamespace, phone: string): Promise<{ whenAbove: "show" | "omit" } | null> {
+  const settings = await readFareExplanationSettings(store);
+  return fareExplanationAllowedOnWhatsApp(settings, phone, env.OWNER_APPROVAL_WHATSAPP) ? { whenAbove: settings.whenAbove } : null;
 }
 
 /** The Quick Quote id in one of our own booking links ("/book-quote/?id=…"). */
@@ -1632,11 +1636,15 @@ function quickQuoteIdFromUrl(url: string | undefined): string | null {
  * link. Undefined when there is nothing to explain: two one-way prices, an expired or changed
  * quotation, or one already explained in this chat. The usual reply then goes instead.
  */
-async function explainQuotedFare(store: KVNamespace, conversation: WhatsAppConversation): Promise<BookNowMessage | undefined> {
+async function explainQuotedFare(
+  store: KVNamespace,
+  conversation: WhatsAppConversation,
+  explaining: { whenAbove: "show" | "omit" } | null,
+): Promise<BookNowMessage | undefined> {
   const id = quickQuoteIdFromUrl(conversation.lastQuoteUrl);
-  if (!id || conversation.splitQuote || conversation.fareExplainedFor === id) return undefined;
+  if (!explaining || !id || conversation.splitQuote || conversation.fareExplainedFor === id) return undefined;
   const record = await getQuickQuote(store, id).catch(() => null);
-  const clarity = record ? explainQuickQuote(record, "price_objection") : null;
+  const clarity = record ? explainQuickQuote(record, "price_objection", explaining) : null;
   if (!record || !clarity) return undefined;
   conversation.fareExplainedFor = id;
   const hoursLeft = record.expiresAt ? Math.floor((Date.parse(record.expiresAt) - Date.now()) / 3_600_000) : undefined;

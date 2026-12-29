@@ -67,7 +67,7 @@ export function memoryKv(): KVNamespace & { data: Map<string, string> } {
 }
 
 /** What WhatsApp would have been asked to send, newest last. */
-export type SentMessage = { to: string; type: string; body: string; footer?: string; button?: string; url?: string; header?: boolean; raw: Record<string, any> };
+export type SentMessage = { to: string; type: string; body: string; footer?: string; button?: string; url?: string; header?: boolean; raw: Record<string, unknown> };
 export const outbox: SentMessage[] = [];
 /** Next answers from WhatsApp: a status refuses, "network" gives no answer. Empty: accepted. */
 export const whatsAppAnswers: Array<number | "network"> = [];
@@ -96,11 +96,16 @@ export function installOutsideStandIns(): void {
       const answer = whatsAppAnswers.shift();
       if (answer === "network") throw new Error("socket closed");
       if (typeof answer === "number") return json({ error: { message: "refused" } }, answer);
-      const raw = JSON.parse(init.body) as Record<string, any>;
-      const interactive = raw.interactive ?? {};
+      const raw = JSON.parse(init.body) as {
+        to: string;
+        type: string;
+        text?: { body?: string };
+        interactive?: { type: string; header?: unknown; body?: { text?: string }; footer?: { text?: string }; action?: { parameters?: { display_text?: string; url?: string } } };
+      };
+      const interactive: Partial<NonNullable<typeof raw.interactive>> = raw.interactive ?? {};
       outbox.push({
         to: raw.to,
-        type: raw.type === "interactive" ? interactive.type : raw.type,
+        type: raw.type === "interactive" ? interactive.type ?? "" : raw.type,
         body: raw.text?.body ?? interactive.body?.text ?? "",
         footer: interactive.footer?.text,
         button: interactive.action?.parameters?.display_text,
@@ -114,7 +119,7 @@ export function installOutsideStandIns(): void {
   }) as typeof fetch;
 }
 
-export type Channels = Partial<Pick<FareExplanationSettings, "whatsapp" | "email" | "phone">>;
+export type Channels = Partial<Pick<FareExplanationSettings, "whatsapp" | "email" | "phone" | "whenAbove">>;
 
 /** The calculator re-reads the owner's settings every 10 seconds: each new set-up starts after that. */
 const realNow = Date.now.bind(Date);
@@ -122,7 +127,7 @@ let clockOffsetMs = 0;
 Date.now = () => realNow() + clockOffsetMs;
 
 /** The Worker's storage with the owner's pricing (drive-to-pickup charge optional) and the given switches. */
-export async function channelEnv(channels: Channels, options: { driveCharge?: boolean; card?: "on" | "off" } = {}) {
+export async function channelEnv(channels: Channels, options: { driveCharge?: boolean; card?: "on" | "off"; /** 1 = double, the owner's holiday rule of 18 Dec 2026. */ holidayRate?: number } = {}) {
   clockOffsetMs += 11_000;
   const store = memoryKv();
   const pricing: OwnerPricingSettings = structuredClone(defaultOwnerPricingSettings());
@@ -134,6 +139,11 @@ export async function channelEnv(channels: Channels, options: { driveCharge?: bo
     positioningA2aFreeMiles: 30,
     positioningA2aRatePerMileGbp: 0.25,
   });
+  if (options.holidayRate != null) {
+    pricing.specialDateFares = [["Christmas Eve", "12-24"], ["Christmas Day", "12-25"], ["New Year's Eve", "12-31"], ["New Year's Day", "01-01"]].map(([name, day]) => ({
+      name: name!, enabled: true, start: `2026-${day}T00:00`, end: `2026-${day}T23:59`, annual: true, direction: "all" as const, venue: "", rate: options.holidayRate!,
+    }));
+  }
   await saveOwnerPricingSettings(store, pricing);
   if (Object.keys(channels).length) {
     await store.put(FARE_EXPLANATION_SETTINGS_KEY, JSON.stringify({ whatsapp: "off", email: "off", phone: "off", ...channels }));

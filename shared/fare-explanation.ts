@@ -70,7 +70,12 @@ export function positioningRecord(record: QuickQuoteRecord): QuotePositioningRec
  * its price. WhatsApp quotations, Olivia's quotations and the held price in the "Quote saved" email
  * are all Quick Quotes, so every channel states the same figures for the same quotation.
  */
-export function explainQuickQuote(record: QuickQuoteRecord, trigger: QuoteValueTrigger, now: Date = new Date()): QuoteClarity | null {
+export function explainQuickQuote(
+  record: QuickQuoteRecord,
+  trigger: QuoteValueTrigger,
+  options: { whenAbove?: "show" | "omit"; now?: Date } = {},
+): QuoteClarity | null {
+  const now = options.now ?? new Date();
   const j = record.journey;
   const parts = record.pricingSource === "website-pricing-engine" ? record.fareParts ?? null : null;
   const bookable = (record.status === "open" || record.status === "checkout_created") && !isQuickQuoteExpired(record);
@@ -95,6 +100,7 @@ export function explainQuickQuote(record: QuickQuoteRecord, trigger: QuoteValueT
     // The calculator prices both journeys of a return on this one road distance.
     returnIsOutboundReversed: parts != null,
     positioning: positioningRecord(record),
+    comparisonWhenFixedAbove: options.whenAbove ?? "show",
     now,
   });
 }

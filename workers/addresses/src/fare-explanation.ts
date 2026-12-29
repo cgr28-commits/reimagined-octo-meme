@@ -2,7 +2,7 @@
  * Owner switches for the fare explanation (#1390), and the figures kept with a quotation for it.
  *
  *   GET  /owner/whatsapp-centre/fare-explanation   settings, whether the owner mobile is set, recent changes
- *   POST /owner/whatsapp-centre/fare-explanation   save { settings: { whatsapp, email, phone } }
+ *   POST /owner/whatsapp-centre/fare-explanation   save { settings: { whatsapp, email, phone, whenAbove } }
  *
  * Owner key only (checked in index.ts). Saving never sends anything. Settings that cannot be read
  * count as off, so a storage problem can only mean today's messages.
@@ -68,10 +68,11 @@ const MODE_NAMES = { off: "Off", owner: "Owner only", on: "On" } as const;
 const CHANNEL_NAMES = { whatsapp: "WhatsApp", email: "Quote saved email", phone: "Phone (Olivia)" } as const;
 
 function describeChange(before: FareExplanationSettings, after: FareExplanationSettings): string {
-  return (["whatsapp", "email", "phone"] as const)
+  const changes = (["whatsapp", "email", "phone"] as const)
     .filter((channel) => before[channel] !== after[channel])
-    .map((channel) => `${CHANNEL_NAMES[channel]}: ${MODE_NAMES[before[channel]]} → ${MODE_NAMES[after[channel]]}`)
-    .join("; ") || "No change";
+    .map((channel) => `${CHANNEL_NAMES[channel]}: ${MODE_NAMES[before[channel]]} → ${MODE_NAMES[after[channel]]}`);
+  if (before.whenAbove !== after.whenAbove) changes.push(`Meter figure when our fare is higher: ${after.whenAbove === "omit" ? "left out" : "shown"}`);
+  return changes.join("; ") || "No change";
 }
 
 async function readAudit(store: KVNamespace): Promise<FareExplanationAuditEntry[]> {
@@ -105,8 +106,8 @@ export async function handleOwnerFareExplanation(
   if (request.method === "POST") {
     const body = (await request.json().catch(() => null)) as { settings?: Record<string, unknown> } | null;
     const s = body?.settings;
-    const valid = s && ["off", "owner", "on"].includes(String(s.whatsapp)) && ["off", "on"].includes(String(s.email)) && ["off", "on"].includes(String(s.phone));
-    if (!valid) return Response.json({ error: "Choose a setting for WhatsApp, email and phone" }, { status: 400, headers });
+    const valid = s && ["off", "owner", "on"].includes(String(s.whatsapp)) && ["off", "on"].includes(String(s.email)) && ["off", "on"].includes(String(s.phone)) && ["show", "omit"].includes(String(s.whenAbove));
+    if (!valid) return Response.json({ error: "Choose a setting for WhatsApp, email, phone and the meter figure" }, { status: 400, headers });
     const saved = await saveFareExplanationSettings(store, s);
     return Response.json({ ok: true, settings: saved.settings, change: saved.change }, { headers });
   }
