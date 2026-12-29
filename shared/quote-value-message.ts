@@ -551,39 +551,33 @@ export function quoteValueSpokenComparison(message: QuoteValueMessage): string {
 }
 
 /**
- * The shortest spoken form, for a call whose price has just been said: the four points in one
- * sentence, then the estimate with its rate, its waiting, what it leaves out and that it is only an
- * estimate. Across the border it is said to be an illustration, before and after the figure.
+ * The shortest spoken form, for a call whose price has just been said: the meter figure for this
+ * journey's own date and time, then the reassurance in one sentence. Across the border the figure is
+ * said to be an example before it, and not an actual fare after it.
  */
 export function quoteValueSpokenBrief(message: QuoteValueMessage): string {
   const details = message.reassurance.includes(DRIVER_DETAILS_SHORT_NOTICE)
     ? "we send your driver's contact details as soon as they are assigned"
     : "we normally send your driver's contact details 24 hours before";
   const facts = message.comparisonFacts;
-  let estimate = "";
+  let figure = "";
   if (facts && message.comparison.length && facts.scope === "quotation") {
-    const range = facts.lowPounds === facts.highPounds ? `around ${facts.lowPounds} pounds` : `around ${facts.lowPounds} to ${facts.highPounds} pounds`;
+    const range = `around ${facts.lowPounds === facts.highPounds ? facts.lowPounds : `${facts.lowPounds} to ${facts.highPounds}`} pounds${facts.journeys > 1 ? " for both journeys" : ""}`;
     const each = facts.journeys > 1 ? " each way" : "";
-    const waiting = facts.highDelayMinutes > 0 ? `up to ${facts.highDelayMinutes} minutes of extra waiting${each}` : "no extra waiting";
-    const charges =
-      facts.charges === "left_out_in_our_fare"
-        ? "leaves out tolls and airport charges, which our fare includes"
-        : facts.charges === "left_out"
-          ? "leaves out tolls and airport charges"
-          : `includes ${spoken(facts.verifiedCharges ?? "")}`;
-    const crossBorder = facts.basis === "cross_border_illustration";
-    const lead = crossBorder
-      ? "As an illustration only, Northern Ireland meter rates over the whole route would come to"
-      : "For comparison, the legal maximum meter fare in Northern Ireland would be";
-    estimate =
-      `${lead} ${range}${facts.journeys > 1 ? " for both journeys" : ""}. ${facts.tariffSpoken} It allows for ${waiting}, ${charges}, ` +
-      (crossBorder ? "and isn't a real cross-border or Irish meter fare." : "and is only an estimate, not a quote.");
+    const waiting = facts.highDelayMinutes > 0 ? `up to ${facts.highDelayMinutes} minutes' waiting${each}` : "no extra waiting";
+    const charges = facts.charges === "left_out_in_our_fare" || facts.charges === "left_out" ? "before tolls and airport charges" : `including ${spoken(facts.verifiedCharges ?? "")}`;
+    const rate = facts.tariffSpoken.replace(/^That is /, "").replace(/^That covers /, "covering ").replace(/\.$/, "");
+    const basis = `${rate}, with ${waiting}, ${charges}`;
+    figure =
+      facts.basis === "cross_border_illustration"
+        ? `As an example only, Northern Ireland meter rates over the whole route would be ${range}, ${basis}. That isn't an actual Irish or cross-border fare.`
+        : `For your journey, the estimated meter fare is ${range}, ${basis}.`;
   }
   return asSpeech(
     [
-      `We run 24 hours a day, and once your booking is confirmed your collection is guaranteed, ${details}, and your fare stays fixed whatever the traffic.`,
+      figure,
       quoteValueSpokenOutOfArea(message),
-      estimate,
+      `Once your booking is confirmed your collection is guaranteed, day or night, ${details}, and your fare stays fixed whatever the traffic.`,
     ].filter(Boolean).join(" "),
   );
 }

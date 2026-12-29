@@ -80,7 +80,7 @@ async function examples(): Promise<{ list: Example[]; email: string }> {
   const fromDublin = { pickupAddress: DUB, dropoffAddress: CITY_HALL, airportCode: "DUB" as const, fromAirport: true, outboundDate: weekday, outboundTime: "09:30" };
   add("6-dublin-as-it-will-go", "Belfast to Dublin Airport, “any discount?”, Dublin set to “If lower” (the default)", "The fare is above the illustration, so nothing is said about a meter.",
     await objection({ whatsapp: "on" }, alex.whatsappId, { ...toDublin, outboundDate: weekday, outboundTime: "09:30" }, "Any discount?"));
-  add("6a-belfast-to-dublin", "Belfast to Dublin Airport, New Year's Day, Dublin set to “Always”", "The illustration at Northern Ireland rates over the whole route, said not to be a real cross-border fare.",
+  add("6a-belfast-to-dublin", "Belfast to Dublin Airport, New Year's Day, Dublin set to “Always”", "Northern Ireland rates over the whole route, said not to be an actual Irish or cross-border fare.",
     await chat([{ from: "us", messages: await firstQuotation(await envFor({ whatsapp: "on", dublin: "show" }), alex.whatsappId, toDublin) }]));
   add("6b-dublin-to-belfast", "Dublin Airport to Belfast, “any discount?”, Dublin set to “Always”", "The same illustration in the other direction, at the weekday rate.",
     await objection({ whatsapp: "on", dublin: "show" }, casey.whatsappId, fromDublin, "Any discount?"));

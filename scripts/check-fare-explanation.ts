@@ -54,7 +54,14 @@ const pricesIn = (text: string) => text.match(/£\d+(?:\.\d{2})?/g) ?? [];
 const steady = (messages: SentMessage[]) => messages.map((m) => JSON.stringify(m.raw).replace(/id=[a-f0-9]+/g, "id=X"));
 const OFFER = /If you book now, I can give you \*5% off\* — your new price is \*£\d+(?:\.\d{2})?\* \(was £\d+(?:\.\d{2})?\) 🎉/;
 const INSTANT = { basis: "instant", whenAbove: "show", dublin: "show" } as const;
-const EXPLAINED = /Class A\/B maximum-meter fare|Our service runs 24\/7/;
+const EXPLAINED = /Estimated meter fare:|Illustrative NI meter fare:|Our service runs 24\/7/;
+const METER = /meter|Rate \d|illustrat/i;
+/** The distance the figure is worked out on, from the same quotation the customer was sent. */
+const milesOf = (record: QuickQuoteRecord) => {
+  const leg = explainQuickQuote(record, "price_objection", INSTANT)!.comparison!.legs[0]!;
+  assert.ok(leg.ok);
+  return leg.distanceMiles;
+};
 
 async function quoteThenObjection(env: ChannelEnv, phone: string, draft: Parameters<typeof firstQuotation>[2], objection = "that's too expensive") {
   const quotation = await firstQuotation(env, phone, draft);
@@ -131,20 +138,22 @@ async function main() {
     assert.match(m.url!, /\/book-quote\/\?id=[a-f0-9]{24,}/);
     assert.match(m.footer!, /Link valid for 24 hours/);
     assert.ok(m.body.length <= 1024, `${m.body.length} characters`);
-    assert.match(m.body, /^I understand\. /);
+    assert.match(m.body, /^I understand\.\n\n/);
     assert.match(m.body, /Our service runs 24\/7, and once your booking is confirmed your collection is guaranteed, day or night/);
     assert.match(m.body, /driver's contact details 24 hours before pickup/);
-    assert.match(m.body, /fare stays fixed regardless of traffic/);
+    assert.match(m.body, /fare stays fixed whatever the traffic/);
     assert.match(m.body, OFFER);
-    assert.match(m.body, /at Rate 1 \(weekday daytime\)/, "the rate that applies");
-    assert.match(m.body, /assumes 0–30 minutes of extra waiting/);
-    assert.match(m.body, /Illustration only: the weekend and bank-holiday rate \(Rate 3\) would give .*\. It does not apply at your journey time\./);
-    assert.match(m.body, /It is an estimate, not a quote/);
+    const when = `${new Date(`${WEEKDAY}T12:00:00Z`).toLocaleDateString("en-GB", { timeZone: "UTC", weekday: "short", day: "numeric", month: "short" }).replace(",", "")} at 09:30`;
+    assert.match(m.body, /\nEstimated meter fare: \*£\d+–£\d+\*\n/);
+    assert.ok(m.body.includes(`Based on the NI maximum meter tariff for ${when}: Rate 1 (weekday daytime), 0–30 minutes' waiting. Tolls and airport charges are not included`), m.body);
+    assert.doesNotMatch(m.body, /Rate 3|bank.holiday/i, "only the rate that applies");
+    assert.ok(m.body.length <= 650, `short: ${m.body.length}`);
+    // The numbers come first, then the reassurance.
+    assert.ok(m.body.indexOf("new price is") < m.body.indexOf("Estimated meter fare") && m.body.indexOf("Estimated meter fare") < m.body.indexOf("Our service runs"));
     assert.doesNotMatch(m.body, /cheaper|save|beat|guaranteed (?:availability|driver)/i);
     // The guarantee is only ever of a confirmed booking.
     assert.equal(m.body.match(/guarantee/gi)?.length, 1);
-    const miles = Number(m.body.match(/based on ([\d.]+) miles/)![1]);
-    assert.ok(Math.abs(miles - passengerMiles(alex.address, BFS)) < 0.2, "the passenger's own journey");
+    assert.ok(Math.abs(milesOf(await quoteRecordFor(env, m.url!)) - passengerMiles(alex.address, BFS)) < 0.2, "the passenger's own journey");
   });
 
   await check("a return: the two journey amounts come from the calculator and add up to the offered price", async () => {
@@ -155,7 +164,7 @@ async function main() {
     const offered = body.match(/new price is \*(£[\d.]+)\*/)![1]!;
     assert.equal(pence(legs[1]!) + pence(legs[2]!), pence(offered));
     assert.notEqual(legs[1], legs[2], "a day journey and a night journey are not half each");
-    assert.match(body, /on each journey/);
+    assert.match(body, / for both journeys\n.* at 09:30 and .* at 23:30: Rate 1 out and Rate 2 back, 0–30 minutes' waiting each way/);
     assert.ok(body.length <= 1024);
   });
 
@@ -179,7 +188,7 @@ async function main() {
       const first = await customerSays(env as never, alex.whatsappId, "my mate says he can get it cheaper");
       assert.equal(first.length, 1);
       assert.match(first[0]!.body, OFFER);
-      assert.match(first[0]!.body, /Class A\/B maximum-meter fare is around £\d+–£\d+/);
+      assert.match(first[0]!.body, /Estimated meter fare: \*£\d+–£\d+\*/);
       assert.equal(first[0]!.button, "Book now");
       assert.doesNotMatch(first[0]!.body, /£99/);
       answers.push({ action: "too_expensive", reply: "I understand. Your 5% offer link is above if you'd like it.", updates: {} });
@@ -195,7 +204,7 @@ async function main() {
     const env = await channelEnv({ whatsapp: "on" });
     const { quotation, reply } = await quoteThenObjection(env, alex.whatsappId, toBfs(alex.address), "any discount?");
     const record = await quoteRecordFor(env, quotation[0]!.url!);
-    assert.match(reply[0]!.body, new RegExp(`Your fixed fare is \\*${record.quotedAmountLabel}\\*`));
+    assert.match(reply[0]!.body, new RegExp(`Your fixed fare: \\*${record.quotedAmountLabel}\\*`));
     assert.doesNotMatch(reply[0]!.body, /% off/);
     assert.equal(reply[0]!.url, quotation[0]!.url, "the quotation's own link");
     assert.ok(!(await conversationOf(env, alex.whatsappId)).discountOffered);
@@ -209,12 +218,12 @@ async function main() {
     const off = await channelEnv({});
     const on = await channelEnv({ whatsapp: "on" });
     const cases: Array<[Parameters<typeof nextFestive>[0], string, RegExp]> = [
-      ["12-24", "10:00", /at Rate [13]/],
-      ["12-24", "15:00", /at Rate 4 \(Christmas and New Year\)/],
-      ["12-25", "10:00", /at Rate 4/],
-      ["12-31", "12:00", /at Rate [13]/],
-      ["12-31", "21:00", /at Rate 4/],
-      ["01-01", "09:00", /at Rate 4/],
+      ["12-24", "10:00", /: Rate [13]/],
+      ["12-24", "15:00", /: Rate 4 \(Christmas and New Year\)/],
+      ["12-25", "10:00", /: Rate 4/],
+      ["12-31", "12:00", /: Rate [13]/],
+      ["12-31", "21:00", /: Rate 4/],
+      ["01-01", "09:00", /: Rate 4/],
     ];
     for (const [day, time, rate] of cases) {
       const draft = toBfs(casey.address, nextFestive(day), time);
@@ -225,7 +234,7 @@ async function main() {
       const note = after[1]!;
       assert.equal(note.button, "Book now");
       assert.equal(note.url, after[0]!.url);
-      assert.match(note.body, rate, `${day} ${time}: ${note.body.match(/at Rate[^,]*/)?.[0]}`);
+      assert.match(note.body, rate, `${day} ${time}: ${note.body.match(/: Rate[^,]*/)?.[0]}`);
       assert.ok(note.body.length <= 1024);
       if (/Rate 4/.test(note.body)) assert.doesNotMatch(note.body, /Illustration/, "no lower rate beside a festive one");
       assert.doesNotMatch(note.body, /What's included|% off/);
@@ -244,7 +253,7 @@ async function main() {
     assert.doesNotMatch(offer[0]!.body, EXPLAINED);
   });
 
-  const NOT_REAL = /This is not an actual cross-border or Irish metered fare: the Northern Ireland tariff does not set fares in the Republic of Ireland\./;
+  const NOT_REAL = /This applies Northern Ireland rates to the whole route as an example\. It is not an actual Irish or cross-border fare\./;
   const southbound = (date: string, time: string) => ({ pickupAddress: CITY_HALL, dropoffAddress: DUB, airportCode: "DUB" as const, fromAirport: false, outboundDate: date, outboundTime: time });
   const northbound = (date: string, time: string) => ({ pickupAddress: DUB, dropoffAddress: CITY_HALL, airportCode: "DUB" as const, fromAirport: true, outboundDate: date, outboundTime: time });
 
@@ -253,24 +262,24 @@ async function main() {
     const goodFriday = northernIrelandBankHolidays(Number(WEEKDAY.slice(0, 4))).concat(northernIrelandBankHolidays(Number(WEEKDAY.slice(0, 4)) + 1))
       .find((h) => h.name === "Good Friday" && h.date > LATER)!.date;
     const cases: Array<[string, string, RegExp]> = [
-      [WEEKDAY, "09:30", /at Rate 1 \(weekday daytime\)/],
-      [WEEKDAY, "00:30", /at Rate [23] /],
-      [goodFriday, "10:00", /at Rate 3/],
-      [nextFestive("12-24"), "08:00", /at Rate [13] /],
-      [nextFestive("12-24"), "14:00", /at Rate 4 \(Christmas and New Year\)/],
-      [nextFestive("01-01"), "09:00", /at Rate 4/],
+      [WEEKDAY, "09:30", /: Rate 1 \(weekday daytime\)/],
+      [WEEKDAY, "00:30", /: Rate [23] /],
+      [goodFriday, "10:00", /: Rate 3/],
+      [nextFestive("12-24"), "08:00", /: Rate [13] /],
+      [nextFestive("12-24"), "14:00", /: Rate 4 \(Christmas and New Year\)/],
+      [nextFestive("01-01"), "09:00", /: Rate 4/],
     ];
     for (const make of [southbound, northbound]) for (const [date, time, rate] of cases) {
       const { quotation, reply } = await quoteThenObjection(env, make === southbound ? alex.whatsappId : casey.whatsappId, make(date, time), "any discount?");
       const name = `${make === southbound ? "to" : "from"} Dublin ${date} ${time}`;
       const text = quotation[1]?.body ?? reply[0]!.body;
       assert.match(text, rate, name);
-      assert.match(text, /For illustration only: Northern Ireland Class A\/B maximum-meter rates over the whole route, [\d.]+ miles/, name);
-      assert.match(text, /assumes 0–30 minutes of extra waiting; tolls/, name);
+      assert.match(text, /\nIllustrative NI meter fare: \*£\d+–£\d+\*\n/, name);
+      assert.ok(text.includes(` at ${time}: Rate `), name);
+      assert.match(text, /0–30 minutes' waiting\. Tolls and airport charges are not included/, name);
       assert.match(text, NOT_REAL, name);
-      assert.doesNotMatch(text, /cheaper|sav(?:e|ing)|For comparison|the meter would|Illustration only: the weekend/i, name);
-      const miles = Number(text.match(/whole route, ([\d.]+) miles/)![1]);
-      assert.ok(Math.abs(miles - passengerMiles(CITY_HALL, DUB)) < 0.2, "the passenger's whole journey, and no more");
+      assert.doesNotMatch(text, /cheaper|sav(?:e|ing)|Estimated meter/i, name);
+      assert.ok(Math.abs(milesOf(await quoteRecordFor(env, quotation[0]!.url!)) - passengerMiles(CITY_HALL, DUB)) < 0.2, "the passenger's whole journey, and no more");
       assert.ok(text.length <= 1024, `${name}: ${text.length}`);
     }
   });
@@ -281,7 +290,7 @@ async function main() {
     for (const make of [southbound, northbound]) for (const objection of ["any discount?", "too expensive"]) {
       const { reply } = await quoteThenObjection(env, alex.whatsappId, { ...make(WEEKDAY, "09:30"), returnJourney: true, returnDate: LATER, returnTime: "23:30" }, objection);
       const body = reply[0]!.body;
-      assert.match(body, /miles each way at Rate 1 out and Rate 2 back, come to around £\d+–£\d+ for both journeys \(assumes 0–30 minutes of extra waiting on each journey/);
+      assert.match(body, /Illustrative NI meter fare: \*£\d+–£\d+\* for both journeys\n.*: Rate 1 out and Rate 2 back, 0–30 minutes' waiting each way/);
       assert.match(body, NOT_REAL);
       assert.equal(reply[0]!.button, "Book now");
       longest = Math.max(longest, body.length);
@@ -305,7 +314,7 @@ async function main() {
         const { reply, quotation } = await quoteThenObjection(env, alex.whatsappId, make(WEEKDAY, "09:30"), "any discount?");
         assert.match(reply[0]!.body, /Our service runs 24\/7/, name);
         assert.equal(NOT_REAL.test(reply[0]!.body), dublin === "show", `${name}: our fare is above it`);
-        if (dublin !== "show") assert.doesNotMatch(reply[0]!.body, /meter|Rate \d|illustration/i, name);
+        if (dublin !== "show") assert.doesNotMatch(reply[0]!.body, METER, name);
         const record = await quoteRecordFor(env, quotation[0]!.url!);
         const below = explainQuickQuote({ ...record, quotedAmount: 150, quotedAmountLabel: "£150" }, "price_objection", { basis: "instant", whenAbove, dublin })!;
         for (const text of [buildPriceObjectionText(below), buildFareExplanationEmailSection(below).paragraphs.join("\n")]) {
@@ -315,7 +324,7 @@ async function main() {
       }
       // A journey inside Northern Ireland, above its estimate: only its own box decides.
       const { reply } = await quoteThenObjection(env, casey.whatsappId, toBfs(alex.address), "any discount?");
-      assert.equal(/For comparison, based on/.test(reply[0]!.body), whenAbove === "show", name);
+      assert.equal(/Estimated meter fare/.test(reply[0]!.body), whenAbove === "show", name);
     }
   });
 
@@ -350,7 +359,7 @@ async function main() {
     ]) {
       const text = buildPriceObjectionText(explainQuickQuote(other, "price_objection", INSTANT)!);
       assert.match(text, /Our service runs 24\/7/);
-      assert.doesNotMatch(text, /meter|Rate \d|illustration/i, JSON.stringify(other.journey));
+      assert.doesNotMatch(text, METER, JSON.stringify(other.journey));
     }
   });
 
@@ -364,8 +373,8 @@ async function main() {
     assert.ok(reply[0]!.body.includes(SENTENCE));
     assert.ok(reply[0]!.body.length <= 1024);
     assert.doesNotMatch(reply[0]!.body, /driver is (?:coming|travelling)|Glengormley|BT36|Glen Manor/i);
-    const miles = Number(reply[0]!.body.match(/based on ([\d.]+) miles/)![1]);
-    assert.ok(Math.abs(miles - passengerMiles(taylor.address, BFS)) < 0.2, "the comparison is the passenger's journey, never the drive to reach them");
+    assert.match(reply[0]!.body, /Estimated meter fare/);
+    assert.ok(Math.abs(milesOf(record) - passengerMiles(taylor.address, BFS)) < 0.2, "the comparison is the passenger's journey, never the drive to reach them");
     // The same journey with the charge off: the fare does not include the travel, so nothing is said.
     const free = await channelEnv({ whatsapp: "on" }, { driveCharge: false });
     const plain = await quoteThenObjection(free, taylor.whatsappId, newry);
@@ -399,16 +408,16 @@ async function main() {
       return { note: note!.body, reply: reply[0]!.body, newry: newry[1]!.body, voice: (await voice.json()) as Record<string, string> };
     };
     const [shown, left] = [await run("show"), await run("omit")];
-    for (const text of [shown.note, shown.reply]) assert.match(text, /maximum-meter fare is around/);
+    for (const text of [shown.note, shown.reply]) assert.match(text, /Estimated meter fare: /);
     assert.match(String(shown.voice.priceObjectionSay), /meter fare/);
     for (const text of [left.note, left.reply, left.voice.priceObjectionSay!, left.voice.say!]) {
-      assert.doesNotMatch(text, /meter|Rate \d|Illustration|comparison/i, "nothing at all about a meter, not even the illustration");
+      assert.doesNotMatch(text, METER, "nothing at all about a meter, not even the illustration");
       assert.match(text, /collection is guaranteed/);
     }
     assert.match(left.reply, OFFER);
     // Where the fare is inside the estimate, the switch changes nothing.
     assert.equal(left.newry, shown.newry);
-    assert.match(left.newry, /maximum-meter fare is around/);
+    assert.match(left.newry, /Estimated meter fare: /);
   });
 
   await check("Owner only: the owner's mobile gets it, customers get today's messages", async () => {
@@ -453,7 +462,7 @@ async function main() {
     const moved = await rescheduleQuickQuote(record, { outboundDate: LATER, outboundTime: "23:30" }, env as never);
     assert.ok(moved.ok);
     assert.ok(moved.record.fareParts);
-    assert.match(buildPriceObjectionText(explainQuickQuote(moved.record, "price_objection", INSTANT)!), /at Rate 2|Rate 2 to/);
+    assert.match(buildPriceObjectionText(explainQuickQuote(moved.record, "price_objection", INSTANT)!), /: Rate 2|: Rate 2/);
     await env.TRACKING_STORE.delete(FARE_EXPLANATION_SETTINGS_KEY);
     const movedOff = await rescheduleQuickQuote(record, { outboundDate: LATER, outboundTime: "23:30" }, env as never);
     assert.ok(movedOff.ok && movedOff.record.fareParts === undefined);
@@ -601,7 +610,7 @@ async function main() {
     const env = await channelEnv({ whatsapp: "on" }, { card: "off" });
     const real = globalThis.fetch;
     globalThis.fetch = (async (input: string, init?: RequestInit) => {
-      if (typeof init?.body === "string" && /maximum-meter fare/.test(init.body)) return new Response(JSON.stringify({ error: { message: "refused" } }), { status: 400 });
+      if (typeof init?.body === "string" && /Estimated meter fare/.test(init.body)) return new Response(JSON.stringify({ error: { message: "refused" } }), { status: 400 });
       return real(input, init);
     }) as typeof fetch;
     try {
@@ -637,8 +646,8 @@ async function main() {
     assert.ok(xmas.section);
     const html = xmas.email.html;
     assert.ok(html.indexOf("Book now at") < html.indexOf("Your fixed fare explained"), "the button stays above the section");
-    assert.match(xmas.email.text, /Class A\/B maximum-meter fare is around £\d+–£\d+/);
-    assert.match(xmas.email.text, new RegExp(`Your fixed fare is ${xmas.record.heldPrice!.amountLabel}\\.`));
+    assert.match(xmas.email.text, /Estimated meter fare: £\d+–£\d+/);
+    assert.match(xmas.email.text, new RegExp(`Your fixed fare: ${xmas.record.heldPrice!.amountLabel}`));
     assert.equal(xmas.email.subject, xmas.plain.subject);
     // Moved to another time since, or now a journey the owner confirms first: the usual email.
     assert.equal(await savedQuoteFareExplanation(xmas.env as never, { ...xmas.record, journey: { ...xmas.record.journey, tripTime: "11:00" } }, new Date(Date.now())), null);
@@ -668,8 +677,7 @@ async function main() {
     const on = await ask({ phone: "on" }, WEEKDAY);
     assert.equal(on.say, off.say, "an ordinary date: the price is said exactly as today");
     assert.equal(on.priceGbp, off.priceGbp);
-    assert.match(on.priceObjectionSay, /^I understand\. We run 24 hours a day, and once your booking is confirmed your collection is guaranteed, we normally send your driver's contact details 24 hours before, and your fare stays fixed whatever the traffic\./);
-    assert.match(on.priceObjectionSay, /legal maximum meter fare in Northern Ireland would be around \d+ to \d+ pounds/);
+    assert.match(on.priceObjectionSay, /^I understand\. For your journey, the estimated meter fare is around \d+ to \d+ pounds, at the weekday daytime rate, with up to 30 minutes' waiting, before tolls and airport charges\. Once your booking is confirmed your collection is guaranteed, day or night, we normally send your driver's contact details 24 hours before, and your fare stays fixed whatever the traffic\.$/);
     const festiveOff = await ask({}, nextFestive("01-01"));
     const festive = await ask({ phone: "on" }, nextFestive("01-01"));
     assert.match(festive.say, /Christmas and New Year rate/);
@@ -678,15 +686,14 @@ async function main() {
     for (const said of [on.priceObjectionSay, festive.say]) assert.doesNotMatch(said, /[£✓*–]|24\/7|\bNI\b|My Airport Taxi|% off|discount/, said);
     // Calls are charged, so what is added stays short.
     const words = (text: string) => text.split(/\s+/).length;
-    assert.ok(words(on.priceObjectionSay) <= 95, `${words(on.priceObjectionSay)} words`);
-    assert.ok(words(festive.say) - words(festiveOff.say) <= 95, `${words(festive.say) - words(festiveOff.say)} words added`);
-    assert.match(on.priceObjectionSay, /only an estimate, not a quote\./);
+    assert.ok(words(on.priceObjectionSay) <= 75, `${words(on.priceObjectionSay)} words`);
+    assert.ok(words(festive.say) - words(festiveOff.say) <= 75, `${words(festive.say) - words(festiveOff.say)} words added`);
     for (const ends of [{ pickup: CITY_HALL, dropoff: "Dublin Airport" }, { pickup: "Dublin Airport", dropoff: CITY_HALL }]) {
       const dublin = (await ask({ phone: "on" }, WEEKDAY, ends)).priceObjectionSay;
-      assert.match(dublin, /As an illustration only, Northern Ireland meter rates over the whole route would come to around \d+ to \d+ pounds\. .*and isn't a real cross-border or Irish meter fare\.$/);
-      assert.ok(words(dublin) <= 95, `${words(dublin)} words`);
+      assert.match(dublin, /^I understand\. As an example only, Northern Ireland meter rates over the whole route would be around \d+ to \d+ pounds, .* That isn't an actual Irish or cross-border fare\. Once/);
+      assert.ok(words(dublin) <= 75, `${words(dublin)} words`);
       const usual = (await ask({ phone: "on", dublin: "omit" }, WEEKDAY, ends)).priceObjectionSay;
-      assert.doesNotMatch(usual, /meter|illustration/i, "left out by the owner's default");
+      assert.doesNotMatch(usual, METER, "left out by the owner's default");
     }
     const lisburn = await ask({ phone: "on" }, WEEKDAY, { pickup: alex.address, dropoff: "Dublin Airport" });
     assert.doesNotMatch(lisburn.priceObjectionSay, /meter/, "Lisburn is not Belfast");
@@ -731,13 +738,13 @@ async function main() {
       assert.ok(quote.ok);
       return quote.whatsappReply;
     };
-    assert.match(await make({ whatsapp: "on" }, nextFestive("12-25")), /maximum-meter fare[\s\S]*pay securely here:\n\nhttps/);
+    assert.match(await make({ whatsapp: "on" }, nextFestive("12-25")), /Estimated meter fare[\s\S]*pay securely here:\n\nhttps/);
     for (const [channels, date] of [[{ whatsapp: "owner" }, nextFestive("12-25")], [{ whatsapp: "on" }, WEEKDAY], [{}, nextFestive("12-25")]] as const) {
       assert.doesNotMatch(await make(channels, date), EXPLAINED);
     }
   });
 
-  await check("the longest wording still fits WhatsApp's button message, and drops only the illustration to do it", async () => {
+  await check("the longest wording fits WhatsApp's button message with room to spare", async () => {
     const env = await channelEnv({ whatsapp: "on" }, { driveCharge: true });
     let longest = 0;
     for (const draft of [
@@ -753,12 +760,12 @@ async function main() {
       for (const text of [reply, note]) {
         assert.ok(text.length <= 1024, `${text.length}`);
         assert.match(text, /Our service runs 24\/7/);
-        assert.match(text, /actual metered fares vary\./);
+        assert.match(text, /Estimated meter fare/);
         longest = Math.max(longest, text.length);
       }
       assert.ok(buildFareExplanationEmailSection(clarity).paragraphs.length >= 4, "the email has room for everything");
     }
-    assert.ok(longest > 700);
+    assert.ok(longest <= 900, `${longest}`);
   });
 
   realLog(`\nAll ${groups} fare explanation checks passed.`);

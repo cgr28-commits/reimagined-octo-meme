@@ -45,7 +45,8 @@ would carry the figure: longer ordinary ones such as Newry, and fewer once the d
 | Owner Quick Quote | Those four dates, WhatsApp fully on | The same note in the copyable reply |
 
 - **Once per quotation.** A second objection gets today's reply.
-- **WhatsApp limit.** A message with a button holds 1,024 characters. If needed, only the bank-holiday illustration is dropped.
+- **Short layout** (owner, 22:25, relayed in comment 8201900000): the fixed fare, the meter figure, one line with the customer's own date, time, rate and waiting, then the reassurance. The hypothetical bank-holiday line and the miles are no longer shown. With the 5% offer, its own sentence stands in for the fixed-fare line.
+- **WhatsApp limit.** A message with a button holds 1,024 characters. The longest here is under 900.
 - **The four points:** 24/7 service, guaranteed collection once the booking is confirmed, driver details normally 24 hours before pickup, a fare that does not rise with traffic.
 - **Business Class, owner-typed prices:** no metered figure. **Across the border:** Belfast and Dublin only, see section 3.
 - **Not included:** the website's own quote page. The email gaps are listed below.
@@ -85,13 +86,15 @@ figure could be given there without guessing. These would be a separate change; 
 
 ## 3. Belfast and Dublin
 
-> For illustration only: Northern Ireland Class A/B maximum-meter rates over the whole route, 106.4 miles at Rate 1
-> (weekday daytime), come to around £200–£208 (assumes 0–30 minutes of extra waiting; tolls and airport charges
-> excluded, though your fixed fare includes them). This is not an actual cross-border or Irish metered fare: the
-> Northern Ireland tariff does not set fares in the Republic of Ireland.
+> Your fixed fare: £238
+>
+> Illustrative NI meter fare: £200–£208
+> Based on the NI maximum meter tariff for Mon 18 Jan at 09:30: Rate 1 (weekday daytime), 0–30 minutes' waiting. Tolls
+> and airport charges are not included (they are in your fixed fare). This applies Northern Ireland rates to the whole
+> route as an example. It is not an actual Irish or cross-border fare.
 
 - **Which journeys:** each end is a Belfast city address (BT1 to BT17, or "Belfast" named as the city), Belfast International, Belfast City Airport, a Dublin city address (Eircode D01 to D24 and D6W, or "Dublin" named as the city) or Dublin Airport, and the calculator measured 130 to 230 km. Lisburn, Newry, Swords, Dundalk, Cork and unclear addresses get no figure.
-- **The figure:** the rate at the booked local time, including the bank-holiday and Christmas rates. A return adds the two journeys, each at its own rate. No toll or airport charge is added. The Rate 3 "Illustration only" line is never used here.
+- **The figure:** the rate at the booked local time, including the bank-holiday and Christmas rates. A return adds the two journeys, each at its own rate. No toll or airport charge is added. 
 - **In practice.** Belfast City Hall to Dublin Airport, Saloon, code default prices, not live. The reverse is £5 more.
 
 | When | Illustration | Fare, default holiday surcharge | Fare, holiday fares doubled |
@@ -138,9 +141,8 @@ Under "Quotation — step 3: Get Quote", after "ok is true":
 
 > - If the caller says the price is too high, too dear or cheaper elsewhere: if Get Quote returned priceObjectionSay, speak it word for word, once, then offer the booking link. If it isn't there, say "I understand. It's a fixed price for the whole car, and it won't go up because of traffic." Never offer a discount, never name another company, and never work out or guess any other figure.
 
-`docs/fonio-receptionist-prompt.md` matches the live assistant, so it is unchanged here. Calls are charged, so both
-answers were cut to one sentence for the four points and the estimate with its limits: under 95 words in the checks,
-without an out-of-area sentence.
+`docs/fonio-receptionist-prompt.md` matches the live assistant, so it is unchanged here. Calls are charged, so she says the figure in
+one sentence and the reassurance in one more: at most 75 words in the checks, plus one sentence for an out-of-area pickup.
 
 ## 7. Previews
 

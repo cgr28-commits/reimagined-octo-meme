@@ -22,9 +22,10 @@ import { quickQuoteStandsAt, type QuickQuoteRecord } from "./quick-quote";
 import { pickQuotedJourneyFacts, quoteAirportNamedBy } from "./quote-benefits";
 import { buildQuoteClarity, meterJurisdictionOf, type QuoteClarity, type QuotePositioningRecord } from "./quote-clarity";
 import {
-  quoteValueComparisonParagraphs,
+  COLLECTION_GUARANTEED,
+  DRIVER_DETAILS_NORMAL,
+  DRIVER_DETAILS_SHORT_NOTICE,
   quoteValueSpokenBrief,
-  type QuoteValueMessage,
   type QuoteValueTrigger,
 } from "./quote-value-message";
 import { isGreaterBelfastServiceAddress } from "./ldy-service-area";
@@ -104,6 +105,15 @@ export function isBelfastDublinJourney(journey: Pick<QuotationJourney, "pickupAd
  */
 export type FareExplanationBasis = "instant" | "owner_approved";
 
+/** The figures for one stored quotation, with what the wording needs from it. */
+export type FareExplanation = QuoteClarity & {
+  /** The customer's own journey: "Mon 18 Jan at 09:30", and the return when there is one. */
+  when: string;
+  /** The stored amount, exactly as quoted. */
+  fixedFareLabel: string;
+  returnJourney: boolean;
+};
+
 /**
  * The explanation for a stored Quick Quote, or null without a basis or when the quotation can no
  * longer be booked at its price. WhatsApp quotations, Olivia's quotations and the held price in the "Quote saved" email
@@ -113,7 +123,7 @@ export function explainQuickQuote(
   record: QuickQuoteRecord,
   trigger: QuoteValueTrigger,
   options: { basis: FareExplanationBasis | null; now?: Date } & Partial<FareExplanationFigures>,
-): QuoteClarity | null {
+): FareExplanation | null {
   const now = options.now ?? new Date(Date.now());
   const j = record.journey;
   const parts = record.pricingSource === "website-pricing-engine" ? record.fareParts ?? null : null;
@@ -122,7 +132,7 @@ export function explainQuickQuote(
   // Belfast and Dublin have the owner's own setting; the other one is for journeys inside Northern Ireland.
   const dublinRoute = isBelfastDublinJourney(j, parts?.routeDistanceKm);
   const dublin = options.dublin ?? "omit";
-  return buildQuoteClarity({
+  const clarity = buildQuoteClarity({
     trigger,
     journey: {
       ...pickQuotedJourneyFacts(j),
@@ -147,34 +157,17 @@ export function explainQuickQuote(
     comparisonWhenFixedAbove: dublinRoute ? (dublin === "show" ? "show" : "omit") : options.whenAbove ?? "omit",
     now,
   });
+  if (!clarity) return null;
+  const when = [whenLabel(j.outboundDate, j.outboundTime), j.returnJourney ? whenLabel(j.returnDate, j.returnTime) : ""].filter(Boolean).join(" and ");
+  return { ...clarity, when, fixedFareLabel: record.quotedAmountLabel, returnJourney: j.returnJourney === true };
 }
 
 // ---------------------------------------------------------------------------
-// Wording for each channel
+// Wording for each channel: short, and led by the numbers (owner, 29 Dec 2026, 22:25)
 // ---------------------------------------------------------------------------
 
 /** WhatsApp's limit for a message that carries the Book now button. */
 export const FARE_EXPLANATION_WHATSAPP_MAX = 1024;
-
-const boldPrice = (price: string) => price.replace(/(Your fixed (?:return )?fare is )(£\d+(?:\.\d{2})?)/, "$1*$2*");
-
-/** Paragraphs that must stay, then the ones left out (last first) when the button message would be too long. */
-function fitted(required: string[], optional: string[], max: number): string {
-  const extras = optional.filter(Boolean);
-  for (let keep = extras.length; keep > 0; keep -= 1) {
-    const text = [...required, ...extras.slice(0, keep)].filter(Boolean).join("\n\n");
-    if (text.length <= max) return text;
-  }
-  return required.filter(Boolean).join("\n\n");
-}
-
-function splitComparison(message: QuoteValueMessage): { estimate: string; illustration: string } {
-  const paragraphs = quoteValueComparisonParagraphs(message);
-  return {
-    estimate: paragraphs.find((p) => !p.startsWith("Illustration only:")) ?? "",
-    illustration: paragraphs.find((p) => p.startsWith("Illustration only:")) ?? "",
-  };
-}
 
 export type BookNowOffer = {
   percent: number;
@@ -183,44 +176,81 @@ export type BookNowOffer = {
   previousAmountLabel?: string;
 };
 
+/** "Mon 18 Jan at 09:30" */
+function whenLabel(date: string | undefined, time: string | undefined): string {
+  const day = new Date(`${date}T12:00:00Z`);
+  if (!time || Number.isNaN(day.getTime())) return "";
+  return `${day.toLocaleDateString("en-GB", { timeZone: "UTC", weekday: "short", day: "numeric", month: "short" }).replace(",", "")} at ${time}`;
+}
+
+/** The meter figure and the one line that goes with it, or empty when there is no figure to give. */
+function meterLines(explanation: FareExplanation, bold: (text: string) => string): string[] {
+  const facts = explanation.message.comparisonFacts;
+  if (!facts || facts.scope !== "quotation") return [];
+  const illustration = facts.basis === "cross_border_illustration";
+  const range = facts.rangeLabel.replace(/^around /, "");
+  const scope = facts.journeys > 1 ? " for both journeys" : "";
+  const waiting = facts.highDelayMinutes > 0 ? `0–${facts.highDelayMinutes} minutes' waiting${facts.journeys > 1 ? " each way" : ""}` : "no extra waiting";
+  const charges =
+    facts.charges === "left_out_in_our_fare"
+      ? "Tolls and airport charges are not included (they are in your fixed fare)."
+      : facts.charges === "left_out"
+        ? "Tolls and airport charges are not included."
+        : `Includes ${facts.verifiedCharges}.`;
+  const passengers = facts.extraPassengerCharge ? " Includes the meter's £1 for each passenger after the fourth." : "";
+  return [
+    `${illustration ? "Illustrative NI meter fare" : "Estimated meter fare"}: ${bold(range)}${scope}`,
+    `Based on the NI maximum meter tariff for ${explanation.when}: ${facts.tariff}, ${waiting}. ${charges}${passengers}` +
+      (illustration ? " This applies Northern Ireland rates to the whole route as an example. It is not an actual Irish or cross-border fare." : ""),
+  ];
+}
+
+function reassurance(explanation: FareExplanation): string {
+  const details = explanation.message.reassurance.includes(DRIVER_DETAILS_SHORT_NOTICE) ? DRIVER_DETAILS_SHORT_NOTICE : DRIVER_DETAILS_NORMAL;
+  return `${COLLECTION_GUARANTEED} ${details}, and your fare stays fixed whatever the traffic.`;
+}
+
+function fixedFareLine(explanation: FareExplanation, bold: (text: string) => string): string {
+  const legs = explanation.legs?.ok ? ` (outbound ${explanation.legs.outbound.amountLabel}, return ${explanation.legs.return.amountLabel})` : "";
+  return `Your fixed${explanation.returnJourney ? " return" : ""} fare: ${bold(explanation.fixedFareLabel)}${legs}`;
+}
+
+const starred = (text: string) => `*${text}*`;
+const plain = (text: string) => text;
+const paragraphs = (parts: string[]) => parts.filter(Boolean).join("\n\n");
+
 /**
  * WhatsApp reply to "that's too expensive". With the existing one-time offer, its own sentence is
- * used word for word in place of the plain price. The Book now button (or link) goes with it. What
- * the fare includes is already listed in the quotation above, so it is not said again.
+ * used word for word in place of the plain price. The Book now button (or link) goes with it.
  */
-export function buildPriceObjectionText(clarity: QuoteClarity, offer?: BookNowOffer | null, max = FARE_EXPLANATION_WHATSAPP_MAX): string {
-  const m = clarity.message;
-  const legs = clarity.legs?.ok ? ` Outbound ${clarity.legs.outbound.amountLabel}; return ${clarity.legs.return.amountLabel}.` : "";
+export function buildPriceObjectionText(explanation: FareExplanation, offer?: BookNowOffer | null): string {
+  const legs = explanation.legs?.ok ? `\nOutbound ${explanation.legs.outbound.amountLabel}; return ${explanation.legs.return.amountLabel}.` : "";
   const price = offer
     ? `If you book now, I can give you *${offer.percent}% off* — your new price is *${offer.amountLabel}*` +
-      `${offer.previousAmountLabel ? ` (was ${offer.previousAmountLabel})` : ""} 🎉${legs ? `\n${legs.trim()}` : ""}`
-    : boldPrice(m.price);
-  const { estimate, illustration } = splitComparison(m);
-  return fitted([`I understand. ${m.reassurance}`, price, m.outOfArea, estimate], [illustration], max);
+      `${offer.previousAmountLabel ? ` (was ${offer.previousAmountLabel})` : ""} 🎉${legs}`
+    : fixedFareLine(explanation, starred);
+  return paragraphs(["I understand.", price, meterLines(explanation, starred).join("\n"), explanation.message.outOfArea, reassurance(explanation)]);
 }
 
 /** The note under a WhatsApp quotation for a festive date. What's included is already in the quotation above. */
-export function buildFestiveQuotationNote(clarity: QuoteClarity, max = FARE_EXPLANATION_WHATSAPP_MAX): string {
-  const m = clarity.message;
-  const { estimate, illustration } = splitComparison(m);
-  return fitted([m.reassurance, boldPrice(m.price), m.outOfArea, estimate], [illustration], max);
+export function buildFestiveQuotationNote(explanation: FareExplanation): string {
+  return paragraphs([fixedFareLine(explanation, starred), meterLines(explanation, starred).join("\n"), explanation.message.outOfArea, reassurance(explanation)]);
 }
 
 /** The section in the branded "Quote saved" email, shown under its Book now button. */
-export function buildFareExplanationEmailSection(clarity: QuoteClarity): { title: string; paragraphs: string[] } {
-  const m = clarity.message;
+export function buildFareExplanationEmailSection(explanation: FareExplanation): { title: string; paragraphs: string[] } {
   return {
     title: "Your fixed fare explained",
-    paragraphs: [m.reassurance, m.price, m.outOfArea, ...quoteValueComparisonParagraphs(m)].filter(Boolean),
+    paragraphs: [fixedFareLine(explanation, plain), ...meterLines(explanation, plain), explanation.message.outOfArea, reassurance(explanation)].filter(Boolean),
   };
 }
 
 /** What Olivia adds to a festive quotation. The price has just been said, so it is not repeated. */
-export function buildFestiveQuotationSpoken(clarity: QuoteClarity): string {
-  return quoteValueSpokenBrief(clarity.message);
+export function buildFestiveQuotationSpoken(explanation: FareExplanation): string {
+  return quoteValueSpokenBrief(explanation.message);
 }
 
-/** What Olivia says once if the caller finds it dear. Kept short: the caller has the price, and calls are charged. */
-export function buildPriceObjectionSpoken(clarity: QuoteClarity): string {
-  return `I understand. ${quoteValueSpokenBrief(clarity.message)}`;
+/** What Olivia says once if the caller finds it dear. Kept short: calls are charged. */
+export function buildPriceObjectionSpoken(explanation: FareExplanation): string {
+  return `I understand. ${quoteValueSpokenBrief(explanation.message)}`;
 }
