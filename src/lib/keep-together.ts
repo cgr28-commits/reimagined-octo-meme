@@ -88,6 +88,29 @@ export function headingNameGroups(text: string): string[] {
   return placeNameGroups(text).map((name) => (name.length > 23 ? name.slice(0, name.lastIndexOf(" ")) : name));
 }
 
+/** Green words that are a service, not a place. They fold on phones and smaller desktops. */
+const FOLDING_SERVICES: readonly string[] = ["Long-Distance Transfers", "Private Group Transfers"];
+
+/**
+ * The last word of a heading's green words, when that is where they fold: "all" for a place name too long for one
+ * line beside other words, "phone" for a service that folds on phones and smaller desktops. Null when they stay on one line.
+ */
+export function headingNameTail(subject: string): { word: string; on: "all" | "phone" } | null {
+  const word = subject.slice(subject.lastIndexOf(" ") + 1);
+  if (FOLDING_SERVICES.includes(subject)) return { word, on: "phone" };
+  const [name] = placeNameGroups(subject);
+  return name === subject && headingNameGroups(subject)[0] !== subject ? { word, on: "all" } : null;
+}
+
+/**
+ * Whether a heading opens with a long name and has enough words after it to fill the next line: then the name keeps
+ * a line to itself ("Belfast International Airport" / "Taxi & Transfers"). With one word after it ("Airport Taxi"
+ * on the route pages) the name folds instead, so that word is never left alone.
+ */
+export function headingOpensWithLongName(text: string, subject: string): boolean {
+  return text.startsWith(subject) && headingNameTail(subject)?.on === "all" && text.slice(subject.length).trim().split(/\s+/).length > 1;
+}
+
 /**
  * Homepage introduction (owner, 29 Dec 2026): a place name is never split between two lines
  * ("Northern" at the end of one, "Ireland and Ireland." on the next), and no line ends on a stray

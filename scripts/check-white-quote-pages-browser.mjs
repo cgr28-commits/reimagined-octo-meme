@@ -5,6 +5,8 @@
  * split between lines, no line is left with a stray word under it, at most three lines of heading; nothing runs
  * outside its box or off the side of the page; the page is white and the quote card navy; one photograph at most.
  *
+ * No line carries on a green name and then turns navy.
+ *
  * One page of each kind, at phone, tablet and desktop sizes: the white swap button with navy arrows still swaps;
  * the four airport buttons are there where the page has them and choose the airport; a chosen address stops short
  * of the swap button; a postcode's house-number prompt stays inside its box; the two-way arrow is navy; the
@@ -65,6 +67,28 @@ function read({ headingNames, introNames }) {
       broken: all.filter((word) => word.broken && !word.text.includes('-')).map((word) => word.text),
     };
   };
+  /** Lines that carry on a green name from the line above and then change to navy: "Airport" green, "Taxi" navy. */
+  const strayGreen = () => {
+    const lines = [];
+    const walker = document.createTreeWalker(h1, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (node.parentElement.closest('.sr-only')) continue;
+      const cs = getComputedStyle(node.parentElement);
+      const green = (cs.webkitTextFillColor || cs.color) === 'rgb(21, 146, 62)';
+      for (const found of node.nodeValue.matchAll(/\S+/g)) {
+        const range = document.createRange();
+        range.setStart(node, found.index);
+        range.setEnd(node, found.index + found[0].length);
+        const rect = range.getClientRects()[0];
+        if (!rect) continue;
+        const middle = (rect.top + rect.bottom) / 2;
+        const last = lines[lines.length - 1];
+        if (last && Math.abs(last.middle - middle) < rect.height / 2) last.words.push({ text: found[0], green });
+        else lines.push({ middle, words: [{ text: found[0], green }] });
+      }
+    }
+    return lines.filter((line, index) => index > 0 && lines[index - 1].words.at(-1).green && line.words[0].green && line.words.some((word) => !word.green)).map((line) => line.words.map((word) => word.text).join(' '));
+  };
   const color = (el) => (el ? getComputedStyle(el).webkitTextFillColor || getComputedStyle(el).color : null);
   const hero = document.querySelector('.homepage-hero');
   const card = L.first('#quote > [data-quote-presentation="homepage"]');
@@ -74,6 +98,7 @@ function read({ headingNames, introNames }) {
   return {
     heading: words(h1, headingNames),
     intro: words(intro, introNames),
+    strayGreen: strayGreen(),
     headingColor: color(h1),
     subjectColor: color(subject?.querySelector('[data-keep]') || subject),
     keepColors: [...h1.querySelectorAll('[data-keep]')].filter((el) => !el.closest('[data-hub-subject]')).map(color),
@@ -113,7 +138,7 @@ for (const [name, engine] of Object.entries(engines)) {
   const browser = await engine.launch({ headless: true, executablePath: name === 'chromium' ? process.env.PLAYWRIGHT_EXECUTABLE_PATH || undefined : undefined });
   try {
     // Every page.
-    for (const [width, height] of [[390, 844], [1280, 800]]) {
+    for (const [width, height] of [[390, 844], [820, 1180], [1440, 900]]) {
       const queue = [...pages];
       let withPhoto = 0;
       const faults = [];
@@ -131,6 +156,7 @@ for (const [name, engine] of Object.entries(engines)) {
             if (seen[part].broken.length) say(`${part} breaks a word: ${seen[part].broken.join(', ')}`);
           }
           if (seen.heading.lone) say(`heading leaves "${seen.heading.lone}" alone: ${seen.heading.lines.join(' / ')}`);
+          if (seen.strayGreen.length) say(`heading changes colour part-way along a carried-on line: ${seen.strayGreen.join(', ')}`);
           if (seen.heading.lines.length > 3) say(`heading takes ${seen.heading.lines.length} lines`);
           if (seen.headingColor !== NAVY) say(`heading is ${seen.headingColor}, not navy`);
           if (seen.subjectColor && seen.subjectColor !== GREEN) say(`place name is ${seen.subjectColor}, not green`);
@@ -157,6 +183,7 @@ for (const [name, engine] of Object.entries(engines)) {
         const seen = await page.evaluate(read, { headingNames: HEADING_NAMES, introNames: INTRO_NAMES });
         assert.ok(seen.overflow <= 0, `${at}: no sideways scrolling`);
         assert.deepEqual([...seen.heading.split, ...seen.intro.split], [], `${at}: place names whole: ${seen.heading.lines.join(' / ')} | ${seen.intro.lines.join(' / ')}`);
+        assert.deepEqual(seen.strayGreen, [], `${at}: no line carries on a green name and turns navy: ${seen.heading.lines.join(' / ')}`);
         assert.ok(seen.heading.past <= 1 && seen.intro.past <= 1, `${at}: words stay inside their box`);
         await page.screenshot({ path: `${SHOTS}/${name}${url.replace(/\//g, '_')}${width}.png` });
 

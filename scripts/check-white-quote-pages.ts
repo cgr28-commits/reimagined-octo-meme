@@ -16,7 +16,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { headingNameGroups, joinKeepParts, placeNameGroups, splitKeepGroups } from "../src/lib/keep-together";
+import { headingNameGroups, headingNameTail, headingOpensWithLongName, joinKeepParts, placeNameGroups, splitKeepGroups } from "../src/lib/keep-together";
 
 const root = path.join(__dirname, "..");
 const read = (file: string) => fs.readFileSync(path.join(root, file), "utf8");
@@ -114,6 +114,11 @@ console.log("\n=== 3. Place names ===");
   assert.deepEqual(placeNameGroups("to Belfast International, Belfast City and Dublin Airport."), ["Belfast International,", "Belfast City", "Dublin Airport."]);
   assert.deepEqual(headingNameGroups("Bangor to Belfast International Airport Taxi"), ["Belfast International"], "too long for a phone's line: all but its last word");
   assert.deepEqual(headingNameGroups("Bangor to Belfast City Airport Taxi"), ["Belfast City Airport"]);
+  assert.deepEqual(headingNameTail("Belfast International Airport"), { word: "Airport", on: "all" }, "a long name's last word can take the navy of the next line");
+  assert.deepEqual(headingNameTail("Long-Distance Transfers"), { word: "Transfers", on: "phone" });
+  for (const short of ["Belfast City Airport", "Dublin Airport", "Armagh", "Northern Ireland"]) assert.equal(headingNameTail(short), null, `${short} stays green on one line`);
+  assert.ok(headingOpensWithLongName("Belfast International Airport Taxi & Transfers", "Belfast International Airport"), "the airport's own page keeps the whole name on a line");
+  assert.ok(!headingOpensWithLongName("Belfast International Airport Taxi", "Belfast International Airport"), "a route page never leaves Taxi alone");
   assert.deepEqual(placeNameGroups("Northern Irelanders and Belfast Cityside"), [], "whole words only");
   console.log("OK  marking place names never changes a word");
 }

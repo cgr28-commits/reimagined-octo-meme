@@ -44,6 +44,27 @@
     color: #15923e !important;
     -webkit-text-fill-color: #15923e !important;
   }
+  /* Where the green words fold, their last word is navy, like the words it lands beside. */
+  [data-mobile-d3] main[data-white-quote]:not([data-home-white]) > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > h1 [data-name-tail] {
+    color: #0a2642 !important;
+    -webkit-text-fill-color: #0a2642 !important;
+  }
+  /* From 440px the whole name fits a line of its own, all green. */
+  @media (min-width: 440px) {
+  [data-mobile-d3] main[data-white-quote]:not([data-home-white]) > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > h1 [data-hub-subject="whole"] {
+    display: inline-block !important;
+  }
+  [data-mobile-d3] main[data-white-quote]:not([data-home-white]) > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > h1 [data-hub-subject="whole"] [data-name-tail] {
+    color: #15923e !important;
+    -webkit-text-fill-color: #15923e !important;
+  }
+  }
+  @media (min-width: 768px) {
+  [data-mobile-d3] main[data-white-quote]:not([data-home-white]) > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > h1 [data-name-tail="phone"] {
+    color: #15923e !important;
+    -webkit-text-fill-color: #15923e !important;
+  }
+  }
   [data-mobile-d3] main[data-white-quote]:not([data-home-white]) > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > h1 [data-two-way-arrow] {
     stroke: #0a2642 !important;
   }
@@ -153,6 +174,24 @@
   html:not([data-mobile-d3]) main[data-white-quote]:not([data-home-white]) > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > h1 [data-hub-subject] {
     color: #15923e !important;
     -webkit-text-fill-color: #15923e !important;
+  }
+  /* As on phones and tablets: a folded name's last word is navy; a heading that opens with the name keeps it whole. */
+  html:not([data-mobile-d3]) main[data-white-quote]:not([data-home-white]) > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > h1 [data-name-tail="all"] {
+    color: #0a2642 !important;
+    -webkit-text-fill-color: #0a2642 !important;
+  }
+  html:not([data-mobile-d3]) main[data-white-quote]:not([data-home-white]) > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > h1 [data-hub-subject="whole"] {
+    display: inline-block !important;
+  }
+  html:not([data-mobile-d3]) main[data-white-quote]:not([data-home-white]) > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > h1 [data-hub-subject="whole"] [data-name-tail] {
+    color: #15923e !important;
+    -webkit-text-fill-color: #15923e !important;
+  }
+  @media (max-width: 1439.98px) {
+  html:not([data-mobile-d3]) main[data-white-quote]:not([data-home-white]) > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > h1 [data-name-tail="phone"] {
+    color: #0a2642 !important;
+    -webkit-text-fill-color: #0a2642 !important;
+  }
   }
   html:not([data-mobile-d3]) main[data-white-quote]:not([data-home-white]) > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > h1 [data-two-way-arrow] {
     stroke: #0a2642 !important;
