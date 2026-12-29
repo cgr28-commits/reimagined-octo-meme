@@ -18,10 +18,17 @@ export type FareExplanationSettings = {
    * the four points still go, and nothing is said about a meter. "show" gives it whichever is higher.
    */
   whenAbove: "show" | "omit";
+  /**
+   * The Belfast and Dublin illustration, on its own (owner, 29 Dec 2026, 22:16): it changes nothing
+   * for journeys inside Northern Ireland, and `whenAbove` changes nothing for Dublin. "off": no
+   * figure. "omit" (the default): left out when our fixed fare is above it. "show": given either way.
+   * A channel still has to be on for anything to be said.
+   */
+  dublin: "off" | "omit" | "show";
   updatedAt: string | null;
 };
 
-export const FARE_EXPLANATION_OFF: FareExplanationSettings = { whatsapp: "off", email: "off", phone: "off", whenAbove: "omit", updatedAt: null };
+export const FARE_EXPLANATION_OFF: FareExplanationSettings = { whatsapp: "off", email: "off", phone: "off", whenAbove: "omit", dublin: "omit", updatedAt: null };
 
 /** Anything unreadable is off. */
 export function parseFareExplanationSettings(raw: unknown): FareExplanationSettings {
@@ -33,9 +40,14 @@ export function parseFareExplanationSettings(raw: unknown): FareExplanationSetti
     email: onOff(value.email),
     phone: onOff(value.phone),
     whenAbove: value.whenAbove === "show" ? "show" : "omit",
+    dublin: value.dublin === "show" || value.dublin === "off" ? value.dublin : "omit",
     updatedAt: typeof value.updatedAt === "string" ? value.updatedAt : null,
   };
 }
+
+/** The owner's two choices about the meter figure, as every channel passes them on. */
+export type FareExplanationFigures = Pick<FareExplanationSettings, "whenAbove" | "dublin">;
+export const fareExplanationFigures = ({ whenAbove, dublin }: FareExplanationSettings): FareExplanationFigures => ({ whenAbove, dublin });
 
 /** Some channel is on, so quotations keep the calculator's figures for each journey. */
 export function fareExplanationInUse(settings: FareExplanationSettings): boolean {

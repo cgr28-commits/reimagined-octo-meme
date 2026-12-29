@@ -27,7 +27,7 @@ import {
   explainQuickQuote,
   isFestiveQuotation,
 } from "../shared/fare-explanation";
-import { fareExplanationAllowedOnWhatsApp } from "../shared/fare-explanation-settings";
+import { fareExplanationAllowedOnWhatsApp, fareExplanationFigures, type FareExplanationFigures } from "../shared/fare-explanation-settings";
 import { readFareExplanationSettings } from "./fare-explanation";
 import { QUOTE_CARD_BUTTON_LABEL, buildQuoteCardInteractive, type QuoteCardMessageInput } from "../shared/whatsapp-quote-card";
 import { recordWhatsAppOptOutMessage } from "./tap-wifi-invite";
@@ -1637,9 +1637,9 @@ async function handleInboundMessage(
 type BookNowMessage = { body: string; bookingUrl?: string; linkHours?: number };
 
 /** How to explain the fare to this customer, or null while the owner's WhatsApp switch does not cover them. */
-async function fareExplanationFor(env: WhatsAppEnv, store: KVNamespace, phone: string): Promise<{ whenAbove: "show" | "omit" } | null> {
+async function fareExplanationFor(env: WhatsAppEnv, store: KVNamespace, phone: string): Promise<FareExplanationFigures | null> {
   const settings = await readFareExplanationSettings(store);
-  return fareExplanationAllowedOnWhatsApp(settings, phone, env.OWNER_APPROVAL_WHATSAPP) ? { whenAbove: settings.whenAbove } : null;
+  return fareExplanationAllowedOnWhatsApp(settings, phone, env.OWNER_APPROVAL_WHATSAPP) ? fareExplanationFigures(settings) : null;
 }
 
 /** The Quick Quote id in one of our own booking links ("/book-quote/?id=…"). */
@@ -1683,7 +1683,7 @@ async function explainQuotedFare(
   env: WhatsAppEnv,
   store: KVNamespace,
   conversation: WhatsAppConversation,
-  explaining: { whenAbove: "show" | "omit" } | null,
+  explaining: FareExplanationFigures | null,
 ): Promise<BookNowMessage | undefined> {
   const id = quickQuoteIdFromUrl(conversation.lastQuoteUrl);
   if (!explaining || !id || conversation.fareExplainedFor === id) return undefined;

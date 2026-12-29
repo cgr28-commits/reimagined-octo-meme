@@ -370,12 +370,12 @@ check("a journey across the border has no meter figure; the reassurance and the 
 check("owner's example by explicit choice: an illustration with the border limit stated beside it, and no unverified toll added", () => {
   const result = clarity(DUBLIN_NEW_YEAR);
   assert.deepEqual(result.message.comparison, [
-    "For illustration only: if the Northern Ireland maximum meter tariff applied to the whole journey, based on 98 miles at Rate 4 (Christmas and New Year), the meter would show around £359–£376 " +
+    "For illustration only: Northern Ireland Class A/B maximum-meter rates over the whole route, 98 miles at Rate 4 (Christmas and New Year), come to around £359–£376 " +
       "(assumes 0–30 minutes of extra waiting; tolls and airport charges excluded, though your fixed fare includes them).",
-    "The Northern Ireland meter is not confirmed to apply across the border, so this is an illustration, not a competing fare, and actual metered fares vary.",
+    "This is not an actual cross-border or Irish metered fare: the Northern Ireland tariff does not set fares in the Republic of Ireland.",
   ]);
   assert.equal(result.message.price, "Your fixed fare is £300.");
-  assert.match(renderQuoteValueVoice(result.message), /As an illustration only, if the Northern Ireland maximum meter tariff applied to the whole journey, it would show around 359 to 376 pounds\. That is at the Christmas and New Year rate\. It allows for up to 30 minutes of extra waiting and leaves out tolls and airport charges, which our fixed fare includes\. The Northern Ireland meter is not confirmed to apply across the border, so that is not a competing fare, and real metered fares vary\.$/);
+  assert.match(renderQuoteValueVoice(result.message), /As an illustration only, Northern Ireland meter rates over the whole route would come to around 359 to 376 pounds\. That is at the Christmas and New Year rate\. It allows for up to 30 minutes of extra waiting and leaves out tolls and airport charges, which our fixed fare includes\. It isn't a real cross-border or Irish meter fare\.$/);
 });
 
 check("a festive-date journey inside Northern Ireland carries a verified comparison at Rate 4", () => {
@@ -490,9 +490,9 @@ check("a return across the border: no figure by default; by explicit choice only
   assert.equal(result.legs.outbound.amountPence + result.legs.return.amountPence, 39500);
   assert.equal(result.comparison?.complete, false);
   const text = result.message.comparison.join(" ");
-  assert.match(text, /^For illustration only, for your outbound journey \(£190\.25 in your quote\): if the Northern Ireland maximum meter tariff applied to the whole journey, based on 98 miles at Rate 1 to Rate 2, as your journey is close to a change of rate, the meter would show around £\d+–£\d+ \(/);
+  assert.match(text, /^For illustration only, for your outbound journey \(£190\.25 in your quote\): Northern Ireland Class A\/B maximum-meter rates over the whole route, 98 miles at Rate 1 to Rate 2, as your journey is close to a change of rate, come to around £\d+–£\d+ \(/);
   assert.match(text, /We give no estimate for your return journey: it starts in the Republic of Ireland, where taxis have their own separate tariff\./);
-  assert.match(text, /not confirmed to apply across the border/);
+  assert.match(text, /This is not an actual cross-border or Irish metered fare/);
   assert.doesNotMatch(text, /for both journeys|Rate 3/);
   // Without reliable journey amounts there is nothing to set one journey's estimate beside: left out.
   assert.deepEqual(clarity({ ...dublinReturn, fixedTotalGbp: 560, engine: null }).message.comparison, []);

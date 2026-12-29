@@ -20,7 +20,7 @@ import { handleVoiceQuote } from "../workers/addresses/src/voice-quote";
 import { createPricedQuickQuote } from "../workers/addresses/src/quick-quote-handlers";
 import { createSavedQuoteHeldPrice, savedQuoteFareExplanation } from "../workers/addresses/src/saved-quote-handlers";
 import {
-  alex, BFS, channelEnv, CITY_HALL, customerSays, DUB, firstQuotation, installOutsideStandIns, nextFestive, taylor, type Channels, type SentMessage,
+  alex, casey, BFS, channelEnv, CITY_HALL, customerSays, DUB, firstQuotation, installOutsideStandIns, nextFestive, taylor, type Channels, type SentMessage,
 } from "./lib/fare-explanation-harness";
 import { standardFareTestDate } from "./lib/standard-fare-date";
 
@@ -50,7 +50,7 @@ function chat(turns: Array<{ from: "customer"; text: string } | { from: "us"; me
 }
 
 const oneWay = (address: string, date: string, time: string) => ({ pickupAddress: address, dropoffAddress: BFS, airportCode: "BFS" as const, fromAirport: false, outboundDate: date, outboundTime: time });
-const envFor = (channels: Channels) => channelEnv({ whenAbove: "omit", ...channels }, { driveCharge: true, holidayRate: 1 });
+const envFor = (channels: Channels) => channelEnv({ whenAbove: "omit", dublin: "omit", ...channels }, { driveCharge: true, holidayRate: 1 });
 
 async function objection(channels: Channels, phone: string, draft: Parameters<typeof firstQuotation>[2], says = "That's too expensive") {
   const env = await envFor(channels);
@@ -76,8 +76,14 @@ async function examples(): Promise<{ list: Example[]; email: string }> {
     await festive(taylor.whatsappId, oneWay(taylor.address, nextFestive("01-01"), "11:00")));
   add("5-christmas-eve-morning-quotation", "First quotation for Christmas Eve, 10am, a short journey", "With holiday fares doubled the fare is above the estimate, so nothing is said about a meter.",
     await festive(alex.whatsappId, oneWay(alex.address, nextFestive("12-24"), "10:00")));
-  add("6-cross-border-quotation", "First quotation across the border, New Year's Day", "No metered figure is given for a journey that leaves Northern Ireland.",
-    await festive(alex.whatsappId, { pickupAddress: CITY_HALL, dropoffAddress: DUB, airportCode: "DUB", fromAirport: false, outboundDate: nextFestive("01-01"), outboundTime: "09:00" }));
+  const toDublin = { pickupAddress: CITY_HALL, dropoffAddress: DUB, airportCode: "DUB" as const, fromAirport: false, outboundDate: nextFestive("01-01"), outboundTime: "09:00" };
+  const fromDublin = { pickupAddress: DUB, dropoffAddress: CITY_HALL, airportCode: "DUB" as const, fromAirport: true, outboundDate: weekday, outboundTime: "09:30" };
+  add("6-dublin-as-it-will-go", "Belfast to Dublin Airport, “any discount?”, Dublin set to “If lower” (the default)", "The fare is above the illustration, so nothing is said about a meter.",
+    await objection({ whatsapp: "on" }, alex.whatsappId, { ...toDublin, outboundDate: weekday, outboundTime: "09:30" }, "Any discount?"));
+  add("6a-belfast-to-dublin", "Belfast to Dublin Airport, New Year's Day, Dublin set to “Always”", "The illustration at Northern Ireland rates over the whole route, said not to be a real cross-border fare.",
+    await chat([{ from: "us", messages: await firstQuotation(await envFor({ whatsapp: "on", dublin: "show" }), alex.whatsappId, toDublin) }]));
+  add("6b-dublin-to-belfast", "Dublin Airport to Belfast, “any discount?”, Dublin set to “Always”", "The same illustration in the other direction, at the weekday rate.",
+    await objection({ whatsapp: "on", dublin: "show" }, casey.whatsappId, fromDublin, "Any discount?"));
 
   // "Quote saved" email, New Year's Day.
   const env = await envFor({ email: "on" });
@@ -110,6 +116,15 @@ async function examples(): Promise<{ list: Example[]; email: string }> {
   const newYear = await ask(nextFestive("01-01"), "11:00", taylor.address);
   add("7-olivia", "Olivia (phone)", "Only once her switch is on. The answer to an objection also needs the proposed line in her Fonio prompt.",
     spoken("Caller: “That's a bit dear.” Olivia:", newry.priceObjectionSay) + spoken("First price for New Year's Day. Olivia:", newYear.say));
+  const olivia = async (pickup: string, dropoff: string) => {
+    const response = await handleVoiceQuote(
+      new Request("https://internal.invalid/voice/quote", { method: "POST", body: JSON.stringify({ pickup, dropoff, date: weekday, time: "09:30", passengers: 2, suitcases: 2 }) }),
+      (await envFor({ phone: "on", dublin: "show" })) as never,
+    );
+    return ((await response.json()) as { priceObjectionSay: string }).priceObjectionSay;
+  };
+  add("7a-olivia-dublin", "Olivia, Belfast and Dublin, set to “Always”", "Set to “If lower” (the default) she leaves the meter part out when the fare is higher.",
+    spoken("Belfast to Dublin Airport. Caller: “That's dear.” Olivia:", await olivia(CITY_HALL, "Dublin Airport")) + spoken("Dublin Airport to Belfast. Olivia:", await olivia("Dublin Airport", CITY_HALL)));
   return { list, email };
 }
 
@@ -123,7 +138,7 @@ async function ownerPanelScript(): Promise<string> {
         import React from "react";
         import { createRoot } from "react-dom/client";
         import { OwnerFareExplanation } from "./src/components/OwnerFareExplanation";
-        let settings = { whatsapp: "off", email: "off", phone: "off", whenAbove: "omit", updatedAt: null };
+        let settings = { whatsapp: "off", email: "off", phone: "off", whenAbove: "omit", dublin: "omit", updatedAt: null };
         window.fetch = async (_url, init) => {
           if (init && init.method === "POST") settings = { ...settings, ...JSON.parse(init.body).settings };
           return new Response(JSON.stringify({ settings, ownerReady: true, audit: [], change: "Preview only: nothing was saved" }), { headers: { "Content-Type": "application/json" } });

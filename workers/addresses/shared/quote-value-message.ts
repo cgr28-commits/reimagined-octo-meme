@@ -256,7 +256,7 @@ function assumptionsWritten(facts: QuoteValueComparisonFacts): string {
 
 const ESTIMATE_CAVEAT = "It is an estimate, not a quote, and actual metered fares vary.";
 const CROSS_BORDER_CAVEAT =
-  "The Northern Ireland meter is not confirmed to apply across the border, so this is an illustration, not a competing fare, and actual metered fares vary.";
+  "This is not an actual cross-border or Irish metered fare: the Northern Ireland tariff does not set fares in the Republic of Ireland.";
 
 function rate3Facts(comparison: NiMeterComparison, journeys: number): QuoteValueComparisonFacts["rate3"] {
   const illustration = comparison.rate3Illustration;
@@ -319,7 +319,7 @@ function comparisonLines(input: QuoteValueMessageInput): ComparisonResult {
     const scope = facts.journeys > 1 ? " for both journeys" : "";
     const lead =
       facts.basis === "cross_border_illustration"
-        ? `For illustration only: if the Northern Ireland maximum meter tariff applied to the whole journey, based on ${facts.distance} at ${facts.tariff}, the meter would show ${facts.rangeLabel}${scope} (${assumptionsWritten(facts)}).`
+        ? `For illustration only: Northern Ireland Class A/B maximum-meter rates over the whole route, ${facts.distance} at ${facts.tariff}, come to ${facts.rangeLabel}${scope} (${assumptionsWritten(facts)}).`
         : `For comparison, based on ${facts.distance} at ${facts.tariff}, an indicative Northern Ireland Class A/B maximum-meter fare is ${facts.rangeLabel}${scope} (${assumptionsWritten(facts)}).`;
     return {
       lines: [lead, facts.basis === "cross_border_illustration" ? CROSS_BORDER_CAVEAT : ESTIMATE_CAVEAT, rate3Sentence(facts)].filter(Boolean),
@@ -347,7 +347,7 @@ function comparisonLines(input: QuoteValueMessageInput): ComparisonResult {
       : `We give no estimate for your ${otherName} journey.`;
   return {
     lines: [
-      `For illustration only, for your ${leg.leg} journey (${amount} in your quote): if the Northern Ireland maximum meter tariff applied to the whole journey, based on ${facts.distance} at ${facts.tariff}, the meter would show ${facts.rangeLabel} (${assumptionsWritten(facts)}).`,
+      `For illustration only, for your ${leg.leg} journey (${amount} in your quote): Northern Ireland Class A/B maximum-meter rates over the whole route, ${facts.distance} at ${facts.tariff}, come to ${facts.rangeLabel} (${assumptionsWritten(facts)}).`,
       whyNot,
       CROSS_BORDER_CAVEAT,
     ],
@@ -525,7 +525,7 @@ function spokenComparison(message: QuoteValueMessage): string {
   const passengers = facts.extraPassengerCharge ? " It includes the meter's charge of 1 pound for each passenger after the fourth." : "";
   const assumptions = `${facts.tariffSpoken} It allows for ${waiting} and ${charges}.${passengers}`;
   return facts.basis === "cross_border_illustration"
-    ? `As an illustration only, if the Northern Ireland maximum meter tariff applied to the whole journey, it would show ${range}${scope}. ${assumptions} The Northern Ireland meter is not confirmed to apply across the border, so that is not a competing fare, and real metered fares vary.`
+    ? `As an illustration only, Northern Ireland meter rates over the whole route would come to ${range}${scope}. ${assumptions} It isn't a real cross-border or Irish meter fare.`
     : `For comparison, the legal maximum meter fare for a taxi in Northern Ireland would be ${range}${scope}. ${assumptions} It's only an estimate of the maximum, not a quote, and real metered fares vary.`;
 }
 
@@ -553,7 +553,7 @@ export function quoteValueSpokenComparison(message: QuoteValueMessage): string {
 /**
  * The shortest spoken form, for a call whose price has just been said: the four points in one
  * sentence, then the estimate with its rate, its waiting, what it leaves out and that it is only an
- * estimate. Nothing is said about a meter across the border.
+ * estimate. Across the border it is said to be an illustration, before and after the figure.
  */
 export function quoteValueSpokenBrief(message: QuoteValueMessage): string {
   const details = message.reassurance.includes(DRIVER_DETAILS_SHORT_NOTICE)
@@ -561,7 +561,7 @@ export function quoteValueSpokenBrief(message: QuoteValueMessage): string {
     : "we normally send your driver's contact details 24 hours before";
   const facts = message.comparisonFacts;
   let estimate = "";
-  if (facts && message.comparison.length && facts.basis === "ni" && facts.scope === "quotation") {
+  if (facts && message.comparison.length && facts.scope === "quotation") {
     const range = facts.lowPounds === facts.highPounds ? `around ${facts.lowPounds} pounds` : `around ${facts.lowPounds} to ${facts.highPounds} pounds`;
     const each = facts.journeys > 1 ? " each way" : "";
     const waiting = facts.highDelayMinutes > 0 ? `up to ${facts.highDelayMinutes} minutes of extra waiting${each}` : "no extra waiting";
@@ -571,9 +571,13 @@ export function quoteValueSpokenBrief(message: QuoteValueMessage): string {
         : facts.charges === "left_out"
           ? "leaves out tolls and airport charges"
           : `includes ${spoken(facts.verifiedCharges ?? "")}`;
+    const crossBorder = facts.basis === "cross_border_illustration";
+    const lead = crossBorder
+      ? "As an illustration only, Northern Ireland meter rates over the whole route would come to"
+      : "For comparison, the legal maximum meter fare in Northern Ireland would be";
     estimate =
-      `For comparison, the legal maximum meter fare in Northern Ireland would be ${range}${facts.journeys > 1 ? " for both journeys" : ""}. ` +
-      `${facts.tariffSpoken} It allows for ${waiting}, ${charges}, and is only an estimate, not a quote.`;
+      `${lead} ${range}${facts.journeys > 1 ? " for both journeys" : ""}. ${facts.tariffSpoken} It allows for ${waiting}, ${charges}, ` +
+      (crossBorder ? "and isn't a real cross-border or Irish meter fare." : "and is only an estimate, not a quote.");
   }
   return asSpeech(
     [

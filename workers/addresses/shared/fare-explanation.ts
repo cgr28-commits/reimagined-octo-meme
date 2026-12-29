@@ -10,15 +10,17 @@
  * - a customer says the price is too high: the WhatsApp reply and Olivia's answer; and
  * - the first quotation for a journey on Christmas Eve, Christmas Day, New Year's Eve or New Year's
  *   Day: WhatsApp, the "Quote saved" email and Olivia. The figure itself appears only where the
- *   meter estimate can be supported (never across the border, never for Business Class).
+ *   meter estimate can be supported (never for Business Class; across the border only Belfast and
+ *   Dublin, as an illustration).
  *
  * Off until the owner switches it on, one switch per channel (fare-explanation-settings.ts). Off
  * means every message is exactly what it was. No price, offer, link life, booking rule, follow-up or consent rule is changed.
  */
+import type { FareExplanationFigures } from "./fare-explanation-settings";
 import { isFestiveComparisonDate } from "./ni-taxi-meter";
 import { quickQuoteStandsAt, type QuickQuoteRecord } from "./quick-quote";
 import { pickQuotedJourneyFacts, quoteAirportNamedBy } from "./quote-benefits";
-import { buildQuoteClarity, type QuoteClarity, type QuotePositioningRecord } from "./quote-clarity";
+import { buildQuoteClarity, meterJurisdictionOf, type QuoteClarity, type QuotePositioningRecord } from "./quote-clarity";
 import {
   quoteValueComparisonParagraphs,
   quoteValueSpokenBrief,
@@ -63,6 +65,38 @@ export function positioningRecord(record: QuickQuoteRecord): QuotePositioningRec
   };
 }
 
+const BELFAST_CITY_DISTRICT = /\bBT(?:[1-9]|1[0-7])\s*\d[A-Z]{2}\b/i;
+const DUBLIN_CITY_EIRCODE = /\bD(?:0[1-9]|1[0-8]|2[024]|6W)\s?[A-Z0-9]{4}\b/i;
+/** One comma-separated part of the address is the city itself: never a street, a hotel or a county named after it. */
+const namesCity = (address: string, city: RegExp) => address.split(",").some((part) => city.test(part.trim()));
+
+/** Belfast or Dublin (the city, or its airport) for one end of a journey, or null when it cannot be told safely. */
+function belfastOrDublin(address: string): "belfast" | "dublin" | null {
+  const airport = quoteAirportNamedBy(address);
+  if (airport) return airport === "DUB" ? "dublin" : airport === "BFS" || airport === "BHD" ? "belfast" : null;
+  const side = meterJurisdictionOf({ address });
+  if (side === "NI") {
+    // A full postcode decides; without one, the city has to be named.
+    if (/\bBT\d{1,2}\s*\d[A-Z]{2}\b/i.test(address)) return BELFAST_CITY_DISTRICT.test(address) ? "belfast" : null;
+    return namesCity(address, /^belfast$/i) ? "belfast" : null;
+  }
+  if (side === "ROI") return DUBLIN_CITY_EIRCODE.test(address) || namesCity(address, /^dublin(?: (?:[1-9]|1\d|2[0-4]|6w))?$/i) ? "dublin" : null;
+  return null;
+}
+
+/** By road, any Belfast and Dublin ends are about 150 to 190 km apart. Outside this, one end was not placed correctly. */
+const BELFAST_DUBLIN_KM = { min: 130, max: 230 };
+
+/**
+ * A verified Belfast to Dublin or Dublin to Belfast journey, city or airport at each end: the only
+ * cross-border journey given an illustration (owner, 29 Dec 2026). Every other one has no figure.
+ */
+export function isBelfastDublinJourney(journey: Pick<QuotationJourney, "pickupAddress" | "dropoffAddress">, routeDistanceKm: number | null | undefined): boolean {
+  if (typeof routeDistanceKm !== "number" || !(routeDistanceKm >= BELFAST_DUBLIN_KM.min && routeDistanceKm <= BELFAST_DUBLIN_KM.max)) return false;
+  const ends = [belfastOrDublin(journey.pickupAddress), belfastOrDublin(journey.dropoffAddress)];
+  return ends.includes("belfast") && ends.includes("dublin");
+}
+
 /**
  * What makes a quotation bookable now, established by the server when it is used
  * (workers/addresses/src/fare-explanation-eligibility.ts). A stored quotation does not say whether the
@@ -78,13 +112,16 @@ export type FareExplanationBasis = "instant" | "owner_approved";
 export function explainQuickQuote(
   record: QuickQuoteRecord,
   trigger: QuoteValueTrigger,
-  options: { basis: FareExplanationBasis | null; whenAbove?: "show" | "omit"; now?: Date },
+  options: { basis: FareExplanationBasis | null; now?: Date } & Partial<FareExplanationFigures>,
 ): QuoteClarity | null {
   const now = options.now ?? new Date(Date.now());
   const j = record.journey;
   const parts = record.pricingSource === "website-pricing-engine" ? record.fareParts ?? null : null;
   const approved = options.basis === "instant" || options.basis === "owner_approved";
   if (!approved || record.specialPriceEnded || !quickQuoteStandsAt(record, now)) return null;
+  // Belfast and Dublin have the owner's own setting; the other one is for journeys inside Northern Ireland.
+  const dublinRoute = isBelfastDublinJourney(j, parts?.routeDistanceKm);
+  const dublin = options.dublin ?? "omit";
   return buildQuoteClarity({
     trigger,
     journey: {
@@ -106,7 +143,8 @@ export function explainQuickQuote(
     // The calculator prices both journeys of a return on this one road distance.
     returnIsOutboundReversed: parts != null,
     positioning: positioningRecord(record),
-    comparisonWhenFixedAbove: options.whenAbove ?? "omit",
+    meter: { crossBorder: dublinRoute && dublin !== "off" ? "illustration_both_ways" : "omit" },
+    comparisonWhenFixedAbove: dublinRoute ? (dublin === "show" ? "show" : "omit") : options.whenAbove ?? "omit",
     now,
   });
 }

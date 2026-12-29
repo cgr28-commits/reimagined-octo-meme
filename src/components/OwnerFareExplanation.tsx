@@ -9,7 +9,7 @@ import { useEffect, useState } from "react";
 import type { FareExplanationMode, FareExplanationSettings } from "../../shared/fare-explanation-settings";
 import { fetchFareExplanation, saveFareExplanation, type FareExplanationReport } from "@/lib/fare-explanation-api";
 
-type Draft = Pick<FareExplanationSettings, "whatsapp" | "email" | "phone" | "whenAbove">;
+type Draft = Pick<FareExplanationSettings, "whatsapp" | "email" | "phone" | "whenAbove" | "dublin">;
 type Channel = "whatsapp" | "email" | "phone";
 
 const CHANNELS: { channel: Channel; label: string; help: string; modes: { mode: FareExplanationMode; label: string }[] }[] = [
@@ -50,7 +50,7 @@ function when(iso: string): string {
 
 export function OwnerFareExplanation({ ownerKey }: { ownerKey: string }) {
   const [report, setReport] = useState<FareExplanationReport | null>(null);
-  const [draft, setDraft] = useState<Draft>({ whatsapp: "off", email: "off", phone: "off", whenAbove: "omit" });
+  const [draft, setDraft] = useState<Draft>({ whatsapp: "off", email: "off", phone: "off", whenAbove: "omit", dublin: "omit" });
   const [confirmOn, setConfirmOn] = useState(false);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
@@ -58,7 +58,7 @@ export function OwnerFareExplanation({ ownerKey }: { ownerKey: string }) {
   async function load() {
     const next = await fetchFareExplanation(ownerKey);
     setReport(next);
-    setDraft({ whatsapp: next.settings.whatsapp, email: next.settings.email, phone: next.settings.phone, whenAbove: next.settings.whenAbove });
+    setDraft({ whatsapp: next.settings.whatsapp, email: next.settings.email, phone: next.settings.phone, whenAbove: next.settings.whenAbove, dublin: next.settings.dublin });
   }
   useEffect(() => {
     load().catch((error) => setStatus(error instanceof Error ? error.message : "Could not load the fare explanation switches."));
@@ -67,7 +67,7 @@ export function OwnerFareExplanation({ ownerKey }: { ownerKey: string }) {
 
   const changed = report ? CHANNELS.filter(({ channel }) => report.settings[channel] !== draft[channel]) : [];
   const turningOn = changed.some(({ channel }) => draft[channel] === "on");
-  const dirty = Boolean(report) && (changed.length > 0 || report?.settings.whenAbove !== draft.whenAbove);
+  const dirty = Boolean(report) && (changed.length > 0 || report?.settings.whenAbove !== draft.whenAbove || report?.settings.dublin !== draft.dublin);
 
   async function save() {
     if (turningOn && !confirmOn) {
@@ -138,12 +138,41 @@ export function OwnerFareExplanation({ ownerKey }: { ownerKey: string }) {
           }}
         />
         <span>
-          <span className="block font-bold">Leave the meter figure out when your fare is higher</span>
+          <span className="block font-bold">Northern Ireland journeys: leave the meter figure out when your fare is higher</span>
           <span className="mt-1 block text-xs text-white/65">
             Ticked (your choice, 29 Dec): when your price is above the estimate, which is most short journeys, customers get your fixed price and the four points only. Unticked: they see the estimate either way.
           </span>
         </span>
       </label>
+
+      <div className="space-y-2 rounded-lg border border-white/20 p-3">
+        <p className="text-sm font-bold text-white">Belfast ⇄ Dublin illustration</p>
+        <p className="text-xs text-white/65">
+          City or airport, both ways. What Northern Ireland meter rates would come to over the whole route, labelled as not a real cross-border fare. “If lower” leaves it out when your fare is above it. This doesn’t change Northern Ireland journeys, and WhatsApp, email or phone must be on above.
+        </p>
+        <div role="radiogroup" aria-label="Belfast and Dublin illustration" className="flex gap-2">
+          {([["off", "Off"], ["omit", "If lower"], ["show", "Always"]] as const).map(([mode, label]) => {
+            const selected = draft.dublin === mode;
+            return (
+              <button
+                key={mode}
+                type="button"
+                role="radio"
+                aria-checked={selected}
+                data-fare-explanation-dublin={mode}
+                disabled={!report || busy}
+                onClick={() => {
+                  setStatus("");
+                  setDraft({ ...draft, dublin: mode });
+                }}
+                className={`flex min-h-11 flex-1 items-center justify-center whitespace-nowrap rounded-lg border px-1 text-sm font-bold text-white disabled:opacity-60 ${selected ? "border-2 border-[#2FBF4A] bg-[#2FBF4A]/15" : "border-white/20"}`}
+              >
+                {label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
 
       {!report && !status ? <p className="text-xs text-white/60">Loading…</p> : null}
       {!report && status ? (

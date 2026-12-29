@@ -23,6 +23,7 @@ import { servedAirportFromPlaceId } from "../shared/served-airports";
 import { parseHouseNumberPlaceId, withCallerHouseNumber } from "../shared/voice-address-guards";
 import { createPricedQuickQuote } from "./quick-quote-handlers";
 import { buildFestiveQuotationSpoken, buildPriceObjectionSpoken, explainQuickQuote, isFestiveQuotation } from "../shared/fare-explanation";
+import { fareExplanationFigures } from "../shared/fare-explanation-settings";
 import { readFareExplanationSettings } from "./fare-explanation";
 import { fareExplanationEligibility } from "./fare-explanation-eligibility";
 import { consumeQuickQuoteCreateQuota } from "./quick-quote-store";
@@ -252,7 +253,7 @@ export async function handleVoiceQuote(request: Request, env: Env): Promise<Resp
   const settings = await readFareExplanationSettings(store);
   // A journey the owner confirms first (or that could not be checked) keeps today's answer.
   const eligible = settings.phone === "on" && !requestOnly ? await fareExplanationEligibility(env, store, priced.record) : null;
-  const explaining = eligible?.ok ? { basis: eligible.basis, whenAbove: settings.whenAbove } : null;
+  const explaining = eligible?.ok ? { basis: eligible.basis, ...fareExplanationFigures(settings) } : null;
   const objection = explaining ? explainQuickQuote(priced.record, "price_objection", explaining) : null;
   const festive = explaining && isFestiveQuotation(priced.record.journey) ? explainQuickQuote(priced.record, "festive_quotation", explaining) : null;
   return reply({

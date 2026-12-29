@@ -24,12 +24,14 @@ export const OWNER_PHONE = "07700 900999";
 
 export const BFS = "Belfast International Airport, Airport Rd, Aldergrove BT29 4AB, UK";
 export const DUB = "Dublin Airport (DUB), Dublin, Ireland";
+export const DUBLIN_CITY = "1 Example Street, Dublin 2, Ireland";
 export const CITY_HALL = "Belfast City Hall, Donegall Square N, Belfast BT1 5GS";
 
 const PLACES = [
   { key: "belfast international", lat: 54.6575, lng: -6.2158 },
   { key: "city airport", lat: 54.6181, lng: -5.8725 },
   { key: "dublin airport", lat: 53.4264, lng: -6.2499 },
+  { key: "dublin", lat: 53.3498, lng: -6.2603 },
   { key: "newry", lat: 54.1751, lng: -6.3402 },
   { key: "lisburn", lat: 54.5162, lng: -6.058 },
   { key: "bangor", lat: 54.6536, lng: -5.6689 },
@@ -122,7 +124,7 @@ export function installOutsideStandIns(): void {
   }) as typeof fetch;
 }
 
-export type Channels = Partial<Pick<FareExplanationSettings, "whatsapp" | "email" | "phone" | "whenAbove">>;
+export type Channels = Partial<Pick<FareExplanationSettings, "whatsapp" | "email" | "phone" | "whenAbove" | "dublin">>;
 
 /** The calculator re-reads the owner's settings every 10 seconds: each new set-up starts after that. */
 const realNow = Date.now.bind(Date);
@@ -150,7 +152,7 @@ export async function channelEnv(channels: Channels, options: { driveCharge?: bo
   }
   await saveOwnerPricingSettings(store, pricing);
   if (Object.keys(channels).length) {
-    await store.put(FARE_EXPLANATION_SETTINGS_KEY, JSON.stringify({ whatsapp: "off", email: "off", phone: "off", whenAbove: "show", ...channels }));
+    await store.put(FARE_EXPLANATION_SETTINGS_KEY, JSON.stringify({ whatsapp: "off", email: "off", phone: "off", whenAbove: "show", dublin: "show", ...channels }));
   }
   return {
     TRACKING_STORE: store,

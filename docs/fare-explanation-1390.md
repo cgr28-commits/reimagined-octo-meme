@@ -7,6 +7,9 @@ Owner instruction, 29 Dec 2026. Uses the helpers that went live with #1392 (`doc
 
 1. **The meter figure is left out when our fare is higher.** This replaces the earlier choice to show it either way.
 2. **"Your collection is guaranteed" stays**, said only of a confirmed booking.
+3. **Belfast and Dublin, both ways, get a labelled illustration with its own setting**: Off, If lower (the default, as
+   decision 1) or Always. Relayed by Dot (comments 8200241894, 8201524335 and 8201676479); it replaces "do not invent
+   cross-border figures" for this route only. It and the Northern Ireland box do not affect each other.
 
 Why the first was asked. With real calculator runs, our fixed fare is
 **above** the legal maximum meter fare on most short journeys, and holiday fares widen the gap.
@@ -38,13 +41,13 @@ would carry the figure: longer ordinary ones such as Newry, and fewer once the d
 | WhatsApp | First quotation, Christmas Eve, Christmas Day, New Year's Eve, New Year's Day | Today's quotation unchanged, then one note with its own Book now button |
 | "Quote saved" email | Those four dates, when the price is held | A section under the Book now button |
 | Olivia | Those four dates | Added before the booking question |
-| Olivia | Caller says it is dear | `priceObjectionSay` in the Get Quote reply. Needs the prompt line in section 5 |
+| Olivia | Caller says it is dear | `priceObjectionSay` in the Get Quote reply. Needs the prompt line in section 6 |
 | Owner Quick Quote | Those four dates, WhatsApp fully on | The same note in the copyable reply |
 
 - **Once per quotation.** A second objection gets today's reply.
 - **WhatsApp limit.** A message with a button holds 1,024 characters. If needed, only the bank-holiday illustration is dropped.
 - **The four points:** 24/7 service, guaranteed collection once the booking is confirmed, driver details normally 24 hours before pickup, a fare that does not rise with traffic.
-- **Across the border, Business Class, owner-typed prices:** no metered figure.
+- **Business Class, owner-typed prices:** no metered figure. **Across the border:** Belfast and Dublin only, see section 3.
 - **Not included:** the website's own quote page. The email gaps are listed below.
 
 ### When a quotation may be explained
@@ -77,10 +80,34 @@ removed only when WhatsApp certainly took nothing. The festive note is sent only
 ### Email coverage, and what is missing
 
 Covered: the "Quote saved" email only. Not covered: owner-priced request quotation emails, Olivia's emailed booking
-link, and price objections that arrive by email (#1396). An owner-typed price keeps no route figures, so no meter
+link, the owner's own copy of quote emails (requested 29 Dec, 22:13; a separate small draft), and price objections that arrive by email (#1396). An owner-typed price keeps no route figures, so no meter
 figure could be given there without guessing. These would be a separate change; approval and payment rules stay as they are.
 
-## 3. Out-of-area pickups
+## 3. Belfast and Dublin
+
+> For illustration only: Northern Ireland Class A/B maximum-meter rates over the whole route, 106.4 miles at Rate 1
+> (weekday daytime), come to around £200–£208 (assumes 0–30 minutes of extra waiting; tolls and airport charges
+> excluded, though your fixed fare includes them). This is not an actual cross-border or Irish metered fare: the
+> Northern Ireland tariff does not set fares in the Republic of Ireland.
+
+- **Which journeys:** each end is a Belfast city address (BT1 to BT17, or "Belfast" named as the city), Belfast International, Belfast City Airport, a Dublin city address (Eircode D01 to D24 and D6W, or "Dublin" named as the city) or Dublin Airport, and the calculator measured 130 to 230 km. Lisburn, Newry, Swords, Dundalk, Cork and unclear addresses get no figure.
+- **The figure:** the rate at the booked local time, including the bank-holiday and Christmas rates. A return adds the two journeys, each at its own rate. No toll or airport charge is added. The Rate 3 "Illustration only" line is never used here.
+- **In practice.** Belfast City Hall to Dublin Airport, Saloon, code default prices, not live. The reverse is £5 more.
+
+| When | Illustration | Fare, default holiday surcharge | Fare, holiday fares doubled |
+| --- | --- | --- | --- |
+| Weekday 9:30am | £200–£208 | £233, above | n/a |
+| Christmas Eve 9am | £200–£208 | £279, above | £462, above |
+| Christmas Eve 3pm | £390–£407 | £279, **below** | £462, above |
+| Christmas Day 10am | £390–£407 | £279, **below** | £462, above |
+| New Year's Eve 9am | £200–£208 | £348, above | £462, above |
+| New Year's Eve 9pm | £390–£407 | £348, **below** | £462, above |
+| New Year's Day 9am | £390–£407 | £348, **below** | £462, above |
+
+  On "If lower" the illustration is shown only where the fare is not above it. The owner expects to be lower on the four
+  dates: that holds in Rate 4 hours without doubled fares, and not with them. Check live fares before go-live.
+
+## 4. Out-of-area pickups
 
 "Our service is based in Belfast. For pickups outside the Belfast area, your fixed quote takes into account any
 necessary travel to reach you." Said only when the drive-to-pickup charge really changed the fare: the calculator
@@ -89,7 +116,7 @@ Never said for a Smart Journey price, a fixed corridor fare, a one-way airport c
 of area. No message says a driver is coming from Belfast, because nothing at quotation time establishes that.
 The comparison uses the passenger's own road distance only.
 
-## 4. Follow-up audit (report only, nothing changed)
+## 5. Follow-up audit (report only, nothing changed)
 
 | Follow-up | Timing | Consent and limits | State |
 | --- | --- | --- | --- |
@@ -105,7 +132,7 @@ consent change. Recommendation: not yet. Those customers have not raised price, 
 counts against us. See how the objection reply performs first. A new third message is not recommended: it would fall
 outside the 24-hour window (paid template) or need marketing consent.
 
-## 5. Olivia: proposed prompt line (not live, do not paste before go-live)
+## 6. Olivia: proposed prompt line (not live, do not paste before go-live)
 
 Under "Quotation — step 3: Get Quote", after "ok is true":
 
@@ -115,7 +142,7 @@ Under "Quotation — step 3: Get Quote", after "ok is true":
 answers were cut to one sentence for the four points and the estimate with its limits: under 95 words in the checks,
 without an out-of-area sentence.
 
-## 6. Previews
+## 7. Previews
 
 Built by `scripts/build-fare-explanation-preview.tsx` from the real channel code with made-up customers. Chrome only:
 not checked in Safari, on a real iPhone, or in WhatsApp itself.
@@ -124,15 +151,19 @@ not checked in Safari, on a real iPhone, or in WhatsApp itself.
 | --- | --- | --- |
 | ![1](fare-explanation-1390/1-objection-out-of-area-return-phone-390.png) | ![2](fare-explanation-1390/2-objection-fare-above-estimate-phone-390.png) | ![3](fare-explanation-1390/3-objection-estimate-left-out-phone-390.png) |
 
-| New Year's Day | Christmas Eve morning | Across the border |
+| New Year's Day | Christmas Eve morning | Belfast to Dublin, as it will go |
 | --- | --- | --- |
-| ![4](fare-explanation-1390/4-new-years-day-quotation-phone-390.png) | ![5](fare-explanation-1390/5-christmas-eve-morning-quotation-phone-390.png) | ![6](fare-explanation-1390/6-cross-border-quotation-phone-390.png) |
+| ![4](fare-explanation-1390/4-new-years-day-quotation-phone-390.png) | ![5](fare-explanation-1390/5-christmas-eve-morning-quotation-phone-390.png) | ![6](fare-explanation-1390/6-dublin-as-it-will-go-phone-390.png) |
+
+| Belfast to Dublin, set to Always | Dublin to Belfast, set to Always | Olivia, Dublin, set to Always |
+| --- | --- | --- |
+| ![6a](fare-explanation-1390/6a-belfast-to-dublin-phone-390.png) | ![6b](fare-explanation-1390/6b-dublin-to-belfast-phone-390.png) | ![7a](fare-explanation-1390/7a-olivia-dublin-phone-390.png) |
 
 | Olivia | "Quote saved" email | Owner switches |
 | --- | --- | --- |
 | ![7](fare-explanation-1390/7-olivia-phone-390.png) | ![8](fare-explanation-1390/8-quote-saved-email-phone-390.png) | ![9](fare-explanation-1390/9-owner-switches-phone-390.png) |
 
-## 7. How it is built
+## 8. How it is built
 
 | File | Role |
 | --- | --- |
@@ -141,12 +172,12 @@ not checked in Safari, on a real iPhone, or in WhatsApp itself.
 | `workers/addresses/src/fare-explanation-eligibility.ts` | May this quotation be explained now |
 | `src/components/OwnerFareExplanation.tsx` | WhatsApp Message Centre, Fare explanation |
 | `workers/addresses/src/quote-handlers.ts` | One internal yes/no signal: is the drive in the fare. No price changes and nothing in the public reply |
-| `scripts/check-fare-explanation.ts` | 24 groups through the real handlers |
+| `scripts/check-fare-explanation.ts` | 27 groups through the real handlers |
 
 While any switch is on, a calculator-priced Quick Quote keeps an internal `fareParts` record. It is never sent to the
 browser. Settings that cannot be read count as off.
 
-## 8. Risks
+## 9. Risks
 
 - **"Guaranteed".** Dot's review asked that it not contradict the Terms, which let us cancel a confirmed booking with a full refund and exclude delays outside our control. The owner was told this and kept the wording. Whether the Terms should change is a separate question.
 - **Existing sending rule, not changed here.** Today's quotation message treats a 5xx answer as a refusal and may send its text form as well. Only the new messages use the stricter rule.

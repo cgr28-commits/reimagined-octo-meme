@@ -189,11 +189,9 @@ figures follow from these. A very short journey costs the initial fare, not the 
 The per-journey amounts and the reassurance never depend on the estimate: they are sent whether or not a
 figure can be given.
 
-**Cross-border journeys have no figure by default.** A labelled illustration exists in the code for a journey
-that starts in Northern Ireland ("For illustration only: if the Northern Ireland maximum meter tariff applied to
-the whole journey…", with the limit stated in the same paragraph: not confirmed to apply across the border, so
-not a competing fare). It is switched off and is not in the previews; it would only be used by Colin's explicit
-choice, and the recorded decision is not to use it (section 7, point 5).
+**Cross-border journeys have no figure by default.** A labelled illustration exists in the code. Since the later
+decision of 29 Dec 2026 it is used for one route only, Belfast to Dublin and Dublin to Belfast, and only through
+the switched fare explanation: see `docs/fare-explanation-1390.md`, section 3.
 
 **The 98-mile fixture from the issue is a regression test.** By the Schedule's increments a synthetic 98 miles
 at Rate 4 is exactly £359.40 for the distance (£5.80 + 20p × 1,768), the figure given in the clarification.

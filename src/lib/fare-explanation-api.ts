@@ -25,7 +25,7 @@ export async function fetchFareExplanation(ownerKey: string): Promise<FareExplan
   };
 }
 
-export async function saveFareExplanation(ownerKey: string, settings: Pick<FareExplanationSettings, "whatsapp" | "email" | "phone" | "whenAbove">): Promise<string> {
+export async function saveFareExplanation(ownerKey: string, settings: Pick<FareExplanationSettings, "whatsapp" | "email" | "phone" | "whenAbove" | "dublin">): Promise<string> {
   const response = await fetch(resolveWorkerBaseUrl() + PATH, { method: "POST", headers: headers(ownerKey), body: JSON.stringify({ settings }) });
   const payload = (await response.json().catch(() => null)) as { change?: string; error?: string } | null;
   if (!response.ok) throw new Error(payload?.error ?? "Could not save.");
