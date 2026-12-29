@@ -64,9 +64,16 @@ async function run(size) {
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', (error) => {
-    // Safari's test engine reports a link's background preload as an error when the page is left before it finishes.
-    // Same single exception as check-airport-quick-picks-browser.mjs; any other error still fails.
-    if (/index\.txt\?_rsc=\S* due to access control checks/.test(error.message)) return;
+    // Safari's test engine reports a request that is cut off when the page is left as a page error. Two kinds are
+    // expected here and say nothing about the page:
+    //  - a link's background preload (the same exception as check-airport-quick-picks-browser.mjs);
+    //  - a request to an outside service (the booking Worker's promo or notice settings, say), which this check
+    //    refuses on purpose in the route handler above.
+    // A request to the Private Tours Worker is never ignored, and neither is any other error.
+    const cutOff = / due to access control checks\.?$/.test(error.message);
+    const preload = /index\.txt\?_rsc=/.test(error.message);
+    const outside = !error.message.includes(localHost) && !error.message.includes('reimagined-octo-meme-tours.');
+    if (cutOff && (preload || outside)) return;
     errors.push(error.message);
   });
   const value = (selector) => page.locator(selector).inputValue();
