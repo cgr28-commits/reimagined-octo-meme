@@ -1,0 +1,23 @@
+/* Accommodation Partner Programme pages only. Same approach as the Golf page: main section headings in Cormorant; the
+   site-wide rule sets headings in <main> to the sans font, so these opt back in with a stronger selector. */
+html body main.partner-page.partner-page .partner-display.partner-display.partner-display.partner-display.partner-display {
+  font-family: var(--font-cormorant), "Cormorant Garamond", Georgia, serif !important;
+  font-weight: 600 !important;
+  letter-spacing: 0 !important;
+}
+html body main.partner-page.partner-page { background: #f4f7fa; color: #33445a; }
+/* Text on the navy panels stays white under the light phone and tablet design. */
+html body main.partner-page.partner-page [data-on-navy] :is(h1, h2, h3, p, li, span, strong):not([data-keep]) { color: #ffffff !important; -webkit-text-fill-color: #ffffff; }
+html body main.partner-page.partner-page [data-on-navy] [data-soft]:not([data-keep]) { color: #d5dfeb !important; -webkit-text-fill-color: #d5dfeb; }
+html body main.partner-page.partner-page [data-on-navy] [data-green]:not([data-keep]) { color: #5fdc78 !important; -webkit-text-fill-color: #5fdc78; }
+/* The site-wide light design paints every second section white, edge to edge; these sections are narrower than the page. */
+html body main.partner-page.partner-page > section { background: transparent !important; }
+.partner-field {
+  display: block; width: 100%; min-height: 3rem; margin-top: 0.375rem; padding: 0.7rem 0.875rem;
+  border: 1px solid #b9c5d3; border-radius: 0.75rem; background: #fff; color: #071c38; font-size: 1rem;
+}
+.partner-field::placeholder { color: #66758a; }
+.partner-field:focus-visible { outline: 3px solid rgba(47, 191, 74, 0.45); outline-offset: 1px; border-color: #1f9a36; }
+.partner-field[aria-invalid="true"] { border-color: #b42318; }
+html body main.partner-page.partner-page .partner-outline { border: 1.5px solid rgba(255, 255, 255, 0.75); background: rgba(7, 28, 56, 0.35); }
+html body main.partner-page.partner-page .partner-outline:hover { background: rgba(255, 255, 255, 0.14); }

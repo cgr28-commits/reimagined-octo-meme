@@ -320,6 +320,8 @@ console.log("\n=== 9. Regression: existing dashboard tools unchanged ===");
       "enquiries",
       "whatsapp",
       "marketing",
+      // Accommodation Partner Programme (28 Dec 2026): one new entry; the others keep their order.
+      "accommodation-partners",
       "google-ads",
       "tracking",
       "pricing",

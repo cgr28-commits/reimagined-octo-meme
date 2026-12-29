@@ -3,6 +3,7 @@
  * Emerald visual language only — never sale-banner styling.
  */
 
+import { partnerDiscountRowLabel } from "../../shared/website-promo-pricing";
 import {
   composeWebsiteFareBreakdown,
   customerFacingFareBreakdown,
@@ -34,6 +35,8 @@ export function buildOpenWebsiteFareBreakdown(input: {
   preserveFixedFarePence?: boolean;
   /** Applied email promo code (vehicle fare only; ignored below its minimum fare). */
   promoCode?: { code: string; discountRate: number; minimumVehicleFareGbp: number } | null;
+  /** Accommodation guest discount rate, once the Worker has approved it for this journey. */
+  partnerDiscountRate?: number | null;
 }): WebsiteFareBreakdown {
   return composeWebsiteFareBreakdown({
     preserveFixedFarePence: input.preserveFixedFarePence,
@@ -49,6 +52,7 @@ export function buildOpenWebsiteFareBreakdown(input: {
     returnJourney: Boolean(input.returnJourney),
     returnDiscountRate: input.returnDiscountRate,
     ...(input.promoCode ? { promoCode: input.promoCode } : {}),
+    ...(input.partnerDiscountRate ? { partnerDiscountRate: input.partnerDiscountRate } : {}),
     ...(typeof input.returnOfferDiscountRate === "number"
       ? { returnOfferDiscountRate: input.returnOfferDiscountRate }
       : {}),
@@ -254,6 +258,12 @@ export function PromotionalPriceBreakdown({
             </dd>
           </div>
         ) : null}
+        {breakdown.partnerDiscountSavingGbp > 0 ? (
+          <div className="flex justify-between gap-3" data-breakdown-partner-line>
+            <dt>{partnerDiscountRowLabel(breakdown.partnerDiscountRate)}</dt>
+            <dd className="shrink-0 text-emerald/90">−{formatGbpFare(breakdown.partnerDiscountSavingGbp)}</dd>
+          </div>
+        ) : null}
         {breakdown.promoCodeSavingGbp > 0 && breakdown.promoCode ? (
           <div className="flex justify-between gap-3" data-breakdown-promo-line>
             <dt>{promoRowLabel(breakdown)}</dt>
@@ -391,6 +401,12 @@ export function FinalPayableBreakdown({
             <dd className="shrink-0 tabular-nums">
               −{formatGbpFare(breakdown.returnJourneySavingGbp)}
             </dd>
+          </div>
+        ) : null}
+        {breakdown.partnerDiscountSavingGbp > 0 ? (
+          <div className="flex justify-between gap-3 text-emerald/90" data-breakdown-partner-line>
+            <dt>{partnerDiscountRowLabel(breakdown.partnerDiscountRate)}</dt>
+            <dd className="shrink-0 tabular-nums">−{formatGbpFare(breakdown.partnerDiscountSavingGbp)}</dd>
           </div>
         ) : null}
         {breakdown.promoCodeSavingGbp > 0 && breakdown.promoCode ? (

@@ -34,6 +34,7 @@
     "check:corridor-fares": "npx tsx scripts/check-corridor-fares.ts",
     "check:pricing-vehicle-quote-flow": "npx tsx scripts/check-pricing-vehicle-quote-flow.ts",
     "check:promo-codes": "npx tsx scripts/check-promo-codes.ts",
+    "check:accommodation-partners": "npx tsx scripts/check-accommodation-partners.ts",
     "check:promo-checkout": "npx tsx scripts/check-promo-checkout.ts",
     "check:promo-customer-send": "npx tsx scripts/check-promo-customer-send.ts",
     "check:night-weekend-surcharge": "npx tsx scripts/check-night-weekend-surcharge.ts",

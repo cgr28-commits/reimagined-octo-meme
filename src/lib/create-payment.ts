@@ -117,6 +117,8 @@ export type PaymentCheckoutRequest = {
    * against the booking email, expiry and minimum fare, and recalculates the discount itself.
    */
   promoCode?: string;
+  /** Accommodation guest link's key. The Worker checks the partner, the journey and the price itself. */
+  partnerToken?: string;
   /**
    * Smart Journey (Stage 2c): the signed optional fare the customer chose. The Worker checks it
    * again and charges the offer's price; the browser never sets that price.
@@ -463,6 +465,7 @@ export async function createPaymentCheckout(
         ? { returnOfferToken: request.returnOfferToken.trim() }
         : {}),
       ...(request.promoCode?.trim() ? { promoCode: request.promoCode.trim() } : {}),
+      ...(request.partnerToken ? { partnerToken: request.partnerToken } : {}),
       ...(request.paymentMethod === "DEPOSIT_CASH" ||
       request.paymentMethod === "FULL_ONLINE" ||
       request.paymentMethod === "DEPOSIT_CARD_BALANCE"
@@ -496,6 +499,9 @@ export async function createPaymentCheckout(
       const unavailable = new Error(message) as PaymentVehicleUnavailableError;
       unavailable.code = "vehicle_unavailable";
       throw unavailable;
+    }
+    if (response.status === 409 && (payload as { code?: unknown }).code === "partner_rejected") {
+      throw Object.assign(new Error(String((payload as { error?: unknown }).error || "The guest discount isn’t available for this booking.")), { code: "partner_rejected" });
     }
     if (response.status === 409 && (payload as { code?: unknown }).code === "smart_journey_unavailable") {
       const gone = new Error(

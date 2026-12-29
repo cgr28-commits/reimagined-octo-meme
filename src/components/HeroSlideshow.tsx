@@ -95,6 +95,8 @@ type Props = {
   desktopRoomy?: boolean;
   /** Saved-quote summary and Book button, shown above the quote tool at every step. */
   belowIntro?: ReactNode;
+  /** Accommodation guest link (/guest-booking/ only): the property is already filled in, at the end of the journey the guest chose. */
+  partner?: { token: string; name: string; place: SelectedPlace; direction: "to" | "from" };
   /** Homepage only: neutral quote tool with airport quick picks and "More journeys" links. */
   homepageQuickPicks?: boolean;
   /**
@@ -144,7 +146,7 @@ const HOMEPAGE_INTRO =
  * Tablet keeps the Belfast International photograph. Desktop uses a static navy
  * gradient; phones retain their existing navy background.
  */
-export default function HeroSlideshow({ heading, headingSubject, intro, introFromAirport, introFromValue, journey, eventChoices, navId, restore, belowIntro, homepageQuickPicks = false, airportQuickPicks = false, heroBackground, heroBackgroundFrom = 768, heroImageSrc, design3TownHero = false, design3HeroImageUrl, morePhoto = false, photoFocus, showRotatingCards = false, desktopRoomy = false, quoteCardTitle, benefits, journeyLinks }: Props = {}) {
+export default function HeroSlideshow({ heading, headingSubject, intro, introFromAirport, introFromValue, journey, eventChoices, navId, restore, belowIntro, partner, homepageQuickPicks = false, airportQuickPicks = false, heroBackground, heroBackgroundFrom = 768, heroImageSrc, design3TownHero = false, design3HeroImageUrl, morePhoto = false, photoFocus, showRotatingCards = false, desktopRoomy = false, quoteCardTitle, benefits, journeyLinks }: Props = {}) {
   const introText = intro ?? HOMEPAGE_INTRO;
   const benefitType: JourneyBenefitType =
     benefits ?? (!journey?.airportCode ? "general" : journey.direction === "from-airport" ? "airport-collection" : "airport-departure");
@@ -303,6 +305,11 @@ export default function HeroSlideshow({ heading, headingSubject, intro, introFro
               initialPickupPlace: restore.pickupPlace,
               initialDropoffPlace: restore.dropoffPlace,
               initialDropoffHint: restore.dropoffHint,
+            } : {})}
+            {...(partner ? {
+              partnerOffer: { token: partner.token, name: partner.name },
+              initialPickupPlace: partner.direction === "from" ? partner.place : null,
+              initialDropoffPlace: partner.direction === "to" ? partner.place : null,
             } : {})}
           />
           </AirportQuickPicksProvider>

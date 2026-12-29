@@ -6,5 +6,5 @@ import { returnDiscountBadgeText, useReturnDiscountPercent } from "@/lib/use-ret
 export default function ReturnDiscountBadge({ style = "off", className }: { style?: "off" | "save"; className: string }) {
   const text = returnDiscountBadgeText(useReturnDiscountPercent(), style);
   if (!text) return null;
-  return <span className={className}>{text}</span>;
+  return <span data-return-discount-badge className={className}>{text}</span>;
 }

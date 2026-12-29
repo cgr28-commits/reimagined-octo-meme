@@ -354,6 +354,11 @@ export type PaidBookingRecord = {
   promoCodeDiscountRate?: number;
   promoCodeSavingGbp?: number;
   promoEligibleVehicleFareGbp?: number;
+  /** Booked through an accommodation partner's guest link (owner reporting). */
+  accommodationPartnerId?: string;
+  accommodationPartnerName?: string;
+  partnerDiscountRate?: number;
+  partnerDiscountSavingGbp?: number;
   /**
    * Empty Run special price (Phase 0 safety fix): set on bookings paid at the discount, so the
    * owner can see which bookings used it, what the standard fare was, and which booking
