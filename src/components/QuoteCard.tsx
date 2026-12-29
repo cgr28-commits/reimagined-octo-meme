@@ -245,6 +245,7 @@ import {
   serverFareAppliesToParty,
   type ServerFarePartyParts,
 } from "@/lib/quote-display-fare";
+import { websiteReturnJourneyAmounts } from "@/lib/website-return-legs";
 import {
   AUTHORITATIVE_QUOTE_UNAVAILABLE_MESSAGE,
   mayPaintAuthoritativeFare,
@@ -2872,6 +2873,8 @@ function QuoteCard({
               ...(typeof alternate.returnOneWayBeforeAccessGbp === "number"
                 ? { returnOneWayBeforeAccessGbp: alternate.returnOneWayBeforeAccessGbp }
                 : {}),
+              ...(typeof alternate.outboundFixedGbp === "number" ? { outboundFixedGbp: alternate.outboundFixedGbp } : {}),
+              ...(typeof alternate.returnFixedGbp === "number" ? { returnFixedGbp: alternate.returnFixedGbp } : {}),
               amountGbp: Math.round(alternate.amount * 100) / 100,
               vehicleType: vehicle,
               passengers: requestedPassengers,
@@ -2982,6 +2985,8 @@ function QuoteCard({
           ...(typeof result.returnOneWayBeforeAccessGbp === "number"
             ? { returnOneWayBeforeAccessGbp: result.returnOneWayBeforeAccessGbp }
             : {}),
+          ...(typeof result.outboundFixedGbp === "number" ? { outboundFixedGbp: result.outboundFixedGbp } : {}),
+          ...(typeof result.returnFixedGbp === "number" ? { returnFixedGbp: result.returnFixedGbp } : {}),
           amountGbp: Math.round(result.amount * 100) / 100,
           vehicleType: requestedVehicle,
           passengers: requestedPassengers,
@@ -3746,6 +3751,19 @@ function QuoteCard({
     liveQuote?.outboundOneWayBeforeAccessGbp,
     liveQuote?.returnOneWayBeforeAccessGbp,
   ]);
+
+  // Issue #1390: the two journey amounts of a return, from the quote service's own figures for each
+  // journey. Display only. No rows are shown unless they add up to the amount payable exactly.
+  const returnJourneyLegs = useMemo(
+    () =>
+      websiteReturnJourneyAmounts({
+        returnJourney,
+        breakdown: openWebsiteFareBreakdown,
+        serverFareParts: currentServerFareParts,
+        returnDiscountRate: publicPricing.returnDiscount?.rate,
+      }),
+    [returnJourney, openWebsiteFareBreakdown, currentServerFareParts, publicPricing.returnDiscount?.rate],
+  );
 
   const transferFareGbp = useMemo(() => {
     if (testChargeAmount != null) return testChargeAmount;
@@ -7734,6 +7752,7 @@ function QuoteCard({
             alwaysShow
             extraLines={smartJourneyLines}
             breakdown={openWebsiteFareBreakdown}
+            returnJourneyLegs={returnJourneyLegs}
             service={expressSelection.service ?? "drop-off"}
             freeAirportAccessSelected={
               expressSelection.eligible && airportAccessQuote.airportAccessChargeGbp === 0
@@ -7896,6 +7915,7 @@ function QuoteCard({
             {testChargeAmount === null && !appliedPersonalQuote && openWebsiteFareBreakdown ? (
               <PromotionalPriceBreakdown
                 breakdown={openWebsiteFareBreakdown}
+                returnJourneyLegs={returnJourneyLegs}
                 service={expressSelection.service ?? "drop-off"}
                 freeAirportAccessSelected={
                   expressSelection.eligible && expressSelection.feeGbp === 0
@@ -10462,6 +10482,7 @@ function QuoteCard({
         {presentation === "homepage" && returnJourney && openWebsiteFareBreakdown && !isVehiclePersonalQuote ? (
           <div ref={measureReturnBreakdown} className="rounded-xl border border-white/15 bg-white/5 px-3 py-2.5 md:hidden" data-homepage-return-breakdown>
             <PromotionalPriceBreakdown alwaysShow breakdown={openWebsiteFareBreakdown}
+              returnJourneyLegs={returnJourneyLegs}
               service={expressSelection.service ?? "drop-off"}
               freeAirportAccessSelected={expressSelection.eligible && expressSelection.feeGbp === 0} />
           </div>
@@ -11334,6 +11355,7 @@ function QuoteCard({
                         <PromotionalPriceBreakdown
                           alwaysShow
                           breakdown={openWebsiteFareBreakdown}
+                          returnJourneyLegs={returnJourneyLegs}
                           service={expressSelection.service ?? "drop-off"}
                           freeAirportAccessSelected={
                             expressSelection.eligible && expressSelection.feeGbp === 0

@@ -92,7 +92,13 @@ const PROTECTED: Array<[string, string]> = [
   // exemption from overriding a hard positioning refusal. No pricing/payment/Ads/tracking changes.
   // #1359: explicit verified later-pickup search only; retain every payment gate.
   // Owner, 27 Dec 2026: saved-quote result/checkout labels and hints only; saving, booking, and tracking unchanged.
-  ["src/components/QuoteCard.tsx", "4c7014a523949eca5fc497b3d95a1bb2f722a96ee520e5576d5920376c5c9068"],
+  // #1390, 29 Dec 2026 (integrated draft; the owner's go-ahead for the draft is recorded in the notes on PR #1392, and
+  // merging needs his separate approval): a return quote's breakdown shows the outbound and return amounts under
+  // "Amount payable". The card keeps the two fixed-cost figures the quote service already returns, works the two
+  // amounts out once (src/lib/website-return-legs.ts) and passes them to the breakdown in four places. Display only:
+  // 22 added lines, none removed; no price, tracking, attribution, conversion, payment, Save My Quote or golf changes;
+  // scripts/check-website-return-legs.ts asserts where the rows are used.
+  ["src/components/QuoteCard.tsx", "702ebc9dbacf8b8e303877a5d19a45602d5dcc3c6b45c2143593a390eb2bbd7f"],
   // Email migration stage 3 (owner order, 8 Dec 2026: branded paid confirmations): one routing hook
   // around the existing customer confirmation send, plus two imports. No tracking, pricing,
   // payment or Ads code changed; scripts/check-paid-confirmation.ts asserts the hook.

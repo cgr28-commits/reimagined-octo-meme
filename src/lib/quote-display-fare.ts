@@ -25,6 +25,9 @@ export type ServerFarePartyParts = {
   nightWeekendSurchargeExplanation?: string;
   outboundOneWayBeforeAccessGbp?: number;
   returnOneWayBeforeAccessGbp?: number;
+  /** Fixed costs inside each journey's fare above, never discounted. Kept for the two journey amounts of a return (#1390). */
+  outboundFixedGbp?: number;
+  returnFixedGbp?: number;
   amountGbp: number;
   vehicleType: string;
   passengers: number;
