@@ -220,7 +220,7 @@ async function run(size) {
   const ask = page.locator('.th-dublin').getByRole('link', { name: 'Send us a message' });
   const formShown = async () => {
     await form.waitFor({ state: 'visible' });
-    await page.waitForFunction(() => { const t = document.querySelector('#message').getBoundingClientRect().top; const h = document.querySelector('[data-site-header]').getBoundingClientRect().bottom; return t >= h - 1 && t < innerHeight * 0.6; }, null, { timeout: 5000 });
+    await page.waitForFunction(() => { const t = document.querySelector('#message summary').getBoundingClientRect().top; const h = document.querySelector('[data-site-header]').getBoundingClientRect().bottom; return t >= h - 1 && t < innerHeight * 0.6; }, null, { timeout: 5000 });
   };
   await ask.scrollIntoViewIfNeeded(); await shot('dublin-by-request');
   await ask.click(); await formShown();

@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useRef, type ReactNode } from "react";
+import { scheduleSiteNavHeadingScroll } from "@/lib/site-nav-scroll";
 
 /** The folded message form on /tours/. Any link to #message opens it, also from another page or when tapped twice. */
 export default function ToursMessage({ summary, children }: { summary: string; children: ReactNode }) {
@@ -8,7 +9,8 @@ export default function ToursMessage({ summary, children }: { summary: string; c
     const show = () => {
       if (!ref.current) return;
       ref.current.open = true;
-      ref.current.scrollIntoView({ block: "start" });
+      // The site's one scroller, so nothing competes with it. It stops at the marked title below, clear of the header.
+      scheduleSiteNavHeadingScroll({ hash: "message", focusHeading: true });
     };
     const fromAddress = () => { if (window.location.hash === "#message") show(); };
     const onClick = (e: MouseEvent) => {
@@ -20,5 +22,5 @@ export default function ToursMessage({ summary, children }: { summary: string; c
     document.addEventListener("click", onClick);
     return () => { window.removeEventListener("hashchange", fromAddress); document.removeEventListener("click", onClick); };
   }, []);
-  return <details ref={ref} id="message" className="th-message"><summary>{summary}</summary>{children}</details>;
+  return <details ref={ref} id="message" className="th-message"><summary data-site-nav-heading="tours-message">{summary}</summary>{children}</details>;
 }
