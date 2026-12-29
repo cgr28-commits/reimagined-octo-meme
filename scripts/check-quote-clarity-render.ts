@@ -97,18 +97,19 @@ check("the value panel: reassurance, then the price, then the labelled estimate,
   const message = scenarioClarity(S.newryNewYear).message;
   const html = renderToStaticMarkup(createElement(QuoteValuePanel, { message }));
   const shown = text(html);
-  const order = ["Book with confidence", "Once your booking is confirmed", "Your fixed fare is £186.", "Metered taxi estimate (for information)", "For comparison,", "Rate 4 (Christmas and New Year)", "around £181–£199", "tolls and airport charges excluded", "not a quote", "Our agreed fare covers", "Live driver updates"];
+  const order = ["Book with confidence", "once your booking is confirmed your collection is guaranteed", "Your fixed fare is £186.", "Metered taxi estimate (for information)", "For comparison,", "Rate 4 (Christmas and New Year)", "around £181–£199", "tolls and airport charges excluded", "not a quote", "Our agreed fare covers", "Live driver updates"];
   let from = 0;
   for (const part of order) {
     const at = shown.indexOf(part, from);
     assert.ok(at >= 0, `"${part}" after position ${from} in: ${shown.slice(0, 160)}…`);
     from = at;
   }
-  assert.doesNotMatch(shown, /cheaper|save money|guarantee|Wi-?Fi/i);
+  assert.doesNotMatch(shown, /cheaper|save money|Wi-?Fi/i);
+  assert.equal(shown.match(/guarantee/gi)?.length, 1, "only of a confirmed booking");
   // A journey across the border has no estimate block at all: the panel is the reassurance, the price and the benefits.
   const crossBorder = renderToStaticMarkup(createElement(QuoteValuePanel, { message: scenarioClarity(S.dublinNewYear).message }));
   assert.doesNotMatch(crossBorder, /data-quote-meter-estimate|Metered taxi estimate|tariff/);
-  assert.match(text(crossBorder), /^Book with confidence Once your booking is confirmed.*Your fixed fare is £300\./);
+  assert.match(text(crossBorder), /^Book with confidence Our service runs 24\/7, and once your booking is confirmed.*Your fixed fare is £300\./);
   // A quotation whose fixed fare is above the estimate still shows it: a fair comparison whichever is higher, with no claim either way.
   const dear = renderToStaticMarkup(createElement(QuoteValuePanel, { message: scenarioClarity(S.lisburnReturnDear).message, tone: "light" }));
   assert.match(dear, /data-quote-meter-estimate/);

@@ -14,7 +14,13 @@ export const SAVED_QUOTE_EMAIL_TYPE = "quote_saved";
 
 export function buildSavedQuoteInitialBrandedEmail(
   record: SavedQuoteRecord,
-  options?: { origin?: string; businessName?: string; now?: Date },
+  options?: {
+    origin?: string;
+    businessName?: string;
+    now?: Date;
+    /** The festive-date fare explanation (shared/fare-explanation.ts), under the Book now button. Omitted: the email is as before. */
+    fareExplanation?: { title: string; paragraphs: string[] } | null;
+  },
 ): RenderedBrandedEmail {
   const businessName = options?.businessName ?? "My Airport Taxi NI";
   const origin = options?.origin ?? BUSINESS_WEBSITE;
@@ -73,6 +79,7 @@ export function buildSavedQuoteInitialBrandedEmail(
     },
     note: `Your journey has not yet been booked. ${terms} ${ctaIntro}`,
     button: { label: cta.label, url: cta.url },
+    ...(offer.kind === "held" && options?.fareExplanation ? { sectionsAfterButton: [options.fareExplanation] } : {}),
     ...(offer.kind === "held" ? { secondaryLink: { label: "View or change your quote (a changed journey is priced again)", url: offer.savedUrl } } : {}),
     showPaymentBadges: true,
   });

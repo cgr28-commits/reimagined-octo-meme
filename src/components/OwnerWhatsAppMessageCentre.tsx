@@ -32,6 +32,7 @@ const TABS: { id: CentreTab; label: string }[] = [
   { id: "costs", label: "Costs" },
   { id: "safety", label: "Safety" },
 ];
+import { OwnerFareExplanation } from "@/components/OwnerFareExplanation";
 import { OwnerWhatsAppPictureCards } from "@/components/OwnerWhatsAppPictureCards";
 
 
@@ -198,6 +199,7 @@ export default function OwnerWhatsAppMessageCentre({ ownerKey }: { ownerKey: str
       {tab !== "messages" ? null : (
       <>
       <OwnerWhatsAppPictureCards ownerKey={ownerKey} />
+      <OwnerFareExplanation ownerKey={ownerKey} />
 
       <form
         data-save-details

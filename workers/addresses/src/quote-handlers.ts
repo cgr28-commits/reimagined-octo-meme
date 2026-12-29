@@ -281,6 +281,12 @@ export type QuoteCalculateInternals = {
   comparison?: boolean;
   /** Told whether the drive-to-pickup charge was measured. Never the base, the miles or an address. */
   onDriveToPickup?: (status: { reason: PositioningChargeResult["reason"]; corridorFareUsed: boolean }) => void;
+  /**
+   * Told whether the drive-to-pickup charge is actually inside the final fare (#1390): yes or no, never
+   * the amount, the miles or an address. "No" for the Derry corridor and fixed postcode fares, a minimum
+   * fare it did not change, profitability protection and Smart Journey prices. Changes no fare.
+   */
+  onTravelInFare?: (inFare: boolean) => void;
 };
 const quoteInternals = new WeakMap<object, QuoteCalculateInternals>();
 export function withQuoteInternals<T extends object>(env: T, internals: QuoteCalculateInternals): T {
@@ -875,6 +881,12 @@ export async function handleQuoteCalculateRequest(
       };
       return fare(1) !== fare(0);
     });
+  }
+
+  if (result.ok && internals?.onTravelInFare) {
+    const chargeable = appliedPositioningChargeGbp > 0 && !profitabilityApplied && !emptyRun?.applied && quoteInput;
+    const withoutTravel = chargeable ? calculateAuthoritativeWebsiteQuote({ ...quoteInput!, positioningChargeGbp: 0 }) : null;
+    internals.onTravelInFare(Boolean(withoutTravel?.ok && withoutTravel.amount < result.amount));
   }
 
   const miles = Math.round(drivingMilesFromKm(routeMetrics.distanceKm) * 10) / 10;

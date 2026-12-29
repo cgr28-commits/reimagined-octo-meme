@@ -163,6 +163,14 @@ export function isRetriableWhatsAppHttpStatus(status: number): boolean {
   return status === 429 || status === 500 || status === 502 || status === 503 || status === 504;
 }
 
+/**
+ * WhatsApp answered and definitely did not take the message, so another form of it may be sent.
+ * A server error or a timeout answer (5xx, 408) is not a refusal: the message may have been taken.
+ */
+export function whatsAppRejected(error: string | undefined): boolean {
+  return /^HTTP 4(?!08)\d{2}\b/.test(error ?? "");
+}
+
 const SEND_MAX_ATTEMPTS = 3;
 const SEND_RETRY_BASE_MS = 200;
 
@@ -450,6 +458,8 @@ export async function postWhatsAppMessage(
   to: string,
   message: Record<string, unknown>,
   fetchImpl: typeof fetch,
+  /** 1 = never repeated here, whatever WhatsApp answers. Omitted: a busy or failing service is tried again, as before. */
+  maxAttempts: number = SEND_MAX_ATTEMPTS,
 ): Promise<WhatsAppSendResult> {
   const target = whatsAppSendTarget(env);
   if (!target) {
@@ -465,7 +475,7 @@ export async function postWhatsAppMessage(
     ...message,
   });
   let lastError = "WhatsApp send failed";
-  for (let attempt = 1; attempt <= SEND_MAX_ATTEMPTS; attempt++) {
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
       const res = await fetchImpl(target.endpoint, {
         method: "POST",
@@ -497,7 +507,7 @@ export async function postWhatsAppMessage(
             meta.fbtrace_id ? `trace ${meta.fbtrace_id}` : "",
           ].filter(Boolean).join(" ").slice(0, 600)
         : `HTTP ${res.status}`;
-      if (!isRetriableWhatsAppHttpStatus(res.status) || attempt === SEND_MAX_ATTEMPTS) {
+      if (!isRetriableWhatsAppHttpStatus(res.status) || attempt === maxAttempts) {
         return { sent: false, error: lastError };
       }
     } catch (err) {
