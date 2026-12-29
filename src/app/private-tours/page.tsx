@@ -40,7 +40,7 @@ export default function PrivateToursHome() {
           <ol className="pt-steps" style={{ marginTop: 18 }}>
             <li><div><b>Choose or build.</b> <span className="pt-muted">Start from a signature tour or let us suggest a day around your interests.</span></div></li>
             <li><div><b>See it fit.</b> <span className="pt-muted">Opening hours, drive times and your finish time update as you change the plan.</span></div></li>
-            <li><div><b>Request a private quote.</b> <span className="pt-muted">We check availability and reply personally. No payment is taken on this site yet.</span></div></li>
+            <li><div><b>Request a private quote.</b> <span className="pt-muted">We check availability and reply personally. No payment is taken with your request.</span></div></li>
           </ol>
         </div>
       </section>
