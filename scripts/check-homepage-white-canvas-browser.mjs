@@ -44,6 +44,7 @@ function measure() {
   const q = (selector) => document.querySelector(selector);
   const style = (el, pseudo) => (el ? getComputedStyle(el, pseudo) : null);
   const shown = (el) => Boolean(el) && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
+  const off = (el, pseudo) => getComputedStyle(el, pseudo).display === 'none' || ['none', 'normal', ''].includes(getComputedStyle(el, pseudo).content);
   const box = (el) => {
     if (!shown(el)) return null;
     const r = el.getBoundingClientRect();
@@ -68,7 +69,8 @@ function measure() {
     viewport: innerWidth,
     mobileDesign: document.documentElement.hasAttribute('data-mobile-d3'),
     overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-    hero: hero && { background: style(hero).backgroundColor, before: style(hero, '::before').content, after: style(hero, '::after').content, box: box(hero) },
+    // A pseudo-element is off when it is not displayed or has no content; engines report "no content" in different words.
+    hero: hero && { background: style(hero).backgroundColor, before: off(hero, '::before'), after: off(hero, '::after'), box: box(hero) },
     next: hero && hero.nextElementSibling ? box(hero.nextElementSibling) : null,
     header: header && { image: style(header).backgroundImage, box: box(header) },
     h1: h1 && { colour: style(h1).color, align: style(h1).textAlign, size: parseFloat(style(h1).fontSize), line: parseFloat(style(h1).lineHeight), box: box(h1) },
@@ -76,7 +78,7 @@ function measure() {
     lead: { box: box(q('[data-d3-intro-lead]')), colour: style(q('[data-d3-intro-lead]'))?.color },
     phoneOnlyIntro: shown(q('[data-d3-intro-phone]')),
     desktopIntro: { box: box(q('[data-intro-desktop]')), colour: style(q('[data-intro-desktop]'))?.color },
-    photo: layout && { content: style(layout, '::before').content, height: parseFloat(style(layout, '::before').height), image: style(layout, '::before').backgroundImage, radius: style(layout, '::before').borderTopLeftRadius },
+    photo: layout && { drawn: !off(layout, '::before'), height: parseFloat(style(layout, '::before').height), image: style(layout, '::before').backgroundImage, radius: style(layout, '::before').borderTopLeftRadius },
     media: { box: box(q('.homepage-hero-media')), radius: style(q('.homepage-hero-media'))?.borderTopLeftRadius, loaded: Boolean(picture && picture.complete && picture.naturalWidth > 1), source: picture ? picture.currentSrc : '' },
     card: card && { background: style(card).backgroundColor, border: style(card).borderTopColor, radius: parseFloat(style(card).borderTopLeftRadius), stage: card.getAttribute('data-d2'), box: box(card) },
     title: [q('[data-d3-card-head-title]'), q('[data-desktop-card-head-title]')].filter(shown).map((el) => style(el).color),
@@ -157,8 +159,8 @@ for (const [name, engine] of Object.entries(engines)) {
       // White page, solid navy header.
       assert.ok(m.hero, `${at}: the home page hero carries the white-page hook`);
       assert.equal(m.hero.background, WHITE, `${at}: the page behind the quote tool is white`);
-      assert.equal(m.hero.before, 'none', `${at}: no dark band behind the heading`);
-      assert.equal(m.hero.after, 'none', `${at}: no gradient under the hero`);
+      assert.ok(m.hero.before, `${at}: no dark band behind the heading`);
+      assert.ok(m.hero.after, `${at}: no gradient under the hero`);
       // Engines write the same gradient differently, so compare its colours: two solid navies, nothing see-through.
       assert.ok(m.header.image.startsWith('linear-gradient('), `${at}: the header keeps its own background (${m.header.image})`);
       assert.deepEqual(m.header.image.match(/rgba?\([^)]*\)/g), ['rgb(3, 32, 61)', 'rgb(0, 27, 52)'], `${at}: the header is the site's solid navy`);
@@ -201,7 +203,7 @@ for (const [name, engine] of Object.entries(engines)) {
         assert.equal(m.phoneOnlyIntro, false, `${at}: the first sentence is not shown twice`);
 
         // One framed photograph, between the introduction and the card.
-        assert.notEqual(m.photo.content, 'none', `${at}: the framed photograph is drawn`);
+        assert.ok(m.photo.drawn, `${at}: the framed photograph is drawn`);
         if (phone) assert.equal(m.photo.height, 100, `${at}: photograph 100px high`);
         else assert.ok(m.photo.height >= 150 && m.photo.height <= 190, `${at}: photograph 150 to 190px high (${m.photo.height}px)`);
         assert.equal(m.photo.radius, phone ? '12px' : '16px', `${at}: photograph corners`);

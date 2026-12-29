@@ -26,10 +26,14 @@ for (const [name, engine] of Object.entries(process.env.PLAYWRIGHT_BROWSER ? {[p
       // and the second as ordinary text under the quote card: both visible, neither repeated.
       const first='Pre-booked private transfers to Belfast International, George Best Belfast City and Dublin Airport, across Northern Ireland and Ireland.';
       const second='Whether you’re travelling to the airport, attending an event or planning a longer journey, you get your own vehicle and driver at a fixed price.';
-      const shown=(await page.locator('[data-homepage-intro]:visible, [data-d3-intro-sub]:visible, [data-d2-intro-sub]:visible').first().innerText()).replace(/\s+/g,' ').trim();
-      if (width>=1200) assert.equal(shown,first);
+      if (width>=1200) assert.equal((await page.locator('[data-homepage-intro]:visible, [data-d3-intro-sub]:visible, [data-d2-intro-sub]:visible').first().innerText()).replace(/\s+/g,' ').trim(),first);
       else {
-        assert.equal(shown,first+' '+second);
+        // Read each sentence that is on screen, one by one. The paragraph around them is laid out with
+        // display: contents, and Safari's engine answers innerText for such an element with all of its
+        // text, hidden parts included, so the paragraph's own innerText cannot say what a visitor sees.
+        const shown=await page.locator('[data-homepage-intro], [data-d2-intro-sub], [data-d3-intro-sub] > span').evaluateAll(els=>els.filter(el=>el.getClientRects().length>0&&getComputedStyle(el).visibility!=='hidden').map(el=>el.textContent.replace(/\s+/g,' ').trim()));
+        assert.deepEqual(shown,[first,second],'exactly the two sentences show, each once');
+        assert.equal(await page.locator('[data-d3-intro-phone]').isVisible(),false,'the phone-only copy of the first sentence stays hidden');
         const top=async selector=>(await page.locator(selector).first().boundingBox()).y;
         const card=await page.locator('#quote > [data-quote-presentation="homepage"]').boundingBox();
         assert.ok(await top('[data-d3-intro-lead]')<card.y,'the first sentence sits above the quote card');
