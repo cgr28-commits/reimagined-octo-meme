@@ -16,14 +16,12 @@
  * means every message is exactly what it was. No price, offer, link life, booking rule, follow-up or consent rule is changed.
  */
 import { isFestiveComparisonDate } from "./ni-taxi-meter";
-import { isQuickQuoteExpired, type QuickQuoteRecord } from "./quick-quote";
+import { quickQuoteStandsAt, type QuickQuoteRecord } from "./quick-quote";
 import { pickQuotedJourneyFacts, quoteAirportNamedBy } from "./quote-benefits";
 import { buildQuoteClarity, type QuoteClarity, type QuotePositioningRecord } from "./quote-clarity";
 import {
   quoteValueComparisonParagraphs,
-  quoteValueSpokenComparison,
-  quoteValueSpokenOutOfArea,
-  quoteValueSpokenReassurance,
+  quoteValueSpokenBrief,
   type QuoteValueMessage,
   type QuoteValueTrigger,
 } from "./quote-value-message";
@@ -66,19 +64,27 @@ export function positioningRecord(record: QuickQuoteRecord): QuotePositioningRec
 }
 
 /**
- * The explanation for a stored Quick Quote, or null when the quotation can no longer be booked at
- * its price. WhatsApp quotations, Olivia's quotations and the held price in the "Quote saved" email
+ * What makes a quotation bookable now, established by the server when it is used
+ * (workers/addresses/src/fare-explanation-eligibility.ts). A stored quotation does not say whether the
+ * owner has to confirm it first, so this is always passed in and never guessed from the record.
+ */
+export type FareExplanationBasis = "instant" | "owner_approved";
+
+/**
+ * The explanation for a stored Quick Quote, or null without a basis or when the quotation can no
+ * longer be booked at its price. WhatsApp quotations, Olivia's quotations and the held price in the "Quote saved" email
  * are all Quick Quotes, so every channel states the same figures for the same quotation.
  */
 export function explainQuickQuote(
   record: QuickQuoteRecord,
   trigger: QuoteValueTrigger,
-  options: { whenAbove?: "show" | "omit"; now?: Date } = {},
+  options: { basis: FareExplanationBasis | null; whenAbove?: "show" | "omit"; now?: Date },
 ): QuoteClarity | null {
-  const now = options.now ?? new Date();
+  const now = options.now ?? new Date(Date.now());
   const j = record.journey;
   const parts = record.pricingSource === "website-pricing-engine" ? record.fareParts ?? null : null;
-  const bookable = (record.status === "open" || record.status === "checkout_created") && !isQuickQuoteExpired(record);
+  const approved = options.basis === "instant" || options.basis === "owner_approved";
+  if (!approved || record.specialPriceEnded || !quickQuoteStandsAt(record, now)) return null;
   return buildQuoteClarity({
     trigger,
     journey: {
@@ -88,7 +94,7 @@ export function explainQuickQuote(
       passengers: j.passengers,
     },
     fixedTotalGbp: record.quotedAmount,
-    status: bookable ? "bookable" : "expired",
+    status: "bookable",
     engine: parts,
     outboundAirportAccessGbp: parts?.outboundAccessGbp ?? null,
     returnAirportAccessGbp: parts?.returnAccessGbp ?? null,
@@ -100,7 +106,7 @@ export function explainQuickQuote(
     // The calculator prices both journeys of a return on this one road distance.
     returnIsOutboundReversed: parts != null,
     positioning: positioningRecord(record),
-    comparisonWhenFixedAbove: options.whenAbove ?? "show",
+    comparisonWhenFixedAbove: options.whenAbove ?? "omit",
     now,
   });
 }
@@ -173,7 +179,10 @@ export function buildFareExplanationEmailSection(clarity: QuoteClarity): { title
 
 /** What Olivia adds to a festive quotation. The price has just been said, so it is not repeated. */
 export function buildFestiveQuotationSpoken(clarity: QuoteClarity): string {
-  const m = clarity.message;
-  return [quoteValueSpokenReassurance(m), quoteValueSpokenOutOfArea(m), quoteValueSpokenComparison(m)].filter(Boolean).join(" ");
+  return quoteValueSpokenBrief(clarity.message);
 }
 
+/** What Olivia says once if the caller finds it dear. Kept short: the caller has the price, and calls are charged. */
+export function buildPriceObjectionSpoken(clarity: QuoteClarity): string {
+  return `I understand. ${quoteValueSpokenBrief(clarity.message)}`;
+}

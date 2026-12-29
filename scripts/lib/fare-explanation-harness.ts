@@ -71,6 +71,8 @@ export type SentMessage = { to: string; type: string; body: string; footer?: str
 export const outbox: SentMessage[] = [];
 /** Next answers from WhatsApp: a status refuses, "network" gives no answer. Empty: accepted. */
 export const whatsAppAnswers: Array<number | "network"> = [];
+/** Every message request made to WhatsApp, accepted or not: a message tried twice is counted twice. */
+export const whatsAppRequests: string[] = [];
 
 export function installOutsideStandIns(): void {
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
@@ -93,6 +95,7 @@ export function installOutsideStandIns(): void {
       return json({ code: "Ok", routes: [{ distance: km * 1000, duration: (km / 70) * 3600 }] });
     }
     if (/360dialog\.io\/.*messages$|\/messages$/.test(url) && typeof init?.body === "string") {
+      whatsAppRequests.push(init.body);
       const answer = whatsAppAnswers.shift();
       if (answer === "network") throw new Error("socket closed");
       if (typeof answer === "number") return json({ error: { message: "refused" } }, answer);
@@ -126,7 +129,8 @@ const realNow = Date.now.bind(Date);
 let clockOffsetMs = 0;
 Date.now = () => realNow() + clockOffsetMs;
 
-/** The Worker's storage with the owner's pricing (drive-to-pickup charge optional) and the given switches. */
+/** The Worker's storage with the owner's pricing (drive-to-pickup charge optional) and the given switches. The meter
+ * figure is shown either way unless a set-up says otherwise, so its wording can be checked; the owner's default leaves it out when our fare is higher. */
 export async function channelEnv(channels: Channels, options: { driveCharge?: boolean; card?: "on" | "off"; /** 1 = double, the owner's holiday rule of 18 Dec 2026. */ holidayRate?: number } = {}) {
   clockOffsetMs += 11_000;
   const store = memoryKv();
@@ -146,7 +150,7 @@ export async function channelEnv(channels: Channels, options: { driveCharge?: bo
   }
   await saveOwnerPricingSettings(store, pricing);
   if (Object.keys(channels).length) {
-    await store.put(FARE_EXPLANATION_SETTINGS_KEY, JSON.stringify({ whatsapp: "off", email: "off", phone: "off", ...channels }));
+    await store.put(FARE_EXPLANATION_SETTINGS_KEY, JSON.stringify({ whatsapp: "off", email: "off", phone: "off", whenAbove: "show", ...channels }));
   }
   return {
     TRACKING_STORE: store,

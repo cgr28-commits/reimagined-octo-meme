@@ -147,7 +147,8 @@ export type QuoteValueMessage = {
 /**
  * The four points the owner asked to emphasise (29 Dec 2026, 19:53): a 24/7 service, guaranteed
  * collection for confirmed bookings, the driver's contact details 24 hours before pickup, and a
- * fixed fare whatever the traffic. The guarantee is only ever said of a confirmed booking.
+ * fixed fare whatever the traffic. The guarantee is only ever said of a confirmed booking. The owner
+ * confirmed this wording at 21:29 that day, told that the Terms let us cancel with a full refund.
  */
 export const COLLECTION_GUARANTEED = "Our service runs 24/7, and once your booking is confirmed your collection is guaranteed, day or night.";
 
@@ -547,6 +548,40 @@ export function quoteValueSpokenOutOfArea(message: QuoteValueMessage): string {
 /** The estimate as it is spoken, with its tariff, waiting assumption, scope and limits, or empty. */
 export function quoteValueSpokenComparison(message: QuoteValueMessage): string {
   return asSpeech(spokenComparison(message));
+}
+
+/**
+ * The shortest spoken form, for a call whose price has just been said: the four points in one
+ * sentence, then the estimate with its rate, its waiting, what it leaves out and that it is only an
+ * estimate. Nothing is said about a meter across the border.
+ */
+export function quoteValueSpokenBrief(message: QuoteValueMessage): string {
+  const details = message.reassurance.includes(DRIVER_DETAILS_SHORT_NOTICE)
+    ? "we send your driver's contact details as soon as they are assigned"
+    : "we normally send your driver's contact details 24 hours before";
+  const facts = message.comparisonFacts;
+  let estimate = "";
+  if (facts && message.comparison.length && facts.basis === "ni" && facts.scope === "quotation") {
+    const range = facts.lowPounds === facts.highPounds ? `around ${facts.lowPounds} pounds` : `around ${facts.lowPounds} to ${facts.highPounds} pounds`;
+    const each = facts.journeys > 1 ? " each way" : "";
+    const waiting = facts.highDelayMinutes > 0 ? `up to ${facts.highDelayMinutes} minutes of extra waiting${each}` : "no extra waiting";
+    const charges =
+      facts.charges === "left_out_in_our_fare"
+        ? "leaves out tolls and airport charges, which our fare includes"
+        : facts.charges === "left_out"
+          ? "leaves out tolls and airport charges"
+          : `includes ${spoken(facts.verifiedCharges ?? "")}`;
+    estimate =
+      `For comparison, the legal maximum meter fare in Northern Ireland would be ${range}${facts.journeys > 1 ? " for both journeys" : ""}. ` +
+      `${facts.tariffSpoken} It allows for ${waiting}, ${charges}, and is only an estimate, not a quote.`;
+  }
+  return asSpeech(
+    [
+      `We run 24 hours a day, and once your booking is confirmed your collection is guaranteed, ${details}, and your fare stays fixed whatever the traffic.`,
+      quoteValueSpokenOutOfArea(message),
+      estimate,
+    ].filter(Boolean).join(" "),
+  );
 }
 
 /**

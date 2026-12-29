@@ -248,6 +248,17 @@ export function isQuickQuoteExpired(record: Pick<QuickQuoteRecord, "expiresAt" |
   return Number.isFinite(expires) && expires <= Date.now();
 }
 
+/**
+ * Strictly still open at `now`: not paid, cancelled or expired, and any time limit can be read.
+ * Stricter than isQuickQuoteExpired, which treats an unreadable time limit as still open.
+ */
+export function quickQuoteStandsAt(record: Pick<QuickQuoteRecord, "expiresAt" | "status">, now: Date): boolean {
+  if (record.status !== "open" && record.status !== "checkout_created") return false;
+  if (record.expiresAt === null) return true;
+  const expires = Date.parse(record.expiresAt ?? "");
+  return Number.isFinite(expires) && expires > now.getTime();
+}
+
 export function formatQuickQuoteAmount(amount: number): string {
   const rounded = Math.round(amount * 100) / 100;
   if (!Number.isFinite(rounded)) return "£—";

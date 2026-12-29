@@ -50,7 +50,7 @@ function chat(turns: Array<{ from: "customer"; text: string } | { from: "us"; me
 }
 
 const oneWay = (address: string, date: string, time: string) => ({ pickupAddress: address, dropoffAddress: BFS, airportCode: "BFS" as const, fromAirport: false, outboundDate: date, outboundTime: time });
-const envFor = (channels: Channels) => channelEnv(channels, { driveCharge: true, holidayRate: 1 });
+const envFor = (channels: Channels) => channelEnv({ whenAbove: "omit", ...channels }, { driveCharge: true, holidayRate: 1 });
 
 async function objection(channels: Channels, phone: string, draft: Parameters<typeof firstQuotation>[2], says = "That's too expensive") {
   const env = await envFor(channels);
@@ -66,15 +66,15 @@ async function examples(): Promise<{ list: Example[]; email: string }> {
 
   add("1-objection-out-of-area-return", "“Too expensive”, a return from Newry", "The existing 5% offer, word for word, with the reasons beside it. The fare includes the drive to Newry, so it says the service is based in Belfast. The estimate is for the customer's own journey only.",
     await objection({ whatsapp: "on" }, taylor.whatsappId, { ...oneWay(taylor.address, weekday, "09:30"), returnJourney: true, returnDate: later, returnTime: "21:15" }));
-  add("2-objection-fare-above-estimate", "“Too expensive”, a short journey: the fare is above the estimate", "Today's recorded choice: the estimate is shown whichever is higher. On short journeys that means the customer sees a figure below ours.",
-    await objection({ whatsapp: "on" }, alex.whatsappId, oneWay(alex.address, weekday, "09:30")));
-  add("3-objection-estimate-left-out", "The same reply with “Leave the meter figure out when your fare is higher” ticked", "The fixed price, the offer and the four points stay. Nothing is said about a meter.",
+  add("2-objection-fare-above-estimate", "“Too expensive”, a short journey: the fare is above the estimate", "Not the owner's choice, for comparison only: what a customer would see with the box unticked.",
+    await objection({ whatsapp: "on", whenAbove: "show" }, alex.whatsappId, oneWay(alex.address, weekday, "09:30")));
+  add("3-objection-estimate-left-out", "The same reply as it will go: the meter figure left out", "The fixed price, the offer and the four points stay. Nothing is said about a meter.",
     await objection({ whatsapp: "on", whenAbove: "omit" }, alex.whatsappId, oneWay(alex.address, weekday, "09:30")));
 
   const festive = async (phone: string, draft: Parameters<typeof firstQuotation>[2]) => chat([{ from: "us", messages: await firstQuotation(await envFor({ whatsapp: "on" }), phone, draft) }]);
-  add("4-new-years-day-quotation", "First quotation for New Year's Day", "The usual quotation, unchanged, then one short note with its own Book now button. Rate 4 is the rate that applies.",
+  add("4-new-years-day-quotation", "First quotation for New Year's Day", "The usual quotation, unchanged, then one short note with its own Book now button. The fare is above the estimate here, so nothing is said about a meter.",
     await festive(taylor.whatsappId, oneWay(taylor.address, nextFestive("01-01"), "11:00")));
-  add("5-christmas-eve-morning-quotation", "First quotation for Christmas Eve, 10am, a short journey", "Rate 4 only starts at 2pm, so the ordinary rate applies and is used. With holiday fares doubled, the estimate is well below the fare: see the decision in the summary.",
+  add("5-christmas-eve-morning-quotation", "First quotation for Christmas Eve, 10am, a short journey", "With holiday fares doubled the fare is above the estimate, so nothing is said about a meter.",
     await festive(alex.whatsappId, oneWay(alex.address, nextFestive("12-24"), "10:00")));
   add("6-cross-border-quotation", "First quotation across the border, New Year's Day", "No metered figure is given for a journey that leaves Northern Ireland.",
     await festive(alex.whatsappId, { pickupAddress: CITY_HALL, dropoffAddress: DUB, airportCode: "DUB", fromAirport: false, outboundDate: nextFestive("01-01"), outboundTime: "09:00" }));
@@ -123,7 +123,7 @@ async function ownerPanelScript(): Promise<string> {
         import React from "react";
         import { createRoot } from "react-dom/client";
         import { OwnerFareExplanation } from "./src/components/OwnerFareExplanation";
-        let settings = { whatsapp: "off", email: "off", phone: "off", whenAbove: "show", updatedAt: null };
+        let settings = { whatsapp: "off", email: "off", phone: "off", whenAbove: "omit", updatedAt: null };
         window.fetch = async (_url, init) => {
           if (init && init.method === "POST") settings = { ...settings, ...JSON.parse(init.body).settings };
           return new Response(JSON.stringify({ settings, ownerReady: true, audit: [], change: "Preview only: nothing was saved" }), { headers: { "Content-Type": "application/json" } });

@@ -50,7 +50,7 @@ function when(iso: string): string {
 
 export function OwnerFareExplanation({ ownerKey }: { ownerKey: string }) {
   const [report, setReport] = useState<FareExplanationReport | null>(null);
-  const [draft, setDraft] = useState<Draft>({ whatsapp: "off", email: "off", phone: "off", whenAbove: "show" });
+  const [draft, setDraft] = useState<Draft>({ whatsapp: "off", email: "off", phone: "off", whenAbove: "omit" });
   const [confirmOn, setConfirmOn] = useState(false);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
@@ -140,7 +140,7 @@ export function OwnerFareExplanation({ ownerKey }: { ownerKey: string }) {
         <span>
           <span className="block font-bold">Leave the meter figure out when your fare is higher</span>
           <span className="mt-1 block text-xs text-white/65">
-            Unticked: customers see the estimate even when it is below your price, which is most short journeys. Ticked: in those cases they get your fixed price and the four points only.
+            Ticked (your choice, 29 Dec): when your price is above the estimate, which is most short journeys, customers get your fixed price and the four points only. Unticked: they see the estimate either way.
           </span>
         </span>
       </label>

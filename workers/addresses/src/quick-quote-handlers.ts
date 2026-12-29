@@ -77,6 +77,7 @@ import { RETURN_JOURNEY_DISCOUNT_RATE } from "../shared/return-journey-discount"
 import { buildFestiveQuotationNote, explainQuickQuote, isFestiveQuotation } from "../shared/fare-explanation";
 import { fareExplanationInUse } from "../shared/fare-explanation-settings";
 import { quickQuoteFareParts, readFareExplanationSettings } from "./fare-explanation";
+import { fareExplanationEligibility } from "./fare-explanation-eligibility";
 import { withQuoteInternals } from "./quote-handlers";
 
 /**
@@ -315,7 +316,8 @@ export async function createPricedQuickQuote(
   const shortHold = record.expiresAt != null && Date.parse(record.expiresAt) - Date.now() <= 12 * 60 * 60 * 1000;
   // Owner's own Quick Quote for a festive date, WhatsApp switch fully on: the same note the assistant sends.
   const explaining = meta.createdByOwner && fareParts && isFestiveQuotation(record.journey) ? await readFareExplanationSettings(env.TRACKING_STORE) : null;
-  const festiveClarity = explaining?.whatsapp === "on" ? explainQuickQuote(record, "festive_quotation", { whenAbove: explaining.whenAbove }) : null;
+  const eligible = explaining?.whatsapp === "on" ? await fareExplanationEligibility(env, env.TRACKING_STORE, record) : null;
+  const festiveClarity = explaining && eligible?.ok ? explainQuickQuote(record, "festive_quotation", { basis: eligible.basis, whenAbove: explaining.whenAbove }) : null;
   const whatsappReply = buildQuickQuoteWhatsAppReply({
     journey: record.journey,
     ...(festiveClarity ? { fareNote: buildFestiveQuotationNote(festiveClarity) } : {}),

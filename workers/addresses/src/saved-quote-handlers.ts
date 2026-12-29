@@ -43,6 +43,7 @@ import {
 import { createPricedQuickQuote } from "./quick-quote-handlers";
 import { buildFareExplanationEmailSection, explainQuickQuote, isFestiveQuotation } from "../shared/fare-explanation";
 import { readFareExplanationSettings } from "./fare-explanation";
+import { fareExplanationEligibility } from "./fare-explanation-eligibility";
 import { getQuickQuote, saveQuickQuote } from "./quick-quote-store";
 import { mainQuoteRequestBody, priceWithMainQuoteTool, type MainQuoteEnv } from "./main-quote-pricing";
 import {
@@ -659,7 +660,17 @@ export async function savedQuoteFareExplanation(
     const quote = await getQuickQuote(env.TRACKING_STORE, held.quickQuoteId);
     // Only for the price this email shows: never a figure for another amount.
     if (!quote || !isFestiveQuotation(quote.journey) || Math.abs(quote.quotedAmount - held.amount) > 0.004) return null;
-    const clarity = explainQuickQuote(quote, "festive_quotation", { whenAbove: settings.whenAbove, now });
+    // Only for the journey this email shows: a held price moved to another time since is not this one.
+    const saved = record.journey;
+    const same = (a?: string | null, b?: string | null) => String(a ?? "").trim() === String(b ?? "").trim();
+    if (
+      !same(quote.journey.outboundDate, saved.tripDate) || !same(quote.journey.outboundTime, saved.tripTime) ||
+      Boolean(quote.journey.returnJourney) !== Boolean(saved.returnJourney) ||
+      (saved.returnJourney && (!same(quote.journey.returnDate, saved.returnDate) || !same(quote.journey.returnTime, saved.returnTime)))
+    ) return null;
+    const eligible = await fareExplanationEligibility(env, env.TRACKING_STORE!, quote, now);
+    if (!eligible.ok) return null;
+    const clarity = explainQuickQuote(quote, "festive_quotation", { basis: eligible.basis, whenAbove: settings.whenAbove, now });
     return clarity ? buildFareExplanationEmailSection(clarity) : null;
   } catch (err) {
     console.warn("[saved-quote] fare explanation left out", err instanceof Error ? err.message : err);
