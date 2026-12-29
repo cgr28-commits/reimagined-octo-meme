@@ -63,7 +63,12 @@ async function run(size) {
   });
   const page = await context.newPage();
   const errors = [];
-  page.on('pageerror', (error) => errors.push(error.message));
+  page.on('pageerror', (error) => {
+    // Safari's test engine reports a link's background preload as an error when the page is left before it finishes.
+    // Same single exception as check-airport-quick-picks-browser.mjs; any other error still fails.
+    if (/index\.txt\?_rsc=\S* due to access control checks/.test(error.message)) return;
+    errors.push(error.message);
+  });
   const value = (selector) => page.locator(selector).inputValue();
   const shot = (name, fullPage = false) => page.screenshot({ path: `${output}/${name}-${size}.png`, fullPage });
   const open = async (path) => { await page.goto(base + path); await page.waitForSelector('.pt-timeline'); };
