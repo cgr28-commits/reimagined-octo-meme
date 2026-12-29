@@ -54,7 +54,7 @@ const pricesIn = (text: string) => text.match(/£\d+(?:\.\d{2})?/g) ?? [];
 const steady = (messages: SentMessage[]) => messages.map((m) => JSON.stringify(m.raw).replace(/id=[a-f0-9]+/g, "id=X"));
 const OFFER = /If you book now, I can give you \*5% off\* — your new price is \*£\d+(?:\.\d{2})?\* \(was £\d+(?:\.\d{2})?\) 🎉/;
 const INSTANT = { basis: "instant", whenAbove: "show", dublin: "show" } as const;
-const EXPLAINED = /Estimated meter fare:|Illustrative NI meter fare:|Our service runs 24\/7/;
+const EXPLAINED = /Estimated meter fare|Illustrative NI meter fare|Our service runs 24\/7/;
 const METER = /meter|Rate \d|illustrat/i;
 /** The distance the figure is worked out on, from the same quotation the customer was sent. */
 const milesOf = (record: QuickQuoteRecord) => {
@@ -144,10 +144,12 @@ async function main() {
     assert.match(m.body, /fare stays fixed whatever the traffic/);
     assert.match(m.body, OFFER);
     const when = `${new Date(`${WEEKDAY}T12:00:00Z`).toLocaleDateString("en-GB", { timeZone: "UTC", weekday: "short", day: "numeric", month: "short" }).replace(",", "")} at 09:30`;
-    assert.match(m.body, /\nEstimated meter fare: \*£\d+–£\d+\*\n/);
-    assert.ok(m.body.includes(`Based on the NI maximum meter tariff for ${when}: Rate 1 (weekday daytime), 0–30 minutes' waiting. Tolls and airport charges are not included`), m.body);
+    assert.match(m.body, /\nEstimated meter fare:\n\*£\d+–£\d+\*\n/);
+    assert.ok(m.body.includes(`Based on the NI maximum meter tariff for ${when}: Rate 1 (weekday daytime), 0 to 30 minutes' waiting. Tolls and airport charges are not included`), m.body);
     assert.doesNotMatch(m.body, /Rate 3|bank.holiday/i, "only the rate that applies");
     assert.ok(m.body.length <= 650, `short: ${m.body.length}`);
+    // A range is never on a line with other words: that is what a phone would split.
+    for (const line of m.body.split("\n")) if (/\d–|–£/.test(line)) assert.match(line, /^\*£[\d,]+–£[\d,]+\*$/);
     // The numbers come first, then the reassurance.
     assert.ok(m.body.indexOf("new price is") < m.body.indexOf("Estimated meter fare") && m.body.indexOf("Estimated meter fare") < m.body.indexOf("Our service runs"));
     assert.doesNotMatch(m.body, /cheaper|save|beat|guaranteed (?:availability|driver)/i);
@@ -164,7 +166,7 @@ async function main() {
     const offered = body.match(/new price is \*(£[\d.]+)\*/)![1]!;
     assert.equal(pence(legs[1]!) + pence(legs[2]!), pence(offered));
     assert.notEqual(legs[1], legs[2], "a day journey and a night journey are not half each");
-    assert.match(body, / for both journeys\n.* at 09:30 and .* at 23:30: Rate 1 out and Rate 2 back, 0–30 minutes' waiting each way/);
+    assert.match(body, / for both journeys:\n\*£\d+–£\d+\*\n.* at 09:30 and .* at 23:30: Rate 1 out and Rate 2 back, 0 to 30 minutes' waiting each way/);
     assert.ok(body.length <= 1024);
   });
 
@@ -188,7 +190,7 @@ async function main() {
       const first = await customerSays(env as never, alex.whatsappId, "my mate says he can get it cheaper");
       assert.equal(first.length, 1);
       assert.match(first[0]!.body, OFFER);
-      assert.match(first[0]!.body, /Estimated meter fare: \*£\d+–£\d+\*/);
+      assert.match(first[0]!.body, /Estimated meter fare:\n\*£\d+–£\d+\*\n/);
       assert.equal(first[0]!.button, "Book now");
       assert.doesNotMatch(first[0]!.body, /£99/);
       answers.push({ action: "too_expensive", reply: "I understand. Your 5% offer link is above if you'd like it.", updates: {} });
@@ -274,9 +276,9 @@ async function main() {
       const name = `${make === southbound ? "to" : "from"} Dublin ${date} ${time}`;
       const text = quotation[1]?.body ?? reply[0]!.body;
       assert.match(text, rate, name);
-      assert.match(text, /\nIllustrative NI meter fare: \*£\d+–£\d+\*\n/, name);
+      assert.match(text, /\nIllustrative NI meter fare:\n\*£\d+–£\d+\*\n/, name);
       assert.ok(text.includes(` at ${time}: Rate `), name);
-      assert.match(text, /0–30 minutes' waiting\. Tolls and airport charges are not included/, name);
+      assert.match(text, /0 to 30 minutes' waiting\. Tolls and airport charges are not included/, name);
       assert.match(text, NOT_REAL, name);
       assert.doesNotMatch(text, /cheaper|sav(?:e|ing)|Estimated meter/i, name);
       assert.ok(Math.abs(milesOf(await quoteRecordFor(env, quotation[0]!.url!)) - passengerMiles(CITY_HALL, DUB)) < 0.2, "the passenger's whole journey, and no more");
@@ -290,7 +292,7 @@ async function main() {
     for (const make of [southbound, northbound]) for (const objection of ["any discount?", "too expensive"]) {
       const { reply } = await quoteThenObjection(env, alex.whatsappId, { ...make(WEEKDAY, "09:30"), returnJourney: true, returnDate: LATER, returnTime: "23:30" }, objection);
       const body = reply[0]!.body;
-      assert.match(body, /Illustrative NI meter fare: \*£\d+–£\d+\* for both journeys\n.*: Rate 1 out and Rate 2 back, 0–30 minutes' waiting each way/);
+      assert.match(body, /Illustrative NI meter fare for both journeys:\n\*£\d+–£\d+\*\n.*: Rate 1 out and Rate 2 back, 0 to 30 minutes' waiting each way/);
       assert.match(body, NOT_REAL);
       assert.equal(reply[0]!.button, "Book now");
       longest = Math.max(longest, body.length);
@@ -408,7 +410,7 @@ async function main() {
       return { note: note!.body, reply: reply[0]!.body, newry: newry[1]!.body, voice: (await voice.json()) as Record<string, string> };
     };
     const [shown, left] = [await run("show"), await run("omit")];
-    for (const text of [shown.note, shown.reply]) assert.match(text, /Estimated meter fare: /);
+    for (const text of [shown.note, shown.reply]) assert.match(text, /Estimated meter fare:/);
     assert.match(String(shown.voice.priceObjectionSay), /meter fare/);
     for (const text of [left.note, left.reply, left.voice.priceObjectionSay!, left.voice.say!]) {
       assert.doesNotMatch(text, METER, "nothing at all about a meter, not even the illustration");
@@ -417,7 +419,7 @@ async function main() {
     assert.match(left.reply, OFFER);
     // Where the fare is inside the estimate, the switch changes nothing.
     assert.equal(left.newry, shown.newry);
-    assert.match(left.newry, /Estimated meter fare: /);
+    assert.match(left.newry, /Estimated meter fare:/);
   });
 
   await check("Owner only: the owner's mobile gets it, customers get today's messages", async () => {
@@ -646,7 +648,7 @@ async function main() {
     assert.ok(xmas.section);
     const html = xmas.email.html;
     assert.ok(html.indexOf("Book now at") < html.indexOf("Your fixed fare explained"), "the button stays above the section");
-    assert.match(xmas.email.text, /Estimated meter fare: £\d+–£\d+/);
+    assert.match(xmas.email.text, /Estimated meter fare:\n£\d+–£\d+\n/);
     assert.match(xmas.email.text, new RegExp(`Your fixed fare: ${xmas.record.heldPrice!.amountLabel}`));
     assert.equal(xmas.email.subject, xmas.plain.subject);
     // Moved to another time since, or now a journey the owner confirms first: the usual email.

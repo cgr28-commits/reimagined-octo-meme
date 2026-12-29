@@ -11,26 +11,25 @@ Owner instruction, 29 Dec 2026. Uses the helpers that went live with #1392 (`doc
    decision 1) or Always. Relayed by Dot (comments 8200241894, 8201524335 and 8201676479); it replaces "do not invent
    cross-border figures" for this route only. It and the Northern Ireland box do not affect each other.
 
-Why the first was asked. With real calculator runs, our fixed fare is
-**above** the legal maximum meter fare on most short journeys, and holiday fares widen the gap.
+Why the first was asked. Made-up addresses to Belfast International, Saloon, one way. Code default prices with **the live
+site's holiday percentages** (read 29 Dec 2026 from its public settings: 10% from 14 to 31 December, 50% from Christmas Eve
+6pm to 27 December 6am, 20% from New Year's Eve to 2 January 6am). They are not live quotes. An earlier version of this
+table assumed doubled holiday fares; the owner said on 29 Dec, 22:53, that he does not plan those, and the live site has none.
 
-Made-up addresses to Belfast International, Saloon, one way. Code default prices, not the live dashboard's.
-Holiday rows use the owner's rule of 18 Dec (double on the four dates).
-
-| From | When | Fixed fare | Meter estimate |
+| When | Lisburn: fare, meter | Belfast: fare, meter | Newry: fare, meter |
 | --- | --- | --- | --- |
-| Lisburn | Weekday 9:30am | £46 | £30–£38 |
-| Belfast | Weekday 9:30am | £47 | £32–£39 |
-| Bangor | Weekday 9:30am | £65 | £55–£63 |
-| Newry | Weekday 9:30am | £87 | £84–£91 |
-| Lisburn | Christmas Eve 10am (ordinary rate until 2pm) | £92 | £30–£38 |
-| Lisburn | Christmas Day 10am | £92 | £59–£76 |
-| Belfast | New Year's Day 10am | £94 | £61–£78 |
-| Newry | New Year's Day 10am | £174 | £163–£180 |
+| Weekday 9:30am | £46, £30–£38 | £47, £32–£39 | £87, £84–£91 |
+| Christmas Eve 9am | £51, £30–£38 | £52, £32–£39 | £96, £84–£91 |
+| Christmas Eve 3pm | £51, £59–£76 | £52, £61–£78 | £96, £163–£180 |
+| Christmas Day 10am | £69, £59–£76 | £71, £61–£78 | £131, £163–£180 |
+| New Year's Eve 9am | £55, £30–£38 | £56, £32–£39 | £104, £84–£91 |
+| New Year's Eve 9pm | £55, £59–£76 | £56, £61–£78 | £104, £163–£180 |
+| New Year's Day 9am | £55, £59–£76 | £56, £61–£78 | £104, £163–£180 |
 
-The owner panel has the box **Leave the meter figure out when your fare is higher**, ticked by default. Those customers
-get the fixed price and the four points, and nothing is said about a meter. With the prices above, few journeys
-would carry the figure: longer ordinary ones such as Newry, and fewer once the drive-to-pickup charge or holiday fares apply.
+So the fare is above the meter figure on most ordinary short journeys, and at or below it whenever the Christmas and New
+Year meter rate applies (from 2pm on Christmas Eve, and from the evening of New Year's Eve). The owner panel has the box
+**Northern Ireland journeys: leave the meter figure out when your fare is higher**, ticked by default. Then nothing is
+said about a meter in those cases.
 
 ## 2. What each channel does when its switch is on
 
@@ -45,7 +44,7 @@ would carry the figure: longer ordinary ones such as Newry, and fewer once the d
 | Owner Quick Quote | Those four dates, WhatsApp fully on | The same note in the copyable reply |
 
 - **Once per quotation.** A second objection gets today's reply.
-- **Short layout** (owner, 22:25, relayed in comment 8201900000): the fixed fare, the meter figure, one line with the customer's own date, time, rate and waiting, then the reassurance. The hypothetical bank-holiday line and the miles are no longer shown. With the 5% offer, its own sentence stands in for the fixed-fare line.
+- **Short layout** (owner, 22:25, relayed in comment 8201900000): the fixed fare, the meter figure, one line with the customer's own date, time, rate and waiting, then the reassurance. The hypothetical bank-holiday line and the miles are no longer shown. With the 5% offer, its own sentence stands in for the fixed-fare line. The range has a line to itself, so it is never split at its dash; the preview build measures every amount in Chrome from 320 to 1280px, at 100% and 150% text, and with longer amounts.
 - **WhatsApp limit.** A message with a button holds 1,024 characters. The longest here is under 900.
 - **The four points:** 24/7 service, guaranteed collection once the booking is confirmed, driver details normally 24 hours before pickup, a fare that does not rise with traffic.
 - **Business Class, owner-typed prices:** no metered figure. **Across the border:** Belfast and Dublin only, see section 3.
@@ -88,27 +87,28 @@ figure could be given there without guessing. These would be a separate change; 
 
 > Your fixed fare: £238
 >
-> Illustrative NI meter fare: £200–£208
-> Based on the NI maximum meter tariff for Mon 18 Jan at 09:30: Rate 1 (weekday daytime), 0–30 minutes' waiting. Tolls
+> Illustrative NI meter fare:
+> £200–£208
+> Based on the NI maximum meter tariff for Mon 18 Jan at 09:30: Rate 1 (weekday daytime), 0 to 30 minutes' waiting. Tolls
 > and airport charges are not included (they are in your fixed fare). This applies Northern Ireland rates to the whole
 > route as an example. It is not an actual Irish or cross-border fare.
 
 - **Which journeys:** each end is a Belfast city address (BT1 to BT17, or "Belfast" named as the city), Belfast International, Belfast City Airport, a Dublin city address (Eircode D01 to D24 and D6W, or "Dublin" named as the city) or Dublin Airport, and the calculator measured 130 to 230 km. Lisburn, Newry, Swords, Dundalk, Cork and unclear addresses get no figure.
 - **The figure:** the rate at the booked local time, including the bank-holiday and Christmas rates. A return adds the two journeys, each at its own rate. No toll or airport charge is added. 
-- **In practice.** Belfast City Hall to Dublin Airport, Saloon, code default prices, not live. The reverse is £5 more.
+- **In practice.** Belfast City Hall to Dublin Airport, Saloon, on the same basis as the table in section 1. The reverse is £5 more.
 
-| When | Illustration | Fare, default holiday surcharge | Fare, holiday fares doubled |
-| --- | --- | --- | --- |
-| Weekday 9:30am | £200–£208 | £233, above | n/a |
-| Christmas Eve 9am | £200–£208 | £279, above | £462, above |
-| Christmas Eve 3pm | £390–£407 | £279, **below** | £462, above |
-| Christmas Day 10am | £390–£407 | £279, **below** | £462, above |
-| New Year's Eve 9am | £200–£208 | £348, above | £462, above |
-| New Year's Eve 9pm | £390–£407 | £348, **below** | £462, above |
-| New Year's Day 9am | £390–£407 | £348, **below** | £462, above |
+| When | Illustration | Fare |
+| --- | --- | --- |
+| Weekday 9:30am | £200–£208 | £233, above |
+| Christmas Eve 9am | £200–£208 | £256, above |
+| Christmas Eve 3pm | £390–£407 | £256, **below** |
+| Christmas Eve 7pm | £390–£407 | £348, **below** |
+| Christmas Day 10am | £390–£407 | £348, **below** |
+| New Year's Eve 9am | £200–£208 | £279, above |
+| New Year's Eve 9pm | £390–£407 | £279, **below** |
+| New Year's Day 9am | £390–£407 | £279, **below** |
 
-  On "If lower" the illustration is shown only where the fare is not above it. The owner expects to be lower on the four
-  dates: that holds in Rate 4 hours without doubled fares, and not with them. Check live fares before go-live.
+  On "If lower" the illustration is shown only where the fare is not above it.
 
 ## 4. Out-of-area pickups
 

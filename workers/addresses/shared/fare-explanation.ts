@@ -183,14 +183,17 @@ function whenLabel(date: string | undefined, time: string | undefined): string {
   return `${day.toLocaleDateString("en-GB", { timeZone: "UTC", weekday: "short", day: "numeric", month: "short" }).replace(",", "")} at ${time}`;
 }
 
-/** The meter figure and the one line that goes with it, or empty when there is no figure to give. */
+/**
+ * The meter figure and the one line that goes with it, or empty when there is no figure to give.
+ * The range has a line to itself, so a phone never splits "£200–£208" at its dash (owner, 29 Dec 2026).
+ */
 function meterLines(explanation: FareExplanation, bold: (text: string) => string): string[] {
   const facts = explanation.message.comparisonFacts;
   if (!facts || facts.scope !== "quotation") return [];
   const illustration = facts.basis === "cross_border_illustration";
   const range = facts.rangeLabel.replace(/^around /, "");
   const scope = facts.journeys > 1 ? " for both journeys" : "";
-  const waiting = facts.highDelayMinutes > 0 ? `0–${facts.highDelayMinutes} minutes' waiting${facts.journeys > 1 ? " each way" : ""}` : "no extra waiting";
+  const waiting = facts.highDelayMinutes > 0 ? `0 to ${facts.highDelayMinutes} minutes' waiting${facts.journeys > 1 ? " each way" : ""}` : "no extra waiting";
   const charges =
     facts.charges === "left_out_in_our_fare"
       ? "Tolls and airport charges are not included (they are in your fixed fare)."
@@ -199,7 +202,8 @@ function meterLines(explanation: FareExplanation, bold: (text: string) => string
         : `Includes ${facts.verifiedCharges}.`;
   const passengers = facts.extraPassengerCharge ? " Includes the meter's £1 for each passenger after the fourth." : "";
   return [
-    `${illustration ? "Illustrative NI meter fare" : "Estimated meter fare"}: ${bold(range)}${scope}`,
+    `${illustration ? "Illustrative NI meter fare" : "Estimated meter fare"}${scope}:`,
+    bold(range),
     `Based on the NI maximum meter tariff for ${explanation.when}: ${facts.tariff}, ${waiting}. ${charges}${passengers}` +
       (illustration ? " This applies Northern Ireland rates to the whole route as an example. It is not an actual Irish or cross-border fare." : ""),
   ];

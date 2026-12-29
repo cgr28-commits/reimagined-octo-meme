@@ -9,7 +9,7 @@
  *                                                     PLAYWRIGHT_MODULE and CHROME_PATH may point to them)
  *
  * Fares are the calculator's with the code's default settings, the drive-to-pickup charge on, and the
- * owner's holiday rule of 18 Dec 2026 (double on the four dates). They are not live prices.
+ * live site's holiday percentages (read 29 Dec 2026). They are not live prices.
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -50,7 +50,7 @@ function chat(turns: Array<{ from: "customer"; text: string } | { from: "us"; me
 }
 
 const oneWay = (address: string, date: string, time: string) => ({ pickupAddress: address, dropoffAddress: BFS, airportCode: "BFS" as const, fromAirport: false, outboundDate: date, outboundTime: time });
-const envFor = (channels: Channels) => channelEnv({ whenAbove: "omit", dublin: "omit", ...channels }, { driveCharge: true, holidayRate: 1 });
+const envFor = (channels: Channels) => channelEnv({ whenAbove: "omit", dublin: "omit", ...channels }, { driveCharge: true, liveHolidays: true });
 
 async function objection(channels: Channels, phone: string, draft: Parameters<typeof firstQuotation>[2], says = "That's too expensive") {
   const env = await envFor(channels);
@@ -72,9 +72,9 @@ async function examples(): Promise<{ list: Example[]; email: string }> {
     await objection({ whatsapp: "on", whenAbove: "omit" }, alex.whatsappId, oneWay(alex.address, weekday, "09:30")));
 
   const festive = async (phone: string, draft: Parameters<typeof firstQuotation>[2]) => chat([{ from: "us", messages: await firstQuotation(await envFor({ whatsapp: "on" }), phone, draft) }]);
-  add("4-new-years-day-quotation", "First quotation for New Year's Day", "The usual quotation, unchanged, then one short note with its own Book now button. The fare is above the estimate here, so nothing is said about a meter.",
+  add("4-new-years-day-quotation", "First quotation for New Year's Day", "The usual quotation, unchanged, then one short note with its own Book now button. The Christmas and New Year meter rate applies, and the fare is not above it, so the figure is shown.",
     await festive(taylor.whatsappId, oneWay(taylor.address, nextFestive("01-01"), "11:00")));
-  add("5-christmas-eve-morning-quotation", "First quotation for Christmas Eve, 10am, a short journey", "With holiday fares doubled the fare is above the estimate, so nothing is said about a meter.",
+  add("5-christmas-eve-morning-quotation", "First quotation for Christmas Eve, 10am, a short journey", "The ordinary meter rate still applies in the morning and the fare is above it, so nothing is said about a meter.",
     await festive(alex.whatsappId, oneWay(alex.address, nextFestive("12-24"), "10:00")));
   const toDublin = { pickupAddress: CITY_HALL, dropoffAddress: DUB, airportCode: "DUB" as const, fromAirport: false, outboundDate: nextFestive("01-01"), outboundTime: "09:00" };
   const fromDublin = { pickupAddress: DUB, dropoffAddress: CITY_HALL, airportCode: "DUB" as const, fromAirport: true, outboundDate: weekday, outboundTime: "09:30" };
@@ -162,6 +162,7 @@ const CSS = `
   .us{align-self:flex-end;background:#DCF7D3;overflow:hidden} .us .txt{padding:9px 11px} .us .banner{display:block;width:100%} .us .ft{padding:0 11px 9px;font-size:13px;color:#5A6B5A}
   .us .btn{border-top:1px solid #BFE3B4;padding:11px;text-align:center;font-weight:700;color:#0B6BCB} .lnk{color:#0B6BCB} .len{align-self:flex-end;font-size:11px;color:#6B6255}
   .voice{background:#F6F8FA;border:1px solid #D9E1EA;border-radius:12px;padding:12px;margin-bottom:10px;font-size:15px} .voice p{margin:6px 0 0}
+  @media (max-width:330px){main,.card,.chat{padding-left:4px!important;padding-right:4px!important} .msg{max-width:94%!important}}
   iframe{width:100%;height:1500px;border:1px solid #D9E1EA;border-radius:12px;background:#071C38} .navy{background:#071C38;border-radius:14px;padding:14px;color:#fff}
 `;
 
@@ -187,7 +188,7 @@ async function main() {
   const card = (id: string, title: string, about: string, html: string) => `<section class="card" data-shot="${id}"><h2>${esc(title)}</h2><p>${esc(about)}</p>${html}</section>`;
   const page = `<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex, nofollow"><title>Fare explanation previews</title><style>${css}</style><style>${CSS}</style></head><body><main>
     <span class="tag">Preview, issue #1390. Made-up customers. Nothing here is live.</span><h1>The fare explanation in each channel</h1>
-    <p class="lead">Every message below was produced by the real channel code for a made-up customer. Fares use the code's default settings with the drive-to-pickup charge on and holiday fares doubled, so they are not live prices.</p>
+    <p class="lead">Every message below was produced by the real channel code for a made-up customer. Fares use the code's default settings with the drive-to-pickup charge on and the live site's holiday percentages, so they are not live prices.</p>
     <div class="grid">${list.map((e) => card(e.id, e.title, e.about, e.html)).join("")}
     ${card("8-quote-saved-email", "“Quote saved” email, New Year's Day", "The existing email. The new section sits under the Book now button, so the button does not move.", `<iframe title="Quote saved email" srcdoc="${email.replace(/&/g, "&amp;").replace(/"/g, "&quot;")}"></iframe>`)}
     ${card("9-owner-switches", "Owner Dashboard: WhatsApp Message Centre, Fare explanation", "The real panel. It works here, but saves nothing.", `<div class="navy"><div id="owner-panel"></div></div>`)}</div></main>
@@ -212,6 +213,7 @@ async function main() {
     await phone.goto(`file://${path.join(out, "index.html")}`);
     await phone.waitForSelector("[data-fare-explanation-mode='phone-off']:not([disabled])");
     if (await phone.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)) throw new Error("overflows sideways at 390px");
+    await checkAmountsStayWhole(browser, [path.join(out, "index.html"), path.join(out, "email.html")], log);
     for (const example of [...list.map((e) => e.id), "9-owner-switches"]) await save(`${example}-phone-390.png`, await phone.locator(`[data-shot='${example}']`).screenshot());
     for (const [size, width] of [["phone-390", 390], ["desktop-900", 900]] as const) {
       const mail = await browser.newPage({ viewport: { width, height: 900 }, deviceScaleFactor: width === 390 ? 2 : 1 });
@@ -221,6 +223,50 @@ async function main() {
   } finally {
     await browser.close();
   }
+}
+
+/** Every amount and range sits on one line, measured in the browser: phone to desktop, larger text, and longer amounts. */
+async function checkAmountsStayWhole(browser: PreviewBrowser, files: string[], log: typeof console.log) {
+  const measure = () => {
+    const split: string[] = [];
+    let seen = 0;
+    // In the email only this section: the rest is the shared template (its amounts are #1394).
+    const title = [...document.querySelectorAll("p,div,h2,h3,td")].find((el) => el.children.length === 0 && /^your fixed fare explained$/i.test(el.textContent?.trim() ?? ""));
+    const walk = document.createTreeWalker(title?.parentElement ?? document.body, NodeFilter.SHOW_TEXT);
+    for (let node = walk.nextNode(); node; node = walk.nextNode()) {
+      if (/SCRIPT|STYLE/.test(node.parentElement?.tagName ?? "")) continue;
+      for (const m of (node.textContent ?? "").matchAll(/£\d[\d,]*(?:\.\d{2})?(?:–£\d[\d,]*(?:\.\d{2})?)?/g)) {
+        const range = document.createRange();
+        range.setStart(node, m.index);
+        range.setEnd(node, m.index + m[0].length);
+        const lines = new Set([...range.getClientRects()].filter((r) => r.width > 0).map((r) => Math.round(r.top)));
+        if (!lines.size) continue;
+        seen += 1;
+        const box = range.getBoundingClientRect();
+        if (lines.size > 1 || box.right > document.documentElement.clientWidth) split.push(m[0]);
+      }
+    }
+    return { seen, split };
+  };
+  const lengthen = () => {
+    const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let node = walk.nextNode(); node; node = walk.nextNode()) {
+      if (!/SCRIPT|STYLE/.test(node.parentElement?.tagName ?? "")) node.textContent = (node.textContent ?? "").replace(/£\d+–£\d+/g, "£1,234–£1,299").replace(/£\d{2,3}(?:\.\d{2})?(?![\d,–])/g, "£1,234.56");
+    }
+  };
+  let total = 0;
+  for (const file of files) for (const width of [320, 390, 768, 1280]) for (const zoom of [1, 1.5]) {
+    const page = await browser.newPage({ viewport: { width, height: 900 } });
+    await page.goto(`file://${file}`);
+    if (zoom !== 1) await page.evaluate(() => { document.documentElement.style.setProperty("zoom", "1.5"); });
+    for (const long of [false, true]) {
+      if (long) await page.evaluate(lengthen);
+      const { seen, split } = await page.evaluate(measure);
+      total += seen;
+      if (!seen || split.length) throw new Error(`${path.basename(file)} at ${width}px, text ${zoom * 100}%${long ? ", long amounts" : ""}: ${seen} amounts, split: ${split.join(" ")}`);
+    }
+  }
+  log(`amounts on one line: ${total} measured, none split`);
 }
 
 type PreviewPage = {

@@ -133,7 +133,7 @@ Date.now = () => realNow() + clockOffsetMs;
 
 /** The Worker's storage with the owner's pricing (drive-to-pickup charge optional) and the given switches. The meter
  * figure is shown either way unless a set-up says otherwise, so its wording can be checked; the owner's default leaves it out when our fare is higher. */
-export async function channelEnv(channels: Channels, options: { driveCharge?: boolean; card?: "on" | "off"; /** 1 = double, the owner's holiday rule of 18 Dec 2026. */ holidayRate?: number } = {}) {
+export async function channelEnv(channels: Channels, options: { driveCharge?: boolean; card?: "on" | "off"; /** 1 = double, the owner's holiday rule of 18 Dec 2026. */ holidayRate?: number; /** The holiday rules on the live site, read 29 Dec 2026: 10% from 14 to 31 Dec, 50% from Christmas Eve 6pm to 27 Dec 6am, 20% from New Year's Eve to 2 Jan 6am. */ liveHolidays?: boolean } = {}) {
   clockOffsetMs += 11_000;
   const store = memoryKv();
   const pricing: OwnerPricingSettings = structuredClone(defaultOwnerPricingSettings());
@@ -149,6 +149,11 @@ export async function channelEnv(channels: Channels, options: { driveCharge?: bo
     pricing.specialDateFares = [["Christmas Eve", "12-24"], ["Christmas Day", "12-25"], ["New Year's Eve", "12-31"], ["New Year's Day", "01-01"]].map(([name, day]) => ({
       name: name!, enabled: true, start: `2026-${day}T00:00`, end: `2026-${day}T23:59`, annual: true, direction: "all" as const, venue: "", rate: options.holidayRate!,
     }));
+  }
+  if (options.liveHolidays) {
+    pricing.christmas = { ...pricing.christmas, enabled: true, surchargeRate: 0.1, startMonthDay: "12-14", endMonthDay: "12-31" };
+    pricing.specialDateFares = ([["New Year", "2026-12-31T00:00", "2027-01-02T06:00", 0.2], ["Christmas Eve to Boxing Day", "2026-12-24T18:00", "2026-12-27T06:00", 0.5]] as const)
+      .map(([name, start, end, rate]) => ({ name, enabled: true, start, end, annual: true, direction: "all" as const, venue: "", rate }));
   }
   await saveOwnerPricingSettings(store, pricing);
   if (Object.keys(channels).length) {
