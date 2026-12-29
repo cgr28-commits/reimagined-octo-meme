@@ -1,18 +1,25 @@
 /**
- * Regression guard: the desktop home page photograph (owner, 25 Dec 2026: "It should be desktop also").
+ * Regression guard: the home page's own hero photographs (owner, 25 Dec 2026: "It should be desktop also").
  *
- * The home page shows Belfast International with Dublin Airport Terminal 2 on desktop. This check keeps that
- * picture wired to the home page and the two Belfast and Dublin Airport pages only, with a real file for every size the page asks for. It reads source files
- * and picture headers; when a built site is present (out/index.html) it also reads the built pages.
+ * Two pictures, the same shape and sizes, so one can stand in the other's place:
+ * - the two-airport picture, Belfast International with Dublin Airport Terminal 2 (HOMEPAGE_DESKTOP_HERO): the
+ *   airports hub and the Belfast to Dublin Airport and Dublin Airport to Belfast pages;
+ * - the three-airport picture, with Belfast City beside Dublin (THREE_AIRPORTS_HERO, owner 29 Dec 2026): the
+ *   home page, since the white home page preview (#1386).
+ * This check keeps each wired to its own pages only, with a real file for every size a page asks for. It reads
+ * source files and picture headers; when a built site is present (out/index.html) it also reads the built pages.
  *
- * 1. src/lib/homepage-desktop-hero.ts names the picture and its widths, 1920 included.
- * 2. Every width exists as AVIF, WebP and JPG, exactly that many pixels wide and 16:9. The master is 1920 x 1080.
- * 3. The home page hands that picture to HeroSlideshow, and so do the Belfast to Dublin Airport and Dublin Airport
- *    to Belfast pages (owner, 25 Dec 2026). No other page does.
+ * 1. src/lib/homepage-desktop-hero.ts names both pictures, with the same widths (1920 included) and width hint.
+ * 2. Every width exists as AVIF, WebP and JPG, exactly that many pixels wide and 16:9. Each master is 1920 x 1080.
+ * 3. The home page hands HeroSlideshow the three-airport picture. The airports hub and the Belfast to Dublin
+ *    Airport and Dublin Airport to Belfast pages (owner, 25 Dec 2026) show the two-airport one. No other page
+ *    shows either.
  * 4. The shared default photograph, used by every page that passes none of its own, is unchanged.
- * 5. No stylesheet draws the desktop picture, and the phone and tablet picture's files are still there: the two
- *    are separate pictures.
- * 6. The picture is recorded in IMAGE-LICENSE.md, and the two scripts that make it are present and agree on the widths.
+ * 5. On desktop a picture comes only from the page's <picture>: no stylesheet draws either there. The one
+ *    stylesheet that names one is the white home page's (src/app/home-white-canvas.css, #1386, 29 Dec 2026), which
+ *    frames the smallest copy of the three-airport picture on phones and tablets, below the desktop layout. The
+ *    older phone and tablet picture's files are still there: other pages show it.
+ * 6. Both pictures are recorded in IMAGE-LICENSE.md, and the scripts that make each are present and agree on the widths.
  * 7. The width hint (`sizes`): the photograph is taken as window-wide only from the width where the desktop layout
  *    shows it, so a tablet, which fetches it without showing it, is sent the smallest copy and no other, and a
  *    full-size monitor still gets the 1920 one. Pages that pass no hint keep "100vw".
@@ -21,7 +28,7 @@
  */
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
-import { HOMEPAGE_DESKTOP_HERO } from "../src/lib/homepage-desktop-hero";
+import { HOMEPAGE_DESKTOP_HERO, THREE_AIRPORTS_HERO } from "../src/lib/homepage-desktop-hero";
 import { getLandingIdentity } from "../src/lib/landing-identity";
 
 const root = join(__dirname, "..");
@@ -87,30 +94,41 @@ function pixelSize(path: string): { width: number; height: number } | null {
 }
 
 const { baseName, widths, sizes } = HOMEPAGE_DESKTOP_HERO;
+/** The home page's picture (white home page preview, #1386): three airports. Same widths and width hint as above. */
+const homeName = THREE_AIRPORTS_HERO.baseName;
+/** Each picture, with the scripts that make it. */
+const PICTURES = [
+  { name: baseName, create: "scripts/create-desktop-home-hero.py", optimise: "scripts/optimize-homepage-desktop-hero.mjs" },
+  { name: homeName, create: "scripts/create-three-airports-hero.py", optimise: "scripts/optimize-three-airports-hero.mjs" },
+];
+/** The white home page (#1386): the only files, besides the pages themselves, that may name a picture (section 5). */
+const WHITE_HOME_PAGE_FILES = ["src/app/home-white-canvas.css", "src/lib/homepage-hero-preload.ts"];
 
-// 1. The picture and its widths.
-check(baseName === "desktop-belfast-dublin-airports-dusk", `the desktop home page picture is now "${baseName}": this check and IMAGE-LICENSE.md describe desktop-belfast-dublin-airports-dusk`);
+// 1. The pictures and their widths.
+check(baseName === "desktop-belfast-dublin-airports-dusk", `the two-airport picture is now "${baseName}": this check and IMAGE-LICENSE.md describe desktop-belfast-dublin-airports-dusk`);
+check(homeName === "desktop-three-airports-dusk", `the home page's picture is now "${homeName}": this check and IMAGE-LICENSE.md describe desktop-three-airports-dusk`);
+check(THREE_AIRPORTS_HERO.widths.join() === widths.join() && THREE_AIRPORTS_HERO.sizes === sizes, `the two pictures must keep the same widths and width hint (${widths.join(", ")}; "${sizes}"), so the rules below hold for both`);
 check(widths.length >= 2 && widths.every((w, i) => i === 0 || w > widths[i - 1]), `the widths must rise from smallest to largest: ${widths.join(", ")}`);
 check((widths as readonly number[]).includes(1920), "the 1920 copy has gone: a full-size monitor would be shown the 1280 copy stretched");
 
-// 2. A real file for every size and format, and the master.
-for (const width of widths) {
-  for (const ext of ["avif", "webp", "jpg"] as const) {
-    const file = `public/images/hero/optimized/${baseName}-${width}.${ext}`;
-    if (!existsSync(join(root, file))) {
-      check(false, `${file} does not exist, but the home page asks for it`);
-      continue;
-    }
-    const size = pixelSize(join(root, file));
-    check(size, `${file}: its pixel size could not be read`);
-    if (size) {
-      check(size.width === width, `${file} is ${size.width} pixels wide, not ${width}: the browser would be told the wrong size`);
-      check(Math.abs(size.width / size.height - 16 / 9) < 0.01, `${file} is ${size.width} x ${size.height}, not 16:9 like the picture box (1280 x 720)`);
+// 2. A real file for every size and format, and the master: both pictures.
+for (const { name } of PICTURES) {
+  for (const width of widths) {
+    for (const ext of ["avif", "webp", "jpg"] as const) {
+      const file = `public/images/hero/optimized/${name}-${width}.${ext}`;
+      if (!existsSync(join(root, file))) {
+        check(false, `${file} does not exist, but a page asks for it`);
+        continue;
+      }
+      const size = pixelSize(join(root, file));
+      check(size, `${file}: its pixel size could not be read`);
+      if (size) {
+        check(size.width === width, `${file} is ${size.width} pixels wide, not ${width}: the browser would be told the wrong size`);
+        check(Math.abs(size.width / size.height - 16 / 9) < 0.01, `${file} is ${size.width} x ${size.height}, not 16:9 like the picture box (1280 x 720)`);
+      }
     }
   }
-}
-{
-  const master = `public/images/hero/${baseName}.jpg`;
+  const master = `public/images/hero/${name}.jpg`;
   check(existsSync(join(root, master)), `${master} (the master the copies are made from) does not exist`);
   if (existsSync(join(root, master))) {
     const size = pixelSize(join(root, master));
@@ -118,11 +136,13 @@ for (const width of widths) {
   }
 }
 
-// 3. The home page, airport index and two directional Dublin Airport pages use this photo; nothing else does.
+// 3. The home page shows the three-airport picture; the airport index and two directional Dublin Airport pages
+//    show the two-airport one; nothing else shows either.
 {
   const home = code("src/app/page.tsx");
-  check(/import \{ HOMEPAGE_DESKTOP_HERO \} from "@\/lib\/homepage-desktop-hero";/.test(home), "src/app/page.tsx no longer imports HOMEPAGE_DESKTOP_HERO");
-  check(/<HeroSlideshow\b[^>]*\bheroBackground=\{HOMEPAGE_DESKTOP_HERO\}[^>]*\/>/.test(home), "the home page no longer hands HeroSlideshow its own desktop picture (heroBackground={HOMEPAGE_DESKTOP_HERO})");
+  check(/import \{ THREE_AIRPORTS_HERO \} from "@\/lib\/homepage-desktop-hero";/.test(home), "src/app/page.tsx no longer imports THREE_AIRPORTS_HERO");
+  check(/<HeroSlideshow\b[^>]*\bheroBackground=\{THREE_AIRPORTS_HERO\}[^>]*\/>/.test(home), "the home page no longer hands HeroSlideshow its own picture (heroBackground={THREE_AIRPORTS_HERO})");
+  check(!home.includes("HOMEPAGE_DESKTOP_HERO") && !home.includes(baseName), "the home page names the two-airport picture again: it shows the three-airport one");
   // Owner, 27 Dec 2026: main Airport Transfers page only uses the same phone/tablet and desktop photo.
   const hub = code("src/app/airports/page.tsx");
   check(/import \{ HOMEPAGE_DESKTOP_HERO \} from "@\/lib\/homepage-desktop-hero";/.test(hub), "airport hub must reuse the homepage desktop image constant");
@@ -130,16 +150,21 @@ for (const width of widths) {
   check(hubHero.includes("desktopRoomy") && hubHero.includes("heroBackground={HOMEPAGE_DESKTOP_HERO}") && hubHero.includes("heroBackgroundFrom={1200}"), "airport hub must show the shared phone/tablet photo and desktop-only responsive picture");
   check(hubHero.includes('heading="Airport transfers"') && hubHero.includes("airportQuickPicks"), "airport hub must keep its own heading and airport quick-picks");
   check(hub.includes("HOMEPAGE_PHONE_HERO_PRELOAD.href") && hub.includes("HOMEPAGE_PHONE_HERO_PRELOAD.media"), "airport hub must preload the same phone image only on phones");
-  const others = walk(join(root, "src")).filter((file) => file !== "src/app/page.tsx" && file !== "src/app/airports/page.tsx" && file !== "src/lib/homepage-desktop-hero.ts" && file !== "src/lib/landing-identity.ts");
+  check(!hub.includes("THREE_AIRPORTS_HERO") && !hub.includes(homeName), "airport hub shows the three-airport picture: that is the home page's until the owner says otherwise");
+  // The white home page (#1386) frames the smallest copy on phones and tablets: its stylesheet and its phone
+  // preload name that one file, and section 5 holds them to it.
+  const others = walk(join(root, "src")).filter((file) => file !== "src/app/page.tsx" && file !== "src/app/airports/page.tsx" && file !== "src/lib/homepage-desktop-hero.ts" && file !== "src/lib/landing-identity.ts" && !WHITE_HOME_PAGE_FILES.includes(file));
   // Two uses in landing-identity.ts, one in each of those two pages' entries.
   const identity = code("src/lib/landing-identity.ts");
-  check(identity.split("heroBackground: HOMEPAGE_DESKTOP_HERO").length === 3 && !identity.includes(baseName), "landing-identity.ts must give the home page's desktop picture to exactly two pages, by its shared name");
+  check(identity.split("heroBackground: HOMEPAGE_DESKTOP_HERO").length === 3 && !identity.includes(baseName), "landing-identity.ts must give the two-airport picture to exactly two pages, by its shared name");
+  check(!identity.includes("THREE_AIRPORTS_HERO") && !identity.includes(homeName), "landing-identity.ts gives a page the three-airport picture: that is the home page's until the owner says otherwise");
   for (const slug of ["belfast-to-dublin-airport", "dublin-airport-to-belfast"]) {
-    check(getLandingIdentity(slug)?.heroBackground === HOMEPAGE_DESKTOP_HERO, `${slug} no longer shows the home page's desktop picture`);
+    check(getLandingIdentity(slug)?.heroBackground === HOMEPAGE_DESKTOP_HERO, `${slug} no longer shows the two-airport picture`);
   }
   for (const file of others) {
     const text = code(file);
-    check(!text.includes("HOMEPAGE_DESKTOP_HERO") && !text.includes(baseName), `${file} uses the home page's desktop picture: it is for the home page, airport hub and the two Belfast and Dublin Airport pages only`);
+    check(!text.includes("HOMEPAGE_DESKTOP_HERO") && !text.includes(baseName), `${file} uses the two-airport picture: it is for the airport hub and the two Belfast and Dublin Airport pages only`);
+    check(!text.includes("THREE_AIRPORTS_HERO") && !text.includes(homeName), `${file} uses the three-airport picture: it is for the home page only`);
   }
 }
 
@@ -157,10 +182,31 @@ for (const width of widths) {
   }
 }
 
-// 5. Separate from the phone and tablet picture.
+// 5. On desktop, only from the page's <picture>. Separate from the older phone and tablet picture.
 {
   for (const file of walk(join(root, "src")).filter((f) => f.endsWith(".css"))) {
-    check(!read(file).includes(baseName), `${file} draws the desktop picture: on desktop it comes only from the page's <picture>`);
+    // No stylesheet draws the two-airport picture at all: its pages get it from their <picture>.
+    check(!read(file).includes(baseName), `${file} draws the two-airport picture: it comes only from a page's <picture>`);
+    if (!WHITE_HOME_PAGE_FILES.includes(file)) check(!read(file).includes(homeName), `${file} draws the three-airport picture: only the white home page's stylesheet may, below the desktop layout`);
+  }
+  // The white home page's two files: the smallest copy of the home page's picture only, and never at desktop widths.
+  const smallest = `${homeName}-${widths[0]}.`;
+  for (const file of WHITE_HOME_PAGE_FILES) {
+    const text = code(file);
+    const named = text.split(homeName).length - 1;
+    check(named > 0 && named === text.split(smallest).length - 1, `${file} names a copy of the home page's picture other than the smallest (${smallest}*): phones and tablets must not download a bigger one`);
+    check(!text.includes("THREE_AIRPORTS_HERO") && !text.includes("HOMEPAGE_DESKTOP_HERO"), `${file} uses a hero picture constant: the picture is handed to the hero by the page, not from here`);
+  }
+  {
+    const sheet = code("src/app/home-white-canvas.css");
+    // Split into its top-level @media blocks; every block that draws the picture must end below the desktop layout.
+    const blocks = sheet.split(/^(?=@media\b)/m).filter((block) => block.includes(homeName));
+    check(blocks.length > 0, "home-white-canvas.css no longer draws the framed photograph");
+    for (const block of blocks) {
+      const query = /^@media\s*([^{]+)\{/.exec(block)?.[1].trim() ?? "";
+      const upTo = Number(/\(max-width:\s*([\d.]+)px\)/.exec(query)?.[1]);
+      check(upTo > 0 && upTo < 1200, `home-white-canvas.css draws the home page's picture inside "@media ${query}": it may only do so below 1200px, where the page's <picture> is not shown`);
+    }
   }
   for (const ext of ["avif", "webp", "jpg"]) {
     const file = `public/images/hero/mobile-belfast-dublin-airports-dusk.${ext}`;
@@ -170,12 +216,16 @@ for (const width of widths) {
 
 // 6. Recorded, and reproducible.
 {
-  check(read("public/images/hero/IMAGE-LICENSE.md").includes(`${baseName}.jpg`), "IMAGE-LICENSE.md no longer records the desktop home page picture");
-  check(existsSync(join(root, "scripts/create-desktop-home-hero.py")), "scripts/create-desktop-home-hero.py (how the picture is made) has gone");
-  const optimise = existsSync(join(root, "scripts/optimize-homepage-desktop-hero.mjs")) ? read("scripts/optimize-homepage-desktop-hero.mjs") : "";
-  check(optimise, "scripts/optimize-homepage-desktop-hero.mjs (how the copies are made) has gone");
-  const made = /const widths = \[([^\]]+)\];/.exec(optimise)?.[1].split(",").map((w) => Number(w.trim()));
-  check(made && made.join() === widths.join(), `optimize-homepage-desktop-hero.mjs makes ${made?.join(", ") ?? "no widths"}, but the page asks for ${widths.join(", ")}`);
+  const licence = read("public/images/hero/IMAGE-LICENSE.md");
+  for (const { name, create, optimise: script } of PICTURES) {
+    check(licence.includes(`${name}.jpg`), `IMAGE-LICENSE.md no longer records ${name}.jpg`);
+    check(existsSync(join(root, create)), `${create} (how ${name} is made) has gone`);
+    const optimise = existsSync(join(root, script)) ? read(script) : "";
+    check(optimise, `${script} (how the copies of ${name} are made) has gone`);
+    check(optimise.includes(`"${name}"`), `${script} no longer makes copies of ${name}`);
+    const made = /const widths = \[([^\]]+)\];/.exec(optimise)?.[1].split(",").map((w) => Number(w.trim()));
+    check(made && made.join() === widths.join(), `${script} makes ${made?.join(", ") ?? "no widths"}, but the page asks for ${widths.join(", ")}`);
+  }
 }
 
 // 7. The width hint.
@@ -230,7 +280,8 @@ function chosen(windowWidth: number, pixelRatio: number, desktopFrom: number, be
   }
 }
 
-// Built site, when there is one: the home page's hero asks for the desktop files; another page keeps the default.
+// Built site, when there is one: the home page's hero asks for the three-airport files, the airport hub for the
+// two-airport ones; another page keeps the default.
 const builtHome = join(root, "out/index.html");
 if (existsSync(builtHome)) {
   const html = readFileSync(builtHome, "utf8");
@@ -238,9 +289,10 @@ if (existsSync(builtHome)) {
   check(picture, "built home page: the hero <picture> was not found");
   for (const width of widths) {
     for (const ext of ["avif", "webp", "jpg"]) {
-      check(picture.includes(`/images/hero/optimized/${baseName}-${width}.${ext} ${width}w`), `built home page: the hero does not offer ${baseName}-${width}.${ext}`);
+      check(picture.includes(`/images/hero/optimized/${homeName}-${width}.${ext} ${width}w`), `built home page: the hero does not offer ${homeName}-${width}.${ext}`);
     }
   }
+  check(!picture.includes(baseName), "built home page: the hero still offers the two-airport picture");
   check(!picture.includes("belfast-international-homepage"), "built home page: the hero still offers the shared default photograph");
   check((picture.match(/media="\(min-width: 768px\)"/g) ?? []).length === 3, "built home page: the hero photograph must still load only from 768px up (three sources)");
   check(picture.split(`sizes="${sizes}"`).length - 1 === 3 && !picture.includes('sizes="100vw"'), `built home page: the three sources must carry the width hint "${sizes}"`);
@@ -255,11 +307,12 @@ if (existsSync(builtHome)) {
     }
     check((hubPicture.match(/media="\(min-width: 1200px\)"/g) ?? []).length === 3, "built airport hub: desktop photo must not download on phone or tablet");
     check(hubPicture.split(`sizes="${sizes}"`).length - 1 === 3, "built airport hub: desktop responsive width hint missing");
+    check(!html.includes(homeName), "built airport hub: it shows the three-airport picture, which is the home page's");
   }
   const other = join(root, "out/long-distance-transfers/index.html");
   if (existsSync(other)) {
     const otherHtml = readFileSync(other, "utf8");
-    check(otherHtml.includes("belfast-international-homepage-1280.avif") && !otherHtml.includes(baseName), "built long-distance page: it no longer shows the shared default photograph");
+    check(otherHtml.includes("belfast-international-homepage-1280.avif") && !otherHtml.includes(baseName) && !otherHtml.includes(homeName), "built long-distance page: it no longer shows the shared default photograph");
     const otherPicture = /<picture>(?:(?!<\/picture>)[\s\S])*homepage-hero-photo(?:(?!<\/picture>)[\s\S])*<\/picture>/.exec(otherHtml)?.[0] ?? "";
     check(otherPicture.split('sizes="100vw"').length - 1 === 3, 'built long-distance page: its hero photograph no longer has the "100vw" width hint on its three sources');
   }
@@ -270,4 +323,4 @@ if (failures.length) {
   for (const failure of failures) console.error(`  - ${failure}`);
   process.exit(1);
 }
-console.log(`Homepage desktop hero check passed: ${baseName} at ${widths.join(", ")} pixels, width hint "${sizes}", home page, airport hub and the two Dublin Airport pages${existsSync(builtHome) ? ", built pages included" : ""}.`);
+console.log(`Homepage desktop hero check passed: ${homeName} on the home page, ${baseName} on the airport hub and the two Dublin Airport pages, each at ${widths.join(", ")} pixels, width hint "${sizes}"${existsSync(builtHome) ? ", built pages included" : ""}.`);

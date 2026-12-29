@@ -4,11 +4,13 @@ import { AirportQuickPicksProvider } from "./AirportQuickPicks";
 import GoogleReviewsBadge from "./GoogleReviewsBadge";
 import HubHeadingText from "./HubHeadingText";
 import FromAirportText from "./FromAirportText";
+import KeepTogether from "./KeepTogether";
 import DesktopQuoteBenefits from "./DesktopQuoteBenefits";
 import HeroBenefitsRow from "./HeroBenefitsRow";
 import { JourneyBenefitsProvider } from "./JourneyBenefits";
 import type { JourneyLink } from "@/lib/dublin-journey-links";
 import type { JourneyBenefitType } from "@/lib/journey-benefits";
+import { HOMEPAGE_INTRO_KEEP } from "@/lib/keep-together";
 import HomepageHeroSideRails from "./HomepageHeroSideRails";
 import OptimizedHeroPicture from "./OptimizedHeroPicture";
 import PageLink from "./PageLink";
@@ -240,7 +242,7 @@ export default function HeroSlideshow({ heading, headingSubject, intro, introFro
             {/* Desktop homepage (owner, 17 Nov 2026): the shorter wording; shown by desktop-home-premium.css from 1200px. */}
             {introSplit ? (
               <span data-intro-desktop hidden>
-                Pre-booked private transfers to Belfast International, George Best Belfast City and Dublin Airport, across Northern Ireland and Ireland.
+                <KeepTogether text="Pre-booked private transfers to Belfast International, George Best Belfast City and Dublin Airport, across Northern Ireland and Ireland." groups={HOMEPAGE_INTRO_KEEP} />
               </span>
             ) : null}
           </p>
@@ -249,10 +251,21 @@ export default function HeroSlideshow({ heading, headingSubject, intro, introFro
           {/* Mobile Design 3 only (hidden elsewhere by CSS). */}
           {/* Phones show only the first sentence (data-d3-intro-more is hidden by CSS below 768px). */}
           <p className="hidden" data-d3-intro-sub>
+            {/* Homepage (owner, 29 Dec 2026): the same words, with each place name and short phrase marked as a
+                group, so the white home page can keep a group on one line (src/lib/keep-together.ts). */}
             <span data-d3-intro-lead>
-              <FromAirportText text={introLead} fromAirportText={introSplit ? undefined : introFromAirport} fromValue={introFromValue} />
+              {introSplit ? (
+                <KeepTogether text={introLead} groups={HOMEPAGE_INTRO_KEEP} />
+              ) : (
+                <FromAirportText text={introLead} fromAirportText={introFromAirport} fromValue={introFromValue} />
+              )}
             </span>
-            {introMore ? <span data-d3-intro-more> {introMore}</span> : null}
+            {introMore ? (
+              <span data-d3-intro-more>
+                {" "}
+                <KeepTogether text={introMore} groups={HOMEPAGE_INTRO_KEEP} />
+              </span>
+            ) : null}
             {/* Homepage on phones only (owner, 17 Nov 2026); mobile-home-mockup.css shows it up to 767px.
                 Tablet and desktop keep the wording above. */}
             {introSplit ? (

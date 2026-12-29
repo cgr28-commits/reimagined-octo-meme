@@ -42,3 +42,10 @@ Other files in this folder have no recorded source; see the photography review b
   Belfast City Hall: velislaven, https://www.pexels.com/photo/statue-in-front-of-belfast-city-hall-17443592/ ;
   Derry Guildhall: Sergei Gussev, https://www.pexels.com/photo/guildhall-square-in-derry-with-clock-tower-view-36768913/ ;
   both under the Pexels licence (https://www.pexels.com/license/). Originals and notes: design/belfast-derry-hero/.
+
+- desktop-three-airports-dusk.jpg (+ optimized/desktop-three-airports-dusk-*) (29 December 2026; used by the home
+  page in the white home page preview, pull request #1388, and by no other page): a composite made at the owner's
+  request from d3-concept-belfast-international.jpg, d3-concept-dublin-airport.jpg
+  and d3-concept-belfast-city.jpg, all already used on the airport pages, by scripts/create-three-airports-hero.py.
+  Not one photograph of the three airports side by side. A taxi, two distant cars and a small wall sign are painted
+  out, and the wall behind the Belfast City sign is lightened. The three source images have no recorded origin (see above).

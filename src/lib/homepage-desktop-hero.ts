@@ -2,9 +2,10 @@
  * The desktop home page photograph: Belfast International with Dublin Airport Terminal 2
  * (owner, 25 Dec 2026: "It should be desktop also", after the phone and tablet picture of the same two airports).
  *
- * The home page hands it to HeroSlideshow as `heroBackground`. The Belfast to Dublin Airport and Dublin Airport to
- * Belfast pages show it too (owner, 25 Dec 2026), through src/lib/landing-identity.ts. Every other page that
- * passes no picture of its own keeps the shared default (belfast-international-homepage).
+ * The airports hub hands it to HeroSlideshow as `heroBackground`, and the Belfast to Dublin Airport and Dublin
+ * Airport to Belfast pages show it too (owner, 25 Dec 2026), through src/lib/landing-identity.ts. The home page
+ * itself showed it until the white home page preview (#1386), which uses THREE_AIRPORTS_HERO below. Every other
+ * page that passes no picture of its own keeps the shared default (belfast-international-homepage).
  *
  * Files: public/images/hero/optimized/{baseName}-{width}.{avif,webp,jpg}, one set per width listed here, each
  * that many pixels wide. The 1920 copy is there so a full-size monitor is not shown a stretched 1280 one, and
@@ -20,6 +21,27 @@
  */
 export const HOMEPAGE_DESKTOP_HERO = {
   baseName: "desktop-belfast-dublin-airports-dusk",
+  widths: [960, 1280, 1600, 1920],
+  sizes: "(min-width: 1200px) 100vw, 1px",
+} as const;
+
+/**
+ * The home page's photograph on the white home page (preview, #1386, owner 29 Dec 2026): Belfast International,
+ * Dublin Airport Terminal 2 and Belfast City side by side ("to the right beside Dublin airport").
+ *
+ * Only the home page uses it. The airports hub and the two Belfast and Dublin Airport pages keep
+ * HOMEPAGE_DESKTOP_HERO above until the owner says otherwise.
+ *
+ * Same shape, widths and width hint as the picture above, so it takes its place in the hero's <picture> unchanged.
+ * Files: public/images/hero/optimized/{baseName}-{width}.{avif,webp,jpg}; master public/images/hero/{baseName}.jpg,
+ * made by scripts/create-three-airports-hero.py and copied by scripts/optimize-three-airports-hero.mjs.
+ * On phones and tablets the white home page draws the smallest copy itself (src/app/home-white-canvas.css) and
+ * preloads it for phones (HOMEPAGE_FRAMED_PHOTO_PRELOAD in src/lib/homepage-hero-preload.ts).
+ *
+ * scripts/check-homepage-desktop-hero.ts holds it to the same rules as the picture above.
+ */
+export const THREE_AIRPORTS_HERO = {
+  baseName: "desktop-three-airports-dusk",
   widths: [960, 1280, 1600, 1920],
   sizes: "(min-width: 1200px) 100vw, 1px",
 } as const;
