@@ -11,6 +11,11 @@ on:
       - 'src/app/globals.css'
       - 'src/components/HomepageQuoteFields.tsx'
       - 'src/components/QuoteCard.tsx'
+      - 'scripts/preview-website-return-legs.mjs'
+      - 'src/components/QuoteFareTrust.tsx'
+      - 'src/components/QuoteClarity.tsx'
+      - 'src/lib/website-return-legs.ts'
+      - 'shared/return-leg-breakdown.ts'
       - 'src/components/QuoteActionDialog.tsx'
       - 'src/components/SaveQuoteModal.tsx'
       - 'src/components/QuoteVehicleCategories.tsx'
@@ -120,6 +125,8 @@ jobs:
             PLAYWRIGHT_BROWSER=$engine QUOTE_BASELINE_URL=http://127.0.0.1:3001 QUOTE_UPDATED_URL=http://127.0.0.1:3000 node --import tsx scripts/check-homepage-quote-height-compare.mjs || status=1
             PLAYWRIGHT_BROWSER=$engine TEST_BASE_URL=http://127.0.0.1:3000 node --import tsx scripts/check-homepage-field-layout.mjs || status=1
             PLAYWRIGHT_BROWSER=$engine TEST_BASE_URL=http://127.0.0.1:3000 node --import tsx scripts/check-homepage-booking-browser.mjs || status=1
+            # The outbound and return rows of a return quote (#1390): on screen, adding up, readable, in both engines.
+            PLAYWRIGHT_BROWSER=$engine TEST_BASE_URL=http://127.0.0.1:3000 node --import tsx scripts/preview-website-return-legs.mjs --screenshots test-results/return-journey-rows/$engine || status=1
           done
           exit "$status"
       - uses: actions/upload-artifact@v4
@@ -131,6 +138,7 @@ jobs:
             test-results/journey-benefits/
             test-results/homepage-layout-compare/
             test-results/homepage-fields/
+            test-results/return-journey-rows/
           if-no-files-found: warn
 
   browser-review:
