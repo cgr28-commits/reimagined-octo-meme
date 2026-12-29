@@ -8,10 +8,12 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { kmToDeciYards, niMeterFarePence } from "../shared/ni-taxi-meter";
-import { buildQuoteClarity, meterJurisdictionOf, type QuoteClarityInput } from "../shared/quote-clarity";
+import { buildQuoteClarity, meterJurisdictionOf, pickupPositioningFact, type QuoteClarityInput, type QuotePositioningRecord } from "../shared/quote-clarity";
 import {
   DRIVER_DETAILS_NORMAL,
   DRIVER_DETAILS_SHORT_NOTICE,
+  OUT_OF_AREA_PICKUP,
+  OUT_OF_AREA_PICKUP_STANDALONE,
   QUOTE_VALUE_BOOKING_LINE,
   renderQuoteValueEmailHtml,
   renderQuoteValueEmailText,
@@ -624,6 +626,100 @@ check("Northern Ireland or the Republic of Ireland: only when it can be told saf
   assert.equal(meterJurisdictionOf({ address: "The Example Hotel" }), "unknown");
   assert.equal(meterJurisdictionOf({ address: "" }), "unknown");
   assert.equal(meterJurisdictionOf({ address: "12 Example Street, Lisburn BT28 1AA", countryCode: "IE" }), "unknown", "the postcode and the country disagree");
+});
+
+check("an out-of-area pickup: said only on the server's own record of the quotation, never inferred, and the estimate does not change", () => {
+  const newry = fictionalCustomer(4); // 15 Example Close, Newry BT34 1AA
+  // Fictional fares: £118 out and £120 back, 5% off the two, £3 airport charge each way: £232.10, quoted as £232.
+  const base: QuoteClarityInput = {
+    ...AIRPORT_RETURN,
+    journey: { ...AIRPORT_RETURN.journey, pickupAddress: newry.address },
+    fixedTotalGbp: 232,
+    engine: { outboundOneWayBeforeAccessGbp: 118, returnOneWayBeforeAccessGbp: 120, outboundFixedGbp: 0, returnFixedGbp: 0 },
+    route: { distanceKm: 84, durationMinutes: 66 },
+  };
+  const record: QuotePositioningRecord = { appliedChargeGbp: 22, measuredTo: "pickup", fareBasis: "engine" };
+  const without = clarity(base);
+  const withIt = clarity({ ...base, positioning: record });
+
+  // The owner's wording, word for word. Inside a value message the traffic sentence is the reassurance's.
+  assert.equal(OUT_OF_AREA_PICKUP, "Our service is based in Belfast. For pickups outside the Belfast area, your fixed quote takes into account any necessary travel to reach you.");
+  assert.equal(OUT_OF_AREA_PICKUP_STANDALONE, `${OUT_OF_AREA_PICKUP} Once your booking is confirmed, your agreed fare will not increase because of traffic.`);
+  assert.equal(withIt.message.outOfArea, OUT_OF_AREA_PICKUP);
+  assert.equal(without.message.outOfArea, "");
+
+  // Where it goes: after the price, before the estimate, in every channel.
+  const whatsapp = renderQuoteValueWhatsApp(withIt.message);
+  assert.deepEqual(
+    whatsapp.split("\n\n").map((paragraph) => paragraph.slice(0, 18)),
+    ["I understand. Book", "Your fixed return ", "Our service is bas", "For comparison, ba", "Illustration only:", "Our agreed fare co", "You can book onlin"],
+  );
+  const emailText = renderQuoteValueEmailText(withIt.message);
+  const emailHtml = renderQuoteValueEmailHtml(withIt.message, BRAND);
+  const voice = renderQuoteValueVoice(withIt.message);
+  for (const text of [whatsapp, emailText, emailHtml]) {
+    assert.ok(text.includes(OUT_OF_AREA_PICKUP));
+    assert.ok(text.indexOf("Your fixed return fare") < text.indexOf(OUT_OF_AREA_PICKUP) && text.indexOf(OUT_OF_AREA_PICKUP) < text.indexOf("For comparison"));
+    assert.equal(text.match(/traffic/g)?.length, 1, "the traffic point is made once, by the reassurance");
+  }
+  assert.match(voice, /We are based in Belfast, so for a pickup outside the Belfast area your fixed quote already allows for the travel to reach you\./);
+  assert.ok(voice.indexOf("We are based in Belfast") < voice.indexOf("For comparison"));
+  assert.doesNotMatch(voice, /\bNI\b|My Airport Taxi/);
+
+  // Nothing private: no amount for the travel, no mileage to the pickup, no base address.
+  for (const text of [whatsapp, emailText, emailHtml, voice]) {
+    assert.doesNotMatch(text, /£22\b|22 pounds|Glengormley|BT36|drive charge|positioning/i);
+  }
+  assert.doesNotMatch(OUT_OF_AREA_PICKUP_STANDALONE, /£|\d|mile/);
+
+  // The estimate is the passenger journey's alone: the record changes one paragraph and nothing else.
+  assert.deepEqual(withIt.message.comparisonFacts, without.message.comparisonFacts);
+  assert.deepEqual(withIt.message.comparison, without.message.comparison);
+  assert.deepEqual(withIt.comparison, without.comparison);
+  assert.deepEqual(withIt.legs, without.legs);
+  assert.equal(withIt.message.price, without.message.price);
+  assert.match(withIt.message.comparison.join(" "), /based on 52\.2 miles each way/, "the road distance of the passenger journey");
+  assert.equal(whatsapp.replace(`${OUT_OF_AREA_PICKUP}\n\n`, ""), renderQuoteValueWhatsApp(without.message));
+
+  // The reply stays one message: the owner's two sentences add 141 characters and a paragraph break.
+  assert.equal(OUT_OF_AREA_PICKUP.length, 141);
+  assert.ok(whatsapp.length <= 1330, `out-of-area reply is ${whatsapp.length} characters`);
+
+  // Never inferred. An address outside Belfast, a long route or a high price says nothing by itself.
+  assert.equal(pickupPositioningFact(record, true), "from_belfast");
+  assert.equal(pickupPositioningFact(record, false), "from_belfast");
+  const silent: Array<[string, QuotePositioningRecord | null | undefined, boolean]> = [
+    ["no record", undefined, true],
+    ["no record", null, true],
+    ["no charge in the fare", { ...record, appliedChargeGbp: 0 }, true],
+    ["charge not known", { ...record, appliedChargeGbp: null }, true],
+    ["charge missing", { measuredTo: "pickup", fareBasis: "engine" }, true],
+    ["charge not a number", { ...record, appliedChargeGbp: Number.NaN }, true],
+    ["charge as text", { ...record, appliedChargeGbp: "22" as unknown as number }, true],
+    ["a negative figure", { ...record, appliedChargeGbp: -5 }, true],
+    ["a Smart Journey fare: the driver is already on the way", { ...record, fareBasis: "smart_journey" }, true],
+    ["a special price", { ...record, fareBasis: "special_price" }, true],
+    ["an owner-typed price", { ...record, fareBasis: "owner_entered" }, true],
+    ["how the fare was set is not recorded", { ...record, fareBasis: null }, true],
+    ["how the fare was set is missing", { appliedChargeGbp: 22, measuredTo: "pickup" }, true],
+    ["which end is not recorded", { ...record, measuredTo: null }, true],
+    ["a one-way collection at the airport: the far end is the drop-off", { ...record, measuredTo: "dropoff" }, false],
+  ];
+  for (const [why, positioning, returnJourney] of silent) {
+    assert.equal(pickupPositioningFact(positioning, returnJourney), null, why);
+    const input: QuoteClarityInput = returnJourney ? { ...base, positioning } : { ...ONE_WAY, journey: { ...ONE_WAY.journey, pickupAddress: newry.address }, positioning };
+    const message = clarity(input).message;
+    assert.equal(message.outOfArea, "", why);
+    for (const text of all(message)) assert.doesNotMatch(text, /based in Belfast/, why);
+  }
+  // A return collects at both ends in turn, so its record supports the wording whichever end was measured.
+  assert.equal(pickupPositioningFact({ ...record, measuredTo: "dropoff" }, true), "from_belfast");
+  // A one-way from the out-of-area address does.
+  const oneWay = clarity({ ...ONE_WAY, journey: { ...ONE_WAY.journey, pickupAddress: newry.address }, positioning: record });
+  assert.equal(oneWay.message.outOfArea, OUT_OF_AREA_PICKUP);
+  // And a quotation that cannot be booked yet still shows nothing at all.
+  assert.equal(buildQuoteClarity({ ...base, positioning: record, status: "awaiting_owner_approval" }), null);
+  assert.equal(buildQuoteClarity({ ...base, positioning: record, status: "expired" }), null);
 });
 
 check("not connected to any message, email or call: only the website's journey rows use any of these modules", () => {

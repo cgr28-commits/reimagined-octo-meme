@@ -27,7 +27,12 @@ import {
   type QuoteBenefits,
   type QuotedJourneyFacts,
 } from "./quote-benefits";
-import { buildQuoteValueMessage, type QuoteValueMessage, type QuoteValueTrigger } from "./quote-value-message";
+import {
+  buildQuoteValueMessage,
+  type QuotePickupPositioning,
+  type QuoteValueMessage,
+  type QuoteValueTrigger,
+} from "./quote-value-message";
 import {
   buildReturnLegBreakdown,
   validateOwnerEnteredLegAmounts,
@@ -68,6 +73,50 @@ export type QuoteClarityJourney = QuotedJourneyFacts & {
 };
 
 export type QuoteClarityStatus = "bookable" | "awaiting_owner_approval" | "expired";
+
+/**
+ * What the server's own record of a quotation says about the driver's travel to the pickup
+ * (owner refinement, 29 Dec 2026). Every field comes from the server: the quote engine's result as
+ * the Worker stored it. Nothing here is worked out from an address, a distance or a price, and a
+ * browser never supplies it. The amount is only ever tested for being above zero: it, the mileage
+ * and the base address are never shown to a customer.
+ */
+export type QuotePositioningRecord = {
+  /**
+   * The drive-to-pickup charge actually inside the quoted fare, in pounds. 0 when none was applied:
+   * the charge is switched off, the address is inside the free radius, the route could not be
+   * measured, or a corridor fare replaced the mileage fare and the charge with it.
+   */
+  appliedChargeGbp?: number | null;
+  /**
+   * The end of the journey the charge was measured to. "pickup": the passenger's pickup is that end
+   * (an address to an airport; an address-to-address journey whose pickup is the further end).
+   * "dropoff": it is the drop-off (a collection at an airport). The wording is about reaching the
+   * pickup, so on a one-way journey only "pickup" supports it.
+   */
+  measuredTo?: "pickup" | "dropoff" | null;
+  /**
+   * How the quoted fare was set. Only "engine" (the normal fare from the quote engine) supports the
+   * wording. A Smart Journey or Empty Run fare rests on a driver already on the way, a special price
+   * is not the engine's fare, and an owner-typed price has no record of what it includes.
+   */
+  fareBasis?: "engine" | "smart_journey" | "special_price" | "owner_entered" | null;
+};
+
+/**
+ * "from_belfast" when the record supports saying that the fixed quote allows for the travel to
+ * reach an out-of-area pickup. Null in every other case, including any missing field: a pickup
+ * outside Belfast is never assumed to have a driver starting there.
+ */
+export function pickupPositioningFact(record: QuotePositioningRecord | null | undefined, returnJourney: boolean): QuotePickupPositioning {
+  if (!record || record.fareBasis !== "engine") return null;
+  const charge = record.appliedChargeGbp;
+  if (typeof charge !== "number" || !Number.isFinite(charge) || !(charge > 0)) return null;
+  if (record.measuredTo !== "pickup" && record.measuredTo !== "dropoff") return null;
+  // A return collects at both ends in turn, so one of its two pickups is the end the charge was measured to.
+  if (returnJourney) return "from_belfast";
+  return record.measuredTo === "pickup" ? "from_belfast" : null;
+}
 
 export type QuoteClarityInput = {
   trigger: QuoteValueTrigger;
@@ -128,6 +177,12 @@ export type QuoteClarityInput = {
   meter?: Omit<NiMeterOptions, "executive" | "requestOnly">;
   /** See QuoteValueMessageInput.comparisonWhenFixedAbove. Default: show the estimate whichever is higher. */
   comparisonWhenFixedAbove?: "show" | "omit";
+  /**
+   * The server's record of the driver's travel to the pickup. Missing: nothing is said about it.
+   * It only decides one sentence of wording. It is never an input to the meter estimate, which is
+   * worked out on the passenger journey alone (`route` and `returnRoute`).
+   */
+  positioning?: QuotePositioningRecord | null;
   now?: Date;
 };
 
@@ -249,6 +304,7 @@ export function buildQuoteClarity(input: QuoteClarityInput): QuoteClarity | null
     hoursUntilPickup: hoursUntilQuotedPickup(journey, now),
     bookingLinkAvailable: input.bookingLinkAvailable === true,
     comparisonWhenFixedAbove: input.comparisonWhenFixedAbove,
+    pickupPositioning: pickupPositioningFact(input.positioning, returnJourney),
   });
 
   return {

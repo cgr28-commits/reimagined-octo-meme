@@ -70,7 +70,17 @@ export type QuoteValueMessageInput = {
    * out. Either way the fixed fare is shown, and it is never called cheaper.
    */
   comparisonWhenFixedAbove?: "show" | "omit";
+  /**
+   * "from_belfast" only when the server's own record of this quotation shows that its fare includes
+   * the driver's travel from Belfast to a pickup outside the Belfast area (pickupPositioningFact in
+   * shared/quote-clarity.ts). Missing or anything else: nothing is said about where the driver
+   * starts. A Smart Journey fare, a driver already nearby or an owner-typed price never sets it.
+   */
+  pickupPositioning?: QuotePickupPositioning;
 };
+
+/** A server-side fact about the pickup. Only "from_belfast" writes anything. */
+export type QuotePickupPositioning = "from_belfast" | null;
 
 /** Why a message carries no meter estimate. For the owner's preview and for tests, never for the customer. */
 export type QuoteValueComparisonOmitted = "no_supportable_estimate" | "fixed_fare_above_estimate";
@@ -113,6 +123,12 @@ export type QuoteValueMessage = {
   reassurance: string;
   /** The fixed fare, with the two journey amounts of a return when they are known. */
   price: string;
+  /**
+   * Out-of-area pickup: that the service is based in Belfast and the fixed quote allows for the
+   * travel to reach the pickup. Empty unless the quotation's own record supports it. No amount, no
+   * mileage and no address is ever given.
+   */
+  outOfArea: string;
   /** The meter estimate with its assumptions, as written sentences. Empty when no estimate can be supported. */
   comparison: string[];
   comparisonFacts: QuoteValueComparisonFacts | null;
@@ -366,6 +382,16 @@ function benefitsReminder(benefits: QuoteBenefits): string {
 /** The traffic point is already made in the reassurance, so it is not repeated here. */
 export const QUOTE_VALUE_COVERS = "Our agreed fare covers the whole private vehicle and the charges already in your quote.";
 export const QUOTE_VALUE_BOOKING_LINE = "You can book online 24/7 with your booking link.";
+/**
+ * Out-of-area pickups (owner's wording, 29 Dec 2026). Inside a value message the traffic point is
+ * already made by the reassurance, so only these two sentences are used there.
+ */
+export const OUT_OF_AREA_PICKUP =
+  "Our service is based in Belfast. For pickups outside the Belfast area, your fixed quote takes into account any necessary travel to reach you.";
+/** The same on its own, where no reassurance paragraph goes with it: the owner's three sentences in full. */
+export const OUT_OF_AREA_PICKUP_STANDALONE = `${OUT_OF_AREA_PICKUP} Once your booking is confirmed, your agreed fare will not increase because of traffic.`;
+/** As it is spoken: "we", no list, no brand name. */
+const OUT_OF_AREA_PICKUP_SPOKEN = "We are based in Belfast, so for a pickup outside the Belfast area your fixed quote already allows for the travel to reach you.";
 
 export function buildQuoteValueMessage(input: QuoteValueMessageInput): QuoteValueMessage {
   const comparison = comparisonLines(input);
@@ -374,6 +400,8 @@ export function buildQuoteValueMessage(input: QuoteValueMessageInput): QuoteValu
     length: input.trigger === "price_objection" ? "brief" : "full",
     reassurance: quoteValueReassurance(input.hoursUntilPickup),
     price: priceSentence(input),
+    // Only on the server's own fact. Never inferred from an address, a distance or a price.
+    outOfArea: input.pickupPositioning === "from_belfast" ? OUT_OF_AREA_PICKUP : "",
     comparison: comparison.lines,
     comparisonFacts: comparison.facts,
     comparisonOmitted: comparison.omitted,
@@ -404,6 +432,7 @@ export function renderQuoteValueWhatsApp(message: QuoteValueMessage): string {
   return [
     `${message.trigger === "price_objection" ? "I understand. " : ""}${message.reassurance}`,
     message.price.replace(/(Your fixed (?:return )?fare is )(£\d+(?:\.\d{2})?)/, "$1*$2*"),
+    message.outOfArea,
     ...quoteValueComparisonParagraphs(message),
     brief ? message.benefitsReminder : [message.covers, ...message.benefits.map((line) => `✓ ${line}`)].join("\n"),
     message.closing,
@@ -417,6 +446,7 @@ export function renderQuoteValueEmailText(message: QuoteValueMessage): string {
   return [
     message.reassurance,
     message.price,
+    message.outOfArea,
     ...quoteValueComparisonParagraphs(message),
     brief ? message.benefitsReminder : [message.covers, ...message.benefits.map((line) => `- ${line}`)].join("\n"),
     message.closing,
@@ -448,6 +478,7 @@ export function renderQuoteValueEmailHtml(message: QuoteValueMessage, brand: { n
     `<p style="margin:0 0 6px;font-size:17px;line-height:1.4;color:${brand.navy};font-weight:bold;">${escapeHtml(heading ?? "")}</p>`,
     paragraph(rest.join(". ")),
     paragraph(message.price, `color:${brand.navy};font-weight:bold;`),
+    message.outOfArea ? paragraph(message.outOfArea) : "",
     comparison,
     ...(message.length === "brief"
       ? [paragraph(message.benefitsReminder)]
@@ -500,7 +531,8 @@ export function renderQuoteValueVoice(message: QuoteValueMessage): string {
     .replace(/^Book with confidence\. /, "")
     .replace("your agreed fare stays fixed regardless of traffic", "the agreed fare stays fixed whatever the traffic");
   const price = message.price.replace(/ \(a saving of ([^)]+)\)/, ", a saving of $1").replace(/(\d+)%/g, "$1 percent");
-  return spoken([message.trigger === "price_objection" ? "I understand." : "", reassurance, price, spokenComparison(message)].filter(Boolean).join(" "))
+  const outOfArea = message.outOfArea ? OUT_OF_AREA_PICKUP_SPOKEN : "";
+  return spoken([message.trigger === "price_objection" ? "I understand." : "", reassurance, price, outOfArea, spokenComparison(message)].filter(Boolean).join(" "))
     .replace(/–/g, " to ")
     .replace(/\s+/g, " ")
     .trim();
