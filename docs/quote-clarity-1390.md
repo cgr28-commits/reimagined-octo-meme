@@ -26,8 +26,8 @@ draft's settings; each is one setting and can be changed back in a line.
 | `shared/quote-clarity.ts` | One function that turns what a quotation already knows into the three things above, so every channel states the same figures. |
 | `src/components/QuoteClarity.tsx` | The rows and panels for the website and the owner tools. The two journey rows are shown by the website price breakdown; the value panel and the owner's note are not mounted on any page. |
 | `src/lib/website-return-legs.ts` | Works out the two journey amounts for the website quote card from the quote service's own figures and the breakdown on screen. Fails closed. |
-| `scripts/check-website-return-legs.ts` | 345 return journeys through the real calculator and the real breakdown component, and every case where no rows may be shown. |
-| `scripts/preview-website-return-legs.mjs` | Opens the real home page quote card in a browser at phone, tablet and desktop widths and checks the rows there. Every outside request is answered locally or refused. |
+| `scripts/check-website-return-legs.ts` | 345 return journeys through the real calculator and the real breakdown component, 4,608 more across special dates, drive charges and vehicles, and every case where no rows may be shown. |
+| `scripts/preview-website-return-legs.mjs` | Opens the real home page quote card in a browser at phone, tablet and desktop widths and checks the rows there, in Chromium and in the Safari engine. Every outside request is answered locally or refused. |
 | `scripts/check-return-leg-breakdown.ts`, `check-ni-taxi-meter.ts`, `check-quote-value-message.ts`, `check-quote-clarity-render.ts` | The tests (section 8). |
 | `scripts/build-quote-clarity-preview.tsx`, `scripts/lib/quote-clarity-scenarios.ts` | Build the preview pictures below from the real components with fictional data. |
 
@@ -393,16 +393,17 @@ All four run behind the test safety guard, with fictional customers and no outsi
   Republic, and that no live code uses the new modules.
 - `check-quote-clarity-render.ts` (8 groups): the components as rendered HTML, the scenarios' own consistency,
   and that the journey rows are mounted in one place only and the estimate and value panel nowhere.
-- `check-website-return-legs.ts` (8 groups): 336 airport returns and 9 address-to-address returns through the
+- `check-website-return-legs.ts` (10 groups; the two added on 29 Dec are described at the end of section 12): 336 airport returns and 9 address-to-address returns through the
   real calculator, the breakdown composed as the quote card composes it and rendered with the real component:
   the rows add up to the "Amount payable" on screen every time. Then every case that must show no rows: a
   one-way, a provisional price, a reply without the fixed-cost figures, figures for another fare, a Business
   Class minimum, an airport charge that is not split, the wrong discount rate, an extra line such as Meet &
   Greet. Also a promo code on a return, a fare that keeps its pence, and the exact four places in the quote
   card that pass the rows.
-- `preview-website-return-legs.mjs` (a browser run, not part of the automatic suite): the real home page at 390,
-  820 and 1440 pixels. Rows on screen, adding up to the amount beside them, nothing overflowing or cut off,
-  every line at 4.5:1 contrast or better against its box, and no rows on a one-way.
+- `preview-website-return-legs.mjs` (a browser run; since 29 Dec part of "Homepage booking review" in Chromium
+  and the Safari engine): the real home page at 390, 820 and 1440 pixels. Rows on screen, adding up to the
+  amount beside them, nothing overflowing or cut off, every line at 4.5:1 contrast or better in the colour
+  actually painted, and no rows on a one-way.
 
 ## 10. Gaps and risks
 
@@ -495,3 +496,45 @@ out pale grey on the white breakdown box: the site recolours `p`, `dt` and `dd` 
 and the note was a `span`. It is a `p` now, the browser run measures contrast on every line, and a component
 check holds the markup.
 
+
+### Release checks on the website rows (29 Dec, 18:40 onwards)
+
+The pull request was frozen at the website rows on 29 Dec: the meter comparison in messages, the out-of-area
+wording, WhatsApp, email and Olivia continue in a separate dependent draft. The commit after `681ccfe` adds
+tests only. No file under `src/`, `shared/` or `workers/` differs from `681ccfe`.
+
+**The cases asked for before release** are now in `scripts/check-website-return-legs.ts`, beside the 345:
+4,608 more returns through the real calculator and the breakdown as the quote card builds it.
+
+| Varied | Values |
+| --- | --- |
+| Distance | 1.5, 6, 18, 98 and 160 miles to or from an airport; 5, 54.4 and 150 miles address to address |
+| Dates | A weekday; Sunday early and late; New Year's Eve with New Year's Day at 01:30; New Year's Eve with 2 January; Christmas Eve with 27 December; St Patrick's Day |
+| Drive-to-pickup charge | £0, £14, £31 (the quote service adds it to each journey for pickups away from Belfast) |
+| Vehicle | Saloon, Estate, Business Class, 7-seater |
+| Airport charges and tolls | The same both ways and on one journey only; tolls 0/0 and 4/14 |
+
+- Whenever rows are shown they add up to the Amount payable to the penny, each is that journey's own fare less
+  its share of the discount plus its own fees (never more than 51p from it, the whole-pound rounding of the
+  total), fees stay on their own journey, and the saving is the one the breakdown prints.
+- 305 of the 4,608 are without rows, every one a Business Class return at its minimum fare. Saloon, Estate and
+  7-seater returns always reconcile in this sweep (on the website the 7-seater is request-only, so it has no
+  breakdown and no rows).
+- **Smart Journey:** the card asks for a Smart Journey fare on a one-way quote only, so the two never meet; a
+  saving line on a breakdown would in any case change its total and withhold the rows.
+- **Personal quotes, request-only and enquiry journeys, a price awaiting confirmation, a test charge:** the card
+  builds no website breakdown for them, so there is nothing for rows to hang from.
+- A one-off run of the same assertions over 29,304 returns (more distances, dates, airport-charge patterns and the
+  Derry corridor fare) found the same: 27,179 with rows, all correct; 2,125 without, all Business Class at its
+  minimum.
+
+**Safari engine.** The Safari-engine runs that existed did not display the rows: their mock quote reply has no
+per-journey figures, so the rows were correctly withheld. `scripts/preview-website-return-legs.mjs` now runs in
+"Homepage booking review" in Chromium and in the Safari engine (WebKit) at 390, 820 and 1440 pixels, and its
+pictures are kept with that run's artifacts. Its contrast test reads the colour the browser paints
+(`-webkit-text-fill-color` when one is set) over the backgrounds actually behind each line, through a canvas so
+every colour notation compares alike. Safari on a real iPhone has not been tested.
+
+**What merging sets off.** A website publish (every push to main) and a deploy of the production Worker, because
+files are added under `shared/` and `workers/addresses/shared/`. The Worker imports none of them, so its code is
+unchanged. Merging needs Colin's explicit approval.

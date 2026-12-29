@@ -15,10 +15,13 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import React, { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { DEFAULT_BUSINESS_CLASS_MINIMUM_FARE_GBP } from "../shared/business-class-minimum";
+import { isExecutiveVehicle } from "../shared/executive-vehicle";
 import { RETURN_JOURNEY_DISCOUNT_RATE } from "../shared/return-journey-discount";
 import type { WebsiteFareBreakdown } from "../shared/website-fare-breakdown";
 import { ReturnJourneyAmounts } from "../src/components/QuoteClarity";
 import { PromotionalPriceBreakdown, buildOpenWebsiteFareBreakdown } from "../src/components/QuoteFareTrust";
+import { VEHICLE_TYPES } from "../src/lib/data";
 import { calculatePointToPointQuote, calculateQuote } from "../src/lib/quote";
 import { websiteReturnJourneyAmounts, type WebsiteReturnLegFigures } from "../src/lib/website-return-legs";
 import { fictionalCustomer } from "./fixtures/fictional-customers";
@@ -321,4 +324,166 @@ check("the quote card: the quote service's own figures only, at the four places 
   assert.equal((card.match(/returnJourneyLegs/g) ?? []).length, 1 + 4 * 2, "declared once, passed four times, used nowhere else");
 });
 
-console.log(`\nAll website journey row checks passed (${cases + 9} calculator cases).`);
+/**
+ * The wider sweep asked for before release (29 Dec 2026): short and long journeys, special dates,
+ * the drive-to-pickup charge the quote service adds for pickups away from Belfast, and every
+ * vehicle. It expects no particular fare, only that the rows are right whenever they are shown.
+ */
+let extended = 0;
+let extendedUnequal = 0;
+let withheld = 0;
+let renderedBreakdowns = 0;
+
+const sunday = (() => {
+  const at = new Date(`${saturday}T12:00:00Z`);
+  at.setUTCDate(at.getUTCDate() + 1);
+  return at.toISOString().slice(0, 10);
+})();
+const SCHEDULES = [
+  { name: "weekday day both ways", outboundDate: weekday, outboundTime: "11:00", returnDate: weekday, returnTime: "15:30" },
+  { name: "Sunday early out, Sunday late back", outboundDate: sunday, outboundTime: "05:30", returnDate: sunday, returnTime: "22:00" },
+  { name: "New Year's Eve out, New Year's Day 01:30 back", outboundDate: "2027-12-31", outboundTime: "15:00", returnDate: "2028-01-01", returnTime: "01:30" },
+  { name: "New Year's Eve 21:00 out, 2 January back", outboundDate: "2027-12-31", outboundTime: "21:00", returnDate: "2028-01-02", returnTime: "10:00" },
+  { name: "Christmas Eve out, 27 December back", outboundDate: "2027-12-24", outboundTime: "16:00", returnDate: "2027-12-27", returnTime: "12:00" },
+  { name: "St Patrick's Day out, next day back", outboundDate: "2027-03-17", outboundTime: "12:00", returnDate: "2027-03-18", returnTime: "12:00" },
+] as const;
+const DRIVE_CHARGES = [0, 14, 31];
+
+/** The extra figures QuoteCard passes for a Business Class quote, whose minimum fare is per journey. */
+const businessClassExtra = (quote: EngineQuote) => ({
+  businessClassMinimumFareGbp: DEFAULT_BUSINESS_CLASS_MINIMUM_FARE_GBP,
+  outboundOneWayBeforeAccessGbp: quote.outboundOneWayBeforeAccessGbp,
+  returnOneWayBeforeAccessGbp: quote.returnOneWayBeforeAccessGbp,
+});
+
+function examine(where: string, quote: EngineQuote, vehicle: string, access: { outbound: number; return: number }, renderIt: boolean) {
+  const executive = isExecutiveVehicle(vehicle);
+  const breakdown = cardBreakdown(quote, access, executive ? businessClassExtra(quote) : {});
+  const legs = legsFor(quote, breakdown);
+  assert.ok(legs, `${where}: a return with a breakdown and a reply gets rows or a reason`);
+  const payable = pence(breakdown.finalAmountPayableGbp);
+  const rate = RETURN_JOURNEY_DISCOUNT_RATE;
+  if (legs.ok) {
+    assert.equal(legs.outbound.amountPence + legs.return.amountPence, payable, where);
+    for (const leg of [legs.outbound, legs.return]) {
+      // Its own fare less its share of the discount, plus its own fees, give or take its share of
+      // the whole-pound rounding of the total. Never half of the total unless the journeys are equal.
+      const own = leg.eligibleFarePence * (1 - rate) + leg.nonDiscountablePence;
+      assert.ok(leg.amountPence > 0 && Math.abs(leg.amountPence - own) <= 51, `${where}: ${leg.leg} is ${leg.amountPence}p; its own fare after discount is ${own.toFixed(1)}p`);
+    }
+    assert.equal(legs.outbound.nonDiscountablePence, pence(quote.outboundFixedGbp ?? 0) + pence(access.outbound), where);
+    assert.equal(legs.return.nonDiscountablePence, pence(quote.returnFixedGbp ?? 0) + pence(access.return), where);
+    assert.ok(Math.abs(legs.returnSavingPence - pence(breakdown.returnJourneySavingGbp)) <= 2, `${where}: the saving the breakdown already shows`);
+    if (legs.outbound.amountPence !== legs.return.amountPence) extendedUnequal += 1;
+  } else {
+    // Withheld only where a Business Class minimum lifts the total above what the two fares explain.
+    assert.deepEqual(legs, { ok: false, reason: "components_do_not_reconcile" }, where);
+    assert.ok(executive, `${where}: only a Business Class return may be without rows`);
+    const fixed = pence(quote.outboundFixedGbp ?? 0) + pence(quote.returnFixedGbp ?? 0);
+    const eligible = pence(quote.outboundOneWayBeforeAccessGbp ?? 0) + pence(quote.returnOneWayBeforeAccessGbp ?? 0) - fixed;
+    const explained = eligible * (1 - rate) + fixed + pence(access.outbound) + pence(access.return);
+    assert.ok(payable > explained + 51, `${where}: the minimum fare applies (${payable}p against ${explained.toFixed(0)}p)`);
+    withheld += 1;
+  }
+  if (renderIt) {
+    const html = render({ breakdown, returnJourneyLegs: legs, alwaysShow: true });
+    const shown = rowAmounts(html);
+    if (legs.ok) {
+      assert.equal(shown.length, 2, where);
+      assert.equal(label(shown[0]! + shown[1]!), amountPayable(html), `${where}: the rows add up to the Amount payable printed above them`);
+    } else {
+      assert.equal(html, render({ breakdown, alwaysShow: true }), `${where}: without rows the breakdown is exactly as it was`);
+    }
+    renderedBreakdowns += 1;
+  }
+  extended += 1;
+}
+
+check("short and long journeys, special dates, the drive-to-pickup charge and every vehicle: each row is that journey's own fare, or there are no rows", () => {
+  for (const schedule of SCHEDULES) {
+    for (const vehicle of VEHICLE_TYPES) {
+      for (const airport of ["BFS", "BHD", "DUB"] as const) {
+        for (const fromAirport of [false, true]) {
+          for (const miles of [1.5, 6, 18, 98, 160]) {
+            for (const drive of DRIVE_CHARGES) {
+              const quote = calculateQuote(
+                customer.address, airport, vehicle, true,
+                { outboundDate: schedule.outboundDate, outboundTime: schedule.outboundTime, returnDate: schedule.returnDate, returnTime: schedule.returnTime },
+                { distanceKm: miles * 1.609344, durationMinutes: miles * 1.6 }, fromAirport, undefined, undefined,
+                drive > 0 ? { positioningChargeGbp: drive } : {},
+              );
+              assert.ok(quote, `${airport} ${vehicle} ${miles} miles`);
+              for (const access of [{ outbound: 3, return: 3 }, { outbound: 3.5, return: 0 }]) {
+                examine(
+                  `${airport} ${fromAirport ? "from" : "to"} the airport, ${vehicle}, ${miles} miles, ${schedule.name}, drive charge £${drive}, airport charges ${access.outbound}/${access.return}`,
+                  quote, vehicle, access, extended % 9 === 0,
+                );
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  assert.equal(extended, 4320);
+  for (const schedule of SCHEDULES) {
+    for (const vehicle of VEHICLE_TYPES) {
+      for (const miles of [5, 54.4, 150]) {
+        for (const tolls of [{ outboundGbp: 0, returnGbp: 0 }, { outboundGbp: 4, returnGbp: 14 }]) {
+          for (const drive of [0, 14]) {
+            const quote = calculatePointToPointQuote(
+              customer.address, "10 Sample Street, Dublin", vehicle, true,
+              { outboundDate: schedule.outboundDate, outboundTime: schedule.outboundTime, returnDate: schedule.returnDate, returnTime: schedule.returnTime },
+              { distanceKm: miles * 1.609344, durationMinutes: miles * 1.4 }, null, undefined, undefined,
+              { tollAllowance: tolls, ...(drive > 0 ? { positioningChargeGbp: drive } : {}) },
+            );
+            assert.ok(quote, `address to address ${vehicle} ${miles} miles`);
+            examine(
+              `address to address, ${vehicle}, ${miles} miles, ${schedule.name}, tolls ${tolls.outboundGbp}/${tolls.returnGbp}, drive charge £${drive}`,
+              quote, vehicle, { outbound: 0, return: 0 }, extended % 5 === 0,
+            );
+          }
+        }
+      }
+    }
+  }
+  assert.equal(extended, 4320 + 288);
+  assert.ok(extendedUnequal >= 1500, `${extendedUnequal} cases where the two journeys differ`);
+  assert.ok(withheld > 0 && withheld < extended / 4, `${withheld} Business Class returns at their minimum fare are without rows`);
+  assert.ok(renderedBreakdowns >= 500, `${renderedBreakdowns} breakdowns rendered`);
+  // The sweep does reach special pricing: the same journey costs more on at least one of the special dates.
+  const amountOn = (schedule: (typeof SCHEDULES)[number]) => calculateQuote(
+    customer.address, "BFS", SALOON, true,
+    { outboundDate: schedule.outboundDate, outboundTime: schedule.outboundTime, returnDate: schedule.returnDate, returnTime: schedule.returnTime },
+    { distanceKm: 18 * 1.609344, durationMinutes: 29 }, false,
+  )!.amount;
+  assert.ok(SCHEDULES.slice(1).some((schedule) => amountOn(schedule) > amountOn(SCHEDULES[0])), "special-date pricing is in the sweep");
+});
+
+check("Smart Journey, personal quotes and request-only journeys never meet the rows", () => {
+  const card = readFileSync("src/components/QuoteCard.tsx", "utf8");
+  // A Smart Journey fare is asked for on a one-way quote only: a return has no receipt to ask with.
+  assert.match(card, /const smartJourneyReceipt = !returnJourney \? currentServerFareParts\?\.quoteReceipt \?\? null : null;/);
+  // The breakdown the rows hang from is built only for an instant website price: not for a personal
+  // quote, a request-only or enquiry journey, a price awaiting confirmation, a manual quote or a test charge.
+  const gate = /const useOpenWebsitePromoPricing =([\s\S]*?);\n/.exec(card);
+  assert.ok(gate, "the card says when it builds the website breakdown");
+  for (const condition of ["testChargeAmount == null", "!appliedPersonalQuote", "Boolean(liveQuote)", "!showsRequestQuoteFlow", "!isEnquiryOnly", "!pricingConfirmationRequired", "!isManualQuoteJourney"]) {
+    assert.ok(gate[1]!.includes(condition), `the website breakdown needs ${condition}`);
+  }
+  assert.match(card, /const openWebsiteFareBreakdown = useMemo\(\(\) => \{\s+if \(!useOpenWebsitePromoPricing \|\| journeyFareParts\.journeyFareGbp == null\) \{\s+return null;/);
+  // No breakdown, no rows (and the component then draws nothing).
+  const quote = airportReturn("BFS", 18);
+  assert.equal(websiteReturnJourneyAmounts({ returnJourney: true, breakdown: null, serverFareParts: partsOf(quote), returnDiscountRate: RETURN_JOURNEY_DISCOUNT_RATE }), null);
+  assert.equal(renderToStaticMarkup(createElement(ReturnJourneyAmounts, { legs: null })), "");
+  // Were a Smart Journey saving ever a line on a return's breakdown, the total on screen would
+  // change and the rows would go, as with any other extra line.
+  const breakdown = cardBreakdown(quote, { outbound: 3, return: 3 });
+  const legs = legsFor(quote, breakdown);
+  assert.ok(legs?.ok);
+  const withSaving = render({ breakdown, returnJourneyLegs: legs, alwaysShow: true, extraLines: [{ label: "Smart Journey saving", gbp: -12 }] });
+  assert.equal(amountPayable(withSaving), label(pence(breakdown.finalAmountPayableGbp) - 1200));
+  assert.doesNotMatch(withSaving, /data-return-journey-amounts/);
+});
+
+console.log(`\nAll website journey row checks passed (${cases + 9} calculator cases, and ${extended} more across special dates, drive charges and vehicles: ${withheld} without rows, all Business Class at its minimum fare).`);

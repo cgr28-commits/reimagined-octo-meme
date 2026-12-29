@@ -4,6 +4,10 @@
  *   npm run dev                      (in another terminal; any local build of the site works)
  *   TEST_BASE_URL=http://localhost:3000 npx tsx scripts/preview-website-return-legs.mjs --screenshots docs/quote-clarity-1390
  *
+ * PLAYWRIGHT_BROWSER=webkit runs it in the Safari engine (the "Homepage booking review" checks run
+ * both). PLAYWRIGHT_CHANNEL=chrome or CHROME_PATH uses an installed Chrome in place of Playwright's
+ * own Chromium.
+ *
  * Opens the real page in a browser, asks for a return quote and looks at the price breakdown on a
  * phone, a tablet and a desktop. Every request that leaves the local site is answered here or
  * refused: the quote reply comes from the real calculator with the default settings, so the
@@ -11,8 +15,9 @@
  * sent to a live service, and no customer data is used.
  *
  * It checks, at each width, that the outbound and return rows are on screen, that they add up to
- * the "Amount payable" beside them to the penny, that nothing overflows sideways, and that a
- * one-way quote shows no rows.
+ * the "Amount payable" beside them to the penny, that nothing overflows sideways or is cut off,
+ * that every line is readable in the colour the browser actually paints (Safari paints
+ * -webkit-text-fill-color over `color`), and that a one-way quote shows no rows.
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -36,9 +41,14 @@ const outbound = (() => { const at = new Date(Date.now() + 5 * 86400000); while 
 const outboundDate = outbound.toISOString().slice(0, 10);
 const returnDate = new Date(outbound.getTime() + 3 * 86400000).toISOString().slice(0, 10);
 
+assert.ok(engine === 'chromium' || engine === 'webkit', `PLAYWRIGHT_BROWSER must be chromium or webkit, not "${engine}"`);
 const launch = engine === 'webkit'
   ? () => webkit.launch()
-  : () => chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' });
+  : () => chromium.launch(
+      process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH }
+        : process.env.PLAYWRIGHT_CHANNEL ? { channel: process.env.PLAYWRIGHT_CHANNEL }
+          : {},
+    );
 const browser = await launch();
 const results = [];
 try {
@@ -128,16 +138,46 @@ try {
       const reply = replies.findLast((entry) => entry.returnJourney);
       assert.ok(reply && reply.outboundOneWayBeforeAccessGbp !== reply.returnOneWayBeforeAccessGbp, 'the two journeys are priced differently in this example');
       assert.notEqual(pence(shown.outbound), pence(shown.back), `${width}px: not half of the total each`);
-      // Every line of the rows is readable against the box it sits in (light box, dark text; or navy, light text).
+      // Every line of the rows is readable in the colour the browser paints, on the background it
+      // is painted on. Colours are read back through a canvas, so rgb(), color(srgb ...) and oklab()
+      // values all compare the same way in Chromium and in the Safari engine.
       const contrast = await box.evaluate((el) => {
-        const rgb = (value) => (value.match(/[\d.]+/g) ?? []).slice(0, 4).map(Number);
+        const canvas = document.createElement('canvas');
+        canvas.width = 1; canvas.height = 1;
+        const ink = canvas.getContext('2d', { willReadFrequently: true });
+        const rgba = (value) => {
+          ink.clearRect(0, 0, 1, 1);
+          ink.fillStyle = '#000';
+          ink.fillStyle = value;
+          ink.fillRect(0, 0, 1, 1);
+          const [r, g, b, a] = ink.getImageData(0, 0, 1, 1).data;
+          return [r, g, b, a / 255];
+        };
+        const over = (top, under) => [0, 1, 2].map((i) => top[i] * top[3] + under[i] * (1 - top[3]));
         const luminance = ([r, g, b]) => { const f = (c) => { const v = c / 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
-        const background = (() => { let node = el; while (node) { const c = rgb(getComputedStyle(node).backgroundColor); if (c.length >= 3 && (c[3] === undefined || c[3] > 0.9)) return c; node = node.parentElement; } return [255, 255, 255]; })();
+        // The backgrounds behind a line, nearest first, down to the first solid one (or the white page).
+        const backgroundOf = (node) => {
+          const layers = [];
+          for (let at = node; at; at = at.parentElement) {
+            const colour = rgba(getComputedStyle(at).backgroundColor);
+            if (colour[3] > 0) layers.push(colour);
+            if (colour[3] >= 0.99) break;
+          }
+          return layers.reverse().reduce((under, layer) => over(layer, under), [255, 255, 255]);
+        };
         return [...el.querySelectorAll('[data-return-journey-amounts] p, [data-return-journey-amounts] dt, [data-return-journey-amounts] dd')].map((node) => {
-          const a = luminance(rgb(getComputedStyle(node).color)), b = luminance(background);
-          return { text: node.textContent.trim().slice(0, 40), ratio: Math.round(((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)) * 10) / 10 };
+          const style = getComputedStyle(node);
+          // Text is painted in -webkit-text-fill-color when one is set, whatever `color` says.
+          const fill = rgba(style.webkitTextFillColor || style.color);
+          const background = backgroundOf(node);
+          const a = luminance(over(fill, background)), b = luminance(background);
+          return {
+            text: node.textContent.trim().slice(0, 40),
+            ratio: Math.round(((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)) * 10) / 10,
+          };
         });
       });
+      assert.ok(contrast.length >= 5, `${width}px: the heading, both rows and the total line were measured (${contrast.length} lines)`);
       for (const line of contrast) assert.ok(line.ratio >= 4.5, `${width}px: "${line.text}" has a contrast of ${line.ratio}:1 against its box (4.5:1 needed)`);
       if (output) {
         // Flat interface pictures compress well with a colour palette; without sharp the full PNG is kept.
@@ -149,7 +189,7 @@ try {
         await save(`4-website-quote-card-${size}.png`, await page.screenshot({ type: 'png' }));
         await save(`4-website-quote-breakdown-${size}.png`, await box.screenshot({ type: 'png' }));
       }
-      results.push({ width, journey: 'return', payable: shown.payable, outbound: shown.outbound, return: shown.back });
+      results.push({ width, journey: 'return', payable: shown.payable, outbound: shown.outbound, return: shown.back, weakestContrast: Math.min(...contrast.map((line) => line.ratio)) });
       await context.close();
     }
   }
