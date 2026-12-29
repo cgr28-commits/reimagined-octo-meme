@@ -58,8 +58,8 @@ function WebsiteQuoteMock({ scenario }: { scenario: QuoteClarityScenario }) {
         <p className="text-xs font-semibold uppercase tracking-wider text-emerald">Your fixed price</p>
         <p className="mt-1 text-3xl font-bold text-white">{formatGbpFare(scenario.input.fixedTotalGbp)}</p>
         <p className="text-xs quote-secondary">Return journey · Saloon · whole vehicle</p>
-        {scenario.breakdown ? <PromotionalPriceBreakdown alwaysShow breakdown={scenario.breakdown} /> : null}
-        <ReturnJourneyAmounts legs={clarity.legs} outboundWhen={scenario.outboundWhen} returnWhen={scenario.returnWhen} />
+        {/* The real breakdown component shows the rows itself, as it does in the quote card. */}
+        {scenario.breakdown ? <PromotionalPriceBreakdown alwaysShow breakdown={scenario.breakdown} returnJourneyLegs={clarity.legs} /> : null}
       </div>
     </div>
   );

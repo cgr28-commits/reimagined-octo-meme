@@ -626,8 +626,9 @@ check("Northern Ireland or the Republic of Ireland: only when it can be told saf
   assert.equal(meterJurisdictionOf({ address: "12 Example Street, Lisburn BT28 1AA", countryCode: "IE" }), "unknown", "the postcode and the country disagree");
 });
 
-check("not connected to anything live: no quotation, message, email or call uses these modules yet", () => {
-  // The helpers are read-only modules with previews and tests only. Each channel is a separate, owner-approved step.
+check("not connected to any message, email or call: only the website's journey rows use any of these modules", () => {
+  // The meter estimate and the value message are read-only modules with previews and tests only.
+  // The website price breakdown shows the two journey rows (scripts/check-website-return-legs.ts); nothing else is connected.
   const users = [
     "shared/whatsapp-quote-bot.ts", "shared/whatsapp-quote-card.ts", "shared/quick-quote.ts", "shared/voice-quote.ts",
     "shared/saved-quote-emails.ts", "shared/website-fare-breakdown.ts", "shared/booking-notifications.ts",
@@ -636,7 +637,9 @@ check("not connected to anything live: no quotation, message, email or call uses
     "src/components/QuoteCard.tsx", "src/components/QuoteFareTrust.tsx",
   ];
   for (const file of users) {
-    assert.doesNotMatch(readFileSync(file, "utf8"), /quote-clarity|quote-value-message|ni-taxi-meter|return-leg-breakdown/, `${file} must not use the #1390 modules yet`);
+    const source = readFileSync(file, "utf8");
+    assert.doesNotMatch(source, /quote-clarity|quote-value-message|ni-taxi-meter/, `${file} must not use the estimate or the value message yet`);
+    if (file !== "src/components/QuoteFareTrust.tsx") assert.doesNotMatch(source, /return-leg-breakdown/, `${file} must not work out journey amounts`);
   }
 });
 

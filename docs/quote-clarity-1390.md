@@ -1,9 +1,12 @@
 # Quotation clarity: return journey amounts and the meter estimate (issue #1390)
 
 Owner request, 29 Dec 2026, with the refinement (15:12), the acceptance example (15:23) and the technical
-clarification (16:12) posted on the issue. **Status: draft, preview only.** The code in this pull request is read-only
-helpers, tests and previews. Nothing is connected to a live quotation, message, email or call, so merging it
-changes nothing a customer or Colin sees. Each channel is a separate step that needs his approval.
+clarification (16:12) posted on the issue. **Status: draft. Nothing is merged, published, switched on or sent.**
+
+**What is connected in this draft:** the website quote card shows the two journey rows of a return under
+"Amount payable" (section 12). If this were merged and published, that is the one thing a customer would see
+differently. **What is not connected:** the meter estimate and the value message. No WhatsApp message, email or
+call uses them, and each of those channels is a later, separate step that needs Colin's approval.
 
 No price, percentage, eligibility rule, fee, availability rule, approval rule, checkout step, message template,
 SEO element or home page element is changed.
@@ -21,11 +24,17 @@ draft's settings; each is one setting and can be changed back in a line.
 | `shared/ni-taxi-meter.ts` | The Northern Ireland maximum-meter tariff, which rate applies at any local date and time, and an estimate for a journey with a lower and a higher scenario. |
 | `shared/quote-value-message.ts` | The wording: reassurance first, then the fixed price (with the two journey amounts), then the labelled estimate, then the benefits that apply. WhatsApp, email and phone forms. |
 | `shared/quote-clarity.ts` | One function that turns what a quotation already knows into the three things above, so every channel states the same figures. |
-| `src/components/QuoteClarity.tsx` | The rows and panels for the website and the owner tools. Not mounted on any page. |
+| `src/components/QuoteClarity.tsx` | The rows and panels for the website and the owner tools. The two journey rows are shown by the website price breakdown; the value panel and the owner's note are not mounted on any page. |
+| `src/lib/website-return-legs.ts` | Works out the two journey amounts for the website quote card from the quote service's own figures and the breakdown on screen. Fails closed. |
+| `scripts/check-website-return-legs.ts` | 345 return journeys through the real calculator and the real breakdown component, and every case where no rows may be shown. |
+| `scripts/preview-website-return-legs.mjs` | Opens the real home page quote card in a browser at phone, tablet and desktop widths and checks the rows there. Every outside request is answered locally or refused. |
 | `scripts/check-return-leg-breakdown.ts`, `check-ni-taxi-meter.ts`, `check-quote-value-message.ts`, `check-quote-clarity-render.ts` | The tests (section 8). |
 | `scripts/build-quote-clarity-preview.tsx`, `scripts/lib/quote-clarity-scenarios.ts` | Build the preview pictures below from the real components with fictional data. |
 
 `workers/addresses/shared/` holds the usual synced copies of the four shared files.
+
+Four existing files are edited, for the website rows only (section 12): `src/components/QuoteCard.tsx`,
+`src/components/QuoteFareTrust.tsx`, `src/lib/quick-quote-api.ts` and `src/lib/quote-display-fare.ts`.
 
 ## 2. Inventory: every existing quote path
 
@@ -33,7 +42,7 @@ draft's settings; each is one setting and can be changed back in a line.
 
 | Path | What a return shows today | Where the price comes from | Journey amounts available? | What showing them would need |
 | --- | --- | --- | --- | --- |
-| **Website quote results and price details** (`QuoteCard.tsx`, `QuoteFareTrust.tsx`) | "Return journey fare" (both journeys, before discount), "Return Booking Discount", airport charge for each journey, total saving, "Amount payable" | Worker `/quote/calculate` | **Yes.** The reply carries `outboundOneWayBeforeAccessGbp`, `returnOneWayBeforeAccessGbp`, `outboundFixedGbp` and `returnFixedGbp`. The quote card keeps the first two and drops the fixed-cost pair. | Keep the two fixed-cost figures in the card's `serverFareParts`, mount `ReturnJourneyAmounts` under the breakdown |
+| **Website quote results and price details** (`QuoteCard.tsx`, `QuoteFareTrust.tsx`) | "Return journey fare" (both journeys, before discount), "Return Booking Discount", airport charge for each journey, total saving, "Amount payable" | Worker `/quote/calculate` | **Yes.** The reply carries `outboundOneWayBeforeAccessGbp`, `returnOneWayBeforeAccessGbp`, `outboundFixedGbp` and `returnFixedGbp`. The quote card kept the first two and dropped the fixed-cost pair. | **Done in this draft (section 12):** the card keeps all four and the breakdown shows `ReturnJourneyAmounts` under "Amount payable" |
 | **Checkout price breakdown** (`FinalPayableBreakdown`) | The same rows | The same | **Yes**, the same data | The same |
 | **Quick Quote, calculator price** (owner tool). The WhatsApp assistant's quotations and Olivia's quotations are Quick Quotes too: all three call `createPricedQuickQuote` | "£X fixed return fare" in the reply or picture; the total on the booking page | The same calculator, through `priceWithMainQuoteTool` | **At pricing time only.** The record stores `quotedAmount`, `calculatedAmount` and the discount fields, not the figures for each journey | Store a small snapshot of the four figures on the record when it is priced (a new optional field) |
 | **Quick Quote, owner-typed fare** (`pricingSource: "owner-manual"`) | The total | Colin types it | **No.** A total and nothing else | Total only, or optional owner-typed journey amounts with validation (section 5) |
@@ -271,7 +280,20 @@ components and the site's own stylesheet. The site's web fonts are not loaded in
 typeface is the computer's own. Chrome only: not checked in Safari or on a real iPhone. The rows have not been
 seen inside the live quote card; that is part of connecting them.
 
-**Website price details.** Everything above "Your two journeys" is today's breakdown, unchanged.
+**Inside the real quote card** (the home page, a fictional return from Belfast City Hall to Belfast
+International: £50 out on a Wednesday, £55 back on a Saturday night, 5% return discount, £100 payable).
+
+| Phone | Tablet | Desktop |
+| --- | --- | --- |
+| ![Phone](quote-clarity-1390/4-website-quote-card-phone-390.png) | ![Tablet](quote-clarity-1390/4-website-quote-card-tablet-820.png) | ![Desktop](quote-clarity-1390/4-website-quote-card-desktop-1440.png) |
+| ![Phone](quote-clarity-1390/4-website-quote-breakdown-phone-390.png) | ![Tablet](quote-clarity-1390/4-website-quote-breakdown-tablet-820.png) | ![Desktop](quote-clarity-1390/4-website-quote-breakdown-desktop-1440.png) |
+
+Taken from the site running locally, with the quote reply worked out by the real calculator and every outside
+request refused. Chrome only, and the site's own web fonts could not be fetched in this workspace, so the
+typeface is the computer's own. **Not checked in Safari or on a real iPhone.**
+
+**Website price details on the navy design** (a mock around the real breakdown component). Everything above
+"Your two journeys" is today's breakdown, unchanged.
 
 | Phone | Tablet | Desktop |
 | --- | --- | --- |
@@ -334,7 +356,7 @@ Applied as this draft's settings. Colin: say so if any of these is not what you 
 
 | Step | Code | Settings, templates and deployments |
 | --- | --- | --- |
-| Website price details rows (next) | Two extra figures kept in the quote card, `ReturnJourneyAmounts` mounted under the breakdown, from the exact figures the quote service returns. Overlaps open drafts #1301 and #1319, which edit the same two files | Website build only. Full browser suite on phone, tablet, desktop and Safari's engine. The rows appear once merged and published, so that is a go-live decision |
+| Website price details rows (**done in this draft**, section 12) | Two extra figures kept in the quote card, `ReturnJourneyAmounts` shown under the breakdown, from the exact figures the quote service returns. Open drafts #1301, #1319 and #1364 edit the same files in other places | Website build only. Still to do before go-live: the full browser suite (it runs when the pull request leaves draft), Safari's engine and a real iPhone. The rows appear once merged and published, so that is a go-live decision |
 | Quick Quote, WhatsApp quotation, Olivia | A snapshot of the four figures stored on the Quick Quote when it is priced, behind settings that start off. To be coordinated with #1393 (WhatsApp assistant addresses), which works in the same handler | Worker deployment. No Meta template: replies in the customer's own conversation are free-form. The quotation's text is limited to 1,024 characters, so a festive-date comparison would go as one text bubble directly under the quotation in the same reply. Olivia needs a prompt change pasted into Fonio by Colin; no chargeable test calls |
 | Price-objection reply | The assistant is given the finished wording; it never works out a figure. The existing one-time 5% offer keeps working exactly as it does | Worker deployment. Colin sees the reply and the offer together before it is switched on |
 | Quotation and saved-quote emails | A section in the existing branded template | Colin's approval of the rendered email. No new sender, no new template type |
@@ -370,11 +392,32 @@ All four run behind the test safety guard, with fictional customers and no outsi
   with no figure, benefits by journey, short notice, WhatsApp, email and phone forms, Northern Ireland or
   Republic, and that no live code uses the new modules.
 - `check-quote-clarity-render.ts` (8 groups): the components as rendered HTML, the scenarios' own consistency,
-  and that no page mounts them.
+  and that the journey rows are mounted in one place only and the estimate and value panel nowhere.
+- `check-website-return-legs.ts` (8 groups): 336 airport returns and 9 address-to-address returns through the
+  real calculator, the breakdown composed as the quote card composes it and rendered with the real component:
+  the rows add up to the "Amount payable" on screen every time. Then every case that must show no rows: a
+  one-way, a provisional price, a reply without the fixed-cost figures, figures for another fare, a Business
+  Class minimum, an airport charge that is not split, the wrong discount rate, an extra line such as Meet &
+  Greet. Also a promo code on a return, a fare that keeps its pence, and the exact four places in the quote
+  card that pass the rows.
+- `preview-website-return-legs.mjs` (a browser run, not part of the automatic suite): the real home page at 390,
+  820 and 1440 pixels. Rows on screen, adding up to the amount beside them, nothing overflowing or cut off,
+  every line at 4.5:1 contrast or better against its box, and no rows on a one-way.
 
 ## 10. Gaps and risks
 
-- Nothing is connected, so there is no staging or live verification to report.
+- Only the website rows are connected, and only in this draft: there is no staging or live verification to
+  report. They were seen in the real quote card running locally (section 6), in Chrome, with the computer's
+  own typeface. Not in Safari, not on a real iPhone, and the pull request's own browser suite has not run
+  because it is a draft.
+- The rows are on the home page return breakdown (phone and desktop), the price card and the expanded
+  breakdown. They are not on the checkout breakdown, whose total can include Meet & Greet, and not on a guide
+  price. The browser run covered the home page boxes; the other two places use the same component and the same
+  figures and are covered by the source and component checks.
+- Three open drafts edit the same quote card files (#1301, #1319, #1364). Their changes and this one do not
+  touch the same lines today, but whichever merges later has to re-run the checks on the combined file.
+  #1364 adds an owner-controlled guest discount to the breakdown: until the rows are taught about it, a quote
+  carrying that discount will simply show no rows, because the figures will not explain the total.
 - The tariff is statutory and can change. `NI_TAXI_METER_REFERENCE` records the version and the date checked.
 - Not established: how the NI meter applies to a journey that leaves Northern Ireland; which rate applies when
   the tariff changes mid-journey; how substitute bank holidays are treated. Cross-border journeys therefore get
@@ -413,4 +456,42 @@ All four run behind the test safety guard, with fictional customers and no outsi
 | The existing 5% offer must work as it does; show the approved amount after any offer | Nothing here reads or changes it | Documented and tested: the amount passed in is the amount shown |
 | 0 to 30 minutes | Was 0 to 15, from the issue's own example | 30, with 15 still available as a setting. Section 4 shows both |
 | Total only for owner-typed totals | Already so | Unchanged |
+
+## 12. The website quote card (integrated draft, 29 Dec evening)
+
+Colin's go-ahead for this step is recorded in Dot's notes on the pull request (16:36 and 17:42 UK). It is a
+draft only: nothing is merged or published.
+
+**What a customer would see.** On a return quote, under "Amount payable":
+
+> **Your two journeys** · after your 5% return discount
+> Outbound £47.62
+> Return £52.38
+> Together £100, the amount payable.
+
+**Where the figures come from.** The quote service's reply already holds, for each journey, its fare before
+airport access and the fixed costs inside it. The quote card kept the two fares and dropped the two fixed-cost
+figures; it now keeps all four. `src/lib/website-return-legs.ts` hands them, with the breakdown already on
+screen, to the same `shared/return-leg-breakdown.ts` as everything else. No price is worked out in the page:
+the total, the discount and every existing row are exactly as before, and the checkout does not read the rows.
+
+**It shows nothing unless it is right.** No rows when the quote is a one-way; when only a provisional price is
+on screen and the quote service has not replied; when any of the four figures is missing; when the figures do
+not explain the amount payable to within its whole-pound rounding (a Business Class minimum, a special price,
+figures for another vehicle); or when the total beside them is not the one they add up to (an extra line such
+as Meet & Greet). The breakdown is then exactly today's breakdown.
+
+**Changes to existing files** (48 added lines, none removed)
+
+| File | Change |
+| --- | --- |
+| `src/lib/quick-quote-api.ts` | The reply's `outboundFixedGbp` and `returnFixedGbp` are kept instead of dropped |
+| `src/lib/quote-display-fare.ts` | Two optional fields on the stored fare parts |
+| `src/components/QuoteCard.tsx` | The two figures stored with the fare in both places a reply is stored; one memo that works the rows out; the rows passed to the breakdown in four places |
+| `src/components/QuoteFareTrust.tsx` | An optional `returnJourneyLegs` on `PromotionalPriceBreakdown`, shown only when the two amounts equal the Amount payable on screen |
+
+**One thing found by looking at it.** On the desktop home page the note "after your 5% return discount" came
+out pale grey on the white breakdown box: the site recolours `p`, `dt` and `dd` on its light quote surfaces,
+and the note was a `span`. It is a `p` now, the browser run measures contrast on every line, and a component
+check holds the markup.
 

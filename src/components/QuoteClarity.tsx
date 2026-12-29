@@ -5,9 +5,10 @@
  * Presentation only. Every figure and sentence comes from the shared, read-only modules
  * (shared/return-leg-breakdown.ts, shared/quote-value-message.ts). These components price nothing.
  *
- * NOT mounted on any page yet. They are rendered by scripts/build-quote-clarity-preview.tsx with
- * fictional data so the owner can approve the look and wording first; connecting them to the quote
- * card and the owner tools is a separate, owner-approved step.
+ * ReturnJourneyAmounts is shown by the website price breakdown (QuoteFareTrust.tsx), under "Amount
+ * payable", when the two amounts add up to it. The value panel and the owner's note are NOT mounted
+ * on any page: they are rendered by scripts/build-quote-clarity-preview.tsx with fictional data, and
+ * connecting them is a separate, owner-approved step.
  *
  * Colours follow the brand rules in AGENTS.md: on navy, white and the quote's secondary ink; on
  * white, navy text and the darker green for small text (emerald is never small text on white).
@@ -65,10 +66,12 @@ export function ReturnJourneyAmounts({
   ];
   return (
     <div className={`mt-2 border-t pt-2 text-xs leading-snug ${ink.rule} ${className}`} data-return-journey-amounts>
-      <p className="flex flex-wrap items-baseline justify-between gap-x-3">
-        <span className={`font-semibold ${ink.title}`}>Your two journeys</span>
-        {discounted ? <span className={ink.note}>after your {legs.returnDiscountPercentLabel} return discount</span> : null}
-      </p>
+      {/* Paragraphs, not spans: the site's light quote surfaces recolour p, dt and dd, so every line
+          here stays readable on the white breakdown box as well as on navy. */}
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+        <p className={`font-semibold ${ink.title}`}>Your two journeys</p>
+        {discounted ? <p className={ink.note}>after your {legs.returnDiscountPercentLabel} return discount</p> : null}
+      </div>
       <dl className="mt-1 space-y-0.5">
         {rows.map((row) => (
           <div key={row.key} className="flex justify-between gap-3" data-return-journey-amount={row.key}>

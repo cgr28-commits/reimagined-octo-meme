@@ -120,14 +120,21 @@ check("the value panel: reassurance, then the price, then the labelled estimate,
   assert.doesNotMatch(omitted, /data-quote-meter-estimate|Metered taxi estimate/);
 });
 
-check("not mounted anywhere: no page, layout or other component uses the new components", () => {
+check("mounted in one place only: the two journey rows in the website price breakdown; the estimate and the value panel nowhere", () => {
   const walk = (dir: string): string[] =>
     readdirSync(dir).flatMap((name) => {
       const file = path.join(dir, name);
       return statSync(file).isDirectory() ? walk(file) : /\.(tsx?|mjs)$/.test(name) ? [file] : [];
     });
-  const users = walk("src").filter((file) => !file.endsWith(path.join("components", "QuoteClarity.tsx")) && /QuoteClarity|quote-clarity|quote-value-message|ni-taxi-meter|return-leg-breakdown/.test(readFileSync(file, "utf8")));
-  assert.deepEqual(users, [], "connecting these to a page is a separate, owner-approved change");
+  const files = walk("src").filter((file) => !file.endsWith(path.join("components", "QuoteClarity.tsx")));
+  const using = (pattern: RegExp) => files.filter((file) => pattern.test(readFileSync(file, "utf8"))).sort();
+  // The journey rows (website step of the integrated draft): the breakdown component shows them,
+  // and one small module works them out from the quote service's figures.
+  assert.deepEqual(using(/QuoteClarity|return-leg-breakdown/), [path.join("src", "components", "QuoteFareTrust.tsx"), path.join("src", "lib", "website-return-legs.ts")]);
+  const breakdown = readFileSync(path.join("src", "components", "QuoteFareTrust.tsx"), "utf8");
+  assert.match(breakdown, /import \{ ReturnJourneyAmounts \} from "\.\/QuoteClarity";/);
+  // The meter estimate, the value message and the owner's note are not on any page: each is a later, separate step.
+  assert.deepEqual(using(/quote-clarity|quote-value-message|ni-taxi-meter|QuoteValuePanel|OwnerJourneyAmountsNote/), [], "connecting these is a separate, owner-approved change");
 });
 
 console.log("\nAll quotation clarity render checks passed.");
