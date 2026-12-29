@@ -21,7 +21,22 @@ for (const [name, engine] of Object.entries(process.env.PLAYWRIGHT_BROWSER ? {[p
       assert.equal((await page.locator('h1').innerText()).replace(/\s+/g,' ').trim(),'Belfast & Dublin Airport Transfers');
       // The "Private airport transfers" eyebrow was removed from the hero (PR #699).
       assert.equal(await page.locator('.homepage-hero .section-eyebrow').count(), 0, 'hero has no eyebrow line');
-      assert.equal((await page.locator('[data-homepage-intro]:visible, [data-d3-intro-sub]:visible, [data-d2-intro-sub]:visible').first().innerText()).replace(/\s+/g,' ').trim(),'Pre-booked private transfers to Belfast International, George Best Belfast City and Dublin Airport, across Northern Ireland and Ireland.');
+      // The introduction's two sentences. Desktop shows the first, beside the quote card, as before.
+      // Phones and tablets (white home page, #1386, 29 Dec 2026) show the first above the photograph
+      // and the second as ordinary text under the quote card: both visible, neither repeated.
+      const first='Pre-booked private transfers to Belfast International, George Best Belfast City and Dublin Airport, across Northern Ireland and Ireland.';
+      const second='Whether you’re travelling to the airport, attending an event or planning a longer journey, you get your own vehicle and driver at a fixed price.';
+      const shown=(await page.locator('[data-homepage-intro]:visible, [data-d3-intro-sub]:visible, [data-d2-intro-sub]:visible').first().innerText()).replace(/\s+/g,' ').trim();
+      if (width>=1200) assert.equal(shown,first);
+      else {
+        assert.equal(shown,first+' '+second);
+        const top=async selector=>(await page.locator(selector).first().boundingBox()).y;
+        const card=await page.locator('#quote > [data-quote-presentation="homepage"]').boundingBox();
+        assert.ok(await top('[data-d3-intro-lead]')<card.y,'the first sentence sits above the quote card');
+        assert.ok(await top('[data-d3-intro-more]')>=card.y+card.height,'the second sentence sits below the quote card');
+        assert.equal((await page.locator('[data-d3-intro-lead]').innerText()).replace(/\s+/g,' ').trim(),first);
+        assert.equal((await page.locator('[data-d3-intro-more]').innerText()).replace(/\s+/g,' ').trim(),second);
+      }
       assert.equal(await page.locator('h1').evaluate(el=>getComputedStyle(el).fontWeight),'800');
       assert.equal(await page.locator('h1').evaluate(el=>getComputedStyle(el).textAlign),'left');
       assert.equal(await page.locator('[data-desktop-quote-benefits]').isVisible(),width>=1200);

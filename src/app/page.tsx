@@ -1,4 +1,6 @@
 import type { Metadata } from "next";
+// White canvas and navy quote card, home page only (#1386). Every rule starts from <main data-home-white>.
+import "./home-white-canvas.css";
 import ChristmasVideoSection from "@/components/ChristmasVideoSection";
 import Design3QuickLinks from "@/components/Design3QuickLinks";
 import Header from "@/components/Header";
@@ -19,7 +21,7 @@ import EmergePromoCard from "@/components/EmergePromoCard";
 import Footer from "@/components/Footer";
 import { HOMEPAGE_SEO_DESCRIPTION, HOMEPAGE_SEO_TITLE, SERVICE_FLAGS, SITE } from "@/lib/data";
 import { HOMEPAGE_DESKTOP_HERO } from "@/lib/homepage-desktop-hero";
-import { HOMEPAGE_PHONE_HERO_PRELOAD } from "@/lib/homepage-hero-preload";
+import { HOMEPAGE_FRAMED_PHOTO_PRELOAD } from "@/lib/homepage-hero-preload";
 import { absoluteSiteUrl, withBasePath } from "@/lib/paths";
 import { isChristmasVideoLive } from "@/lib/seasonal";
 import { getFaqPageJsonLd } from "@/lib/structured-data";
@@ -56,17 +58,20 @@ export default function Home() {
         dangerouslySetInnerHTML={{ __html: JSON.stringify(faqLd) }}
       />
       {/* Phones: start the hero photo with the page, not after the stylesheet (23 Dec 2026).
-          Loading only: nothing on the page looks different. See src/lib/homepage-hero-preload.ts. */}
+          Loading only: nothing on the page looks different. See src/lib/homepage-hero-preload.ts.
+          Since the white home page (#1386) the phone photo is the framed picture of both airports. */}
       <link
         rel="preload"
         as="image"
-        href={withBasePath(HOMEPAGE_PHONE_HERO_PRELOAD.href)}
-        type={HOMEPAGE_PHONE_HERO_PRELOAD.type}
-        media={HOMEPAGE_PHONE_HERO_PRELOAD.media}
+        href={withBasePath(HOMEPAGE_FRAMED_PHOTO_PRELOAD.href)}
+        type={HOMEPAGE_FRAMED_PHOTO_PRELOAD.type}
+        media={HOMEPAGE_FRAMED_PHOTO_PRELOAD.media}
         fetchPriority="high"
       />
       <Header />
-      <main className="overflow-x-clip">
+      {/* data-home-white: the home page's white canvas and navy quote card (src/app/home-white-canvas.css).
+          A styling hook only; no other page sets it. */}
+      <main className="overflow-x-clip" data-home-white="">
         {/* Desktop (1200px+): no rotating boxes; the wording has more room and the quote tool
             sits lower and bigger (owner, 17 Nov 2026). Phones and tablets are unchanged.
             The desktop photograph is the home page's own (owner, 25 Dec 2026): Belfast International with

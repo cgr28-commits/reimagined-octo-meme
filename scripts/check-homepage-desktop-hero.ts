@@ -10,8 +10,10 @@
  * 3. The home page hands that picture to HeroSlideshow, and so do the Belfast to Dublin Airport and Dublin Airport
  *    to Belfast pages (owner, 25 Dec 2026). No other page does.
  * 4. The shared default photograph, used by every page that passes none of its own, is unchanged.
- * 5. No stylesheet draws the desktop picture, and the phone and tablet picture's files are still there: the two
- *    are separate pictures.
+ * 5. On desktop the picture comes only from the page's <picture>: no stylesheet draws it there. The one
+ *    stylesheet that names it is the white home page's (src/app/home-white-canvas.css, #1386, 29 Dec 2026), which
+ *    frames its smallest copy on phones and tablets, below the desktop layout. The older phone and tablet
+ *    picture's files are still there: other pages show it.
  * 6. The picture is recorded in IMAGE-LICENSE.md, and the two scripts that make it are present and agree on the widths.
  * 7. The width hint (`sizes`): the photograph is taken as window-wide only from the width where the desktop layout
  *    shows it, so a tablet, which fetches it without showing it, is sent the smallest copy and no other, and a
@@ -87,6 +89,8 @@ function pixelSize(path: string): { width: number; height: number } | null {
 }
 
 const { baseName, widths, sizes } = HOMEPAGE_DESKTOP_HERO;
+/** The white home page (#1386): the only files, besides the pages themselves, that may name the picture (section 5). */
+const WHITE_HOME_PAGE_FILES = ["src/app/home-white-canvas.css", "src/lib/homepage-hero-preload.ts"];
 
 // 1. The picture and its widths.
 check(baseName === "desktop-belfast-dublin-airports-dusk", `the desktop home page picture is now "${baseName}": this check and IMAGE-LICENSE.md describe desktop-belfast-dublin-airports-dusk`);
@@ -130,7 +134,9 @@ for (const width of widths) {
   check(hubHero.includes("desktopRoomy") && hubHero.includes("heroBackground={HOMEPAGE_DESKTOP_HERO}") && hubHero.includes("heroBackgroundFrom={1200}"), "airport hub must show the shared phone/tablet photo and desktop-only responsive picture");
   check(hubHero.includes('heading="Airport transfers"') && hubHero.includes("airportQuickPicks"), "airport hub must keep its own heading and airport quick-picks");
   check(hub.includes("HOMEPAGE_PHONE_HERO_PRELOAD.href") && hub.includes("HOMEPAGE_PHONE_HERO_PRELOAD.media"), "airport hub must preload the same phone image only on phones");
-  const others = walk(join(root, "src")).filter((file) => file !== "src/app/page.tsx" && file !== "src/app/airports/page.tsx" && file !== "src/lib/homepage-desktop-hero.ts" && file !== "src/lib/landing-identity.ts");
+  // The white home page (#1386) frames the smallest copy on phones and tablets: its stylesheet and its phone
+  // preload name that one file, and section 5 holds them to it.
+  const others = walk(join(root, "src")).filter((file) => file !== "src/app/page.tsx" && file !== "src/app/airports/page.tsx" && file !== "src/lib/homepage-desktop-hero.ts" && file !== "src/lib/landing-identity.ts" && !WHITE_HOME_PAGE_FILES.includes(file));
   // Two uses in landing-identity.ts, one in each of those two pages' entries.
   const identity = code("src/lib/landing-identity.ts");
   check(identity.split("heroBackground: HOMEPAGE_DESKTOP_HERO").length === 3 && !identity.includes(baseName), "landing-identity.ts must give the home page's desktop picture to exactly two pages, by its shared name");
@@ -157,10 +163,29 @@ for (const width of widths) {
   }
 }
 
-// 5. Separate from the phone and tablet picture.
+// 5. On desktop, only from the page's <picture>. Separate from the older phone and tablet picture.
 {
-  for (const file of walk(join(root, "src")).filter((f) => f.endsWith(".css"))) {
+  for (const file of walk(join(root, "src")).filter((f) => f.endsWith(".css") && !WHITE_HOME_PAGE_FILES.includes(f))) {
     check(!read(file).includes(baseName), `${file} draws the desktop picture: on desktop it comes only from the page's <picture>`);
+  }
+  // The white home page's two files: the smallest copy only, and never at desktop widths.
+  const smallest = `${baseName}-${widths[0]}.`;
+  for (const file of WHITE_HOME_PAGE_FILES) {
+    const text = code(file);
+    const named = text.split(baseName).length - 1;
+    check(named > 0 && named === text.split(smallest).length - 1, `${file} names a copy of the desktop picture other than the smallest (${smallest}*): phones and tablets must not download a bigger one`);
+    check(!text.includes("HOMEPAGE_DESKTOP_HERO"), `${file} uses HOMEPAGE_DESKTOP_HERO: the desktop picture is handed to the hero by the page, not from here`);
+  }
+  {
+    const sheet = code("src/app/home-white-canvas.css");
+    // Split into its top-level @media blocks; every block that draws the picture must end below the desktop layout.
+    const blocks = sheet.split(/^(?=@media\b)/m).filter((block) => block.includes(baseName));
+    check(blocks.length > 0, "home-white-canvas.css no longer draws the framed photograph");
+    for (const block of blocks) {
+      const query = /^@media\s*([^{]+)\{/.exec(block)?.[1].trim() ?? "";
+      const upTo = Number(/\(max-width:\s*([\d.]+)px\)/.exec(query)?.[1]);
+      check(upTo > 0 && upTo < 1200, `home-white-canvas.css draws the desktop picture inside "@media ${query}": it may only do so below 1200px, where the page's <picture> is not shown`);
+    }
   }
   for (const ext of ["avif", "webp", "jpg"]) {
     const file = `public/images/hero/mobile-belfast-dublin-airports-dusk.${ext}`;

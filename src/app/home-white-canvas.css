@@ -1,0 +1,670 @@
+/*
+ * Home page: white canvas, navy quote card (preview for #1386, owner brief of 29 Dec 2026).
+ *
+ * What changes: the look of the home page's first screen, on phones, tablets and desktop. The page
+ * around the quote tool is white, the heading is navy and green, the existing photograph of the two
+ * airports sits in a rounded frame, and the quote tool is a navy card with white boxes.
+ *
+ * What does not change: the wording, the heading and every search field (title, description, H1,
+ * links, structured data); the quote tool's fields, validation, prices and booking steps; every
+ * other page. Later booking steps (vehicle, details, payment) keep the design they already have.
+ *
+ * Scope: only the home page sets data-home-white on <main> (src/app/page.tsx), and every rule below
+ * starts from it and applies to the first step only (no quote results or checkout showing). On
+ * phones and tablets the navy card is further limited to the journey stage (data-d2="journey"), so
+ * the moment after "Get My Fixed Price" is pressed shows the existing white card, as it does today.
+ *
+ * Rules live in the brand-override layer (declared first in globals.css): its !important
+ * declarations beat the base-layer design stacks, so selectors stay short. Anything without
+ * !important in this layer would lose, which is why every declaration carries it. Every selector
+ * uses :has(), like the designs it restyles, so a browser too old for those sees none of this.
+ *
+ * The photograph on phones and tablets is the smallest copy of the desktop home page picture. The
+ * home page preloads it for phones (HOMEPAGE_FRAMED_PHOTO_PRELOAD, src/lib/homepage-hero-preload.ts);
+ * keep the file, type and phone breakpoint below in step with it (scripts/check-homepage-load-speed.ts).
+ * On desktop the photograph is still the page's own <picture>.
+ *
+ * Colours: canvas #ffffff; heading navy #0a2642 and green #15923e; text #334659; card navy #092a46
+ * with border #143d60; light blue help text #bcd6ee; pale green #e6f7ea with dark green #15803c.
+ */
+
+/* ---------- Phones (up to 767.98px): the photograph ---------- */
+@media (max-width: 767.98px) {
+@layer brand-override {
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) .homepage-hero-layout::before {
+    height: 100px !important;
+    margin: 12px 0 12px !important;
+    border-radius: 12px !important;
+    /* The first line is for iPhones on iOS 16, which cannot read the second; newer browsers use the second.
+       Both name the same file, so either way one photograph is downloaded: the one the page preloads. */
+    background: #0b2a47 url("/images/hero/optimized/desktop-belfast-dublin-airports-dusk-960.avif") center 22% / cover no-repeat !important;
+    background: #0b2a47 image-set(url("/images/hero/optimized/desktop-belfast-dublin-airports-dusk-960.avif") type("image/avif"), url("/images/hero/optimized/desktop-belfast-dublin-airports-dusk-960.webp") type("image/webp"), url("/images/hero/optimized/desktop-belfast-dublin-airports-dusk-960.jpg") type("image/jpeg")) center 22% / cover no-repeat !important;
+  }
+}
+}
+
+/* ---------- Tablets (768px to 1199.98px): the photograph ---------- */
+@media (min-width: 768px) and (max-width: 1199.98px) {
+@layer brand-override {
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) .homepage-hero-layout::before {
+    height: clamp(150px, 20vw, 190px) !important;
+    margin: 18px 0 18px !important;
+    border-radius: 16px !important;
+    /* The same file the page's own <picture> has already fetched at this width, so nothing more is downloaded.
+       As on phones, the first line is for iPads on iOS 16. */
+    background: #0b2a47 url("/images/hero/optimized/desktop-belfast-dublin-airports-dusk-960.avif") center 24% / cover no-repeat !important;
+    background: #0b2a47 image-set(url("/images/hero/optimized/desktop-belfast-dublin-airports-dusk-960.avif") type("image/avif"), url("/images/hero/optimized/desktop-belfast-dublin-airports-dusk-960.webp") type("image/webp"), url("/images/hero/optimized/desktop-belfast-dublin-airports-dusk-960.jpg") type("image/jpeg")) center 24% / cover no-repeat !important;
+  }
+}
+}
+
+/* ---------- Phones and tablets (up to 1199.98px): the white canvas and the order of its parts ---------- */
+@media (max-width: 1199.98px) {
+@layer brand-override {
+  /* White canvas: no navy band, no corner photograph, no green sweep. */
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) {
+    background: #ffffff !important;
+  }
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside]))::before,
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside]))::after {
+    content: none !important;
+    display: none !important;
+  }
+
+  /* One column. The intro's own parts take their places by order, so the same words are used:
+     heading, first sentence, photograph, quote card and benefits, second sentence, reviews. */
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) .homepage-hero-layout {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) !important;
+    grid-template-rows: none !important;
+    grid-auto-rows: auto !important;
+    gap: 0 !important;
+  }
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro,
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > [data-d3-intro-sub] {
+    display: contents !important;
+  }
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > :is([data-homepage-intro], [data-d2-intro-sub]),
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > [data-d3-intro-sub] > [data-d3-intro-phone] {
+    display: none !important;
+  }
+
+  /* 1. Heading: navy, with "Airport Transfers" in green on its own line. */
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > h1 {
+    order: 1 !important;
+    margin: 0 !important;
+    padding: 0 5px !important;
+    max-width: none !important;
+    text-align: left !important;
+    font-weight: 800 !important;
+    letter-spacing: -0.025em !important;
+    line-height: 1.1 !important;
+    color: #0a2642 !important;
+    -webkit-text-fill-color: #0a2642 !important;
+    text-shadow: none !important;
+  }
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > h1 > span {
+    color: #0a2642 !important;
+    -webkit-text-fill-color: #0a2642 !important;
+  }
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > h1 [data-hero-green] {
+    display: block !important;
+    margin-top: 0.04em !important;
+    color: #15923e !important;
+    -webkit-text-fill-color: #15923e !important;
+  }
+
+  /* 2. First sentence of the existing introduction. */
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > [data-d3-intro-sub] > [data-d3-intro-lead] {
+    order: 2 !important;
+    display: block !important;
+    margin: 8px 0 0 !important;
+    padding: 0 5px !important;
+    max-width: 40rem !important;
+    text-align: left !important;
+    font-weight: 500 !important;
+    line-height: 1.42 !important;
+    color: #334659 !important;
+    -webkit-text-fill-color: #334659 !important;
+    text-shadow: none !important;
+    text-wrap: pretty !important;
+  }
+
+  /* 3. The photograph, in a rounded frame (file and size per breakpoint above). */
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) .homepage-hero-layout::before {
+    content: "" !important;
+    order: 3 !important;
+    display: block !important;
+    position: static !important;
+    width: auto !important;
+  }
+
+  /* 4. The quote card with the benefits under it. */
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #quote {
+    order: 4 !important;
+  }
+
+  /* 5. The rest of the existing introduction, as ordinary text under the benefits. */
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > [data-d3-intro-sub] > [data-d3-intro-more] {
+    order: 5 !important;
+    display: block !important;
+    margin: 0 !important;
+    padding: 0 5px !important;
+    max-width: 40rem !important;
+    text-align: left !important;
+    font-weight: 500 !important;
+    line-height: 1.5 !important;
+    color: #334659 !important;
+    -webkit-text-fill-color: #334659 !important;
+    text-shadow: none !important;
+    text-wrap: pretty !important;
+  }
+
+  /* 6. Google reviews: a white pill with gold stars and navy words. */
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > [data-d2-rating] {
+    order: 6 !important;
+    display: flex !important;
+    margin: 14px 0 0 !important;
+    padding: 0 5px !important;
+  }
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) [data-reviews-compact] {
+    background: #ffffff !important;
+    border: 1px solid #cfd8e3 !important;
+    box-shadow: 0 1px 2px rgba(10, 38, 66, 0.06) !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+    color: #0a2642 !important;
+  }
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) [data-reviews-compact] :is([data-reviews-text], [data-reviews-text-phone]) {
+    color: #0a2642 !important;
+    -webkit-text-fill-color: #0a2642 !important;
+  }
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) [data-reviews-compact] [data-reviews-stars] {
+    color: #f5a800 !important;
+    -webkit-text-fill-color: #f5a800 !important;
+  }
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) [data-reviews-compact]::after {
+    border-color: #0a2642 !important;
+  }
+}
+}
+
+/* ---------- Phones and tablets (up to 1199.98px): the navy card, at the journey stage ---------- */
+@media (max-width: 1199.98px) {
+@layer brand-override {
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"][data-d2="journey"] {
+    background: #092a46 !important;
+    border: 1px solid #143d60 !important;
+    border-radius: 18px !important;
+    box-shadow: 0 16px 30px -20px rgba(6, 31, 54, 0.6), 0 2px 6px rgba(6, 31, 54, 0.1) !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+    color: #ffffff !important;
+  }
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"][data-d2="journey"]::before,
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"][data-d2="journey"]::after {
+    content: none !important;
+    display: none !important;
+  }
+
+  /* Words that sit on the navy itself: white, with light blue for the smaller help lines. Words
+     inside the white boxes (addresses, dates, counters, airport buttons) keep their navy. */
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-d2="journey"] :is([data-d3-card-head-title], [data-quote-schedule] label.form-label, [data-d2-stepper-label], [data-d2-stepper-label] span, [data-quick-picks-label], [data-event-transfer-choice], [data-event-transfer-choice] > span, [data-homepage-capacity-check] label, [data-homepage-capacity-check] label > span) {
+    color: #ffffff !important;
+    -webkit-text-fill-color: #ffffff !important;
+  }
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-d2="journey"] :is([data-d2-caption], [data-event-transfer-choice] small, [data-homepage-capacity-check], [data-homepage-capacity-check] > p, [data-homepage-capacity-check] .quote-help-contact > span) {
+    color: #bcd6ee !important;
+    -webkit-text-fill-color: #bcd6ee !important;
+  }
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-d2="journey"] [data-d3-card-head]::after {
+    color: #bcd6ee !important;
+  }
+  /* The small padlock beside "No payment needed" is drawn as a mask, so its colour is a background. */
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-d2="journey"] [data-d2-caption]::before {
+    background: #bcd6ee !important;
+  }
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-d2="journey"] [data-homepage-capacity-check] {
+    border-color: rgba(255, 255, 255, 0.28) !important;
+    background: rgba(255, 255, 255, 0.05) !important;
+  }
+  /* Green messages and links on navy: a paler green, so they read as clearly as they did on white. */
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-d2="journey"] :is([data-gps-message], [data-homepage-capacity-check] .quote-help-contact a) {
+    color: #9be7ad !important;
+    -webkit-text-fill-color: #9be7ad !important;
+  }
+
+  /* Error lines that sit on the navy itself: a light red. Warnings in their own pale boxes are untouched. */
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-d2="journey"] :is(#trip-date-error, [data-quote-schedule] p[class*="text-red"], p[role="alert"]:not([data-field-error])) {
+    color: #ffb4b4 !important;
+    -webkit-text-fill-color: #ffb4b4 !important;
+  }
+
+  /* One way / Return: the chosen one is navy with a light outline, the other is white. */
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-d2="journey"] [data-d3-home-segment] {
+    background: transparent !important;
+    gap: 8px !important;
+    padding: 0 !important;
+    border: 0 !important;
+    box-shadow: none !important;
+  }
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-d2="journey"] [data-d3-home-segment] > button {
+    background: #ffffff !important;
+    border: 0 !important;
+    box-shadow: inset 0 0 0 1px #d5dde7 !important;
+    color: #0a2642 !important;
+    -webkit-text-fill-color: #0a2642 !important;
+  }
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-d2="journey"] [data-d3-home-segment] > button[aria-pressed="true"] {
+    background: #0d3558 !important;
+    box-shadow: inset 0 0 0 2px #dcebf8 !important;
+    color: #ffffff !important;
+    -webkit-text-fill-color: #ffffff !important;
+  }
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-d2="journey"] [data-d3-home-segment] > button > span {
+    color: inherit !important;
+    -webkit-text-fill-color: currentColor !important;
+  }
+  /* The "5% off" badge keeps its green with navy words on either button. */
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-d2="journey"] [data-d3-home-segment] > button > span > span {
+    color: #071c38 !important;
+    -webkit-text-fill-color: #071c38 !important;
+  }
+
+  /* Keyboard focus shows on navy. */
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-d2="journey"] :is(button, a, input[type="checkbox"]):focus-visible {
+    outline: 3px solid #ffffff !important;
+    outline-offset: 2px !important;
+  }
+
+  /* ---------- Benefits: under the card, on white ---------- */
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-d2="journey"] [data-d2-benefits] {
+    position: absolute !important;
+    top: 100% !important;
+    left: 0 !important;
+    right: 0 !important;
+    display: grid !important;
+    grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+    gap: 0 6px !important;
+    padding: 0 !important;
+    border: 0 !important;
+    background: none !important;
+  }
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-d2="journey"] [data-d2-benefits] > li {
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: center !important;
+    gap: 6px !important;
+    padding: 0 1px !important;
+    border: 0 !important;
+    background: none !important;
+    box-shadow: none !important;
+    text-align: center !important;
+  }
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-d2="journey"] [data-d2-benefits] [data-d2-benefit-check] {
+    display: none !important;
+  }
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-d2="journey"] [data-d2-benefits] [data-d2-benefit-icon] {
+    display: block !important;
+    box-sizing: border-box !important;
+    border-radius: 10px !important;
+    background: #e6f7ea !important;
+    color: #15803c !important;
+  }
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-d2="journey"] [data-d2-benefits] > li > span {
+    font-weight: 700 !important;
+    line-height: 1.25 !important;
+    color: #0a2642 !important;
+    -webkit-text-fill-color: #0a2642 !important;
+  }
+}
+}
+
+/* ---------- Phones only: sizes, and the help line inside the card ---------- */
+@media (max-width: 767.98px) {
+@layer brand-override {
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) {
+    padding-bottom: 22px !important;
+  }
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > h1 {
+    /* About 27px on a 390px phone; two fixed lines. */
+    font-size: clamp(1.45rem, 6.9vw, 1.85rem) !important;
+    white-space: nowrap !important;
+  }
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > [data-d3-intro-sub] > :is([data-d3-intro-lead], [data-d3-intro-more]) {
+    font-size: 0.875rem !important;
+  }
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > [data-d3-intro-sub] > [data-d3-intro-more] {
+    margin-top: 20px !important;
+  }
+
+  /* The card and the existing "Need help? WhatsApp us" line share one grid cell, so the line sits
+     inside the card under the button whatever the card's height. The card keeps 44px for it. */
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #quote:has(> [data-d2="journey"]) {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) !important;
+    /* Room for the benefits, which sit just under the card. */
+    padding-bottom: 118px !important;
+  }
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"][data-d2="journey"] {
+    grid-area: 1 / 1 !important;
+    padding: 14px 14px 56px !important;
+    margin-bottom: 0 !important;
+  }
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #quote:has(> [data-d2="journey"]) > .quote-help-contact {
+    grid-area: 1 / 1 !important;
+    align-self: end !important;
+    position: relative !important;
+    z-index: 0 !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 0.35rem !important;
+    min-height: 44px !important;
+    margin: 0 14px 6px !important;
+    padding: 0 !important;
+    font-size: 0.875rem !important;
+    font-weight: 600 !important;
+    line-height: 1.2 !important;
+    color: #ffffff !important;
+    -webkit-text-fill-color: #ffffff !important;
+  }
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #quote:has(> [data-d2="journey"]) > .quote-help-contact a {
+    display: inline-flex !important;
+    align-items: center !important;
+    min-height: 44px !important;
+    padding: 0 0.25rem !important;
+    font-weight: 700 !important;
+    color: #9be7ad !important;
+    -webkit-text-fill-color: #9be7ad !important;
+    text-decoration: underline !important;
+    text-underline-offset: 3px !important;
+  }
+  /* The list hangs from the form, which ends one card padding (56px) above the card's edge. */
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-d2="journey"] [data-d2-benefits] {
+    margin: 74px 0 0 !important;
+  }
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-d2="journey"] [data-d2-benefits] [data-d2-benefit-icon] {
+    width: 34px !important;
+    height: 34px !important;
+    padding: 7px !important;
+  }
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-d2="journey"] [data-d2-benefits] > li > span {
+    font-size: 0.75rem !important;
+  }
+}
+}
+
+/* ---------- Tablets only: sizes ---------- */
+@media (min-width: 768px) and (max-width: 1199.98px) {
+@layer brand-override {
+  /* The tablet header is slightly see-through, which turns grey over a white page. Here it is the
+     same solid navy as on phones and desktop; logo, menu and WhatsApp button are untouched. */
+  [data-mobile-d3] body:has(main[data-home-white]):not(:has([data-quote-results], [data-checkout-aside])) header[data-site-header] {
+    background: linear-gradient(180deg, #03203d 0%, #001b34 100%) !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) {
+    padding-bottom: 40px !important;
+  }
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > h1 {
+    font-size: clamp(2.25rem, 4.6vw, 2.75rem) !important;
+    white-space: normal !important;
+  }
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > [data-d3-intro-sub] > :is([data-d3-intro-lead], [data-d3-intro-more]) {
+    font-size: 1rem !important;
+  }
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > [data-d3-intro-sub] > [data-d3-intro-lead] {
+    margin-top: 12px !important;
+  }
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > [data-d3-intro-sub] > [data-d3-intro-more] {
+    margin-top: 24px !important;
+  }
+  /* Room for the benefits, which sit just under the card. */
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #quote:has(> [data-d2="journey"]) {
+    padding-bottom: 104px !important;
+  }
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"][data-d2="journey"] {
+    padding: 20px !important;
+    margin-bottom: 0 !important;
+  }
+  /* The list hangs from the form: 37px to the card's edge here, then the gap. */
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-d2="journey"] [data-d2-benefits] {
+    margin: 57px 0 0 !important;
+  }
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-d2="journey"] [data-d2-benefits] [data-d2-benefit-icon] {
+    width: 40px !important;
+    height: 40px !important;
+    padding: 9px !important;
+  }
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-d2="journey"] [data-d2-benefits] > li > span {
+    font-size: 0.875rem !important;
+  }
+}
+}
+
+/* ---------- Desktop (1200px and wider) ----------
+   The same two columns as before: heading, introduction, benefits and reviews on the left, the
+   quote card on the right. The photograph, which used to fill the whole band behind them, now sits
+   in a rounded frame in the left column. It is still the page's own <picture>: the hero's inner
+   wrapper steps aside (display: contents) so the picture can take a place in the same grid. */
+@media (min-width: 1200px) {
+@layer brand-override {
+  html:not([data-mobile-d3]) main[data-home-white] > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) {
+    display: grid !important;
+    grid-template-columns: minmax(0, 55fr) minmax(0, 45fr) !important;
+    /* The third row is the one that stretches when the card grows (date, time and return fields),
+       so the heading, introduction and photograph stay where they are. */
+    grid-template-rows: auto auto minmax(0, 1fr) auto !important;
+    column-gap: clamp(2.5rem, 4.5vw, 6rem) !important;
+    row-gap: clamp(1.25rem, 2.6vh, 1.75rem) !important;
+    align-content: start !important;
+    align-items: start !important;
+    /* The header's own clearance (5.75rem), then the band's breathing space. Centred up to 1680px. */
+    padding-top: calc(5.75rem + clamp(2rem, 6vh, 4.5rem)) !important;
+    padding-bottom: clamp(2rem, 5vh, 3.5rem) !important;
+    padding-left: max(clamp(1.5rem, 4vw, 5rem), calc(50% - 840px + clamp(1.5rem, 4vw, 5rem))) !important;
+    padding-right: max(clamp(1.5rem, 4vw, 5rem), calc(50% - 840px + clamp(1.5rem, 4vw, 5rem))) !important;
+    background: #ffffff !important;
+  }
+  html:not([data-mobile-d3]) main[data-home-white] > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside]))::before,
+  html:not([data-mobile-d3]) main[data-home-white] > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside]))::after {
+    content: none !important;
+    display: none !important;
+  }
+  html:not([data-mobile-d3]) main[data-home-white] > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) > .homepage-hero-layout {
+    display: contents !important;
+  }
+
+  /* Left column, row 1: heading and introduction. */
+  html:not([data-mobile-d3]) main[data-home-white] > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro {
+    grid-column: 1 !important;
+    grid-row: 1 !important;
+    margin-top: 0.25rem !important;
+  }
+  html:not([data-mobile-d3]) main[data-home-white] > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro::after {
+    content: none !important;
+    display: none !important;
+  }
+  html:not([data-mobile-d3]) main[data-home-white] > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > h1,
+  html:not([data-mobile-d3]) main[data-home-white] > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > h1 > span {
+    color: #0a2642 !important;
+    -webkit-text-fill-color: #0a2642 !important;
+    text-shadow: none !important;
+  }
+  html:not([data-mobile-d3]) main[data-home-white] > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > h1 [data-hero-green] {
+    color: #15923e !important;
+    -webkit-text-fill-color: #15923e !important;
+    text-shadow: none !important;
+  }
+  html:not([data-mobile-d3]) main[data-home-white] > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > p,
+  html:not([data-mobile-d3]) main[data-home-white] > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > p > span {
+    color: #334659 !important;
+    -webkit-text-fill-color: #334659 !important;
+    text-shadow: none !important;
+  }
+
+  /* Left column, row 2: the photograph in a rounded frame. */
+  html:not([data-mobile-d3]) main[data-home-white] > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) > .homepage-hero-media {
+    display: block !important;
+    position: relative !important;
+    inset: auto !important;
+    grid-column: 1 !important;
+    grid-row: 2 !important;
+    width: 100% !important;
+    max-width: 40rem !important;
+    height: clamp(160px, 21vh, 210px) !important;
+    border-radius: 18px !important;
+    overflow: hidden !important;
+    background: #0b2a47 !important;
+    box-shadow: 0 14px 30px -22px rgba(6, 31, 54, 0.55) !important;
+  }
+  html:not([data-mobile-d3]) main[data-home-white] > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) > .homepage-hero-media > picture {
+    display: block !important;
+  }
+  html:not([data-mobile-d3]) main[data-home-white] > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) > .homepage-hero-media .homepage-hero-photo {
+    object-position: center 22% !important;
+  }
+  html:not([data-mobile-d3]) main[data-home-white] > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) > .homepage-hero-media > .homepage-hero-scrim {
+    display: none !important;
+  }
+
+  /* Left column, row 3: benefits and reviews. */
+  html:not([data-mobile-d3]) main[data-home-white] > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > aside[data-desktop-quote-benefits] {
+    grid-column: 1 !important;
+    grid-row: 3 !important;
+  }
+  html:not([data-mobile-d3]) main[data-home-white] > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > aside[data-desktop-quote-benefits] [data-desktop-benefits-list] > li strong {
+    color: #0a2642 !important;
+    -webkit-text-fill-color: #0a2642 !important;
+    text-shadow: none !important;
+  }
+  html:not([data-mobile-d3]) main[data-home-white] > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > aside[data-desktop-quote-benefits] [data-desktop-benefit-icon] {
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    flex: none !important;
+    width: 2.25rem !important;
+    height: 2.25rem !important;
+    border-radius: 0.7rem !important;
+    background: #e6f7ea !important;
+    color: #15803c !important;
+  }
+  html:not([data-mobile-d3]) main[data-home-white] > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > aside[data-desktop-quote-benefits] [data-desktop-benefit-icon] svg {
+    width: 1.2rem !important;
+    height: 1.2rem !important;
+    color: #15803c !important;
+    stroke: #15803c !important;
+  }
+  html:not([data-mobile-d3]) main[data-home-white] > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > aside[data-desktop-quote-benefits] [data-reviews-panel] {
+    background: #ffffff !important;
+    border: 1px solid #cfd8e3 !important;
+    box-shadow: 0 1px 2px rgba(10, 38, 66, 0.06) !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+    color: #0a2642 !important;
+  }
+  html:not([data-mobile-d3]) main[data-home-white] > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > aside[data-desktop-quote-benefits] [data-reviews-panel] [data-reviews-meta],
+  html:not([data-mobile-d3]) main[data-home-white] > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > aside[data-desktop-quote-benefits] [data-reviews-panel] [data-reviews-meta] span {
+    color: #0a2642 !important;
+    -webkit-text-fill-color: #0a2642 !important;
+  }
+  html:not([data-mobile-d3]) main[data-home-white] > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > aside[data-desktop-quote-benefits] [data-reviews-panel] [data-reviews-stars] {
+    color: #f5a800 !important;
+    -webkit-text-fill-color: #f5a800 !important;
+  }
+
+  /* Row 4: "Popular" journey links, on white. */
+  html:not([data-mobile-d3]) main[data-home-white] > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > nav[data-more-journeys] {
+    grid-column: 1 / -1 !important;
+    grid-row: 4 !important;
+  }
+  html:not([data-mobile-d3]) main[data-home-white] > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > nav[data-more-journeys] [data-more-journeys-label] {
+    color: #334659 !important;
+  }
+  html:not([data-mobile-d3]) main[data-home-white] > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > nav[data-more-journeys] a {
+    background: #ffffff !important;
+    border-color: #cfd8e3 !important;
+    color: #0a2642 !important;
+    -webkit-text-fill-color: #0a2642 !important;
+  }
+  html:not([data-mobile-d3]) main[data-home-white] > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > nav[data-more-journeys] a:hover {
+    border-color: #15923e !important;
+    background: #f1fbf3 !important;
+  }
+
+  /* ---------- Right column: the navy card ---------- */
+  html:not([data-mobile-d3]) main[data-home-white] > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"] {
+    grid-column: 2 !important;
+    grid-row: 1 / span 3 !important;
+    background: #092a46 !important;
+    border: 1px solid #143d60 !important;
+    box-shadow: 0 24px 48px -30px rgba(6, 31, 54, 0.6), 0 3px 10px rgba(6, 31, 54, 0.1) !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+    color: #ffffff !important;
+  }
+  html:not([data-mobile-d3]) main[data-home-white] > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"]::before,
+  html:not([data-mobile-d3]) main[data-home-white] > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"]::after {
+    content: none !important;
+    display: none !important;
+  }
+  /* Words that sit on the navy itself: white, with light blue for the smaller help lines. */
+  html:not([data-mobile-d3]) main[data-home-white] > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"] :is([data-desktop-card-head-title], .form-label, [data-event-transfer-choice], [data-event-transfer-choice] > span, [data-homepage-capacity-check] label, [data-homepage-capacity-check] label > span) {
+    color: #ffffff !important;
+    -webkit-text-fill-color: #ffffff !important;
+  }
+  html:not([data-mobile-d3]) main[data-home-white] > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"] :is([data-quick-picks-label], #homepage-quote-requirements, [data-event-transfer-choice] small, [data-homepage-capacity-check], [data-homepage-capacity-check] > p, p.quote-secondary) {
+    color: #bcd6ee !important;
+    -webkit-text-fill-color: #bcd6ee !important;
+  }
+  html:not([data-mobile-d3]) main[data-home-white] > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"] [data-homepage-capacity-check] {
+    border-color: rgba(255, 255, 255, 0.28) !important;
+    background: rgba(255, 255, 255, 0.05) !important;
+  }
+  /* Green messages on navy: a paler green, so they read as clearly as they did on white. */
+  html:not([data-mobile-d3]) main[data-home-white] > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"] [data-gps-message] {
+    color: #9be7ad !important;
+    -webkit-text-fill-color: #9be7ad !important;
+  }
+
+  /* Error and warning lines that sit on the navy itself: a light red. */
+  html:not([data-mobile-d3]) main[data-home-white] > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"] :is([data-desktop-address-hint], #trip-date-error, [data-quote-schedule] p[class*="text-red"], p[role="alert"]:not([data-field-error])) {
+    color: #ffb4b4 !important;
+    -webkit-text-fill-color: #ffb4b4 !important;
+  }
+
+  /* One Way / Return: the chosen one is navy with a light outline, the other is white. */
+  html:not([data-mobile-d3]) main[data-home-white] > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote [role="group"][aria-label="Journey type"] {
+    background: transparent !important;
+    gap: 0.5rem !important;
+    padding: 0 !important;
+    border: 0 !important;
+    box-shadow: none !important;
+  }
+  html:not([data-mobile-d3]) main[data-home-white] > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote [role="group"][aria-label="Journey type"] > button {
+    background: #ffffff !important;
+    box-shadow: inset 0 0 0 1px #d5dde7 !important;
+    color: #0a2642 !important;
+    -webkit-text-fill-color: #0a2642 !important;
+  }
+  html:not([data-mobile-d3]) main[data-home-white] > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote [role="group"][aria-label="Journey type"] > button[aria-pressed="true"] {
+    background: #0d3558 !important;
+    box-shadow: inset 0 0 0 2px #dcebf8 !important;
+    color: #ffffff !important;
+    -webkit-text-fill-color: #ffffff !important;
+  }
+  html:not([data-mobile-d3]) main[data-home-white] > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote [role="group"][aria-label="Journey type"] > button > span:first-child {
+    background: transparent !important;
+    color: inherit !important;
+    -webkit-text-fill-color: currentColor !important;
+  }
+
+  /* Keyboard focus shows on navy. */
+  html:not([data-mobile-d3]) main[data-home-white] > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"] :is(button, a, input[type="checkbox"]):focus-visible {
+    outline: 3px solid #ffffff !important;
+    outline-offset: 2px !important;
+  }
+}
+}
