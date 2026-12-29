@@ -10,7 +10,7 @@ const FLAGS: Record<string, string> = { infeasible: "the plan does not fit", zon
 type Enquiry = {
   id: string; createdAt: string; expiresAt: string; status: string;
   contact: { name: string; email: string; phone: string; via: string };
-  request: { date: string; guests: number; pickupZoneId: string; dropoffZoneId?: string; pickupNote: string; dropoffNote?: string; flights?: { arrival: Flight | null; departure: Flight | null }; tourId: string | null; luggage: { large: number; cabin: number }; notes: string };
+  request: { date: string; guests: number; pickupZoneId: string; dropoffZoneId?: string; pickupNote: string; dropoffNote?: string; separateFinish?: boolean; flights?: { arrival: Flight | null; departure: Flight | null }; tourId: string | null; luggage: { large: number; cabin: number }; notes: string };
   cruise: { ship: string; allAboard: string; scope: string; latestBack: string | null } | null;
   itinerary: { startTime: string; endTime: string; durationMinutes: number; items: { name: string; time: string; type: string }[] } | null;
   price: { pence: number | null }; mobility: string[]; owner: { driverWorkingMinutes: number | null };
@@ -58,7 +58,7 @@ export default function OwnerEnquiries() {
                   <span className="pt-chip static">{e.id} · {e.status}</span>
                 </div>
                 <p className="pt-muted">{e.contact.email}{e.contact.phone ? ` · ${e.contact.phone}` : ""} (prefers {e.contact.via}) · {e.request.guests} guest(s)</p>
-                <p style={{ marginTop: 8 }}><b>Start:</b> {place(e.request.pickupZoneId)}{e.request.pickupNote ? `, ${e.request.pickupNote}` : ""}<br /><b>Finish:</b> {!e.request.dropoffNote && (!e.request.dropoffZoneId || e.request.dropoffZoneId === e.request.pickupZoneId) ? "same as start" : `${place(e.request.dropoffZoneId)}${e.request.dropoffNote ? `, ${e.request.dropoffNote}` : ""}`}</p>
+                <p style={{ marginTop: 8 }}><b>Start:</b> {place(e.request.pickupZoneId)}{e.request.pickupNote ? `, ${e.request.pickupNote}` : ""}<br /><b>Finish:</b> {!e.request.dropoffNote && !e.request.separateFinish && (!e.request.dropoffZoneId || e.request.dropoffZoneId === e.request.pickupZoneId) ? "same as start" : `${place(e.request.dropoffZoneId)}${e.request.dropoffNote ? `, ${e.request.dropoffNote}` : e.request.dropoffZoneId === e.request.pickupZoneId ? ", a different address (not given)" : ""}`}</p>
                 {e.request.flights?.arrival ? <p className="pt-note" style={{ marginTop: 8 }}>Flight in: {flightText(e.request.flights.arrival)}</p> : null}
                 {e.request.flights?.departure ? <p className="pt-note" style={{ marginTop: 8 }}>Flight home: {flightText(e.request.flights.departure)}</p> : null}
                 {e.itinerary ? <p style={{ marginTop: 8 }}><b>{e.itinerary.startTime}–{e.itinerary.endTime}</b> · {e.itinerary.items.filter((i) => i.type === "stop").map((i) => i.name).join(" → ")} · {e.price.pence ? formatPounds(e.price.pence) : "no band"} (provisional)</p> : null}

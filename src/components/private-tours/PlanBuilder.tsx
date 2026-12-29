@@ -60,6 +60,18 @@ export default function PlanBuilder() {
   const applied = useRef(false);
   // A cruise day always finishes back at the ship.
   const finish = cruiseOn ? "belfast-harbour" : dropoff || pickup;
+  // Chosen on purpose, even in the same area: two different Belfast hotels are not "the same place".
+  const separateFinish = !cruiseOn && dropoff !== "";
+  /** Every change of start, finish or cruise goes through here, so a flight never carries over to another airport. */
+  function changeEnds(next: { pickup?: string; dropoff?: string; cruiseOn?: boolean }) {
+    const p = next.pickup ?? pickup;
+    const c = next.cruiseOn ?? cruiseOn;
+    let d = next.dropoff ?? dropoff;
+    if (d === p && !needsAddress(p)) d = ""; // one airport, station or harbour is one place
+    if (p !== pickup) setFlights((f) => ({ ...f, arrival: NO_FLIGHT }));
+    if ((c ? "belfast-harbour" : d || p) !== finish) setFlights((f) => ({ ...f, departure: NO_FLIGHT }));
+    setPickup(p); setDropoff(d); setCruiseOn(c);
+  }
 
   // Starting points: ?tour=, ?add=, ?cruise=1, ?plan=<token>
   useEffect(() => {
@@ -82,25 +94,26 @@ export default function PlanBuilder() {
     applied.current = true;
     const t = params.get("tour");
     const add = params.get("add");
-    if (params.get("cruise") === "1") { setCruiseOn(true); setPickup("belfast-harbour"); setStartTime("10:00"); }
+    const toShip = () => { setCruiseOn(true); setPickup("belfast-harbour"); setFlights({ arrival: NO_FLIGHT, departure: NO_FLIGHT }); };
+    if (params.get("cruise") === "1") { toShip(); setStartTime("10:00"); }
     const tour = t ? TOUR_BY_ID.get(t) : undefined;
     if (t && tour) {
       setTourId(t); setStopIds([...tour.stops]); setStartTime(tour.start);
-      if (tour.cruise) { setCruiseOn(true); setPickup("belfast-harbour"); }
+      if (tour.cruise) toShip();
     } else if (add && ATTRACTION_BY_ID.has(add)) { addToSelection(add); setStopIds(getSelection().filter((id) => ATTRACTION_BY_ID.has(id))); }
     else if (getSelection().length) setStopIds(getSelection().filter((id) => ATTRACTION_BY_ID.has(id)));
     if (token) {
-      toursApi<{ ok: boolean; plan: { stopIds: string[]; date: string | null; startTime: string; guests: number; pickupZoneId: string; dropoffZoneId?: string | null; cruise?: { allAboard: string; canLeaveTerminal: string | null } | null; flightTimes?: { arrival: string | null; departure: string | null }; interests: string[]; pace: string } }>(`/itinerary/saved/${encodeURIComponent(token)}`).then((r) => {
+      toursApi<{ ok: boolean; plan: { stopIds: string[]; date: string | null; startTime: string; guests: number; pickupZoneId: string; dropoffZoneId?: string | null; separateFinish?: boolean; cruise?: { allAboard: string; canLeaveTerminal: string | null } | null; flightTimes?: { arrival: string | null; departure: string | null }; interests: string[]; pace: string } }>(`/itinerary/saved/${encodeURIComponent(token)}`).then((r) => {
         if (r.ok && r.data?.plan) {
           const p = r.data.plan;
           setStopIds(p.stopIds); if (p.date) setDate(p.date); setStartTime(p.startTime); setGuests(p.guests); setPickup(p.pickupZoneId);
           // Plans saved before the separate finish existed return to the pick-up point.
-          setDropoff(p.dropoffZoneId && p.dropoffZoneId !== p.pickupZoneId ? p.dropoffZoneId : "");
+          setDropoff(p.dropoffZoneId && !p.cruise && (p.separateFinish ?? p.dropoffZoneId !== p.pickupZoneId) ? p.dropoffZoneId : "");
           setCruiseOn(Boolean(p.cruise));
           if (p.cruise) setCruise((c) => ({ ...c, allAboard: p.cruise!.allAboard, canLeaveTerminal: p.cruise!.canLeaveTerminal ?? c.canLeaveTerminal, confirmed: false }));
           setFlights({ arrival: { ...NO_FLIGHT, time: p.flightTimes?.arrival ?? "" }, departure: { ...NO_FLIGHT, time: p.flightTimes?.departure ?? "" } });
           setInterests(p.interests); setPace(p.pace);
-          setNote("Your saved plan has been restored.");
+          setNote(p.flightTimes?.arrival || p.flightTimes?.departure ? "Your saved plan has been restored. Please add your flight number again and check the time." : "Your saved plan has been restored.");
         } else setNote("That saved plan has expired or was deleted.");
       });
     }
@@ -122,10 +135,10 @@ export default function PlanBuilder() {
   const showHelp = help ?? stopIds.length === 0;
   // The same day facts go to the fit check, the suggestions and the "still fits" ideas, so they can never disagree.
   const day = useMemo(() => ({
-    date, startMinutes, pickupZoneId: pickup, dropoffZoneId: finish, guests,
+    date, startMinutes, pickupZoneId: pickup, dropoffZoneId: finish, separateFinish, guests,
     flights: { arrival: { time: flights.arrival.tbc ? "" : flights.arrival.time }, departure: { time: flights.departure.tbc ? "" : flights.departure.time } },
     cruise: cruiseOn ? { allAboard: cruise.allAboard, canLeaveTerminal: cruise.canLeaveTerminal, confirmed: cruise.confirmed } : undefined,
-  }), [date, startMinutes, pickup, finish, guests, flights, cruiseOn, cruise]);
+  }), [date, startMinutes, pickup, finish, separateFinish, guests, flights, cruiseOn, cruise]);
   const result: Result | null = useMemo(() => {
     if (stopIds.length === 0 || startMinutes === null) return null;
     return publicView(buildSchedule({ ...day, stopIds, visitMinutes: visits })) as Result;
@@ -154,7 +167,7 @@ export default function PlanBuilder() {
 
   async function save() {
     setSaveMsg("");
-    const r = await toursApi<{ ok: boolean; token: string; expiresAt: string }>("/itinerary/save", { method: "POST", body: JSON.stringify({ plan: { stopIds, date, startTime, guests, pickupZoneId: pickup, dropoffZoneId: finish, interests, pace,
+    const r = await toursApi<{ ok: boolean; token: string; expiresAt: string }>("/itinerary/save", { method: "POST", body: JSON.stringify({ plan: { stopIds, date, startTime, guests, pickupZoneId: pickup, dropoffZoneId: finish, separateFinish, interests, pace,
       cruise: cruiseOn ? { allAboard: cruise.allAboard, canLeaveTerminal: cruise.canLeaveTerminal } : null, flightTimes: { arrival: isAirport(pickup) ? flights.arrival.time : null, departure: isAirport(finish) ? flights.departure.time : null } } }) });
     if (r.ok && r.data?.token) { setSaved({ token: r.data.token, expiresAt: r.data.expiresAt }); setSaveMsg("Saved. Anyone with the link can open this plan until it expires. You can delete it at any time."); }
     else setSaveMsg(r.status === 429 ? "Too many saves just now. Please try again later." : toursApiConfigured ? "We could not save this plan. Please try again." : "Saving is not connected in this preview build.");
@@ -175,12 +188,12 @@ export default function PlanBuilder() {
           <div><label htmlFor="t">Start time</label><input id="t" type="time" value={startTime} onChange={(e) => setStartTime(e.target.value)} /></div>
         </div>
         <div><label htmlFor="g">Guests (up to 4)</label><select id="g" value={guests} onChange={(e) => setGuests(Number(e.target.value))}>{[1, 2, 3, 4].map((n) => <option key={n} value={n}>{n}</option>)}</select></div>
-        <div><label htmlFor="p">Start from</label><select id="p" value={pickup} onChange={(e) => { setPickup(e.target.value); if (dropoff === e.target.value) setDropoff(""); }}>{(ZONES as readonly Zone[]).map((z) => <option key={z.id} value={z.id}>{z.label}</option>)}</select></div>
+        <div><label htmlFor="p">Start from</label><select id="p" value={pickup} onChange={(e) => changeEnds({ pickup: e.target.value })}>{(ZONES as readonly Zone[]).map((z) => <option key={z.id} value={z.id}>{z.label}</option>)}</select></div>
         {isAirport(pickup) ? <FlightFields kind="arrival" airport={zone(pickup)!.label} value={flights.arrival} onChange={(arrival) => setFlights((f) => ({ ...f, arrival }))} hint={result?.airport?.earliestStart && result.airport.earliestStart !== startTime ? { time: result.airport.earliestStart, use: () => setStartTime(result.airport!.earliestStart!) } : null} /> : null}
         <div>
           <label htmlFor="q">Finish at</label>
           {cruiseOn ? <select id="q" disabled value="ship"><option value="ship">Belfast Harbour, back at your ship</option></select> : (
-            <select id="q" value={dropoff} onChange={(e) => setDropoff(e.target.value)}>
+            <select id="q" value={dropoff} onChange={(e) => changeEnds({ dropoff: e.target.value })}>
               <option value="">Same as pick-up</option>
               {(ZONES as readonly Zone[]).filter((z) => z.id !== pickup || needsAddress(z.id)).map((z) => <option key={z.id} value={z.id}>{z.id === pickup ? `${z.label.replace(" (we confirm a supplement)", "")} (different address)` : z.label}</option>)}
             </select>
@@ -188,7 +201,7 @@ export default function PlanBuilder() {
           {!cruiseOn && !dropoff ? <p className="pt-muted" style={{ marginTop: 6 }}>Landing in Belfast or flying home? You can start or finish at an airport.</p> : null}
         </div>
         {!cruiseOn && isAirport(finish) ? <FlightFields kind="departure" airport={zone(finish)!.label} value={flights.departure} onChange={(departure) => setFlights((f) => ({ ...f, departure }))} hint={null} /> : null}
-        <label className="check"><input type="checkbox" checked={cruiseOn} onChange={(e) => { setCruiseOn(e.target.checked); if (e.target.checked) setPickup("belfast-harbour"); }} /> I am on a cruise and must be back for all-aboard</label>
+        <label className="check"><input type="checkbox" checked={cruiseOn} onChange={(e) => changeEnds(e.target.checked ? { cruiseOn: true, pickup: "belfast-harbour" } : { cruiseOn: false })} /> I am on a cruise and must be back for all-aboard</label>
         {cruiseOn ? (
           <div className="pt-form">
             <div className="pt-two">
@@ -236,10 +249,10 @@ export default function PlanBuilder() {
               <h2 style={{ fontSize: "1.6rem" }}><span className="pt-step">2</span>{tourId ? TOUR_BY_ID.get(tourId)?.name : "Your itinerary"}</h2>
               <div className="pt-stats">
                 <div><b>{toHM(result.customer.startMinutes)}</b><span>Pick-up</span></div>
-                <div><b>{toHM(result.customer.endMinutes)}</b><span>{finish === pickup ? "Back at" : "Finish"}</span></div>
+                <div><b>{toHM(result.customer.endMinutes)}</b><span>{finish === pickup && !separateFinish ? "Back at" : "Finish"}</span></div>
                 <div><b>{durationLabel(result.customer.durationMinutes)}</b><span>Total</span></div>
               </div>
-              <p className="pt-route"><b>Start:</b> {zoneName(pickup)}<br /><b>Finish:</b> {zoneName(finish)}</p>
+              <p className="pt-route"><b>Start:</b> {zoneName(pickup)}<br /><b>Finish:</b> {finishName(pickup, finish, separateFinish)}</p>
               {result.airport?.latestArrival ? <p className="pt-muted">Your {result.airport.departure} flight: we plan to have you at the airport by {result.airport.latestArrival}.</p> : null}
               {result.cruise ? <p className="pt-muted">Latest safe return {result.cruise.latestBack} ({result.cruise.bufferMinutes}-minute buffer plus a traffic margin before {result.cruise.allAboard}).</p> : null}
               <ol className="pt-timeline">
@@ -282,7 +295,7 @@ export default function PlanBuilder() {
               {saveMsg ? <p className="pt-muted" style={{ marginTop: 8 }} aria-live="polite">{saveMsg}</p> : null}
               {link ? <p className="pt-muted" style={{ wordBreak: "break-all" }}>{link}</p> : null}
             </div>
-            <EnquiryForm result={result} date={date} startTime={startTime} guests={guests} pickup={pickup} finish={finish} separateFinish={!cruiseOn && dropoff !== ""} flights={flights} stopIds={stopIds} visits={visits} tourId={tourId} cruiseOn={cruiseOn} cruise={cruise} />
+            <EnquiryForm result={result} date={date} startTime={startTime} guests={guests} pickup={pickup} finish={finish} separateFinish={separateFinish} flights={flights} stopIds={stopIds} visits={visits} tourId={tourId} cruiseOn={cruiseOn} cruise={cruise} />
           </>
         )}
       </div>
@@ -291,6 +304,8 @@ export default function PlanBuilder() {
 }
 
 const zoneName = (id: string) => (zone(id)?.label ?? "").replace(" (we confirm a supplement)", "");
+
+const finishName = (pickup: string, finish: string, separate: boolean) => (finish !== pickup ? zoneName(finish) : separate ? `${zoneName(finish)} (a different address)` : "Same as pick-up");
 
 /** Each Belfast airport has one terminal, so there is nothing to ask about terminals. */
 function FlightFields({ kind, airport, value, onChange, hint }: { kind: "arrival" | "departure"; airport: string; value: Flight; onChange: (f: Flight) => void; hint: { time: string; use: () => void } | null }) {
@@ -307,7 +322,7 @@ function FlightFields({ kind, airport, value, onChange, hint }: { kind: "arrival
       )}
       {!value.tbc && hint ? <p className="pt-muted">Allow time for bags. <button type="button" className="link" onClick={hint.use}>Start at {hint.time}</button></p> : null}
       {!arriving && !value.tbc ? <p className="pt-muted">We plan to have you there at least 2 hours before, with extra time for traffic.</p> : null}
-      <label className="check"><input type="checkbox" checked={value.tbc} onChange={(e) => onChange({ ...value, tbc: e.target.checked })} /> {arriving ? "I don’t have flight details yet, or I’m not flying in" : "I don’t have flight details yet, or I’m not flying out"}</label>
+      <label className="check"><input type="checkbox" checked={value.tbc} onChange={(e) => onChange({ ...NO_FLIGHT, tbc: e.target.checked })} /> {arriving ? "I don’t have flight details yet, or I’m not flying in" : "I don’t have flight details yet, or I’m not flying out"}</label>
     </fieldset>
   );
 }
@@ -320,6 +335,9 @@ function EnquiryForm({ result, date, startTime, guests, pickup, finish, separate
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<Receipt | null>(null);
   const [error, setError] = useState("");
+  // An address belongs to the place it was typed for.
+  useEffect(() => { setF((s) => ({ ...s, pickupNote: "" })); }, [pickup]);
+  useEffect(() => { setF((s) => ({ ...s, dropoffNote: "" })); }, [finish, separateFinish]);
   const doneRef = useRef<HTMLDivElement>(null);
   useEffect(() => { if (done) { doneRef.current?.scrollIntoView({ block: "center" }); doneRef.current?.focus({ preventScroll: true }); } }, [done]);
   const arriving = isAirport(pickup);
@@ -341,7 +359,7 @@ function EnquiryForm({ result, date, startTime, guests, pickup, finish, separate
     const flight = (x: Flight) => (x.tbc ? { number: "", time: "" } : { number: x.number.trim(), time: x.time });
     setBusy(true);
     const body = {
-      name: f.name, email: f.email, phone: f.phone, contactVia: f.contactVia, date, startTime, guests, pickupZoneId: pickup, dropoffZoneId: finish, pickupNote: f.pickupNote, dropoffNote: separateFinish ? f.dropoffNote : "",
+      name: f.name, email: f.email, phone: f.phone, contactVia: f.contactVia, date, startTime, guests, pickupZoneId: pickup, dropoffZoneId: finish, separateFinish, pickupNote: f.pickupNote, dropoffNote: separateFinish ? f.dropoffNote : "",
       flights: { arrival: arriving ? flight(flights.arrival) : undefined, departure: departing ? flight(flights.departure) : undefined },
       stopIds, tourId, visitMinutes: visits, luggage: { large: Number(f.large), cabin: Number(f.cabin) }, notes: f.notes, website: f.website, consentToStore: f.consent,
       cruise: cruiseOn ? { ship: cruise.ship, allAboard: cruise.allAboard, canLeaveTerminal: cruise.canLeaveTerminal, confirmed: cruise.confirmed } : undefined,
@@ -360,7 +378,7 @@ function EnquiryForm({ result, date, startTime, guests, pickup, finish, separate
       <h2 style={{ fontSize: "1.5rem" }}>Request received</h2>
       <p style={{ marginTop: 8 }}>{done.message}</p>
       <p style={{ marginTop: 8 }}><b>Reference {done.reference}</b></p>
-      <p className="pt-muted" style={{ marginTop: 8 }}>{date.split("-").reverse().join("/")} at {startTime}, {guests} guest{guests === 1 ? "" : "s"}. {zoneName(pickup)} to {finish === pickup ? "the same place" : zoneName(finish)}.</p>
+      <p className="pt-muted" style={{ marginTop: 8 }}>{date.split("-").reverse().join("/")} at {startTime}, {guests} guest{guests === 1 ? "" : "s"}. Start: {zoneName(pickup)}. Finish: {finishName(pickup, finish, separateFinish)}.</p>
       <p className="pt-muted" style={{ marginTop: 8 }}>{TOURS_LIVE ? "This is a request, not a booking. Please keep your reference." : "This is a staging preview: no real quote will be sent."}</p>
     </div>
   );

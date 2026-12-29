@@ -14,6 +14,7 @@ export const MAX_STORED_PLANS = 1000;
 
 /** Saved plans keep clock times only: never a ship name or a flight number. The customer confirms the all-aboard time again on reopening. */
 const savedTime = (v) => (parseHM(v) === null ? null : v);
+const atAirport = (id) => ZONE_BY_ID.get(id)?.kind === "airport";
 const savedCruise = (c) => (c && savedTime(c.allAboard) ? { allAboard: c.allAboard, canLeaveTerminal: savedTime(c.canLeaveTerminal) } : null);
 
 /**
@@ -106,7 +107,7 @@ export class TourEnquiriesDO {
   async controlsDecision(value) {
     try {
       const stub = this.env.TOUR_CONTROLS.get(this.env.TOUR_CONTROLS.idFromName(`tour-controls-${this.env.TOURS_ENVIRONMENT || "staging"}`));
-      const schedule = buildSchedule({ stopIds: value.stopIds, date: value.date, startMinutes: value.startMinutes, pickupZoneId: value.pickupZoneId, dropoffZoneId: value.dropoffZoneId, guests: value.guests, cruise: value.cruise, visitMinutes: value.visitMinutes });
+      const schedule = buildSchedule({ stopIds: value.stopIds, date: value.date, startMinutes: value.startMinutes, pickupZoneId: value.pickupZoneId, dropoffZoneId: value.dropoffZoneId, separateFinish: value.separateFinish, guests: value.guests, cruise: value.cruise, visitMinutes: value.visitMinutes });
       const tourId = (await import("./enquiries.js")).controlsTourFor({ tourId: value.tourId, cruiseScope: value.cruise ? cruiseScopeFor(value.stopIds) : null, durationMinutes: schedule.customer?.durationMinutes ?? 0 });
       const response = await stub.fetch(new Request("https://controls.internal/internal/enquiry-decision", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind: "enquiry", tourId, variantId: value.variantId || undefined, date: value.date }) }));
       const data = await response.json();
@@ -135,7 +136,7 @@ export class TourEnquiriesDO {
     const token = btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
     const now = Date.now();
     // Deliberately NOT stored: contact details, mobility preferences, free text. A saved plan is stops, times and preferences only.
-    const plan = { stopIds: ids, date: typeof p.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(p.date) ? p.date : null, startTime: typeof p.startTime === "string" && /^\d{2}:\d{2}$/.test(p.startTime) ? p.startTime : "09:00", guests: Number.isInteger(p.guests) && p.guests >= 1 && p.guests <= 4 ? p.guests : 2, pickupZoneId: typeof p.pickupZoneId === "string" ? p.pickupZoneId.slice(0, 30) : "belfast-centre", dropoffZoneId: ZONE_BY_ID.has(p.dropoffZoneId) ? p.dropoffZoneId : null, cruise: savedCruise(p.cruise), flightTimes: { arrival: savedTime(p.flightTimes?.arrival), departure: savedTime(p.flightTimes?.departure) }, interests: Array.isArray(p.interests) ? p.interests.filter((i) => typeof i === "string").slice(0, 10).map((i) => i.slice(0, 20)) : [], pace: ["relaxed", "balanced", "full"].includes(p.pace) ? p.pace : "balanced" };
+    const plan = { stopIds: ids, date: typeof p.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(p.date) ? p.date : null, startTime: typeof p.startTime === "string" && /^\d{2}:\d{2}$/.test(p.startTime) ? p.startTime : "09:00", guests: Number.isInteger(p.guests) && p.guests >= 1 && p.guests <= 4 ? p.guests : 2, pickupZoneId: typeof p.pickupZoneId === "string" ? p.pickupZoneId.slice(0, 30) : "belfast-centre", dropoffZoneId: ZONE_BY_ID.has(p.dropoffZoneId) ? p.dropoffZoneId : null, separateFinish: ZONE_BY_ID.has(p.dropoffZoneId) && (typeof p.separateFinish === "boolean" ? p.separateFinish : p.dropoffZoneId !== p.pickupZoneId), cruise: savedCruise(p.cruise), flightTimes: { arrival: atAirport(p.pickupZoneId) ? savedTime(p.flightTimes?.arrival) : null, departure: atAirport(p.dropoffZoneId) ? savedTime(p.flightTimes?.departure) : null }, interests: Array.isArray(p.interests) ? p.interests.filter((i) => typeof i === "string").slice(0, 10).map((i) => i.slice(0, 20)) : [], pace: ["relaxed", "balanced", "full"].includes(p.pace) ? p.pace : "balanced" };
     await this.state.storage.put(`p:${token}`, { plan, createdAt: new Date(now).toISOString(), expiresAt: new Date(now + RETENTION_DAYS * DAY).toISOString() });
     await this.scheduleAlarm();
     return json({ ok: true, token, expiresAt: new Date(now + RETENTION_DAYS * DAY).toISOString() }, 201);

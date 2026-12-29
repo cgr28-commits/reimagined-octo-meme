@@ -45,4 +45,6 @@ Nothing here is live until the owner gives final approval. Enquiry-only: no paym
 - Flight details can be left for later; the enquiry is then flagged "flight details missing". Enquiries from an older page without the new fields are still accepted.
 - A cruise day always finishes at Belfast Harbour. Any other finish is blocked, in the browser and in the Worker.
 - Saved plans now also hold the finish area and clock times (flights, all-aboard). They never hold a flight number, ship name or address, and the all-aboard time must be confirmed again on reopening. Older saved plans finish at their pick-up point.
+- Two addresses in the same area count as a different finish (`separateFinish`), in saved plans too. Changing an airport clears the flight for that end.
+- Browser check: `scripts/check-private-tours-browser.mjs` (Chrome and Safari's engine, `private-tours-review.yml`).
 - **Release order:** deploy the tours Worker first, then the website. An older Worker ignores the finish address and flight details, so the owner would not see them.

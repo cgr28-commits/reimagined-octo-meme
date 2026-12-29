@@ -46,7 +46,7 @@ export function priceBand(customerMinutes, cruiseScope) {
 
 /**
  * Build the day. input: { stopIds, date, startTime|startMinutes, pickupZoneId, dropoffZoneId?, guests, cruise?: {allAboard, canLeaveTerminal, confirmed},
- * flights?: {arrival?: {time}, departure?: {time}} (used only at an airport end), availableMinutes?, contingencyMinutes?, anchor?, visitMinutes?: {id: minutes} }
+ * separateFinish? (a different address, even in the same area), flights?: {arrival?: {time}, departure?: {time}} (used only at an airport end), availableMinutes?, contingencyMinutes?, anchor?, visitMinutes?: {id: minutes} }
  * Returns { ok, status, customer, driver, issues, cruise, price, estimator }. `driver` is OWNER ONLY: use publicView() before sending to a customer.
  */
 export function buildSchedule(input) {
@@ -171,7 +171,7 @@ export function buildSchedule(input) {
         : `This plan reaches the airport at ${toHM(end)}. For a ${toHM(departure)} flight we plan to have you there by ${toHM(latest)} (2 hours before, plus ${contingency} minutes for traffic). Remove a stop or start earlier.`));
     }
   }
-  if (pickup.id !== dropoff.id) {
+  if (pickup.id !== dropoff.id || input.separateFinish === true) {
     // A cruise guest must finish back at the ship: no other finish can protect the all-aboard time.
     if (input.cruise && dropoff.kind !== "harbour") issues.push(issue("cruise-return", "block", "A cruise day must finish back at Belfast Harbour in time for your ship."));
     else issues.push(issue("different-finish", "info", "Your day finishes somewhere different from where it starts. We confirm the price for this route in your quote.", { review: true }));

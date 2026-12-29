@@ -115,3 +115,29 @@ test("saved plans keep the finish and times only; an older plan has no finish", 
   assert.ok(!/Example|ZZ123/.test(JSON.stringify(p)));
   assert.equal((await save({ stopIds: city, dropoffZoneId: "dublin" })).dropoffZoneId, null);
 });
+
+test("two addresses in the same area are a different finish, in the plan, the enquiry and the owner email", () => {
+  assert.ok(codes(day({ dropoffZoneId: "belfast-centre", separateFinish: true })).includes("different-finish"));
+  const r = record({ dropoffZoneId: "belfast-centre", separateFinish: true, dropoffNote: "Example Hotel" });
+  assert.equal(r.flags.differentFinish, true);
+  assert.equal(r.request.separateFinish, true);
+  assert.match(buildOwnerNotification(r, {}).text, /Finish: Belfast city centre \(different from the start\)/);
+  assert.equal(record({ dropoffZoneId: "belfast-centre", separateFinish: false }).flags.differentFinish, false);
+  // The flag cannot be used to hide a finish in another area.
+  assert.equal(record({ dropoffZoneId: "bhd", separateFinish: false }).flags.differentFinish, true);
+});
+
+test("saved plans remember same place or different address, and keep a flight time only where that end is an airport", async () => {
+  const storage = fakeStorage(); storage.getAlarm = async () => null; storage.setAlarm = async () => {};
+  const stub = new TourEnquiriesDO({ storage }, { TOURS_OWNER_KEY: KEY, TOURS_ENVIRONMENT: "staging" });
+  const save = async (plan) => {
+    const res = await stub.fetch(new Request("https://x.test/plans", { method: "POST", headers: { "x-client-id": "c" }, body: JSON.stringify({ plan: { stopIds: city, pickupZoneId: "belfast-centre", ...plan } }) }));
+    return (await (await stub.fetch(new Request(`https://x.test/plans/${(await res.json()).token}`, { headers: { "x-client-id": "c" } }))).json()).plan;
+  };
+  assert.equal((await save({ dropoffZoneId: "belfast-centre", separateFinish: true })).separateFinish, true);
+  assert.equal((await save({ dropoffZoneId: "belfast-centre", separateFinish: false })).separateFinish, false);
+  assert.equal((await save({ dropoffZoneId: "belfast-centre", separateFinish: "yes please" })).separateFinish, false);
+  assert.equal((await save({})).separateFinish, false);
+  assert.equal((await save({ dropoffZoneId: "bhd" })).separateFinish, true);
+  assert.deepEqual((await save({ dropoffZoneId: "grand-central", flightTimes: { arrival: "09:00", departure: "21:00" } })).flightTimes, { arrival: null, departure: null });
+});

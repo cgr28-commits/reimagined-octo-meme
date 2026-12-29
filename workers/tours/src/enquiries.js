@@ -85,7 +85,7 @@ export function validateEnquiry(body, now = Date.now()) {
   if (body.consentToStore !== true) errors.push("consentToStore");
   const notes = clean(body.notes, 1000);
   if (errors.length) return { ok: false, errors };
-  return { ok: true, value: { name, email, phone, contactVia, date, startMinutes, guests, pickupZoneId, dropoffZoneId, pickupNote: clean(body.pickupNote, 200), dropoffNote: clean(body.dropoffNote, 200), flights, stopIds, tourId, variantId: clean(body.variantId, 20) || null, luggage, cruise, mobility, notes, visitMinutes: sanitiseVisits(body.visitMinutes, stopIds) } };
+  return { ok: true, value: { name, email, phone, contactVia, date, startMinutes, guests, pickupZoneId, dropoffZoneId, pickupNote: clean(body.pickupNote, 200), dropoffNote: clean(body.dropoffNote, 200), separateFinish: pickupZoneId !== dropoffZoneId || body.separateFinish === true || clean(body.dropoffNote, 200) !== "", flights, stopIds, tourId, variantId: clean(body.variantId, 20) || null, luggage, cruise, mobility, notes, visitMinutes: sanitiseVisits(body.visitMinutes, stopIds) } };
 }
 
 function sanitiseVisits(v, stopIds) {
@@ -106,7 +106,7 @@ export function buildEnquiryRecord(value, { id, now, controlsDecision, anchor })
   const result = buildSchedule({
     stopIds: value.stopIds, date: value.date, startMinutes: value.startMinutes, pickupZoneId: value.pickupZoneId, dropoffZoneId: value.dropoffZoneId, guests: value.guests,
     cruise: value.cruise ? { allAboard: value.cruise.allAboard, canLeaveTerminal: value.cruise.canLeaveTerminal, confirmed: value.cruise.confirmed } : undefined,
-    flights: value.flights, visitMinutes: value.visitMinutes, anchor: anchor || DEFAULT_ANCHOR,
+    separateFinish: value.separateFinish, flights: value.flights, visitMinutes: value.visitMinutes, anchor: anchor || DEFAULT_ANCHOR,
   });
   const flags = {
     infeasible: !result.ok,
@@ -114,7 +114,7 @@ export function buildEnquiryRecord(value, { id, now, controlsDecision, anchor })
     reviewRequired: Boolean(result.reviewRequired),
     luggageReview: luggageNeedsReview(value.luggage),
     cruise: Boolean(value.cruise),
-    differentFinish: value.pickupZoneId !== value.dropoffZoneId || Boolean(value.dropoffNote),
+    differentFinish: value.separateFinish,
     flightDetailsMissing: Boolean(value.flights?.arrival?.missing || value.flights?.departure?.missing),
     controlsManualReview: Boolean(controlsDecision?.manualReview),
     controlsFailSafe: Boolean(controlsDecision?.failSafe),
@@ -128,7 +128,7 @@ export function buildEnquiryRecord(value, { id, now, controlsDecision, anchor })
     expiresAt: new Date(now + RETENTION_DAYS * 24 * 3600 * 1000).toISOString(),
     status: "new",
     contact: { name: value.name, email: value.email, phone: value.phone, via: value.contactVia },
-    request: { date: value.date, guests: value.guests, pickupZoneId: value.pickupZoneId, dropoffZoneId: value.dropoffZoneId, pickupNote: value.pickupNote, dropoffNote: value.dropoffNote || "", flights: value.flights ?? { arrival: null, departure: null }, tourId: value.tourId, variantId: value.variantId, luggage: value.luggage, notes: value.notes },
+    request: { date: value.date, guests: value.guests, pickupZoneId: value.pickupZoneId, dropoffZoneId: value.dropoffZoneId, pickupNote: value.pickupNote, dropoffNote: value.dropoffNote || "", separateFinish: value.separateFinish, flights: value.flights ?? { arrival: null, departure: null }, tourId: value.tourId, variantId: value.variantId, luggage: value.luggage, notes: value.notes },
     cruise: value.cruise ? { ship: value.cruise.ship, allAboard: value.cruise.allAboard, canLeaveTerminal: value.cruise.canLeaveTerminal, scope: cruiseScopeFor(value.stopIds), latestBack: result.cruise?.latestBack ?? null } : null,
     itinerary: stored,
     stopIds: value.stopIds,
