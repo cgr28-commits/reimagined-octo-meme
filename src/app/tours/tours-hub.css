@@ -50,6 +50,8 @@
 .th-band{background:#f4f7fa}
 .th-own{display:grid;gap:28px}
 .th-own p{margin:12px 0 20px;max-width:34rem}
+.th-own .th-dublin{margin:18px 0 0;font-size:.96rem}
+.th-dublin a{font-weight:700;color:#16803c;text-decoration:underline;text-underline-offset:3px}
 .th-own dl{display:grid;gap:18px}
 .th-own dl>div{border-left:3px solid #2fbf4a;padding-left:16px}
 .th-own dt,.th-faq dt{font-weight:700;color:#071c38}
@@ -62,7 +64,7 @@
 .th-narrow{max-width:820px;padding-top:0}
 .th-faq{display:grid;gap:18px;margin-top:20px!important}
 .th-faq>div{border-top:1px solid #d5dee8;padding-top:16px}
-.th-message{margin-top:32px;border:1px solid #d5dee8;border-radius:16px;padding:4px 18px}
+.th-message{scroll-margin-top:84px;margin-top:32px;border:1px solid #d5dee8;border-radius:16px;padding:4px 18px}
 .th-message summary{min-height:52px;display:flex;align-items:center;justify-content:space-between;gap:12px;cursor:pointer;font-weight:700;color:#071c38;list-style:none}
 .th-message summary::-webkit-details-marker{display:none}
 .th-message summary::after{content:"+";font-size:1.4rem;line-height:1}
@@ -70,10 +72,10 @@
 .th-message[open]{padding-bottom:18px}
 
 @media(min-width:640px){.th-actions{display:flex;flex-wrap:wrap}.th-facts{display:flex;gap:36px}.th-grid{grid-template-columns:repeat(2,1fr)}.th-benefits{grid-template-columns:repeat(2,1fr)}}
-@media(min-width:768px){.th-hero{padding-top:120px}.th-tours{scroll-margin-top:104px}.th-hero .th-wrap{padding-bottom:34px}.th-section{padding-block:60px}.th-tours>.th-wrap{padding-top:36px}.th-narrow{padding-top:0}}
+@media(min-width:768px){.th-hero{padding-top:120px}.th-tours{scroll-margin-top:104px}.th-message{scroll-margin-top:120px}.th-hero .th-wrap{padding-bottom:34px}.th-section{padding-block:60px}.th-tours>.th-wrap{padding-top:36px}.th-narrow{padding-top:0}}
 @media(min-width:900px){.th-own{grid-template-columns:1fr 1.1fr;gap:56px;align-items:start}}
 @media(min-width:1024px){.th-grid{grid-template-columns:repeat(3,1fr);gap:24px}.th-benefits{grid-template-columns:repeat(4,1fr)}.th-hero::after{background:linear-gradient(90deg,rgba(7,28,56,.94) 20%,rgba(7,28,56,.66) 55%,rgba(7,28,56,.2))}}
-@media(min-width:1200px){.th-hero{padding-top:84px}.th-hero h1{max-width:20ch}}
+@media(min-width:1200px){.th-message{scroll-margin-top:176px}.th-hero{padding-top:84px}.th-hero h1{max-width:20ch}}
 /* The shared light-page rules recolour headings and section backgrounds; this page sets its own. */
 #tours-main #th-title{color:#fff!important;-webkit-text-fill-color:#fff!important}
 #tours-main>section:not(.th-hero){background:#fff!important}

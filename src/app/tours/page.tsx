@@ -5,6 +5,7 @@ import { notFound } from "next/navigation";
 import Footer from "@/components/Footer";
 import Header from "@/components/Header";
 import TourBookingForm from "@/components/TourBookingForm";
+import ToursMessage from "@/components/private-tours/ToursMessage";
 import { SERVICE_FLAGS, SITE } from "@/lib/data";
 import { TOUR_BENEFITS } from "@/lib/tours";
 import "./tours-hub.css";
@@ -16,7 +17,7 @@ const DESCRIPTION =
 
 const INCLUDED = [
   "Private tours for up to 4 passengers",
-  "Dublin and Belfast hotel collection",
+  "Belfast hotel collection, Dublin by request",
   "Flexible itineraries",
   "Return transport included",
   "Exclusive vehicle for your group",
@@ -178,6 +179,10 @@ export default function ToursPage() {
                 quote. Nothing is charged when you ask.
               </p>
               <Link href="/private-tours/plan/" className="th-btn th-btn-dark">Get Your Private Tour Quote</Link>
+              <p className="th-dublin">
+                <b>Staying in Dublin?</b> We collect there by request only. <a href="#message">Send us a message</a> with your
+                hotel and date, and we&rsquo;ll tell you whether we can collect you and the price before you book.
+              </p>
             </div>
             <dl>
               <div><dt>From your hotel or home</dt><dd>Picked up at the door in Belfast and brought back at the end of the day.</dd></div>
@@ -216,15 +221,14 @@ export default function ToursPage() {
               </div>
             ))}
           </dl>
-          <details className="th-message">
-            <summary>Prefer to send us a message instead?</summary>
+          <ToursMessage summary="Prefer to send us a message instead?">
             <TourBookingForm
               id="book"
               tourTitle="Private day trip in Northern Ireland"
               heading="Ready to plan your day trip?"
               centered
             />
-          </details>
+          </ToursMessage>
         </div></section>
       </main>
       <Footer />

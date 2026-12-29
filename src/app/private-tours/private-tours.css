@@ -131,3 +131,4 @@
 @media(min-width:1200px){.pt-top{--pt-header:76px}}
 /* One page background: the shared light-page rules would stripe each section. */
 #pt-main,#pt-main>section{background:transparent!important}
+.pt a.pt-inline{color:var(--green);font-weight:700;text-decoration:underline;text-underline-offset:3px}

@@ -213,6 +213,27 @@ async function run(size) {
     assert.ok(box && box.y + box.height <= height, `${name} is on the first screen`);
   }
   assert.equal(await page.locator('#th-title').evaluate((el) => getComputedStyle(el).webkitTextFillColor), 'rgb(255, 255, 255)');
+
+  // 10. Dublin is by request only: never in the planner, and its links open the existing message form.
+  const form = page.locator('#message form');
+  assert.ok(!(await form.isVisible()));
+  const ask = page.locator('.th-dublin').getByRole('link', { name: 'Send us a message' });
+  const formShown = async () => {
+    await form.waitFor({ state: 'visible' });
+    await page.waitForFunction(() => { const t = document.querySelector('#message').getBoundingClientRect().top; const h = document.querySelector('[data-site-header]').getBoundingClientRect().bottom; return t >= h - 1 && t < innerHeight * 0.6; }, null, { timeout: 5000 });
+  };
+  await ask.scrollIntoViewIfNeeded(); await shot('dublin-by-request');
+  await ask.click(); await formShown();
+  await page.locator('#message summary').click(); assert.ok(!(await form.isVisible()));
+  await ask.click(); await formShown();
+  await open(`${PLAN}?tour=belfast-city`);
+  assert.equal(await page.getByRole('link', { name: 'send us a message' }).count(), 0, 'not shown to a cruise guest');
+  await cruiseTick.uncheck();
+  await page.selectOption('#p', 'belfast-centre');
+  assert.ok(!/dublin/i.test((await page.locator('#p option, #q option').allInnerTexts()).join(' ')));
+  await page.getByRole('link', { name: 'send us a message' }).click();
+  await page.waitForURL('**/tours/#message'); await formShown();
+  await shot('message-form');
   assert.deepEqual(errors, []);
   await context.close();
   console.log(`${engine} ${size} (${width}px): passed, ${sent.length} requests answered locally`);

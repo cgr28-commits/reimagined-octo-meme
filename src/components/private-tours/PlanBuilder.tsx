@@ -188,7 +188,8 @@ export default function PlanBuilder() {
           <div><label htmlFor="t">Start time</label><input id="t" type="time" value={startTime} onChange={(e) => setStartTime(e.target.value)} /></div>
         </div>
         <div><label htmlFor="g">Guests (up to 4)</label><select id="g" value={guests} onChange={(e) => setGuests(Number(e.target.value))}>{[1, 2, 3, 4].map((n) => <option key={n} value={n}>{n}</option>)}</select></div>
-        <div><label htmlFor="p">Start from</label><select id="p" value={pickup} onChange={(e) => changeEnds({ pickup: e.target.value })}>{(ZONES as readonly Zone[]).map((z) => <option key={z.id} value={z.id}>{z.label}</option>)}</select></div>
+        <div><label htmlFor="p">Start from</label><select id="p" value={pickup} onChange={(e) => changeEnds({ pickup: e.target.value })}>{(ZONES as readonly Zone[]).map((z) => <option key={z.id} value={z.id}>{z.label}</option>)}</select>
+          {cruiseOn ? null : <p className="pt-muted" style={{ marginTop: 6 }}>Staying in Dublin? That is by request only: <Link className="pt-inline" href="/tours/#message">send us a message</Link>.</p>}</div>
         {isAirport(pickup) ? <FlightFields kind="arrival" airport={zone(pickup)!.label} value={flights.arrival} onChange={(arrival) => setFlights((f) => ({ ...f, arrival }))} hint={result?.airport?.earliestStart && result.airport.earliestStart !== startTime ? { time: result.airport.earliestStart, use: () => setStartTime(result.airport!.earliestStart!) } : null} /> : null}
         <div>
           <label htmlFor="q">Finish at</label>
