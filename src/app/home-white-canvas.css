@@ -26,6 +26,9 @@
  *
  * Colours: canvas #ffffff; heading navy #0a2642 and green #15923e; text #334659; card navy #092a46
  * with border #143d60; light blue help text #bcd6ee; pale green #e6f7ea with dark green #15803c.
+ *
+ * Guarded by scripts/check-homepage-white-canvas.ts (scope, layer, colours and contrast, the photograph)
+ * and scripts/check-homepage-white-canvas-browser.mjs (what Chrome's and Safari's engines draw).
  */
 
 /* ---------- Phones (up to 767.98px): the photograph ---------- */

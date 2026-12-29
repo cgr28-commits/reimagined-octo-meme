@@ -35,6 +35,10 @@ on:
       - 'scripts/check-journey-benefits-browser.mjs'
       - 'src/components/JourneyBenefits.tsx'
       - 'src/lib/journey-benefits.ts'
+      - 'src/app/page.tsx'
+      - 'src/app/home-white-canvas.css'
+      - 'src/lib/homepage-hero-preload.ts'
+      - 'scripts/check-homepage-white-canvas-browser.mjs'
       - '.github/workflows/homepage-booking-review.yml'
 permissions:
   contents: read
@@ -188,6 +192,7 @@ jobs:
             node --import tsx scripts/check-airport-quick-picks-browser.mjs || status=1
             node --import tsx scripts/check-address-early-typing-browser.mjs || status=1
             node --import tsx scripts/check-journey-benefits-browser.mjs || status=1
+            node --import tsx scripts/check-homepage-white-canvas-browser.mjs || status=1
             node --import tsx scripts/check-email-logo-browser.mjs || status=1
             node --import tsx scripts/check-payment-confirmation-browser.mjs || status=1
           done
@@ -201,3 +206,4 @@ jobs:
             test-results/homepage-booking/
             test-results/greater-belfast-ireland/
             test-results/address-early-typing/
+            test-results/homepage-white-canvas/
