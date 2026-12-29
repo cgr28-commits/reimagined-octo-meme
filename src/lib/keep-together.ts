@@ -11,16 +11,29 @@ export type KeepGroup = string | { clause: string; holds?: readonly string[] };
 export type KeepPart = string | { keep: "phrase" | "clause"; parts: KeepPart[] };
 
 /**
- * Splits `text` at the listed groups, which must be in reading order. A group that is not found is
- * skipped, and the text around it stays as it is.
+ * Where `words` next stands as whole words from `at` on: a space, or the edge of the text, on both
+ * sides. -1 if nowhere. A group is laid out as one box, and a box that began or ended inside a word
+ * would give that word a place to break.
+ */
+function findWholeWords(text: string, words: string, at: number): number {
+  for (let found = text.indexOf(words, at); found >= 0; found = text.indexOf(words, found + 1)) {
+    const end = found + words.length;
+    if ((found === 0 || /\s/.test(text[found - 1])) && (end === text.length || /\s/.test(text[end]))) return found;
+  }
+  return -1;
+}
+
+/**
+ * Splits `text` at the listed groups, which must be in reading order. A group that is not found as
+ * whole words is skipped, and the text around it stays as it is.
  */
 export function splitKeepGroups(text: string, groups: readonly KeepGroup[]): KeepPart[] {
   const parts: KeepPart[] = [];
   let at = 0;
   for (const group of groups) {
     const words = typeof group === "string" ? group : group.clause;
-    if (!words) continue;
-    const found = text.indexOf(words, at);
+    if (!words || words !== words.trim()) continue;
+    const found = findWholeWords(text, words, at);
     if (found < 0) continue;
     if (found > at) parts.push(text.slice(at, found));
     parts.push(

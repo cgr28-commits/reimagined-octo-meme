@@ -19,7 +19,8 @@
  *     no line is left with one stray word or ends on "to", "and" or "across", and nothing runs outside its
  *     box. The introduction's box is then narrowed a pixel at a time, which stands in for every window size,
  *     zoom and font: the same must hold at every width, and with the word groups switched off the same reading
- *     must report the split, so it is known to catch it.
+ *     must report the split, so it is known to catch it. The words inside the groups are also enlarged without
+ *     the page knowing, as a phone's own text-size setting does: a held group must fold, never leave its box.
  *
  * Styling only: it presses nothing that asks for a price. Outside requests are refused; the price settings
  * are invented (scripts/playwright-schedule-pricing.mjs), and so is the one address lookup answered here (a
@@ -197,7 +198,8 @@ function wording({ names }) {
       groups: [...el.querySelectorAll('[data-keep]')].map((group) => ({
         kind: group.getAttribute('data-keep'),
         words: group.textContent,
-        held: getComputedStyle(group).whiteSpace === 'nowrap',
+        // Held means laid out as one box. (Not "white-space: nowrap": Safari's engine lets a line ending in a nowrap group run past its box.)
+        held: getComputedStyle(group).display === 'inline-block',
         lines: new Set(L.words(group).map((w) => Math.round((w.top + w.bottom) / 2))).size,
         width: L.widthOf(el, group.textContent),
       })),
@@ -281,7 +283,7 @@ function squeeze({ selector, names, strays, holdPhrase, holdClause, holdAll, gro
       const kind = group.getAttribute('data-keep');
       const from = kind === 'clause' ? holdClause : holdPhrase;
       if (Math.abs(ratio - from) < 0.15) continue; // within a pixel or two of the step itself
-      const held = getComputedStyle(group).whiteSpace === 'nowrap';
+      const held = getComputedStyle(group).display === 'inline-block';
       if (held !== ratio > from) problems.push(`${at}: "${group.textContent}" is ${held ? '' : 'not '}held on one line, but should ${ratio > from ? '' : 'not '}be`);
       if (held && new Set(L.words(group).map((w) => Math.round((w.top + w.bottom) / 2))).size > 1) problems.push(`${at}: "${group.textContent}" is held together yet sits on two lines`);
     }
@@ -318,6 +320,36 @@ function reportedSplit({ selector, names }) {
   el.innerHTML = before;
   const after = L.lines(el);
   return { lines: lines.map((l) => l.text), split, restored: after.words.map((w) => w.text).join(' '), splitAfter: L.split(after.words, names) };
+}
+
+/**
+ * Runs in the page: makes the words inside every group larger without the sentence's box knowing, which is what a
+ * phone's own text-size setting does, and reads the lines. The groups are still held (their box measures the
+ * sentence's own text size), so a held group may now be wider than its line. Then puts everything back.
+ */
+function enlarged({ selector, scale }) {
+  const L = window.__lines;
+  const el = L.first(selector);
+  const style = document.createElement('style');
+  style.textContent = `[data-keep] { font-size: ${scale * 100}% !important; } [data-keep] [data-keep] { font-size: 100% !important; }`;
+  document.head.appendChild(style);
+  const box = L.box(el);
+  const { words, lines } = L.lines(el);
+  const groups = [...el.querySelectorAll('[data-keep]')];
+  const result = {
+    lines: lines.map((line) => line.text),
+    past: Math.max(...lines.map((line) => Math.max(line.right - box.right, box.left - line.left))),
+    widest: Math.max(...lines.map((line) => line.right - line.left)),
+    box: box.width,
+    held: groups.filter((group) => getComputedStyle(group).display === 'inline-block').length,
+    groups: groups.length,
+    grown: parseFloat(getComputedStyle(groups[0]).fontSize) / parseFloat(getComputedStyle(el).fontSize),
+    broken: words.filter((word) => word.broken).map((word) => word.text),
+    overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  };
+  style.remove();
+  result.after = L.lines(el).lines.map((line) => line.text);
+  return result;
 }
 
 /** Everything the assertions need, read from the page in one go. */
@@ -813,6 +845,18 @@ for (const [name, engine] of Object.entries(engines)) {
           else assert.ok(loose.stray > 0, `${at}: with the groups switched off, narrowing the ${what} leaves a stray word at a line's end at some width, so this reading does catch one`);
           narrowed += `; ${what} narrowed ${kept.from} to ${kept.to}px: clean at all ${kept.widths} widths (groups off: ${text === FIRST_SENTENCE ? `${splitNames.length} place names split, "Northern Ireland" at ${(loose.splits['Northern Ireland'] || []).length} widths` : `stray line endings at ${loose.stray} widths`})`;
         }
+        // Words enlarged behind the page's back (a phone's own text-size setting): a held group that no longer
+        // fits its line folds its own words. It never leaves its box, and the page never scrolls sideways.
+        for (const [what, sentence, , selector] of sentences) {
+          const big = await page.evaluate(enlarged, { selector, scale: 2.5 });
+          assert.ok(big.held === big.groups && Math.abs(big.grown - 2.5) < 0.05, `${at}: ${what}: the words in all ${big.groups} groups are enlarged 2.5 times and the groups are still held (${big.held} held, ${big.grown.toFixed(2)} times)`);
+          assert.ok(big.past <= 1, `${at}: ${what}: with the words in its groups enlarged 2.5 times a line runs ${big.past.toFixed(1)}px past its box; a held group must fold its words, not leave the box: ${big.lines.join(' / ')}`);
+          assert.deepEqual(big.broken, [], `${at}: ${what}: enlarged, no word is broken across two lines`);
+          assert.ok(big.overflow <= 0, `${at}: ${what}: enlarged, no sideways scrolling (${big.overflow}px)`);
+          assert.ok(big.lines.length > sentence.lines.length, `${at}: ${what}: enlarged words take more lines (${big.lines.length}), so the test did enlarge them`);
+          assert.deepEqual(big.after, sentence.lines.map((line) => line.text), `${at}: ${what}: put back as it was`);
+        }
+        narrowed += '; words enlarged 2.5 times stay inside the box';
         // The break in the owner's photograph, put back on purpose: this reading must report it.
         const reported = await page.evaluate(reportedSplit, { selector: sentences[0][3], names: PLACE_NAMES });
         assert.ok(reported.lines.some((line) => line.endsWith('Northern')) && reported.lines.some((line) => line.startsWith('Ireland and Ireland.')), `${at}: the photographed break is set up: ${reported.lines.join(' / ')}`);

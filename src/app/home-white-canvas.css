@@ -192,9 +192,14 @@
      breaks are written in. Each sentence measures its own box: a group is held together only while that box is
      at least 13 times the text size wide (19 times for the closing clause, the longest group), which is wider
      than the group itself in the site's font or its stand-in. Narrower than that, the words wrap as ordinary
-     text, so nothing can be pushed off the page. Lines are filled in the plain way (text-wrap: wrap, set on
-     each sentence above), so every browser breaks them at the same places: with the groups marked there is no
-     stray last word left for "pretty" wrapping to tidy, and browsers do not agree on what else it moves. */
+     text, so nothing can be pushed off the page.
+     A held group is laid out as one box (inline-block), not told "white-space: nowrap". Safari's engine lets a
+     line that ends in a nowrap group run two to four pixels past its box at some widths; a box is measured
+     exactly, so the line breaks before it instead. And a box that ever were wider than its line (text enlarged
+     by a phone's own text-size setting, say) folds its own words rather than leaving the page.
+     Lines are filled in the plain way (text-wrap: wrap, set on each sentence above), so every browser breaks
+     them at the same places: with the groups marked there is no stray last word left for "pretty" wrapping to
+     tidy, and browsers do not agree on what else it moves. */
   [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > [data-d3-intro-sub] > [data-d3-intro-lead],
   [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > [data-d3-intro-sub] > [data-d3-intro-more] {
     container: home-intro / inline-size !important;
@@ -202,12 +207,12 @@
   @container home-intro (min-width: 13em) {
     [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > [data-d3-intro-sub] > [data-d3-intro-lead] [data-keep="phrase"],
     [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > [data-d3-intro-sub] > [data-d3-intro-more] [data-keep="phrase"] {
-      white-space: nowrap !important;
+      display: inline-block !important;
     }
   }
   @container home-intro (min-width: 19em) {
     [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > [data-d3-intro-sub] > [data-d3-intro-lead] [data-keep="clause"] {
-      white-space: nowrap !important;
+      display: inline-block !important;
     }
   }
 
@@ -641,12 +646,12 @@
   }
   @container home-intro (min-width: 13em) {
     html:not([data-mobile-d3]) main[data-home-white] > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > p[data-homepage-intro] [data-keep="phrase"] {
-      white-space: nowrap !important;
+      display: inline-block !important;
     }
   }
   @container home-intro (min-width: 19em) {
     html:not([data-mobile-d3]) main[data-home-white] > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > p[data-homepage-intro] [data-keep="clause"] {
-      white-space: nowrap !important;
+      display: inline-block !important;
     }
   }
 

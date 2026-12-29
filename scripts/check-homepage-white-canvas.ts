@@ -402,6 +402,29 @@ console.log("\n=== 9. Wording layout: place names and short phrases stay on one 
     assert.equal(joinKeepParts(splitKeepGroups(text, HOMEPAGE_INTRO_KEEP)), text, `the pieces spell the text they came from: "${text.slice(0, 40)}"`);
   }
   assert.deepEqual(splitKeepGroups("Belfast to Dublin", HOMEPAGE_INTRO_KEEP), ["Belfast to Dublin"], "text without any of the groups is left whole");
+  // A group is laid out as one box, so it is only ever marked where it stands as whole words: a box that began
+  // or ended inside a word would give that word a place to break.
+  for (const text of ["an eventful year", "plan an event.", "do you getaway", "(an event)", "an event,"]) {
+    assert.deepEqual(splitKeepGroups(text, HOMEPAGE_INTRO_KEEP), [text], `no group is marked inside or against other letters: "${text}"`);
+  }
+  assert.deepEqual(
+    splitKeepGroups("an eventful year, then an event", HOMEPAGE_INTRO_KEEP),
+    ["an eventful year, then ", { keep: "phrase", parts: ["an event"] }],
+    "the first place the group stands as whole words is the one marked",
+  );
+  // A space at the edge of a box is not drawn, so the words either side of it would run together.
+  assert.deepEqual(splitKeepGroups(" an event now", [" an event"]), [" an event now"], "a group written with a space in front is not marked");
+  assert.deepEqual(splitKeepGroups("see an event ", ["an event "]), ["see an event "], "nor one written with a space behind");
+  const edges = (parts: readonly KeepPart[], before: string, after: string): void =>
+    parts.forEach((part, index) => {
+      const left = index === 0 ? before : joinKeepParts([parts[index - 1]]).slice(-1);
+      const right = index === parts.length - 1 ? after : joinKeepParts([parts[index + 1]]).slice(0, 1);
+      if (typeof part === "string") return;
+      const words = joinKeepParts([part]);
+      assert.ok(/^(\s?)$/.test(left) && /^(\s?)$/.test(right) && words === words.trim(), `a space or the sentence's edge on both sides of "${words}"`);
+      edges(part.parts, "", "");
+    });
+  for (const text of [intro, FIRST, SECOND, ` ${SECOND}`]) edges(splitKeepGroups(text, HOMEPAGE_INTRO_KEEP), "", "");
   assert.deepEqual(
     groupsIn(splitKeepGroups(FIRST, HOMEPAGE_INTRO_KEEP)),
     [
@@ -473,8 +496,11 @@ console.log("\n=== 9. Wording layout: place names and short phrases stay on one 
     ],
     "a phrase is held together from 13 times the text size, the closing clause from 19 times: both wider than the group itself",
   );
-  for (const rule of inBox) assert.deepEqual(rule.declarations, ["white-space: nowrap !important"], "holding a group together is all these rules do");
-  // Never held together without that measure: on a box too narrow for it, a forced line would run off the page.
+  // Held as one box, not by "white-space: nowrap": Safari's engine lets a line that ends in a nowrap group run a
+  // few pixels past its box at some widths, and a box wider than its line folds its own words instead of
+  // leaving the page.
+  for (const rule of inBox) assert.deepEqual(rule.declarations, ["display: inline-block !important"], "holding a group together, as one box, is all these rules do");
+  // Never held together without that measure: on a box too narrow for it the words wrap as ordinary text.
   for (const rule of rules) {
     if (rule.container) continue;
     for (const selector of rule.selectors) assert.ok(!selector.includes("data-keep"), `a group is styled outside its box's measure: ${short(selector)}`);
@@ -569,6 +595,9 @@ console.log("\n=== 10. Built site (when present) ===");
     for (const attribute of ["data-d3-intro-lead", "data-d3-intro-more", "data-intro-desktop"]) {
       assert.doesNotMatch(markupOf(attribute), /<br\b|<wbr\b|&nbsp;|&#160;|\u00a0/, `${attribute}: no line breaks or non-breaking spaces written into the sentence`);
       assert.doesNotMatch(markupOf(attribute).replace(/<span data-keep="(?:phrase|clause)">|<\/span>|<!-- -->/g, ""), /</, `${attribute}: the groups are the only markup inside the sentence`);
+      // Each group is one box on its line, so it begins and ends at a space (or at the sentence's or another group's edge), never against a letter.
+      const plain = markupOf(attribute).replace(/<!-- -->/g, "").trim();
+      assert.doesNotMatch(plain, /[^\s>]<span data-keep=|<\/span>[^\s<]|<span data-keep="(?:phrase|clause)">\s|\s<\/span>/, `${attribute}: every group begins and ends at a space or an edge`);
     }
     console.log(`OK  ${pages.length} built pages: the home page alone carries the hook, links ${built[0]} and marks the groups; its sentences read word for word as before`);
   }
