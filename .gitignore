@@ -65,3 +65,6 @@ workers/addresses/wrangler.bespoke-preview.generated.toml
 
 # Screenshots from the Private Tours browser check
 /test-results/private-tours/
+
+# Screenshots from the white home page browser check
+/test-results/homepage-white-canvas/
