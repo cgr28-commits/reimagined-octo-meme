@@ -330,14 +330,16 @@ function FlightFields({ kind, airport, value, onChange, hint }: { kind: "arrival
 function EnquiryForm({ result, date, startTime, guests, pickup, finish, separateFinish, flights, stopIds, visits, tourId, cruiseOn, cruise }: {
   result: Result; date: string; startTime: string; guests: number; pickup: string; finish: string; separateFinish: boolean; flights: Flights; stopIds: string[]; visits: Record<string, number>; tourId: string | null; cruiseOn: boolean; cruise: { ship: string; allAboard: string; canLeaveTerminal: string; confirmed: boolean };
 }) {
-  const [f, setF] = useState({ name: "", email: "", phone: "", contactVia: "email", large: 0, cabin: 0, notes: "", pickupNote: "", dropoffNote: "", consent: false, mobilityConsent: false, website: "" });
+  const [f, setF] = useState({ name: "", email: "", phone: "", contactVia: "email", large: 0, cabin: 0, notes: "", consent: false, mobilityConsent: false, website: "" });
   const [mobility, setMobility] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<Receipt | null>(null);
   const [error, setError] = useState("");
-  // An address belongs to the place it was typed for.
-  useEffect(() => { setF((s) => ({ ...s, pickupNote: "" })); }, [pickup]);
-  useEffect(() => { setF((s) => ({ ...s, dropoffNote: "" })); }, [finish, separateFinish]);
+  // An address belongs to the area it was typed for, so it can never show or be sent for another one.
+  const [startNote, setStartNote] = useState({ area: "", text: "" });
+  const [finishNote, setFinishNote] = useState({ area: "", text: "" });
+  const pickupNote = startNote.area === pickup ? startNote.text : "";
+  const dropoffNote = separateFinish && finishNote.area === finish ? finishNote.text : "";
   const doneRef = useRef<HTMLDivElement>(null);
   useEffect(() => { if (done) { doneRef.current?.scrollIntoView({ block: "center" }); doneRef.current?.focus({ preventScroll: true }); } }, [done]);
   const arriving = isAirport(pickup);
@@ -351,15 +353,15 @@ function EnquiryForm({ result, date, startTime, guests, pickup, finish, separate
     if (!result.ok) { setError("Please fix the problems above before requesting a quote."); return; }
     const problem = (!f.name.trim() && "Please enter your name.") || (!/^\S+@\S+\.\S{2,}$/.test(f.email.trim()) && "Please enter your email address.") ||
       (f.contactVia !== "email" && !f.phone.trim() && "Please enter a phone or WhatsApp number, or choose email.") ||
-      (needsAddress(pickup) && !f.pickupNote.trim() && "Please tell us the hotel or address you start from.") ||
-      (separateFinish && needsAddress(finish) && !f.dropoffNote.trim() && "Please tell us the hotel or address you finish at.") ||
+      (needsAddress(pickup) && !pickupNote.trim() && "Please tell us the hotel or address you start from.") ||
+      (separateFinish && needsAddress(finish) && !dropoffNote.trim() && "Please tell us the hotel or address you finish at.") ||
       (arriving && flightProblem(flights.arrival, "your arriving flight")) || (departing && flightProblem(flights.departure, "your departing flight")) ||
       (!f.consent && "Please tick the box to let us store your details for the quote.");
     if (problem) { setError(problem); return; }
     const flight = (x: Flight) => (x.tbc ? { number: "", time: "" } : { number: x.number.trim(), time: x.time });
     setBusy(true);
     const body = {
-      name: f.name, email: f.email, phone: f.phone, contactVia: f.contactVia, date, startTime, guests, pickupZoneId: pickup, dropoffZoneId: finish, separateFinish, pickupNote: f.pickupNote, dropoffNote: separateFinish ? f.dropoffNote : "",
+      name: f.name, email: f.email, phone: f.phone, contactVia: f.contactVia, date, startTime, guests, pickupZoneId: pickup, dropoffZoneId: finish, separateFinish, pickupNote, dropoffNote,
       flights: { arrival: arriving ? flight(flights.arrival) : undefined, departure: departing ? flight(flights.departure) : undefined },
       stopIds, tourId, visitMinutes: visits, luggage: { large: Number(f.large), cabin: Number(f.cabin) }, notes: f.notes, website: f.website, consentToStore: f.consent,
       cruise: cruiseOn ? { ship: cruise.ship, allAboard: cruise.allAboard, canLeaveTerminal: cruise.canLeaveTerminal, confirmed: cruise.confirmed } : undefined,
@@ -395,8 +397,8 @@ function EnquiryForm({ result, date, startTime, guests, pickup, finish, separate
         <div><label htmlFor="ph">Phone or WhatsApp (optional)</label><input id="ph" type="tel" autoComplete="tel" value={f.phone} onChange={(e) => set("phone", e.target.value)} /></div>
         <div><label htmlFor="cv">Best way to reach you</label><select id="cv" value={f.contactVia} onChange={(e) => set("contactVia", e.target.value)}><option value="email">Email</option><option value="whatsapp">WhatsApp</option><option value="phone">Phone</option></select></div>
       </div>
-      <div><label htmlFor="pn">{needsAddress(pickup) ? "Hotel or address you start from" : `Anything about meeting you at ${zoneName(pickup)}? (optional)`}</label><input id="pn" maxLength={200} placeholder={needsAddress(pickup) ? "Hotel name, or address and postcode" : ""} value={f.pickupNote} onChange={(e) => set("pickupNote", e.target.value)} /></div>
-      {separateFinish ? <div><label htmlFor="dn">{needsAddress(finish) ? "Hotel or address you finish at" : `Anything about your drop-off at ${zoneName(finish)}? (optional)`}</label><input id="dn" maxLength={200} placeholder={needsAddress(finish) ? "Hotel name, or address and postcode" : ""} value={f.dropoffNote} onChange={(e) => set("dropoffNote", e.target.value)} /></div> : null}
+      <div><label htmlFor="pn">{needsAddress(pickup) ? "Hotel or address you start from" : `Anything about meeting you at ${zoneName(pickup)}? (optional)`}</label><input id="pn" maxLength={200} placeholder={needsAddress(pickup) ? "Hotel name, or address and postcode" : ""} value={pickupNote} onChange={(e) => setStartNote({ area: pickup, text: e.target.value })} /></div>
+      {separateFinish ? <div><label htmlFor="dn">{needsAddress(finish) ? "Hotel or address you finish at" : `Anything about your drop-off at ${zoneName(finish)}? (optional)`}</label><input id="dn" maxLength={200} placeholder={needsAddress(finish) ? "Hotel name, or address and postcode" : ""} value={dropoffNote} onChange={(e) => setFinishNote({ area: finish, text: e.target.value })} /></div> : null}
       <div className="pt-two">
         <div><label htmlFor="lg">Large suitcases</label><select id="lg" value={f.large} onChange={(e) => set("large", Number(e.target.value))}>{[0, 1, 2, 3, 4].map((n) => <option key={n}>{n}</option>)}</select></div>
         <div><label htmlFor="cb">Cabin bags</label><select id="cb" value={f.cabin} onChange={(e) => set("cabin", Number(e.target.value))}>{[0, 1, 2, 3, 4].map((n) => <option key={n}>{n}</option>)}</select></div>
