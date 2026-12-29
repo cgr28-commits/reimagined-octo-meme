@@ -1,4 +1,7 @@
 import Link from "next/link";
+// White page and navy quote card, as on the home page (#1391). Every rule starts from <main data-white-quote>.
+import "../app/home-white-canvas.css";
+import "../app/white-quote-pages.css";
 import Header from "@/components/Header";
 import Footer from "@/components/Footer";
 import LandingBreadcrumbs from "@/components/LandingBreadcrumbs";
@@ -147,7 +150,7 @@ export default function DublinCityTransferLanding({
           body:has(.dublin-city-transfer-page) [data-sticky-quote-bar] { display: none; }
         }
       `}</style>
-      <main className={`${LANDING_PAGE_MAIN_WITH_QUOTE_HERO_CLASS} dublin-city-transfer-page`}>
+      <main className={`${LANDING_PAGE_MAIN_WITH_QUOTE_HERO_CLASS} dublin-city-transfer-page`} data-white-quote="">
         {/* Quote tool first: the same quote hero as the homepage, with this page's heading. */}
         {/* Google Ads "Dublin to Belfast" landings open with ?from=dublin: same page, heading the other way round. */}
         {fromDublin ? (

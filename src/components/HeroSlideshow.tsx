@@ -178,6 +178,9 @@ export default function HeroSlideshow({ heading, headingSubject, intro, introFro
       data-airport-quick-picks={airportQuickPicks ? "" : undefined}
       // The home page's hero under a page's own, longer heading: phones let it wrap (mobile-home-mockup.css).
       data-own-heading={desktopRoomy && !design3TownHero && heading ? "" : undefined}
+      // This page has a photograph of its own, for the frame on the white pages (white-quote-pages.css, #1391):
+      // "own" is drawn by the stylesheet, "picture" is the <picture> below. The home page has its own rules.
+      data-page-photo={homepageQuickPicks ? undefined : design3TownHero ? "own" : heroBackground ? "picture" : undefined}
       style={design3ImageStyle}
       className="homepage-hero relative max-w-full overflow-x-clip overflow-y-hidden bg-navy pt-16 md:pt-28"
     >
@@ -237,7 +240,7 @@ export default function HeroSlideshow({ heading, headingSubject, intro, introFro
 
           <p data-homepage-intro={intro ? undefined : true} className="mx-auto mt-1.5 max-w-xl text-pretty text-[0.9rem] leading-snug text-white/90 md:mt-5 md:text-lg md:leading-relaxed lg:mt-6 lg:text-[1.125rem]">
             <span data-intro-default>
-              <FromAirportText text={introText} fromAirportText={introFromAirport} fromValue={introFromValue} />
+              <FromAirportText text={introText} fromAirportText={introFromAirport} fromValue={introFromValue} keepPlaceNames={Boolean(intro)} />
             </span>
             {/* Desktop homepage (owner, 17 Nov 2026): the shorter wording; shown by desktop-home-premium.css from 1200px. */}
             {introSplit ? (
@@ -257,7 +260,7 @@ export default function HeroSlideshow({ heading, headingSubject, intro, introFro
               {introSplit ? (
                 <KeepTogether text={introLead} groups={HOMEPAGE_INTRO_KEEP} />
               ) : (
-                <FromAirportText text={introLead} fromAirportText={introFromAirport} fromValue={introFromValue} />
+                <FromAirportText text={introLead} fromAirportText={introFromAirport} fromValue={introFromValue} keepPlaceNames />
               )}
             </span>
             {introMore ? (

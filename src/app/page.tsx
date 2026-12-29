@@ -71,7 +71,7 @@ export default function Home() {
       <Header />
       {/* data-home-white: the home page's white canvas and navy quote card (src/app/home-white-canvas.css).
           A styling hook only; no other page sets it. */}
-      <main className="overflow-x-clip" data-home-white="">
+      <main className="overflow-x-clip" data-white-quote="" data-home-white="">
         {/* Desktop (1200px+): no rotating boxes; the wording has more room and the quote tool
             sits lower and bigger (owner, 17 Nov 2026). Phones and tablets are unchanged.
             The photograph is the home page's own: Belfast International, Dublin Airport and Belfast City

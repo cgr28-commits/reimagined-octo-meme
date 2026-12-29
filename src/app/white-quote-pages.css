@@ -1,0 +1,189 @@
+/*
+ * The other pages with the quote tool: white page, navy quote card, as on the home page (#1391, owner's
+ * go-ahead of 29 Dec 2026, preview first).
+ *
+ * The shared look (white canvas, navy card, white boxes, white swap button, benefits, house-number prompt) is in
+ * home-white-canvas.css and is the same rules for every page that sets data-white-quote on <main>. This file adds
+ * only what a page other than the home page needs: its own photograph in the frame, its own heading and
+ * introduction, the two-way arrow, the links to sister pages and the event buttons. Every rule excludes the home
+ * page by name (:not([data-home-white])), so nothing here can change it.
+ *
+ * Looks only: words, headings, links, prices, routes and restrictions are each page's own. No picture is added,
+ * swapped: each page shows the photograph it already had, or none. A page without one has no frame. First quote step only; later steps keep their design.
+ *
+ * data-page-photo on the hero (HeroSlideshow.tsx) says where the photograph comes from: "own" is the page's
+ * --design3-hero-image (or Derry's --derry-photo), "picture" is its <picture> (the same
+ * airports picture on every device).
+ *
+ * Same layer and !important as home-white-canvas.css; see the note there.
+ * Guarded by scripts/check-white-quote-pages.ts and scripts/check-white-quote-pages-browser.mjs.
+ */
+
+/* Which part of the photograph shows. Most have their subject in the middle; these have it near the top. */
+@layer brand-override {
+  main[data-white-quote]:not([data-home-white]) > .homepage-hero[data-more-photo] {
+    --page-photo-at: center 30% !important;
+  }
+  main.derry-transfer-page[data-white-quote]:not([data-home-white]) > .homepage-hero {
+    --page-photo-at: center 30% !important;
+  }
+}
+
+/* ---------- Phones and tablets (up to 1199.98px) ---------- */
+@media (max-width: 1199.98px) {
+@layer brand-override {
+  /* Heading: the page's own words, wrapped in even lines. Its place name is green, the two-way arrow navy. */
+  [data-mobile-d3] main[data-white-quote]:not([data-home-white]) > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > h1 {
+    white-space: normal !important;
+    text-wrap: balance !important;
+  }
+  [data-mobile-d3] main[data-white-quote]:not([data-home-white]) > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > h1 [data-keep] {
+    display: inline-block !important;
+  }
+  [data-mobile-d3] main[data-white-quote]:not([data-home-white]) > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > h1 [data-hub-subject] {
+    color: #15923e !important;
+    -webkit-text-fill-color: #15923e !important;
+  }
+  [data-mobile-d3] main[data-white-quote]:not([data-home-white]) > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > h1 [data-two-way-arrow] {
+    stroke: #0a2642 !important;
+  }
+  /* Introduction: the page's own sentence; "pretty" avoids a single word on the last line. */
+  [data-mobile-d3] main[data-white-quote]:not([data-home-white]) > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > [data-d3-intro-sub] > [data-d3-intro-lead] {
+    text-wrap: pretty !important;
+  }
+  /* A place name stays on one line where it fits; a longer one folds inside its own box, never off the page. */
+  [data-mobile-d3] main[data-white-quote]:not([data-home-white]) > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > [data-d3-intro-sub] > [data-d3-intro-lead] [data-keep] {
+    display: inline-block !important;
+  }
+  /* The large-photograph pages drew their picture behind the words; it is in the frame now. */
+  [data-mobile-d3] main[data-white-quote]:not([data-home-white]) > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro::before,
+  [data-mobile-d3] main[data-white-quote]:not([data-home-white]) > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro::after {
+    content: none !important;
+    display: none !important;
+  }
+  /* Links to sister pages ("Arriving at Dublin Airport?"), under the benefits. */
+  [data-mobile-d3] main[data-white-quote]:not([data-home-white]) > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > [data-journey-switch] {
+    order: 5 !important;
+    margin: 12px 0 0 !important;
+    padding: 0 5px !important;
+  }
+  [data-mobile-d3] main[data-white-quote]:not([data-home-white]) > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > [data-journey-switch] a {
+    color: #0a2642 !important;
+    -webkit-text-fill-color: #0a2642 !important;
+    text-decoration-color: #15923e !important;
+  }
+
+  /* The photograph, in the same rounded frame as the home page's. A little taller, because these show one
+     building or street rather than a row of terminals. */
+  [data-mobile-d3] main[data-white-quote]:not([data-home-white]) > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])):not([data-page-photo]) .homepage-hero-layout::before {
+    content: none !important;
+    display: none !important;
+  }
+  [data-mobile-d3] main[data-white-quote]:not([data-home-white]) > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside]))[data-page-photo] .homepage-hero-layout::before {
+    min-width: 0 !important;
+    min-height: 0 !important;
+    height: auto !important;
+    aspect-ratio: 5 / 2 !important;
+    margin: 12px 0 !important;
+    border-radius: 12px !important;
+    background: #0b2a47 var(--derry-photo, var(--design3-hero-image)) var(--page-photo-at, center 50%) / cover no-repeat !important;
+  }
+  [data-mobile-d3] main[data-white-quote]:not([data-home-white]) > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside]))[data-page-photo="picture"] .homepage-hero-layout::before {
+    /* The airports picture these pages show on desktop, in its smallest size. (Phones and tablets had a copy with
+       a dark fade painted into its left half, made for sitting behind words.) These pages preload this file for
+       phones: AIRPORTS_FRAMED_PHOTO_PRELOAD, src/lib/homepage-hero-preload.ts. First line: iOS 16. */
+    background: #0b2a47 url("/images/hero/optimized/desktop-belfast-dublin-airports-dusk-960.avif") center 40% / cover no-repeat !important;
+    background: #0b2a47 image-set(url("/images/hero/optimized/desktop-belfast-dublin-airports-dusk-960.avif") type("image/avif"), url("/images/hero/optimized/desktop-belfast-dublin-airports-dusk-960.webp") type("image/webp"), url("/images/hero/optimized/desktop-belfast-dublin-airports-dusk-960.jpg") type("image/jpeg")) center 40% / cover no-repeat !important;
+  }
+  /* No photograph: the card follows the introduction after a clear gap. */
+  [data-mobile-d3] main[data-white-quote]:not([data-home-white]) > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])):not([data-page-photo]) #quote {
+    margin-top: 14px !important;
+  }
+
+  /* Return journeys: the second row's labels ("Return date") stood 2px under the boxes above them. */
+  [data-mobile-d3] main[data-white-quote]:not([data-home-white]) > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-d2="journey"] [data-quote-schedule] > .grid ~ .grid {
+    margin-top: 8px !important;
+  }
+
+  /* "Popular" above the event buttons sits on the navy card. */
+  [data-mobile-d3] main[data-white-quote]:not([data-home-white]) > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-d2="journey"] [data-popular-events-label] {
+    color: #bcd6ee !important;
+    -webkit-text-fill-color: #bcd6ee !important;
+  }
+}
+}
+
+/* ---------- Phones only ---------- */
+@media (max-width: 767.98px) {
+@layer brand-override {
+  [data-mobile-d3] main[data-white-quote]:not([data-home-white]) > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > [data-d3-intro-sub] > [data-d3-intro-lead] {
+    font-size: 0.875rem !important;
+  }
+  /* These pages have other benefits than the home page's four, so the columns are even. */
+  [data-mobile-d3] main[data-white-quote]:not([data-home-white]) > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-d2="journey"] [data-d2-benefits] {
+    grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+  }
+  [data-mobile-d3] main[data-white-quote]:not([data-home-white]) > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-d2="journey"] [data-d2-benefits] > li > span {
+    max-width: none !important;
+    text-wrap: balance !important;
+  }
+}
+}
+
+/* ---------- Tablets only ---------- */
+@media (min-width: 768px) and (max-width: 1199.98px) {
+@layer brand-override {
+  [data-mobile-d3] main[data-white-quote]:not([data-home-white]) > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside]))[data-page-photo] .homepage-hero-layout::before {
+    aspect-ratio: 3 / 1 !important;
+    margin: 18px 0 !important;
+    border-radius: 16px !important;
+  }
+  [data-mobile-d3] main[data-white-quote]:not([data-home-white]) > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])):not([data-page-photo]) #quote {
+    margin-top: 20px !important;
+  }
+}
+}
+
+/* ---------- Desktop (1200px and wider) ---------- */
+@media (min-width: 1200px) {
+@layer brand-override {
+  html:not([data-mobile-d3]) main[data-white-quote]:not([data-home-white]) > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > h1 [data-keep] {
+    display: inline-block !important;
+  }
+  html:not([data-mobile-d3]) main[data-white-quote]:not([data-home-white]) > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > h1 [data-hub-subject] {
+    color: #15923e !important;
+    -webkit-text-fill-color: #15923e !important;
+  }
+  html:not([data-mobile-d3]) main[data-white-quote]:not([data-home-white]) > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > h1 [data-two-way-arrow] {
+    stroke: #0a2642 !important;
+  }
+  html:not([data-mobile-d3]) main[data-white-quote]:not([data-home-white]) > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > [data-journey-switch] a {
+    color: #0a2642 !important;
+    -webkit-text-fill-color: #0a2642 !important;
+    text-decoration-color: #15923e !important;
+  }
+  html:not([data-mobile-d3]) main[data-white-quote]:not([data-home-white]) > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > p {
+    text-wrap: pretty !important;
+  }
+  html:not([data-mobile-d3]) main[data-white-quote]:not([data-home-white]) > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > p [data-keep] {
+    display: inline-block !important;
+  }
+  /* On the smaller card "Drop-off location" touched the pickup box. The bigger card already has this room. */
+  html:not([data-mobile-d3]) main[data-white-quote]:not([data-home-white]) > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])):not([data-desktop-roomy]) #quote > [data-quote-presentation="homepage"] label[for="dropoff"] {
+    margin-top: 6px !important;
+  }
+  html:not([data-mobile-d3]) main[data-white-quote]:not([data-home-white]) > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])):not([data-page-photo]) > .homepage-hero-media {
+    display: none !important;
+  }
+  html:not([data-mobile-d3]) main[data-white-quote]:not([data-home-white]) > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside]))[data-page-photo] > .homepage-hero-media {
+    aspect-ratio: 3 / 1 !important;
+  }
+  html:not([data-mobile-d3]) main[data-white-quote]:not([data-home-white]) > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside]))[data-page-photo="own"] > .homepage-hero-media {
+    background: #0b2a47 var(--derry-photo, var(--design3-hero-image-lg)) var(--page-photo-at, center 50%) / cover no-repeat !important;
+  }
+  html:not([data-mobile-d3]) main[data-white-quote]:not([data-home-white]) > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"] [data-popular-events-label] {
+    color: #bcd6ee !important;
+    -webkit-text-fill-color: #bcd6ee !important;
+  }
+}
+}

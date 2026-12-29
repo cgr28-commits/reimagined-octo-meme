@@ -53,6 +53,42 @@ export function joinKeepParts(parts: readonly KeepPart[]): string {
 }
 
 /**
+ * Place names a line should not end in the middle of ("Belfast International", "Northern Ireland"). Longest
+ * first, so "Belfast City Airport" is one name and not "Belfast City" and a word.
+ */
+const PLACE_NAMES = [
+  "George Best Belfast City Airport",
+  "George Best Belfast City",
+  "Belfast Grand Central Station",
+  "Belfast International Airport",
+  "Belfast Cruise Terminal",
+  "City of Derry Airport",
+  "Belfast City Airport",
+  "Belfast International",
+  "Republic of Ireland",
+  "Northern Ireland",
+  "Dublin Airport",
+  "City of Derry",
+  "Belfast City",
+  "Dublin City",
+  "M1 tolls",
+] as const;
+const PLACE_NAME = new RegExp(`(?<=^|\\s)(?:${PLACE_NAMES.join("|")})[.,;:!?]*(?=\\s|$)`, "g");
+
+/** The place names in a page's own introduction, in reading order, each with its comma or full stop. */
+export function placeNameGroups(text: string): string[] {
+  return text.match(PLACE_NAME) ?? [];
+}
+
+/**
+ * The same for a large heading, where "Belfast International Airport" is too long for one line on a phone: such
+ * a name keeps all but its last word together, so the lines read "Belfast International" and "Airport Taxi".
+ */
+export function headingNameGroups(text: string): string[] {
+  return placeNameGroups(text).map((name) => (name.length > 23 ? name.slice(0, name.lastIndexOf(" ")) : name));
+}
+
+/**
  * Homepage introduction (owner, 29 Dec 2026): a place name is never split between two lines
  * ("Northern" at the end of one, "Ireland and Ireland." on the next), and no line ends on a stray
  * "to", "and" or "across". The sentences themselves are HOMEPAGE_INTRO in HeroSlideshow.tsx and are

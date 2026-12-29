@@ -105,7 +105,7 @@ export default function PopularEventPicker({ initialEvents }: { initialEvents: B
 
   return (
     <div className="mb-3 min-w-0" data-popular-events>
-      <p className="mb-1.5 text-[11px] font-bold uppercase tracking-[0.06em] text-[#071c38]/70">
+      <p data-popular-events-label className="mb-1.5 text-[11px] font-bold uppercase tracking-[0.06em] text-[#071c38]/70">
         Popular
       </p>
       <div
