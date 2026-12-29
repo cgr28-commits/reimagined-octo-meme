@@ -24,6 +24,9 @@ concurrency:
 jobs:
   worker:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash ${{ github.workspace }}/scripts/ci/test-shell.sh {0}
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     steps:
       - uses: actions/checkout@v4
@@ -54,9 +57,15 @@ jobs:
         run: |
           npx tsx scripts/check-owner-quiet-hours.ts
           npx tsx scripts/check-short-notice-hold-before-request.ts
+          npx tsx scripts/check-required-short-notice-card.ts
+          npx tsx scripts/check-strict-short-notice-revision-do.ts
+          npx tsx scripts/check-booking-reservations-do.ts
 
   site:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash ${{ github.workspace }}/scripts/ci/test-shell.sh {0}
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     steps:
       - uses: actions/checkout@v4

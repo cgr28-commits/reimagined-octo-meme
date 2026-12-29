@@ -36,6 +36,7 @@ export type FareRecommendationView = {
       legs: Array<{ leg: string; date: string; time: string; rate: number; normalRate: number; premium: { kind: string; ruleName: string } | null }>;
     }>;
     recommendedFareGbp: number | null;
+    returnDiscount?: { percent: number; savingGbp: number };
     incompleteFare: boolean;
     customerPrice: { gbp: number; differenceGbp: number | null; differencePercent: number | null } | null;
     decisionAllowed: boolean;

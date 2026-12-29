@@ -24,8 +24,9 @@
  * 60-minute default is no longer used: it under-protected long journeys.
  */
 
-import { estimateDurationMinutes, isLongDistanceJourney, occupiedJobsFromPaidBooking, type PaidBookingLikeForJobs } from "./smart-conflict";
+import { estimateDurationMinutes, isAirportPickupJourney, isLongDistanceJourney, occupiedJobsFromPaidBooking, type PaidBookingLikeForJobs } from "./smart-conflict";
 import { parseLondonLocalDateTime } from "./uk-time";
+import { handoverAirport, normalizeHandover, type Handover } from "./same-airport-handover";
 
 export const OWNER_DRIVER = "owner";
 export const OCCUPANCY_DEFAULTS = {
@@ -52,6 +53,8 @@ export type OccupancyClaim = {
   /** The journey time used, and where it came from (see above). */
   journeyMinutes: number;
   durationSource: JourneyDurationSource;
+  /** The journey without the margins, for the same-airport rule. Null: neither end is an airport, or its length is unknown. */
+  handover: Handover | null;
 };
 
 const VEHICLE_KEY: Record<string, string> = { owner: "owner-car", minibus: "seven-seater", executive: "business-class" };
@@ -62,6 +65,16 @@ export function ledgerKey(value: string, fallback: string): string {
   return /^[a-z0-9]/.test(k) ? k : fallback;
 }
 
+/** The journeys of a booking cancelled on their own (the rest of the booking stands). */
+export function cancelledLegsOf(booking: unknown): Set<"outbound" | "return"> {
+  const b = (booking ?? {}) as { cancelledLegs?: unknown; outboundCancelledAt?: unknown; returnCancelledAt?: unknown };
+  const out = new Set<"outbound" | "return">();
+  if (Array.isArray(b.cancelledLegs)) for (const l of b.cancelledLegs) if (l === "outbound" || l === "return") out.add(l);
+  if (typeof b.outboundCancelledAt === "string" && b.outboundCancelledAt.trim()) out.add("outbound");
+  if (typeof b.returnCancelledAt === "string" && b.returnCancelledAt.trim()) out.add("return");
+  return out;
+}
+
 export function occupancyClaimsForBooking(
   booking: PaidBookingLikeForJobs,
   opts: { reference: string; driver?: string | null; returnDriver?: string | null; settings?: Partial<typeof OCCUPANCY_DEFAULTS> } ,
@@ -69,11 +82,18 @@ export function occupancyClaimsForBooking(
   const s = { ...OCCUPANCY_DEFAULTS, ...(opts.settings ?? {}) };
   const jobs = occupiedJobsFromPaidBooking({ ...booking, paymentReference: opts.reference });
   const out: OccupancyClaim[] = [];
+  // One journey of a return cancelled on its own (cancel_leg_partial_refund) no longer needs its time (independent
+  // review, 20 Dec 2026: a one-journey cancellation released neither journey, because the claims were unchanged).
+  const gone = cancelledLegsOf(booking);
   for (const job of jobs) {
+    if (gone.has(job.leg === "return" ? "return" : "outbound")) continue;
     const pickupMs = parseLondonLocalDateTime(job.tripDate, job.tripTime)?.getTime() ?? NaN;
     if (!Number.isFinite(pickupMs)) continue;
     const { journey, source } = journeyTimeFor(job, s);
-    const wait = job.isFromAirport ? s.airportWaitMinutes : 0;
+    // Airport waiting for any collection at a served airport, by flag OR by the pickup address (18 Dec 2026):
+    // owner-quoted bookings carry no airport flag, so a Dublin Airport collection was protected without the
+    // hour the driver may wait for the passenger.
+    const wait = isAirportPickupJourney(job) ? s.airportWaitMinutes : 0;
     const leg = job.leg === "return" ? "return" : "outbound";
     const driverName = leg === "return" ? opts.returnDriver ?? opts.driver : opts.driver;
     out.push({
@@ -85,6 +105,7 @@ export function occupancyClaimsForBooking(
       endMs: pickupMs + (wait + journey + s.safetyMarginMinutes) * 60_000,
       journeyMinutes: journey,
       durationSource: source,
+      handover: source === "unknown" ? null : normalizeHandover({ from: handoverAirport(job.pickupLabel), to: handoverAirport(job.dropoffLabel), pickupMs, endsByMs: pickupMs + (wait + journey) * 60_000 }),
     });
   }
   return out;

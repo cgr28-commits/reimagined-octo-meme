@@ -3,6 +3,7 @@
  * explicit list of approved permissions, one Page only) and its automatic check with an owner alert.
  * Run: npx tsx scripts/check-social-facebook-read.ts   (no network: Meta, the phone notification and the email are stand-ins)
  */
+import { mockOutside } from "./lib/mock-outside";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
@@ -32,6 +33,8 @@ const HOUR = 3_600_000;
 const later = (hours: number) => new Date(NOW.getTime() + hours * HOUR);
 const PAGE = "123456789012";
 const OTHER_PAGE = "555555555555";
+// Meta, unavailable, for the few calls that go through the dashboard route. Never the real one.
+mockOutside({ "graph.facebook.com": () => new Response("", { status: 503 }) });
 const TOKEN = "EAAB-page-key-that-must-never-leak-0123456789";
 const APP = FACEBOOK_APP_ID; // the one approved app, fixed in code
 const OLD_APP = "1022042750661939"; // the app used in the earlier connection test

@@ -247,7 +247,7 @@ check("Belfast to Dublin hotel return: group shares the checkout total with the 
   const expected = Math.round((273 * 2 * 0.95 + tolls.outboundGbp + tolls.returnGbp) * 100) / 100;
   assert.equal(r.amount, expected);
   assert.equal(checkoutAmount(r), roundCustomerPayableGbp(r.amount));
-  assert.equal(eventFareShareLabel(checkoutAmount(r), { eventTransfer: true, passengers: 4 }), "£134.75 each for 4 sharing");
+  assert.equal(eventFareShareLabel(checkoutAmount(r), { eventTransfer: true, passengers: 4 }), "£134.75 each for your group of 4");
 });
 
 check("Return Dublin Airport: 5% off journey only, DUB fixed costs undiscounted", () => {

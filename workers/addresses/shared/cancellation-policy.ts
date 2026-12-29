@@ -4,6 +4,8 @@
  * Refund processing is unchanged — this module is display wording only.
  */
 
+import { RACE_DAY_WAITING_TERMS } from "./race-day-waiting";
+
 export const CANCELLATION_POLICY_PATH = "/cancellation/";
 
 export const COMPACT_CANCELLATION_REASSURANCE = "100% Refund — Cancel 24+ Hours Before Pickup";
@@ -101,6 +103,10 @@ export const CANCELLATION_POLICY_SECTIONS = [
       "A customer leaving the airport or another pickup location without contacting us may also be treated as a no-show where this prevents the journey from being provided.",
       "A no-show is non-refundable.",
     ],
+  },
+  {
+    title: "Down Royal, Boxing Day 2026: strict 10-minute waiting policy",
+    content: [...RACE_DAY_WAITING_TERMS],
   },
   {
     title: "Significant flight delays",

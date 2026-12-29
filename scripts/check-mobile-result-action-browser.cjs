@@ -148,19 +148,19 @@ async function main() {
     await page.locator('[data-quote-result-art]').waitFor({ state: 'visible', timeout: 10000 });
     assert.equal(await page.locator('[data-quote-result-art]').isVisible(), true);
     assert.equal(await page.locator('[data-quote-result-capacity]').isVisible(), false);
-    for (const name of ['View route', 'Email my quote', 'Start over']) assert.ok(await page.getByRole('button', { name, exact: true }).isVisible());
+    for (const name of ['View route', 'Save my quote', 'Start over']) assert.ok(await (name === 'Save my quote' ? page.locator('[data-quote-save]') : page.getByRole('button', { name, exact: true })).isVisible());
     assert.ok(await page.getByRole('button', { name: 'Need help? WhatsApp us', exact: true }).isVisible());
     const manual = /REQUEST QUOTE/.test(m.label);
     // Request-quote CTAs must not be saveable as confirmed fares (priced BOOK THIS TRANSFER can).
     assert.equal(await page.locator('[data-quote-save]').isDisabled(), manual, 'Unpriced requests cannot be saved as confirmed fares');
     const popups = [
      ['View route', 'dialog', 'View route'],
-     ...(!manual ? [['Email my quote', 'dialog', 'Send Me My Quote']] : []),
+     ...(!manual ? [['Save my quote', 'dialog', 'Send Me My Quote']] : []),
      ['Start over', 'alertdialog', 'Need a quote for a different journey?'],
      ['Need help? WhatsApp us', 'dialog', 'WhatsApp'],
     ];
     for (const [buttonName, role, title] of popups.filter(([name]) => !firstTap || name === firstTap)) {
-     const control = page.getByRole('button', { name: buttonName, exact: true });
+     const control = buttonName === 'Save my quote' ? page.locator('[data-quote-save]') : page.getByRole('button', { name: buttonName, exact: true });
      // A fresh journey for each first-tap case: do not use locator.click(),
      // scrollIntoViewIfNeeded(), wheel or swipe before this coordinate tap.
      if (!firstTap) await control.scrollIntoViewIfNeeded();
@@ -190,7 +190,7 @@ async function main() {
      assert.ok(panel.y >= 0 && panel.y + panel.height <= height + 1, 'Popup must stay in the current viewport');
      assert.ok(Math.abs(await page.locator('[data-quote-result-actions]').evaluate(el => el.getBoundingClientRect().top) - before.actionTop) <= 2, 'Opening a popup must not move the buttons behind it');
      if (buttonName === 'View route') await dialog.locator('.leaflet-container').waitFor();
-     if (buttonName === 'Email my quote') await dialog.getByRole('textbox', { name: 'Email address', exact: true }).fill('preview@example.com');
+     if (buttonName === 'Save my quote') await dialog.getByRole('textbox', { name: 'Email address', exact: true }).fill('preview@example.com');
      if (buttonName === 'Need help? WhatsApp us') assert.match(await dialog.getByRole('link', { name: 'Need help? WhatsApp us', exact: true }).getAttribute('href'), /wa\.me\//);
      await page.screenshot({ path: path.join(root, `test-results/mobile-result/${engine}-${width}-${height}-${vehicle.split(' ')[0]}-${buttonName.split(' ')[0]}-popup.png`) });
      await dialog.getByRole('button', { name: 'Close', exact: true }).click();
@@ -221,9 +221,23 @@ async function main() {
    const bar = page.getByRole('region', { name: 'Selected vehicle and continue' });
    const price = bar.locator('[data-d2-sticky-price] strong');
    await bar.waitFor();
+   // Steady bar (owner, 25 Dec 2026: "can we make it less jumpy"): its height and the booking control's
+   // box are read on every frame while the customer moves between priced and request-only vehicles.
+   await page.evaluate(() => {
+    window.testBarFrames = []; window.testBarVehicle = '';
+    const sample = () => {
+     if (!window.testBarFrames) return;
+     const bar = document.querySelector('[data-d2-sticky]'), action = bar?.querySelector('#quote-book-now-button');
+     const b = bar?.getBoundingClientRect(), a = action?.getBoundingClientRect();
+     window.testBarFrames.push({ vehicle: window.testBarVehicle, bar: b ? Math.round(b.height) : 0, action: a ? [a.left, a.top, a.width, a.height].map(Math.round).join() : 'missing' });
+     requestAnimationFrame(sample);
+    };
+    requestAnimationFrame(sample);
+   });
    for (const [category, expectedPrice, label] of [
     ['saloon', '£50', 'Saloon'], ['executive', 'On request', 'Business Class'], ['estate', '£50', 'Estate'],
    ]) {
+    await page.evaluate(vehicle => { window.testBarVehicle = vehicle; }, category);
     await page.locator(`[data-vehicle-category="${category}"]`).tap();
     await bar.getByText(expectedPrice, { exact: true }).waitFor();
     assert.match(await bar.locator('[data-d2-sticky-label]').innerText(), new RegExp(label, 'i'));
@@ -237,7 +251,17 @@ async function main() {
      return box.top >= 0 && box.bottom <= innerHeight && el.contains(hit);
     });
     assert.ok(accessible, `${width}px: floating booking control must stay visible and accept touch`);
+    // A request-only vehicle has no price to explain or to save: neither control is offered for it.
+    assert.equal(await bar.getByRole('button', { name: 'Price details' }).isVisible(), category !== 'executive', 'Price details is offered for priced vehicles only');
+    // The bar is read on at least two drawn frames with this vehicle showing, however slowly the browser draws.
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
    }
+   const frames = await page.evaluate(() => { const frames = window.testBarFrames; window.testBarFrames = null; return frames; });
+   const seen = key => [...new Set(frames.map(frame => frame[key]))];
+   assert.deepEqual(seen('vehicle').filter(Boolean).sort(), ['estate', 'executive', 'saloon'], `${width}px: the floating bar was not watched for every vehicle (${frames.length} frames: ${JSON.stringify(seen('vehicle'))})`);
+   assert.deepEqual(seen('bar').length, 1, `${width}px: the floating bar changed height while vehicles were changed: ${JSON.stringify(seen('bar'))}`);
+   assert.deepEqual(seen('action').length, 1, `${width}px: the booking control moved or changed size while vehicles were changed: ${JSON.stringify(seen('action'))}`);
+   console.log(`OK ${engine} ${width}px: floating bar steady over ${frames.length} frames ` + JSON.stringify({ bar: seen('bar')[0], action: seen('action')[0] }));
    await bar.getByRole('button', { name: 'Price details' }).tap();
    const sheet = page.getByRole('dialog', { name: 'Price details' });
    await sheet.getByText('Total', { exact: true }).waitFor();
@@ -253,7 +277,7 @@ async function main() {
   }
   // Each action must work as the FIRST touch after the automatic reveal.
   // Larger iPhone viewport fits the unchanged stacked list and action row.
-  for (const firstTap of ['View route', 'Email my quote', 'Start over', 'Need help? WhatsApp us']) {
+  for (const firstTap of ['View route', 'Save my quote', 'Start over', 'Need help? WhatsApp us']) {
    await quote(430, 932, { firstTap });
   }
   for (const [width, height] of [[320, 568], [360, 740], [375, 667], [390, 844], [430, 932]]) await quote(width, height, { bars: 100 });

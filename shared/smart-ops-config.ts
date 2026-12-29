@@ -4,6 +4,8 @@
  * Smart Return, corridor matching and backup capacity stay OFF. Shadow stays ON.
  */
 
+import { DEFAULT_SAME_AIRPORT_GAP_MINUTES, normalizeSameAirportGap, type SameAirportGapMinutes } from "./same-airport-handover";
+
 export const SMART_OPS_REASON = {
   AVAILABLE_NO_CONFLICT: "AVAILABLE_NO_CONFLICT",
   BLOCKED_OWNER_AVAILABILITY: "BLOCKED_OWNER_AVAILABILITY",
@@ -72,6 +74,11 @@ export type SmartOpsBuffers = {
   /** Gap required between one booking finishing and the next starting. */
   minTurnaroundMinutes: 5 | 10 | 15 | 20;
   /**
+   * One job ends at the airport the next customer is collected from: the only gap needed, from drop-off to the next
+   * landing, in place of the buffers above (shared/same-airport-handover.ts; owner, 23 Dec 2026).
+   */
+  sameAirportGapMinutes: SameAirportGapMinutes;
+  /**
    * Extra minutes after a personal unavailable period. Default 0 — a block
    * ending at 15:00 does not automatically reject a 15:00 pickup.
    */
@@ -139,6 +146,7 @@ export const DEFAULT_SMART_OPS_CONFIG: SmartOpsConfig = {
     longDistanceBufferMinutes: 45,
     airportPickupBufferMinutes: 30,
     minTurnaroundMinutes: 10,
+    sameAirportGapMinutes: DEFAULT_SAME_AIRPORT_GAP_MINUTES,
     postPersonalBlockTurnaroundMinutes: 0,
   },
   alternatives: {
@@ -206,6 +214,7 @@ export function normalizeSmartOpsConfig(raw: unknown): SmartOpsConfig {
       longDistanceBufferMinutes: asBuffer(buffers.longDistanceBufferMinutes, [30, 45, 60], 45),
       airportPickupBufferMinutes: clampNumber(buffers.airportPickupBufferMinutes, 30, 10, 90),
       minTurnaroundMinutes: asBuffer(buffers.minTurnaroundMinutes, [5, 10, 15, 20], 10),
+      sameAirportGapMinutes: normalizeSameAirportGap(buffers.sameAirportGapMinutes),
       postPersonalBlockTurnaroundMinutes: clampNumber(
         buffers.postPersonalBlockTurnaroundMinutes,
         0,

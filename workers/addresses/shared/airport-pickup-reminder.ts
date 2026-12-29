@@ -8,6 +8,11 @@ import { belfastCityMapHtml, belfastCityMapText } from "./belfast-city-airport-m
  * Belfast Express and Free are never mixed. Dublin uses the paid pickup
  * copy for the known terminal and has no free Long Stay option.
  *
+ * Owner, 25 Dec 2026: "All collections now are from the paid locations not long stay". While the
+ * owner's switch "Always include Belfast airport access charges" is on, a Belfast pickup booked
+ * earlier with the free option is sent to the paid pickup area: the directions, option line,
+ * "when you are ready" wording and map of a Terminal Access pickup (resolveReminderCollectionAccess).
+ *
  * Delivery is the existing Resend email cron. This module does not send
  * anything and does not open WhatsApp or SMS.
  */
@@ -33,6 +38,7 @@ import {
   resolveAirportAccessOption,
 } from "./express-drop-off";
 import { getServedAirport, matchServedAirportCode } from "./served-airports";
+import { belfastCollectionOption } from "./terminal-access-config";
 import { parseLondonLocalDateTime, UK_TIME_ZONE } from "./uk-time";
 
 /** About four hours before the booked airport pickup. Not the flight arrival time. */
@@ -117,6 +123,12 @@ export type AirportPickupReminderInput = {
   assignedDriverMobile?: string | null;
   /** Short customer reference (MAT-####). Payment and checkout ids are not used. */
   customerReference?: string | null;
+  /**
+   * The owner's switch "Always include Belfast airport access charges" as it stands when the
+   * message is built. On: a Belfast pickup booked with the free option is collected from the paid
+   * pickup area. Left out: the stored option stands.
+   */
+  terminalAccessAlwaysIncluded?: boolean | null;
 };
 
 export type AirportPickupReminderSkipReason =
@@ -305,6 +317,19 @@ export function resolveReminderAirportAccess(
   });
 }
 
+/**
+ * Where this leg is collected: what the directions, the option line, the "when you are ready"
+ * wording and the map go by. It is the stored option, except that a free Belfast pickup is
+ * collected from the paid pickup area while the owner's switch is on (belfastCollectionOption).
+ * resolveReminderAirportAccess stays the stored fact, for anything that asks what was booked.
+ */
+export function resolveReminderCollectionAccess(
+  input: AirportPickupReminderInput,
+  airport: ReminderAirportCode,
+): CompanyVoiceAirportAccessOption | null {
+  return belfastCollectionOption(resolveReminderAirportAccess(input, airport), input.terminalAccessAlwaysIncluded);
+}
+
 function dublinTerminalForLeg(input: AirportPickupReminderInput) {
   const raw =
     reminderLeg(input) === "return"
@@ -329,7 +354,7 @@ export function buildAirportPickupReminderDirections(
     return "After collecting your baggage, please wait in Arrivals for your driver.";
   }
 
-  const access = resolveReminderAirportAccess(input, airport);
+  const access = resolveReminderCollectionAccess(input, airport);
   if (access === "meet-greet") {
     return adaptDirections(
       buildAirportPickupInstruction({
@@ -389,7 +414,7 @@ function collectionOptionLabel(
   airport: ReminderAirportCode,
   input: AirportPickupReminderInput,
 ): string | null {
-  const access = resolveReminderAirportAccess(input, airport);
+  const access = resolveReminderCollectionAccess(input, airport);
   if (airport === "DUB") return dublinPaidMeetGreet(input) ? "Meet & Greet" : "Meet in Arrivals";
   if (access === "meet-greet") return "Meet & Greet";
   if (access === "express") return "Express Pickup Included";
@@ -409,7 +434,7 @@ export function buildAirportPickupReminderMessage(
   const airportName = getServedAirport(airport)?.name ?? airport;
   const pickupTime = formatCollectionClock(String(input.tripTime ?? "").trim());
   const option = collectionOptionLabel(airport, input);
-  const belfastExpress = (airport === "BFS" || airport === "BHD") && resolveReminderAirportAccess(input, airport) === "express";
+  const belfastExpress = (airport === "BFS" || airport === "BHD") && resolveReminderCollectionAccess(input, airport) === "express";
   const expressMeetingPoint = airport === "BHD" ? "Express Pick-Up & Drop-Off area" : "Drop-Off Zone";
   const whatsAppHref = airportPickupWhatsAppHref(input);
   const meetGreet =
@@ -521,9 +546,10 @@ export function evaluateAirportPickupReminder(
   // The Belfast maps mark the paid Express area, so free Long Stay and Meet & Greet
   // customers get written directions only rather than a map pointing at the wrong
   // place. Dublin customers are met in Arrivals, so no map.
+  // A free pickup collected from the paid area (owner's switch on) is going where the map points.
   // A built message implies a recognised airport.
   const airport = reminderAirport(input)!;
-  const showMap = airport !== "DUB" && resolveReminderAirportAccess(input, airport) === "express";
+  const showMap = airport !== "DUB" && resolveReminderCollectionAccess(input, airport) === "express";
   const mapText = showMap
     ? belfastCityMapText({ pickupLabel: input.pickupLabel }) + belfastInternationalMapText(input)
     : "";

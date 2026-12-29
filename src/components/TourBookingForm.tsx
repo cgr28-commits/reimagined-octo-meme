@@ -71,6 +71,7 @@ export default function TourBookingForm({
   const [travelDate, setTravelDate] = useState("");
   const [groupSize, setGroupSize] = useState(2);
   const [pickupLocation, setPickupLocation] = useState("");
+  const [dropoffLocation, setDropoffLocation] = useState("");
   const [notes, setNotes] = useState("");
   const [showPreview, setShowPreview] = useState(false);
   const [submitted, setSubmitted] = useState(false);
@@ -116,7 +117,8 @@ export default function TourBookingForm({
       travelDate,
       groupSize,
       pickupLocation: pickupLocation.trim(),
-      notes: notes.trim(),
+      // The finish travels at the front of the notes, so the request email and WhatsApp message carry it without a format change.
+      notes: [dropoffLocation.trim() ? `Finish at: ${dropoffLocation.trim()}.` : "", notes.trim()].filter(Boolean).join(" "),
     };
   }
 
@@ -415,7 +417,27 @@ export default function TourBookingForm({
               setEnquirySent(false);
               setBookingReference("");
             }}
-            placeholder="Hotel, address, or cruise terminal"
+            placeholder="Hotel, address, airport or cruise terminal"
+            className={inputClassName}
+          />
+        </div>
+
+        <div>
+          <label htmlFor={`tour-dropoff-${id ?? "form"}`} className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-white/50">
+            Finish somewhere different? <span className="normal-case text-white/35">(optional)</span>
+          </label>
+          <input
+            id={`tour-dropoff-${id ?? "form"}`}
+            type="text"
+            maxLength={200}
+            value={dropoffLocation}
+            onChange={(e) => {
+              setDropoffLocation(e.target.value);
+              setShowPreview(false);
+              setEnquirySent(false);
+              setBookingReference("");
+            }}
+            placeholder="Leave blank to return to your pickup"
             className={inputClassName}
           />
         </div>
@@ -434,7 +456,7 @@ export default function TourBookingForm({
               setEnquirySent(false);
               setBookingReference("");
             }}
-            placeholder="Any special requests or places you'd like to visit"
+            placeholder="Places you'd like to visit, flight number and time, or special requests"
             className={`${inputClassName} resize-y`}
           />
         </div>
@@ -459,6 +481,7 @@ export default function TourBookingForm({
               <PreviewRow label="Preferred date" value={travelDate} />
               <PreviewRow label="Group size" value={String(groupSize)} />
               <PreviewRow label="Pickup" value={pickupLocation.trim()} />
+              <PreviewRow label="Finish" value={dropoffLocation.trim() || "Same as pickup"} />
               {notes.trim() && <PreviewRow label="Notes" value={notes.trim()} />}
             </dl>
           </div>

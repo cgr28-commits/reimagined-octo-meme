@@ -490,8 +490,10 @@ async function main() {
 
   // ── Isolation: Smart Journey cannot touch prices, quotes, bookings, payments or messages ──
   {
-    const files = ["shared/smart-journey-core.ts", "shared/smart-journey-diary.ts", "shared/smart-journey-match.ts", "shared/smart-journey-records.ts"];
-    const allowed = new Set(["./served-airports", "./uk-time", "./smart-journey-core", "./smart-journey-diary", "./smart-journey-match"]);
+    const files = ["shared/smart-journey-core.ts", "shared/smart-journey-diary.ts", "shared/smart-journey-match.ts", "shared/smart-journey-records.ts", "shared/same-airport-handover.ts"];
+    const allowed = new Set(["./served-airports", "./uk-time", "./smart-journey-core", "./smart-journey-diary", "./smart-journey-match",
+      // The same-airport gap (23 Dec 2026): a pure rule, no storage or network (checked below with the others).
+      "./same-airport-handover"]);
     for (const f of files) {
       const src = readFileSync(f, "utf8");
       for (const m of src.matchAll(/from\s+"([^"]+)"/g)) assert.ok(allowed.has(m[1]), `${f} imports ${m[1]}`);
@@ -510,13 +512,23 @@ async function main() {
         ...dashboardTypeUsers,
         "workers/addresses/src/index.ts",
         "workers/addresses/src/smart-journey-handlers.ts",
+        // Dublin positioning: the public availability gate reads the existing owner travel
+        // choice and confirmed diary context; it does not calculate a fare or modify Smart Journey.
+        "workers/addresses/src/smart-ops-handlers.ts",
         // Stage 2c: the optional customer offer (off unless switched on), the shared reservations'
         // manual-journey protection, and their owner activation route.
         "workers/addresses/src/smart-journey-offers.ts",
         "workers/addresses/src/booking-reservations-wiring.ts",
         "workers/addresses/src/reservations-activation-handlers.ts",
+        // 17 Dec 2026: the customer-offer road-route budget (remembered routes, time limits). Offer path only.
+        "workers/addresses/src/smart-journey-route-budget.ts",
+        // 22 Dec 2026 (owner approval): the Down Royal instant booking reads the owner's one diary. Reads only: no Smart Journey fare.
+        "workers/addresses/src/event-instant-booking.ts",
+        // 18 Dec 2026: the owner's journeys are kept in the reservation ledger (one writer), with their rules.
+        "workers/addresses/src/booking-reservations-do.ts",
+        "shared/manual-journeys-store.ts",
       ].sort(),
-      "only the owner routes, the Stage 2c offer and reservation modules (and the dashboard's types) use Smart Journey; no website page, quote or payment code does",
+      "only the owner routes, existing Stage 2c/reservation/read-only positioning modules (and dashboard types) use Smart Journey; no website page directly imports the engine",
     );
     for (const f of dashboardTypeUsers) {
       const src = readFileSync(f, "utf8");

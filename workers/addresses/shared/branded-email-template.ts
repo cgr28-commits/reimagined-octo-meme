@@ -98,6 +98,11 @@ export type BrandedEmailSpec = {
    */
   sectionsAfterButton?: Array<{ title: string; paragraphs: string[] }>;
   secondaryLink?: { label: string; url: string };
+  /**
+   * "Save our details" box (owner, 20 Dec 2026): a heading, a sentence and a navy button that opens
+   * the TAP contact card. Shown where `secondaryLink` would be; used by the booking confirmations.
+   */
+  saveContact?: { heading: string; text: string; label: string; url: string };
   showPaymentBadges?: boolean;
   closingParagraphs?: string[];
   /** Marketing emails must carry an unsubscribe link. */
@@ -300,6 +305,13 @@ export function renderBrandedEmail(spec: BrandedEmailSpec): RenderedBrandedEmail
   const secondary = s.secondaryLink
     ? `<p style="margin:0 0 ${s.compactSans ? 12 : 18}px;${s.compactSans ? "text-align:center;" : ""}font:${s.compactSans ? 13 : 14}px/1.5 ${SANS};"><a href="${escapeEmailHtml(safeUrl(s.secondaryLink.url))}" style="color:${GREEN_TEXT};font-weight:700;text-decoration:underline;">${escapeEmailHtml(s.secondaryLink.label)}</a></p>`
     : "";
+  const saveContact = s.saveContact
+    ? `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:${SOFT};border-radius:14px;margin:4px 0 20px;border-left:4px solid ${BRAND_EMERALD};" bgcolor="${SOFT}"><tr><td style="padding:16px 18px;">` +
+      `<p style="margin:0 0 6px;font:700 17px/1.3 ${SANS};color:${INK};${WRAP}">${escapeEmailHtml(s.saveContact.heading)}</p>` +
+      `<p style="margin:0 0 14px;font:14px/1.6 ${SANS};color:${INK};${WRAP}">${escapeEmailHtml(s.saveContact.text)}</p>` +
+      `<table role="presentation" cellspacing="0" cellpadding="0"><tr><td style="${NAVY_FIXED}border-radius:12px;" bgcolor="${BRAND_NAVY}"><a href="${escapeEmailHtml(safeUrl(s.saveContact.url))}" style="display:inline-block;padding:13px 22px;font:700 15px/1.2 ${SANS};color:${BRAND_WHITE};-webkit-text-fill-color:${BRAND_WHITE};text-decoration:none;">${escapeEmailHtml(s.saveContact.label)}</a></td></tr></table>` +
+      `</td></tr></table>`
+    : "";
   const badges = s.showPaymentBadges
     ? `<p style="margin:0 0 16px;"><img src="${BRAND_PAYMENT_BADGES_URL}" alt="Visa, Mastercard, American Express, Apple Pay, Google Pay" width="240" style="display:block;width:240px;max-width:100%;height:auto;border:0;"></p>`
     : "";
@@ -318,7 +330,7 @@ export function renderBrandedEmail(spec: BrandedEmailSpec): RenderedBrandedEmail
 <a href="${BRAND_WEBSITE_URL}/" style="text-decoration:none;display:block;"><img src="${BRAND_HEADER_IMAGE_URL}" alt="My Airport Taxi NI" width="600" style="display:block;width:100%;max-width:600px;height:auto;margin:0 auto;border:0;color:${BRAND_WHITE};font:700 16px ${SANS};"></a></td></tr>
 <tr><td class="pad" style="padding:${s.compactSans ? "22px 28px 6px" : "30px 36px 8px"};">
 ${s.compactSans ? compactHeadHtml(s) : defaultHeadHtml(s)}
-${status}${s.paragraphs.map(s.compactSans ? paraCompact : para).join("")}${journeys}${summary}${payment}${sections}${note}${button}${afterButton}${secondary}${badges}${s.compactSans ? compactClosingHtml(s.closingParagraphs ?? []) : (s.closingParagraphs ?? []).map(para).join("")}
+${status}${s.paragraphs.map(s.compactSans ? paraCompact : para).join("")}${journeys}${summary}${payment}${sections}${note}${button}${afterButton}${secondary}${saveContact}${badges}${s.compactSans ? compactClosingHtml(s.closingParagraphs ?? []) : (s.closingParagraphs ?? []).map(para).join("")}
 ${s.compactSans ? compactPanelFooterHtml(s) : ""}${s.compactSans ? "" : s.omitSignoff ? `<div style="height:${s.compactSans ? 6 : 18}px;line-height:${s.compactSans ? 6 : 18}px;font-size:0;">&nbsp;</div>` : `<p style="margin:8px 0 26px;font:15px/1.6 ${SANS};color:${INK};">Kind regards,<br><strong>My Airport Taxi NI</strong></p>`}
 </td></tr>
 ${s.compactSans ? "" : `<tr><td align="center" style="background:${BRAND_NAVY};padding:24px 24px 26px;" bgcolor="${BRAND_NAVY}">
@@ -350,6 +362,7 @@ WhatsApp <a href="${WHATSAPP_HREF}" style="color:${BRAND_EMERALD};text-decoratio
   if (s.button) lines.push(textLink(s.button.label, s.button.url), "");
   for (const sec of s.sectionsAfterButton ?? []) lines.push(sec.title, ...sec.paragraphs, "");
   if (s.secondaryLink) lines.push(textLink(s.secondaryLink.label, s.secondaryLink.url), "");
+  if (s.saveContact) lines.push(s.saveContact.heading, s.saveContact.text, textLink(s.saveContact.label, s.saveContact.url), "");
   for (const p of s.closingParagraphs ?? []) lines.push(p, "");
   if (!s.omitSignoff) lines.push("Kind regards,");
   lines.push("My Airport Taxi NI", BRAND_WEBSITE_LABEL);

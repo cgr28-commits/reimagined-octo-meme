@@ -1,3 +1,6 @@
+import type { ReactNode } from "react";
+import RaceSevenSeaterNote from "@/components/RaceSevenSeaterNote";
+import { isInstantEventId } from "@/lib/event-instant-api";
 import Logo from "@/components/Logo";
 import EventTourRequestClient from "@/components/EventTourRequestClient";
 import { tourHeroSrc } from "@/lib/event-tours-public";
@@ -21,7 +24,7 @@ export function formatDateRange(dates: string[]): string {
 
 const heroText = (opacity = 1) => ({ color: `rgba(255,255,255,${opacity})`, WebkitTextFillColor: `rgba(255,255,255,${opacity})` });
 
-function Benefit({ title, note }: { title: string; note?: string }) {
+function Benefit({ title, note }: { title: string; note?: ReactNode }) {
   return (
     <li className="flex items-start gap-3">
       <span aria-hidden="true" className="mt-1 h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: EMERALD }} />
@@ -38,6 +41,9 @@ export default function EventTourPageView({ tour, published, heroOverride }: { t
   const hero = heroOverride ?? tourHeroSrc(tour);
   const total = tourConcertCount(tour);
   const race = isRaceDayTour(tour);
+  const eventId = `tour-${tour.id}-${groups[0]?.dates[0]?.id ?? ""}`;
+  /** Priced and paid online (off by default): only wording that would no longer be true changes. */
+  const instant = isInstantEventId(eventId);
   return (
     <div data-event-tour-page={tour.id} data-tour-published={published ? "1" : "0"} data-tour-updated={tour.updatedAt}>
       {!published ? (
@@ -81,17 +87,17 @@ export default function EventTourPageView({ tour, published, heroOverride }: { t
               <p className="max-w-3xl text-base leading-relaxed lg:col-start-1 lg:row-start-2" style={heroText(0.85)}>{tour.seo.intro}</p>
               <div className="lg:col-start-2 lg:row-start-2">
                 <a href="#request" data-tour-cta className="inline-flex min-h-14 w-full items-center justify-center whitespace-nowrap rounded-full px-6 text-center text-base font-extrabold shadow-lg sm:w-auto sm:px-8 sm:text-lg" style={{ background: EMERALD, color: NAVY, WebkitTextFillColor: NAVY }}>
-                  Request My Race Day Quote
+                  {instant ? "Get My Race Day Price" : "Request My Race Day Quote"}
                 </a>
-                <p className="mt-2 text-xs" style={heroText(0.7)}>Price agreed in advance. No payment to request.</p>
+                <p className="mt-2 text-xs" style={heroText(0.7)}>{instant ? "Fixed price. Book and pay online." : "Price agreed in advance. No payment to request."}</p>
               </div>
             </div>
           </div>
         <ul className="grid gap-4 px-6 py-6 sm:grid-cols-2 lg:grid-cols-4" style={{ background: "#051428", borderTop: `4px solid ${EMERALD}` }} data-tour-benefits>
           <Benefit title="Pre-booked outward and return" note="There, back or both, your choice" />
           <Benefit title="Return collection arranged" note="Set for after the last race" />
-          <Benefit title="Price agreed in advance" note="Personal quote before you travel" />
-          <Benefit title="7-seater group transport" note="Subject to availability" />
+          <Benefit title="Price agreed in advance" note={instant ? "Fixed before you book" : "Personal quote before you travel"} />
+          <Benefit title="7-seater group transport" note={instant ? <RaceSevenSeaterNote eventId={eventId} /> : "Subject to availability"} />
         </ul>
         </section>
       ) : (
@@ -141,7 +147,7 @@ export default function EventTourPageView({ tour, published, heroOverride }: { t
         </p>
       ) : (
         <p className="mt-3 text-xs text-slate-600" data-tour-disclaimer>
-          Independent private transport. We are not affiliated with, endorsed by or connected to the racecourse, the organisers or any ticket seller, and we do not sell tickets. The artwork is an illustration. All journeys are subject to availability and our approval of the price.
+          Independent private transport. We are not affiliated with, endorsed by or connected to the racecourse, the organisers or any ticket seller, and we do not sell tickets. The artwork is an illustration. {instant ? "All journeys are subject to availability." : "All journeys are subject to availability and our approval of the price."}
         </p>
       )}
 
@@ -166,7 +172,7 @@ export default function EventTourPageView({ tour, published, heroOverride }: { t
         </div>
       </section>
 
-      <section id="request" className="mt-14 max-w-3xl scroll-mt-24" aria-label="Request a personalised quote">
+      <section id="request" className="mt-14 max-w-3xl scroll-mt-24" aria-label={instant ? "Get your price and book" : "Request a personalised quote"}>
         <EventTourRequestClient tour={tour} />
       </section>
 

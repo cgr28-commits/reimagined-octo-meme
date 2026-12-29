@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import Link from "@/components/PageLink";
 import QuoteNavLink from "./QuoteNavLink";
 import { SITE } from "@/lib/data";
 import { useIsMobileDevice } from "@/lib/device";

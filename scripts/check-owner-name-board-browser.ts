@@ -517,6 +517,8 @@ async function main() {
       // the editor's state reaches localStorage).
       await page.waitForFunction((want) => (localStorage.getItem("matni-name-board-v1") || "").includes(want), PRIVATE_NAME, { timeout: 5_000 });
       await page.reload();
+      // The panel fills the name just after the page's load event, so wait for it (it must appear within 5 seconds).
+      await page.waitForFunction((want) => document.querySelector("textarea")?.value === want, PRIVATE_NAME, { timeout: 5_000 }).catch(() => {});
       assert.equal(await page.getByLabel("Passenger name").inputValue(), PRIVATE_NAME, "last name restored on this device");
       const storage = await page.evaluate(() => ({
         local: Object.fromEntries(Object.keys(localStorage).map((k) => [k, localStorage.getItem(k)])),

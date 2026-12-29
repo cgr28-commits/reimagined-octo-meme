@@ -26,6 +26,7 @@ import { createTrackingJobForPaidBooking } from "./tracking-handlers";
 import { attachCalendarEventIdToTrackingJob, findTrackingJobsByPaymentReference, saveTrackingJob } from "./tracking-store";
 import { logBespokeBookingCalendar } from "./bespoke-calendar";
 import { claimCalendarStep, finishCalendarStep, type BespokePaymentEnv } from "./bespoke-payment";
+import { protectPaidJourneys } from "./booking-reservations-wiring";
 import type { BespokeReadyEnv } from "./bespoke-quote-handlers";
 
 const KIND_LABELS: Record<GolfJourney["kind"], string> = {
@@ -261,12 +262,18 @@ export async function createGolfBookingRecords(
   }
 
   // 3. Every journey must have its job before the booking can be confirmed.
+  const savedJourneys: PaidBookingRecord[] = [];
   for (const journey of journeys) {
     const ref = golfJourneyReference(master, journey.number);
     const jobs = await findTrackingJobsByPaymentReference(store, ref);
     const saved = await getPaidBookingRecord(store, ref);
     if (jobs.length === 0 || !saved) throw new Error(`golf journey ${journey.number} job missing`);
+    savedJourneys.push(saved);
   }
+
+  // 4. Booking protection (owner decision, 18 Dec 2026): every journey holds the owner's time from the moment it
+  // is saved, online or "Paid another way". Test golf bookings never hold real time. Never throws or blocks.
+  if (!g.isTest) await protectPaidJourneys(env as never, savedJourneys as never).catch(() => null);
 
   return {
     bookingReference: masterLabel,

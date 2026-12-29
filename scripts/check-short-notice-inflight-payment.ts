@@ -6,6 +6,7 @@
 
 import { parseLondonLocalDateTime } from "../shared/uk-time";
 import assert from "node:assert/strict";
+import { mockOutside } from "./lib/mock-outside";
 import fs from "node:fs";
 import path from "node:path";
 import { computeShortNoticePaymentExpiryIso } from "../shared/booking-notice";
@@ -31,6 +32,9 @@ import {
   getBookingSettings,
   updateCustomerPaymentWindowMinutes,
 } from "../workers/addresses/src/booking-settings-store";
+
+// The backup email service, answering as it does without an account: nothing is sent.
+mockOutside({ "api.mailchannels.net": () => new Response("Authorization Required", { status: 401 }) });
 
 const root = path.resolve(import.meta.dirname, "..");
 

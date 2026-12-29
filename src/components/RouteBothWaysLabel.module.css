@@ -1,0 +1,23 @@
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45em;
+  margin-right: 0.15em;
+  padding: 0.3em 0.8em;
+  border-radius: 999px;
+  background: #071c38;
+  color: #2fbf4a;
+  -webkit-text-fill-color: #2fbf4a;
+  white-space: nowrap;
+}
+
+.arrow {
+  display: inline-flex;
+  color: #fff;
+  -webkit-text-fill-color: #fff;
+}
+
+.arrow svg {
+  width: 1.35em;
+  height: 1.35em;
+}

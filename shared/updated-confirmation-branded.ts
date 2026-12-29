@@ -13,7 +13,7 @@
  */
 import { renderBrandedEmail, type RenderedBrandedEmail } from "./branded-email-template";
 import { buildUpdatedBookingConfirmationEmail, type PaidBookingReceipt } from "./booking-notifications";
-import { confirmationParts } from "./paid-confirmation-branded";
+import { confirmationParts, saveOurDetailsEmailBox } from "./paid-confirmation-branded";
 
 export const UPDATED_CONFIRMATION_EMAIL_TYPE = "updated_confirmation";
 
@@ -53,7 +53,7 @@ export function buildUpdatedConfirmationBrandedEmail(
     payment: { title: "Payment / invoice", rows: payRows },
     ...(notes.length ? { note: notes.join(" ") } : {}),
     ...(manage ? { button: { label: "Manage Your Booking", url: manage } } : {}),
-    ...(vcard ? { secondaryLink: { label: `Save ${businessName} to Contacts`, url: vcard } } : {}),
+    ...(vcard ? { saveContact: saveOurDetailsEmailBox(vcard) } : {}),
     closingParagraphs: [
       ...(manage ? ["Need to change pickup, destination, date, time, or passenger details? Use Manage Your Booking above."] : []),
       ...closing,

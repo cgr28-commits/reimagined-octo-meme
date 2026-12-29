@@ -1,7 +1,10 @@
 name: Release backend read-only preflight
+# Holds a production credential, so it never runs for a pull request (owner, 22 Dec 2026): only for code already
+# on main, or when started by hand.
 on:
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+  push:
+    branches: [main]
     paths:
       - 'workers/addresses/**'
       - 'shared/**'
@@ -10,13 +13,12 @@ on:
 permissions:
   contents: read
 concurrency:
-  # A newer push to the same pull request cancels this run; the newest commit always gets every check.
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   bindings:
-    if: (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && (github.event.pull_request.head.repo.full_name == github.repository)
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

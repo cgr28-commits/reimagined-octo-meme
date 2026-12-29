@@ -1,10 +1,10 @@
 /**
- * End-to-end Fonio integration checks (branch handlers + safe production probes).
+ * End-to-end Fonio integration checks (branch handlers and the Worker's own routes; nothing live).
  *
  * Rules:
  * - No live Fonio dashboard changes
  * - No real Stripe charges / no live booking mutations
- * - Production probes use fake refs/mobiles and followUpConsent=no only
+ * - The live Worker is never contacted (owner, 22 Dec 2026)
  *
  * Writes docs/fonio-e2e-integration-report.md with PASS / FAIL / BLOCKED.
  */
@@ -32,7 +32,6 @@ import { stripeActiveFor } from "../workers/addresses/src/payment-provider";
 type Status = "PASS" | "FAIL" | "BLOCKED";
 type Row = { id: string; area: string; result: Status; detail: string };
 
-const PROD = "https://reimagined-octo-meme.cgr28.workers.dev";
 const now = new Date("2026-11-05T12:00:00Z");
 const rows: Row[] = [];
 
@@ -71,20 +70,20 @@ function check(id: string, area: string, fn: () => void | Promise<void>): Promis
     .catch((e) => record(id, area, "FAIL", e instanceof Error ? e.message : String(e)));
 }
 
-async function probeProd(path: string, body: Record<string, unknown> = {}): Promise<{ status: number; json: any }> {
-  const res = await fetch(`${PROD}${path}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  const text = await res.text();
-  let json: any = null;
-  try {
-    json = JSON.parse(text);
-  } catch {
-    json = { raw: text.slice(0, 200) };
-  }
-  return { status: res.status, json };
+/** The Worker's own front door, with invented storage: nothing here can reach the live system. */
+async function probeWorker(path: string, body: Record<string, unknown>, secret: string, sent?: string): Promise<{ status: number; json: any }> {
+  const { default: worker } = await import("../workers/addresses/src/index");
+  const env = { TRACKING_STORE: memoryStore(), VOICE_WEBHOOK_SECRET: secret };
+  const res = await worker.fetch(
+    new Request(`https://worker.invalid${path}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...(sent ? { Authorization: `Bearer ${sent}` } : {}) },
+      body: JSON.stringify(body),
+    }),
+    env as never,
+    { waitUntil: () => undefined, passThroughOnException: () => undefined } as never,
+  );
+  return { status: res.status, json: await res.json().catch(() => null) };
 }
 
 async function main() {
@@ -649,20 +648,19 @@ async function main() {
     assert.match(provisionalSrc, /awaiting_payment/);
   });
 
-  // ——— Production Worker route probe (read-only; no bookings/payments) ———
-  const prodRoutes: Array<{ id: string; path: string; body: Record<string, unknown>; expectOkish: boolean }> = [
-    { id: "P01", path: "/voice/inbound", body: { fromNumber: "07700900123" }, expectOkish: true },
+  // ——— Every phone route, through the Worker's front door ———
+  // Until 22 Dec 2026 these were sent to the live Worker, which logged them as calls. Now they run here only.
+  const routes: Array<{ id: string; path: string; body: Record<string, unknown> }> = [
+    { id: "P01", path: "/voice/inbound", body: { fromNumber: "07700900123" } },
     {
       id: "P02",
       path: "/voice/quote",
       body: { pickup: "Belfast International Airport" },
-      expectOkish: true,
     },
     {
       id: "P03",
       path: "/voice/send-link",
       body: { quoteId: "aabbccddeeff00112233445566778899", mobile: "07700900123", name: "Probe" },
-      expectOkish: true,
     },
     {
       id: "P04",
@@ -674,65 +672,37 @@ async function main() {
         mobile: "07700900123",
         termsAccepted: "yes",
       },
-      expectOkish: true,
     },
     {
       id: "P05",
       path: "/voice/booking",
       body: { reference: "MAT-0000", mobile: "07700900123" },
-      expectOkish: true,
     },
     {
       id: "P06",
       path: "/voice/booking-link",
       body: { reference: "MAT-0000", mobile: "07700900123" },
-      expectOkish: true,
     },
     {
       id: "P07",
       path: "/voice/message",
       body: { mobile: "07700900123", message: "probe only — discard" },
-      expectOkish: true,
     },
     {
       id: "P08",
       path: "/voice/call-ended",
       body: { fromNumber: "07700900123", summary: "probe", followUpConsent: "no" },
-      expectOkish: true,
     },
   ];
 
-  for (const route of prodRoutes) {
-    try {
-      const { status, json } = await probeProd(route.path, route.body);
-      if (status === 404) {
-        record(
-          route.id,
-          "Production Worker",
-          "FAIL",
-          `${route.path} → HTTP 404 (route not deployed on production Worker; needs approved Worker deploy from this PR)`,
-        );
-      } else if (status >= 500) {
-        record(route.id, "Production Worker", "FAIL", `${route.path} → HTTP ${status}: ${JSON.stringify(json).slice(0, 160)}`);
-      } else if (status === 401) {
-        record(
-          route.id,
-          "Production Worker",
-          "BLOCKED",
-          `${route.path} → 401 (VOICE_WEBHOOK_SECRET set; Fonio must send Bearer). Route exists.`,
-        );
-      } else {
-        // 200 with ok:false for missing fields is healthy for tools.
-        record(
-          route.id,
-          "Production Worker",
-          "PASS",
-          `${route.path} → HTTP ${status}; body keys=${Object.keys(json || {}).join(",")}`,
-        );
-      }
-    } catch (e) {
-      record(route.id, "Production Worker", "FAIL", `${route.path}: ${e instanceof Error ? e.message : String(e)}`);
-    }
+  for (const route of routes) {
+    await check(route.id, "Phone routes", async () => {
+      const refused = await probeWorker(route.path, route.body, "test-secret");
+      assert.equal(refused.status, 401, `${route.path} refuses a caller without the shared secret`);
+      const served = await probeWorker(route.path, route.body, "test-secret", "test-secret");
+      assert.ok(served.status !== 404 && served.status < 500, `${route.path} answers (HTTP ${served.status}: ${JSON.stringify(served.json).slice(0, 160)})`);
+      assert.ok(served.json && typeof served.json === "object");
+    });
   }
 
   // ——— Live Fonio / Stripe Checkout charge / SMS carrier ———
@@ -758,7 +728,7 @@ async function main() {
     "L04",
     "Production deploy",
     "BLOCKED",
-    "Worker/Pages production deploy intentionally not performed (awaiting approval). Several /voice/* routes still 404 on production.",
+    "Worker/Pages production deploy intentionally not performed (awaiting approval).",
   );
 
   // Prompt not rewritten — confirm review copy still present.
@@ -779,7 +749,7 @@ async function main() {
     "",
     `_Generated ${new Date().toISOString()} by scripts/check-voice-e2e-integration.ts_`,
     "",
-    "**Scope:** branch Worker handlers + shared quote/pricing rules + read-only production probes.",
+    "**Scope:** branch Worker handlers and routes + shared quote/pricing rules. The live Worker is not contacted.",
     "**Not in scope this run:** live Fonio phone call, real SMS carrier delivery, real Stripe charges, production deploy.",
     "",
     `## Score: ${pass} PASS · ${fail} FAIL · ${blocked} BLOCKED`,
@@ -797,7 +767,7 @@ async function main() {
     "1. Paste approved prompt from `docs/fonio-receptionist-prompt.md` into the test assistant.",
     "2. Wire HTTP tools per `docs/fonio-tool-config.md` (Base URL production Worker **after** approved deploy, or a preview Worker URL).",
     "3. Auth header on every tool: `Authorization: Bearer <VOICE_WEBHOOK_SECRET>` once the secret is set on the Worker.",
-    "4. Inbound Webhook → `POST /voice/inbound` (currently **404 on production** until Worker deploy).",
+    "4. Inbound Webhook → `POST /voice/inbound`.",
     "5. During-call tools: Get Quote, Send Booking Link, Provisional Booking, Booking Lookup, Booking Link, Leave Message.",
     "6. After Call → `POST /voice/call-ended`.",
     "7. Enable Fonio **Send SMS** add-on; on `messageStatus=generated`, run Send SMS with `smsText`, then speak `sayAfterSmsAccepted` (not handset delivered).",
@@ -816,7 +786,6 @@ async function main() {
     "",
     "## Deploy gate",
     "Do **not** deploy Worker/Pages/Fonio production without explicit approval.",
-    "Until the Worker from this PR is deployed, production Fonio cannot use inbound / provisional / message tools (404).",
     "",
   ].join("\n");
 
@@ -826,10 +795,8 @@ async function main() {
   console.log(`\nScore: ${pass} PASS · ${fail} FAIL · ${blocked} BLOCKED`);
   console.log("Wrote docs/fonio-e2e-integration-report.md");
 
-  // Local handler failures are hard fails; production 404s are expected until deploy approval.
-  const localFails = rows.filter((r) => r.result === "FAIL" && !r.id.startsWith("P")).length;
-  if (localFails > 0) process.exit(1);
-  console.log("check-voice-e2e-integration: OK (local suite); see report for production gaps");
+  if (fail > 0) process.exit(1);
+  console.log("check-voice-e2e-integration: OK");
 }
 
 main().catch((e) => {

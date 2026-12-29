@@ -131,12 +131,17 @@ check("On: uses the dashboard Terminal Access amounts", () => {
   assert.equal(quoteAirportAccessCharges({ airportCode: "BHD", fromAirport: true, terminalAccessFees: custom }).airportAccessChargeGbp, 4.25);
 });
 
-check("On: Meet & Greet stays an optional pickup upgrade and is not double-charged", () => {
+// Owner, 25 Dec 2026, replacing the 19 Dec rule this check held ("is not double-charged", Meet & Greet in
+// place of the terminal charge): "The £15 upgrade should be additional to the standard quoted fare at all
+// three airports. Existing airport access, parking and toll charges must remain applicable."
+// The full rule is in scripts/check-meet-greet-on-top.ts.
+check("On: Meet & Greet stays an optional pickup upgrade, charged on top of the terminal charge", () => {
   const visit = { leg: "outbound" as const, airportCode: "BFS", service: "pick-up" };
   const quote = quoteAirportAccessCharges({ airportCode: "BFS", fromAirport: true, fees: on.meetGreet,
     terminalAccessFees: on.terminalAccess, visitChoices: { [airportVisitKey(visit)]: "meet-greet" } });
-  assert.equal(quote.airportAccessChargeGbp, on.meetGreet.bfsGbp);
-  assert.equal(quote.expressDropOffFee, 0);
+  assert.equal(quote.airportAccessChargeGbp, on.terminalAccess.bfsGbp + on.meetGreet.bfsGbp);
+  assert.equal(quote.expressDropOffFee, on.terminalAccess.bfsGbp);
+  assert.equal(quote.meetGreetFeeGbp, on.meetGreet.bfsGbp);
 });
 
 check("Business Class is unchanged: terminal access is already in its fare, never added on top", () => {
@@ -252,25 +257,31 @@ check("Every quotation channel is wired to the dashboard amounts", () => {
   }
 });
 
-// ── Meet & Greet includes terminal access: never charged on top of it ──
+// ── Meet & Greet and terminal access ──
+// 19 Dec 2026: Meet & Greet took the place of the terminal charge, switch on or off.
+// 25 Dec 2026 (owner): with the switch on, the terminal charge is part of the standard fare and stays;
+// Meet & Greet is charged on top of it. With the switch off nothing has changed.
 const mgBooking = (over: Record<string, unknown>) => ({ ...over }) as Parameters<typeof meetGreetUpgradePrice>[0];
-check("Meet & Greet at quote and checkout replaces the terminal charge (switch on and off)", () => {
+check("Meet & Greet at quote and checkout: on top of the terminal charge with the switch on, in place of a chosen one with it off", () => {
   for (const terminalAccessFees of [off.terminalAccess, on.terminalAccess, { ...dash, alwaysIncluded: true }]) {
     const q = quoteAirportAccessCharges({ airportCode: "BHD", fromAirport: true, returnJourney: true, fees: off.meetGreet, terminalAccessFees,
       visitChoices: { "outbound:BHD:pick-up": "meet-greet" } });
     const pickup = q.legs.find((l) => l.service === "pick-up")!;
-    assert.equal(pickup.expressFeeGbp, 0);
-    assert.equal(pickup.chargeGbp, off.meetGreet.bhdGbp);
+    const kept = (terminalAccessFees as { alwaysIncluded?: boolean }).alwaysIncluded === true ? terminalAccessFees.bhdGbp : 0;
+    assert.equal(pickup.expressFeeGbp, kept);
+    assert.equal(pickup.chargeGbp, Math.round((kept + off.meetGreet.bhdGbp) * 100) / 100);
   }
 });
 
-check("Emailed Meet & Greet offer deducts terminal access already paid for that pickup", () => {
+check("Emailed Meet & Greet offer: the dashboard price with the switch on; with it off, terminal access already paid for that pickup comes off", () => {
   const pricing = { meetGreet: off.meetGreet };
   const paid = mgBooking({ terminalAccessVisits: [
     { leg: "outbound", service: "drop-off", airportCode: "BFS", option: "express", expressFeeGbp: 5, meetGreetFeeGbp: 0, chargeGbp: 5 },
     { leg: "return", service: "pick-up", airportCode: "BFS", option: "express", expressFeeGbp: 5, meetGreetFeeGbp: 0, chargeGbp: 5 },
   ] });
   assert.deepEqual(meetGreetUpgradePrice(paid, "return", "BFS", pricing), { amount: off.meetGreet.bfsGbp - 5, terminalAccessCreditGbp: 5 });
+  // Owner, 25 Dec 2026: switch on, the offer is the dashboard price on top of the fare. Nothing comes off it.
+  assert.deepEqual(meetGreetUpgradePrice(paid, "return", "BFS", { ...pricing, terminalAccess: on.terminalAccess }), { amount: off.meetGreet.bfsGbp, terminalAccessCreditGbp: 0 });
   // Drop-off terminal access is a different visit: no credit against a pickup it doesn't cover.
   assert.equal(terminalAccessPaidForPickup(paid, "outbound", "BFS"), 0);
   const free = mgBooking({ terminalAccessVisits: [{ leg: "outbound", service: "pick-up", airportCode: "BHD", option: "free", expressFeeGbp: 0, meetGreetFeeGbp: 0, chargeGbp: 0 }] });

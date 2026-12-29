@@ -404,7 +404,8 @@ console.log("\n=== Fail-open + refund-test skip + no alternative search ===");
   assert.match(gate, /previewWorkerEnforce: input.previewWorkerEnforce === true/);
   assert.match(gate, /shouldOfferCustomerAlternativeTimes/);
   assert.match(gate, /offerAlternatives:/);
-  assert.match(gate, /catch \{\n    return allow;/);
+  // Quoting still fails open. The payment step is refused first (check-payment-availability-known.ts, 27 Dec 2026).
+  assert.match(gate, /catch \(error\) \{\n    refuseIfTakingPayment\(input\.store, error\);\n    return allow;/);
   assert.match(gate, /Fail-open on unexpected errors/);
 
   const shadow = read("workers/addresses/src/smart-ops-handlers.ts");
@@ -636,7 +637,7 @@ console.log("\n=== Alternative suggestions are engine-validated and preview-only
   assert.match(blockedUi, /CUSTOMER_CHOOSE_ANOTHER_TIME_LABEL/);
   assert.match(blockedUi, /CUSTOMER_CHOOSE_ANOTHER_DATE_LABEL/);
   assert.match(blockedUi, /CUSTOMER_WHATSAPP_SECONDARY_MESSAGE/);
-  assert.match(blockedUi, /hasAlternatives && onChooseAnotherTime/);
+  assert.match(blockedUi, /hasAlternatives \|\| !dayFull/, "another time is offered unless the whole day is full");
   assert.match(blockedUi, /!hasAlternatives && chooseAnotherDate/);
   assert.match(blockedUi, /sortCustomerAlternativeTimesByCloseness/);
   assert.doesNotMatch(blockedUi, /BookingErrorWhatsAppHelp/);
@@ -1113,7 +1114,7 @@ console.log("\n=== Public booking/payment routes cannot bypass the worker gate =
   assert.match(payments, /isWithinMinimumBookingNotice\(/);
   assert.match(payments, /settings\.minimumBookingNoticeHours/);
   const quoteCardWiring = read("src/components/QuoteCard.tsx");
-  assert.match(quoteCardWiring, /result\.blocked && !isMinimumNoticeRequest/);
+  assert.match(quoteCardWiring, /result\.blocked && \(!isMinimumNoticeRequest \|\| result\.positioningBlocked\)/);
   assert.match(quoteCardWiring, /!smartAvailabilityBlocked \|\| isMinimumNoticeRequest/);
   const shortNoticeGateIdx = payments.indexOf("shortNoticeBlocked");
   const shortNoticeReuseIdx = payments.indexOf(

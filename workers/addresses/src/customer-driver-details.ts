@@ -168,6 +168,8 @@ export async function sendCustomerDriverDetailsOnAccept(
     driverName: input.driverName,
     driverMobile: input.driverMobile,
     carColour: input.carColour,
+    paymentReference: input.paymentReference ?? null,
+    journeyLeg: /:return$/.test(input.jobKey) ? "return" : "outbound",
     carMake: input.carMake,
     carModel: input.carModel,
     registration: input.registration,

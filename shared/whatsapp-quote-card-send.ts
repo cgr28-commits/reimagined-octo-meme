@@ -121,10 +121,18 @@ export async function sendWhatsAppQuoteCard(
      * Cloudflare may cap at 10 ms of processing): the same message then goes out with the brand banner.
      */
     picture?: boolean;
+    /**
+     * Other wording for the same message (the follow-up reminder, 20 Dec 2026). Given whether the
+     * personal picture is above it; the picture, button and fallbacks are unchanged. Omitted: the
+     * quotation's own wording.
+     */
+    messageText?: (withPicture: boolean) => { body: string; footer: string; button: string };
   },
   fetchImpl: typeof fetch = fetch,
 ): Promise<WhatsAppQuoteCardResult> {
-  const text = buildQuoteCardMessageText(input);
+  const words = (withPicture: boolean) =>
+    input.messageText ? input.messageText(withPicture) : buildQuoteCardMessageText(input, withPicture ? { withPicture: true } : {});
+  const text = words(false);
   const result: WhatsAppQuoteCardResult = { sent: false, header: "none", safeToFallBack: true, body: text.body };
 
   let header: { mediaId: string } | { staticBannerUrl: string } | null = null;
@@ -151,7 +159,7 @@ export async function sendWhatsAppQuoteCard(
   }
 
   // With the picture the text drops what the picture already shows; with the banner it carries everything.
-  const pictureText = buildQuoteCardMessageText(input, { withPicture: true });
+  const pictureText = words(true);
   const send = (withHeader: typeof header) => {
     const words = withHeader && "mediaId" in withHeader ? pictureText : text;
     result.body = words.body;

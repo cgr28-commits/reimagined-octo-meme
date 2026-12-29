@@ -28,6 +28,7 @@
 import { isExecutiveVehicle } from "./executive-vehicle";
 import { isPublicMinibusVehicle } from "./owner-pricing-config";
 import type { SjMatch } from "./smart-journey-match";
+import type { SjOnwardMatch } from "./smart-journey-onward";
 
 export type SjVehicleClass = "standard" | "estate" | "seven_seater" | "business";
 export const SJ_VEHICLE_CLASSES: readonly SjVehicleClass[] = ["standard", "estate", "seven_seater", "business"];
@@ -334,6 +335,97 @@ export function priceSmartJourneyLeg(input: {
     contributionGbp: r2(priceGbp - extraCostGbp),
     explanation,
   };
+}
+
+/**
+ * Onward fares (owner request, 22 Dec 2026): a journey starting near where a confirmed job ends. Its own switch (off to
+ * begin with) and figures; the vehicle minimums, maximum discount, card fee and smallest saving above apply as well.
+ */
+export type SjOnwardSettings = {
+  enabled: boolean;
+  /** Discount for an onward journey after a job ending in Northern Ireland. */
+  discountPercent: number;
+  /** Discount for a journey back to Northern Ireland after a job ending in the Republic. */
+  roiReturnDiscountPercent: number;
+  /** What must be left after every cost of the trip, including the drive back with nobody aboard (£). */
+  minimumContributionGbp: number;
+  /** Tolls and other costs counted on every journey to or from the Republic (£). */
+  crossBorderCostsGbp: number;
+  /** Longest wait between the job ending and the onward pickup (minutes). */
+  maxWaitMinutes: number;
+};
+
+export const DEFAULT_SJ_ONWARD_SETTINGS: SjOnwardSettings = {
+  enabled: false,
+  discountPercent: 10,
+  roiReturnDiscountPercent: 10,
+  minimumContributionGbp: 40,
+  crossBorderCostsGbp: 10,
+  maxWaitMinutes: 180,
+};
+
+/** Each figure clamped to a sensible range; no percentage above the owner's maximum discount, as with the other fares. */
+export function normalizeSjOnwardSettings(raw: unknown, maxDiscountPercent = 50): SjOnwardSettings {
+  const s = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const d = DEFAULT_SJ_ONWARD_SETTINGS;
+  return {
+    enabled: s.enabled === true,
+    discountPercent: Math.min(maxDiscountPercent, num(s.discountPercent, d.discountPercent, 0, 50)),
+    roiReturnDiscountPercent: Math.min(maxDiscountPercent, num(s.roiReturnDiscountPercent, d.roiReturnDiscountPercent, 0, 50)),
+    minimumContributionGbp: money(s.minimumContributionGbp, d.minimumContributionGbp, 500),
+    crossBorderCostsGbp: money(s.crossBorderCostsGbp, d.crossBorderCostsGbp, 200),
+    maxWaitMinutes: num(s.maxWaitMinutes, d.maxWaitMinutes, 0, 720),
+  };
+}
+
+/**
+ * The owner's own price for the empty drive leaving a job also governs an onward fare from that job (independent review,
+ * 22 Dec 2026): "no offer" means none; his minimum or fixed fare is the least an onward fare may be; his smaller discount
+ * is the most it may take off; his extra costs are counted.
+ */
+export function onwardOverrideFor(overrides: Record<string, SjPricingOverride>, match: SjOnwardMatch, onward: SjOnwardSettings): SjPricingOverride | null {
+  const own = Object.entries(overrides).filter(([key]) => key === match.onward.driveKey || key.startsWith(`${match.onward.afterId}>`)).map(([, o]) => o);
+  if (!own.length) return null;
+  const pct = match.onward.roiReturn ? onward.roiReturnDiscountPercent : onward.discountPercent;
+  const least = Math.max(0, ...own.flatMap((o) => [o.minimumPriceGbp ?? 0, o.fixedFareGbp ?? 0]));
+  return {
+    setAt: own[0]!.setAt,
+    ...(own.some((o) => o.noOffer) ? { noOffer: true } : {}),
+    ...(own.some((o) => o.discountPercent !== undefined) ? { discountPercent: Math.min(pct, ...own.map((o) => o.discountPercent ?? pct)) } : {}),
+    ...(least > 0 ? { minimumPriceGbp: least } : {}),
+    extraCostsGbp: Math.max(0, ...own.map((o) => o.extraCostsGbp ?? 0)),
+  };
+}
+
+/**
+ * The price of an onward journey: the same rules as any Smart Journey fare, with the onward discount, and every mile of
+ * the trip counted as a cost (to the pickup, the ride, and the drive home or to the next job with nobody aboard). So it
+ * pays for itself even if no return passenger is ever found.
+ */
+export function priceOnwardLeg(input: {
+  settings: SjPricingSettings;
+  onward: SjOnwardSettings;
+  match: SjOnwardMatch;
+  fare: SjLegFare;
+  override?: SjPricingOverride | null;
+}): SjPricedOffer | SjNoOffer {
+  const { match, onward } = input;
+  const tolls = match.onward.crossBorder ? onward.crossBorderCostsGbp : 0;
+  const own = input.override ?? null;
+  const priced = priceSmartJourneyLeg({
+    settings: {
+      ...input.settings,
+      partialRouteDiscountPercent: match.onward.roiReturn ? onward.roiReturnDiscountPercent : onward.discountPercent,
+      minimumContributionGbp: Math.max(input.settings.minimumContributionGbp, onward.minimumContributionGbp),
+    },
+    match: { ...match, matchType: "partial_route", extraMiles: match.onward.fullCostMiles },
+    fare: input.fare,
+    override: own || tolls ? { ...(own ?? { setAt: "onward" }), extraCostsGbp: (own?.extraCostsGbp ?? 0) + tolls } : null,
+  });
+  const explanation = priced.explanation.map((x) =>
+    x.replace("partial-route fit", match.onward.roiReturn ? "return towards Northern Ireland" : "onward journey").replace("extra miles)", "miles, including the drive back with nobody aboard)"),
+  );
+  return { ...priced, explanation };
 }
 
 /** The offer a customer would get from several fitting drives: the lowest price, then the smallest time change. */

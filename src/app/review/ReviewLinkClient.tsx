@@ -24,8 +24,10 @@ const KEPT_LINK = "matni-review-link";
  * The link is kept for this tab only, so a refresh shows the same page again (the choice to stop
  * reminders is not lost, and nobody is sent to Google who did not ask to go).
  */
-function takeLinkFromLocation(): { token: string; choice: Choice | null } {
+function takeLinkFromLocation(): { token: string; choice: Choice | null; google: boolean } {
   const params = new URLSearchParams(window.location.search);
+  // "Leave a review" button in the WhatsApp review request (21 Dec 2026): straight on to Google.
+  const google = params.get("go") === "google";
   let token = (params.get("t") ?? "").trim().slice(0, 80);
   let a = params.get("a");
   if (window.location.search) {
@@ -44,7 +46,7 @@ function takeLinkFromLocation(): { token: string; choice: Choice | null } {
   } catch {
     // Storage is not available (private browsing): the page still works for this visit.
   }
-  return { token, choice: a === "reviewed" || a === "stop" ? a : null };
+  return { token, choice: a === "reviewed" || a === "stop" ? a : null, google: google && !token };
 }
 
 const COPY: Record<Choice, { title: string; text: string; button: string; doneTitle: string; doneText: string }> = {
@@ -73,6 +75,11 @@ export default function ReviewLinkClient() {
     setToken(link.token);
     if (link.choice) {
       setView({ kind: "ask", choice: link.choice, working: false, failed: false });
+      return;
+    }
+    if (link.google) {
+      setView({ kind: "opening", url: DEFAULT_GOOGLE_REVIEW_URL });
+      window.location.replace(DEFAULT_GOOGLE_REVIEW_URL);
       return;
     }
     if (!link.token) {

@@ -61,6 +61,13 @@ export type QuoteCardFacts = {
   legs: QuoteCardLeg[];
   partyLabel: string;
   vehicleLabel: string;
+  /**
+   * Booking picture cards only (20 Dec 2026): the big right-hand words are a status ("On the way")
+   * rather than a fare, so they may be drawn smaller. Omitted for the quotation: 216 down to 96.
+   */
+  fareSizes?: { max: number; min: number };
+  /** Booking picture cards only: further muted lines under the party (a flight, a driver). */
+  extraLines?: string[];
 };
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -196,7 +203,7 @@ export function layoutQuoteCard(facts: QuoteCardFacts): QuoteCardLayout {
   const captionMax = QUOTE_CARD_WIDTH - PAD - 560;
   push("fare-caption", fit(facts.fareCaption, 800, 40, QUOTE_CARD_MIN_TEXT, captionMax, 4), right, 96, 800, EMERALD, "right", captionMax, 4);
   const fareMax = 470;
-  const fare = fit(facts.fareLabel, 800, 216, 96, fareMax);
+  const fare = fit(facts.fareLabel, 800, facts.fareSizes?.max ?? 216, facts.fareSizes?.min ?? 96, fareMax);
   const fareBaseline = 128 + Math.round(fare.size * 0.72);
   push("fare", fare, right, fareBaseline, 800, WHITE, "right", fareMax);
   const vehicle = fit(facts.vehicleLabel, 600, 42, QUOTE_CARD_MIN_TEXT, fareMax);
@@ -216,11 +223,17 @@ export function layoutQuoteCard(facts: QuoteCardFacts): QuoteCardLayout {
     if (time) lines.push({ role: `time-${index}`, text: time, weight: 800, size: two ? 44 : 56, color: WHITE });
   });
   if (facts.partyLabel) lines.push({ role: "party", text: facts.partyLabel, weight: 600, size: two ? 38 : 42, color: MUTED });
+  (facts.extraLines ?? []).forEach((text, index) => {
+    if (text.trim()) lines.push({ role: `extra-${index}`, text: text.trim(), weight: 600, size: two ? 36 : 40, color: MUTED });
+  });
   const fitted = lines.map((line) => ({ line, fitted: fit(line.text, line.weight, line.size, QUOTE_CARD_MIN_TEXT, leftMax) }));
   const lineHeight = (size: number, role: string) => Math.round(size * (role.startsWith("time") ? 1.42 : 1.3));
-  const blockHeight = fitted.reduce((sum, item) => sum + lineHeight(item.fitted.size, item.line.role), 0);
   const areaTop = 156;
   const areaBottom = BAND_TOP - 18;
+  // Booking cards: an extra line that does not fit above the band is left off (it is in the text).
+  const heightOf = () => fitted.reduce((sum, item) => sum + lineHeight(item.fitted.size, item.line.role), 0);
+  while (heightOf() > areaBottom - areaTop && fitted.length && fitted[fitted.length - 1]!.line.role.startsWith("extra-")) fitted.pop();
+  const blockHeight = heightOf();
   let top = areaTop + Math.max(0, Math.round((areaBottom - areaTop - blockHeight) / 2));
   for (const item of fitted) {
     const height = lineHeight(item.fitted.size, item.line.role);

@@ -8,7 +8,7 @@
 import {
   buildAirportPickupReminderDirections,
   isCancelledBooking,
-  resolveReminderAirportAccess,
+  resolveReminderCollectionAccess,
   type AirportPickupReminderInput,
 } from "./airport-pickup-reminder";
 import { BELFAST_CITY_MAP_IMAGE_URL } from "./belfast-city-airport-map";
@@ -114,7 +114,8 @@ export function buildWhatsAppPickupInfo(input: AirportPickupReminderInput): What
   const directions = buildAirportPickupReminderDirections(input);
   const airport = matchServedAirportCode(input.pickupLabel ?? "");
   if (!directions || (airport !== "BFS" && airport !== "BHD" && airport !== "DUB")) return null;
-  const access = resolveReminderAirportAccess(input, airport);
+  // Where the leg is collected: a free Belfast pickup goes to the paid area while the owner's switch is on.
+  const access = resolveReminderCollectionAccess(input, airport);
 
   // Same rule as the collection email: the Belfast maps mark the paid Express area only;
   // Dublin customers are met in Arrivals, so no map.

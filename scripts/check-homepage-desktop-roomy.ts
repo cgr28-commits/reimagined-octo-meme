@@ -16,7 +16,9 @@ const css = read("src/app/globals.css");
 
 console.log("=== 1. Rotating boxes are off, on every page ===");
 {
-  assert.match(home, /<HeroSlideshow homepageQuickPicks desktopRoomy \/>/);
+  // The same line also carries the home page's own desktop photograph (owner, 25 Dec 2026), which
+  // scripts/check-homepage-desktop-hero.ts guards. Still pinned exactly: nothing else rides on it.
+  assert.match(home, /<HeroSlideshow homepageQuickPicks desktopRoomy heroBackground=\{HOMEPAGE_DESKTOP_HERO\} \/>/);
   assert.doesNotMatch(home, /showRotatingCards/, "the homepage no longer asks for the rotating boxes");
   assert.match(hero, /showRotatingCards = false/, "off unless a page asks");
   const identity = read("src/lib/landing-identity.ts");
@@ -30,7 +32,7 @@ console.log("\n=== 2. Wording is unchanged ===");
   assert.doesNotMatch(hero, /Premium Private Travel/);
   assert.match(
     hero,
-    /Professional, pre-booked airport transfers and private travel across Northern Ireland and beyond\. Whether you’re travelling to the airport, attending an event or planning a longer journey, enjoy comfortable, reliable transport at a fixed price\./,
+    /Pre-booked private transfers to Belfast International, George Best Belfast City and Dublin Airport, across Northern Ireland and Ireland\. Whether you’re travelling to the airport, attending an event or planning a longer journey, you get your own vehicle and driver at a fixed price\./,
   );
   const fields = read("src/components/HomepageQuoteFields.tsx");
   assert.match(fields, /"Get Your Fixed Price"/);
@@ -59,8 +61,19 @@ console.log("\n=== 3. The roomy layout is homepage-only, desktop-only, first ste
   for (const line of selectorLines.filter((l) => l !== greenHeading)) {
     assert.ok(line.startsWith(scope), `every rule must be scoped to the roomy homepage hero: ${line.slice(0, 120)}`);
   }
-  // Outside this block nothing else targets the attribute (so hub pages cannot be affected).
-  assert.doesNotMatch(css.slice(0, start), /data-desktop-roomy/);
+  // Outside this block the attribute appears only in the town/airport Design 3 hero rules
+  // (PR #1218, 20 Dec 2026), and always together with [data-design3-town-hero], so those rules
+  // cannot reach the homepage and this block's rules cannot reach any other page by accident.
+  const before = css.slice(0, start);
+  const outside = before.match(/\[data-desktop-roomy\][^\s,{]*/g) ?? [];
+  assert.ok(outside.length > 0, "town/airport hero rules still found before the roomy block");
+  for (const use of outside) {
+    assert.ok(
+      use.startsWith("[data-desktop-roomy][data-design3-town-hero]"),
+      `data-desktop-roomy used outside the roomy block without [data-design3-town-hero]: ${use.slice(0, 80)}`,
+    );
+  }
+  assert.doesNotMatch(before, /data-desktop-roomy(?!\])/, "attribute only ever used as a [data-desktop-roomy] selector");
   console.log(`OK  ${selectorLines.length} selectors, all scoped to section[data-desktop-roomy] before a price is shown`);
 }
 

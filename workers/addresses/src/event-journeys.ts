@@ -24,12 +24,14 @@ import { eventJourneyLine, eventJourneyReference, eventJourneysOf, type EventJou
 import type { PaidBookingRecord } from "../shared/paid-booking-record";
 import { journeyStatusOf } from "../shared/tracking";
 import { logBespokeBookingCalendar } from "./bespoke-calendar";
-import { buildBespokeBookingDetails, claimCalendarStep, finishCalendarStep, type BespokePaymentEnv } from "./bespoke-payment";
+import { buildBespokeBookingDetails, claimCalendarStep, finishCalendarStep, instantLegRoute, type BespokePaymentEnv } from "./bespoke-payment";
 import type { BespokeReadyEnv } from "./bespoke-quote-handlers";
 import { getPaidBookingRecord, savePaidBookingRecord } from "./paid-booking-store";
 import { savePaidBookingRecordFromConfirm } from "./refund-handlers";
 import { createTrackingJobForPaidBooking } from "./tracking-handlers";
 import { attachCalendarEventIdToTrackingJob, findTrackingJobsByPaymentReference, saveTrackingJob } from "./tracking-store";
+import { getPendingCheckout } from "./pending-checkout-store";
+import { protectEventJourneys, type EventLedgerJourney } from "./booking-protection-paths";
 
 export { eventJourneyReference };
 
@@ -50,6 +52,8 @@ export function buildEventJourneyBookingDetails(record: BespokeQuoteRecord, jour
     returnDate: "",
     returnTime: "",
     flightNumber: journey.number === 1 ? base.flightNumber : "",
+    // Its own road time and positions, never the other journey's.
+    ...(record.instant?.legs[journey.number - 1] ? instantLegRoute(record.instant.legs[journey.number - 1]!) : {}),
   };
 }
 
@@ -57,7 +61,7 @@ export function eventMasterNotes(record: BespokeQuoteRecord): string {
   const journeys = eventJourneysOf(record);
   const j = record.journey;
   return [
-    `Concerts & Events booking — manually priced quotation ${record.reference} (v${record.quote?.version ?? "?"}).`,
+    `Concerts & Events booking — ${record.instant ? "priced and booked online" : "manually priced quotation"} ${record.reference} (v${record.quote?.version ?? "?"}).`,
     record.event ? `Event: ${record.event.title}, ${record.event.venue}, ${record.event.date}.` : "",
     `${journeys.length} journeys, each its own driver job, paid in full on this booking.`,
     ...journeys.map((x) => `${eventJourneyLine(x)}.`),
@@ -157,6 +161,7 @@ export async function createEventBookingRecords(
         passengers: details.passengers,
         suitcases: details.suitcases,
         vehicle: details.vehicle,
+        ...(record.instant?.legs[journey.number - 1] ? instantLegRoute(record.instant.legs[journey.number - 1]!) : {}),
         notes: childNotes(record, journey, count, masterLabel),
         paymentMethod: "FULL_ONLINE",
         totalFare: 0,
@@ -231,6 +236,17 @@ export async function createEventBookingRecords(
     if (jobs.length === 0 || !saved) throw new Error(`event journey ${journey.number} job missing`);
   }
 
+  // 4. Booking protection (19 Dec 2026): every journey holds the owner's time under its own booking reference from
+  // the moment it is saved, as golf journeys do. The checkout held the journeys as one booking (outward + return);
+  // each hold is confirmed for its own journey, so a cancellation, an edit, a driver change and the recovery pass
+  // all find the collection, not only journey 1. Never blocks the booking: a journey that can't be recorded goes
+  // on the recovery list.
+  const pendingCheckout = payment.checkoutId ? await getPendingCheckout(store, payment.checkoutId).catch(() => null) : null;
+  await protectEventJourneys(env as never, {
+    checkoutReference: pendingCheckout?.checkoutReference ?? null,
+    journeys: await eventLedgerJourneys(store, record, master, pendingCheckout?.booking),
+  }).catch(() => null);
+
   return {
     bookingReference: masterLabel,
     calendarEvents,
@@ -238,6 +254,50 @@ export async function createEventBookingRecords(
     ...(calendarUncertain ? { calendarUncertain } : {}),
     pendingCalendarFinishes,
   };
+}
+
+/**
+ * Every journey of a multi-journey event booking as the reservation ledger holds it: under its own booking
+ * reference (the master payment for journey 1, "-J02" for the collection), with the hold the checkout made for
+ * it (journey 1 = the outward hold, the collection = the return hold). The saved journey booking is used when it
+ * exists (its road time may have been measured); before that, the journey as quoted.
+ */
+export async function eventLedgerJourneys(
+  store: KVNamespace | undefined,
+  record: BespokeQuoteRecord,
+  master: string,
+  measured?: { routeDurationMinutes?: unknown; returnRouteDurationMinutes?: unknown } | null,
+): Promise<EventLedgerJourney[]> {
+  const journeys = eventJourneysOf(record);
+  const out: EventLedgerJourney[] = [];
+  for (const journey of journeys) {
+    const ref = eventJourneyReference(master, journey.number);
+    const saved = store ? await getPaidBookingRecord(store, ref).catch(() => null) : null;
+    const booking = saved ?? buildEventJourneyBookingDetails(record, journey, journeys.length);
+    out.push({
+      paymentReference: ref,
+      leg: journey.number === 1 ? "outbound" : "return",
+      booking: withHeldRoadTime(booking, journey.number, journeys.length, measured),
+    });
+  }
+  return out;
+}
+
+/**
+ * The road time measured for the checkout's hold, given to the journey it was measured for (journey 1 = the outward
+ * hold, the collection of a two-journey booking = the return hold), so each journey is confirmed at the length it was
+ * held (20 Dec 2026: the collection was held at 62 min but confirmed at 90, its booking carrying no road time). A time
+ * the journey's booking already has is never replaced.
+ */
+export function withHeldRoadTime<T extends { routeDurationMinutes?: unknown }>(
+  booking: T,
+  number: number,
+  count: number,
+  measured?: { routeDurationMinutes?: unknown; returnRouteDurationMinutes?: unknown } | null,
+): T {
+  if (!measured || Number(booking.routeDurationMinutes) > 0) return booking;
+  const minutes = number === 1 ? Number(measured.routeDurationMinutes) : number === 2 && count === 2 ? Number(measured.returnRouteDurationMinutes) : NaN;
+  return minutes > 0 ? { ...booking, routeDurationMinutes: minutes } : booking;
 }
 
 /** Calendar event ids of every journey of a confirmed multi-journey event booking. */

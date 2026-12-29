@@ -10,7 +10,7 @@
  * NEXT_PUBLIC_SMART_JOURNEY_DASHBOARD=1.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { getServedAirport } from "../../shared/served-airports";
+import { getServedAirport, matchServedAirportCode } from "../../shared/served-airports";
 import { fetchWorkerAddressDetails, fetchWorkerAddressSuggestions, type WorkerAddressSuggestion } from "@/lib/addresses-api";
 import {
   smartJourneyApi,
@@ -31,12 +31,15 @@ import {
   type SmartJourneySettings,
   type SjPricingCandidate,
   type SjPricingPreview,
+  type SjOnwardSettings,
   type SjPricingResponse,
   type SjPricingSettings,
   type SjVehicleClass,
   type SjActivationReport,
   type SjActivationStatus,
   type SjOffersSwitch,
+  type SjCorridorPilot,
+  type SjCorridorReport,
 } from "@/lib/smart-journey-api";
 import s from "./OwnerSmartJourneyPanel.module.css";
 
@@ -229,6 +232,19 @@ const AIRPORT_PICKS = ["BFS", "BHD", "DUB", "LDY"] as const;
 function airportPlace(code: string): SjStoredPlace | null {
   const a = getServedAirport(code);
   return a ? { label: a.label, lat: a.lat, lng: a.lng, airportCode: a.code } : null;
+}
+
+/** A chosen place's airport: picked as an airport, or named by its address (as customer offers read addresses). */
+function airportByName(p: SjStoredPlace | null): string | null {
+  return p ? (p.airportCode ?? matchServedAirportCode(p.label)) : null;
+}
+
+/**
+ * The kind of journey, by the rule customer offers use: a pickup at an airport is an airport collection (its time is
+ * the flight's landing time), airport to airport included; otherwise a drop-off at an airport is an airport drop-off.
+ */
+function journeyType(pickupAirport: string | null | undefined, dropoffAirport: string | null | undefined): SjEnquiryType {
+  return pickupAirport ? "airport_collection" : dropoffAirport ? "airport_dropoff" : "standard";
 }
 
 function PlacePicker({
@@ -887,7 +903,7 @@ function DiaryView({ ownerKey, onCheckFrom }: { ownerKey: string; onCheckFrom: (
 /* ---------------------------------------------------------------- check an enquiry */
 
 /** "Not the collection time": landing vs planned and latest collection, from the owner's settings. */
-function collectionNote(time: string, settings: SmartJourneySettings | null): string {
+function collectionNote(time: string, settings: SmartJourneySettings | null, toAirport = false): string {
   const ready = settings?.airportCollectionReadyMinutes ?? 30;
   const wait = settings?.airportCollectionWaitMinutes ?? 60;
   const m = /^(\d{2}):(\d{2})$/.exec(time);
@@ -896,7 +912,10 @@ function collectionNote(time: string, settings: SmartJourneySettings | null): st
     const t = (Number(m[1]) * 60 + Number(m[2]) + add) % 1440;
     return `${String(Math.floor(t / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`;
   };
-  return `This is the landing time, not the collection time. Collection is planned for about ${at(ready)} (landing + ${ready} min), latest ${at(wait)}. Planning assumptions, not guarantees. Only the landing time or later is ever suggested.`;
+  const suggested = toAirport
+    ? "Airport to airport: only the landing time itself is suggested, never later, to protect an onward flight."
+    : "Only the landing time or later is ever suggested.";
+  return `This is the landing time, not the collection time. Collection is planned for about ${at(ready)} (landing + ${ready} min), latest ${at(wait)}. Planning assumptions, not guarantees. ${suggested}`;
 }
 
 function MatchCard({ m, settings }: { m: Match; settings: SmartJourneySettings | null }) {
@@ -972,10 +991,8 @@ function CheckView({ ownerKey, home, initialDate, settings, onSaved }: { ownerKe
 
   useEffect(() => setDate(initialDate), [initialDate]);
   useEffect(() => {
-    // Airport type follows the places chosen.
-    if (from?.airportCode && !to?.airportCode) setType("airport_collection");
-    else if (to?.airportCode && !from?.airportCode) setType("airport_dropoff");
-    else setType("standard");
+    // Airport type follows the places chosen, by the customer-offer rule: airport to airport is an airport collection.
+    setType(journeyType(from?.airportCode, to?.airportCode));
   }, [from?.airportCode, to?.airportCode]);
 
   const enquiry = (): SjEnquiryInput | null => (from && to ? { from, to, date, time, type, ...(label.trim() ? { label: label.trim() } : {}) } : null);
@@ -1035,7 +1052,7 @@ function CheckView({ ownerKey, home, initialDate, settings, onSaved }: { ownerKe
         {type !== "standard" ? (
           <p className={s.reason} style={{ marginTop: -4, marginBottom: 12 }}>
             {type === "airport_collection"
-              ? collectionNote(time, settings)
+              ? collectionNote(time, settings, Boolean(airportByName(to)))
               : "Airport drop-off: the time the passenger must be collected to make the flight. Never suggested later."}
           </p>
         ) : null}
@@ -1761,6 +1778,7 @@ function SettingsView({ ownerKey, data, onSaved }: { ownerKey: string; data: SjS
         ) : null}
       </div>
       <CustomerOffersControls ownerKey={ownerKey} />
+      <BelfastDublinPilotControls ownerKey={ownerKey} />
       <section className={s.card}>
         <div className={s.switchRow}>
           <span>
@@ -1942,7 +1960,8 @@ function PricingPreviewCard({ ownerKey, home, onChanged }: { ownerKey: string; h
   const [result, setResult] = useState<SjPricingPreview | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const type: SjEnquiryType = from?.airportCode && !to?.airportCode ? "airport_collection" : to?.airportCode && !from?.airportCode ? "airport_dropoff" : "standard";
+  // Labels the time. The Worker ignores the type sent and works it out itself, by the same rule as for customers.
+  const type = journeyType(airportByName(from), airportByName(to));
 
   const run = async () => {
     if (!from || !to) return setError("Choose where the passenger starts and finishes.");
@@ -1971,12 +1990,15 @@ function PricingPreviewCard({ ownerKey, home, onChanged }: { ownerKey: string; h
   };
 
   const best = result?.offer ?? null;
+  // One customer sees one fare: the lower of the two, and an onward fare only while it is switched on.
+  const onwardOffer = result?.onward?.enabled ? result.onward.offer : null;
+  const onwardWins = Boolean(onwardOffer && (!best || onwardOffer.priceGbp < best.priceGbp));
   return (
     <>
       <section className={s.card}>
         <h3 className={s.cardTitle}>What would a customer pay?</h3>
         <p className={s.muted} style={{ marginBottom: 12 }}>
-          Try a journey against your diary and these prices. Preview only: customers are not offered Smart Journey prices until you approve the next stage.
+          Try a journey against your diary and these prices. Preview only: nothing is saved or sent.
         </p>
         <PlacePicker id="price-from" label="Passenger pickup" value={from} onChange={setFrom} home={home} />
         <PlacePicker id="price-to" label="Passenger drop-off" value={to} onChange={setTo} home={home} />
@@ -2025,7 +2047,9 @@ function PricingPreviewCard({ ownerKey, home, onChanged }: { ownerKey: string; h
           <section className={s.card} data-sj="price-result">
             <span className={s.fieldLabel}>Normal fare {result.fare.source === "entered" ? "(entered)" : "(website price)"}</span>
             <div className={s.metricValue} style={{ fontSize: 20 }}>{gbp(result.fare.normalFareGbp)}</div>
-            {best ? (
+            {onwardWins ? (
+              <p className={s.reason} style={{ marginTop: 8 }} data-sj="onward-wins">The customer would be offered the onward fare below: {gbp(onwardOffer!.priceGbp)}.</p>
+            ) : best ? (
               <>
                 <span className={s.fieldLabel} style={{ marginTop: 10, display: "block" }}>Smart Journey price</span>
                 <div className={s.metricValue} style={{ fontSize: 28, color: "#16803C" }}>{gbp(best.priceGbp)}</div>
@@ -2038,6 +2062,26 @@ function PricingPreviewCard({ ownerKey, home, onChanged }: { ownerKey: string; h
               <p className={s.reason} style={{ marginTop: 8 }}>{result.reason} The customer would see the normal fare.</p>
             )}
           </section>
+          {result.onward ? (
+            <section className={s.card} data-sj="onward-result">
+              <span className={s.fieldLabel}>Onward fare {!result.onward.enabled ? "(switched off: customers don't see it)" : onwardWins || !result.onward.offer ? "" : "(not used: the customer gets the price above)"}</span>
+              {result.onward.offer ? (
+                <>
+                  <div className={s.metricValue} style={{ fontSize: 22, color: result.onward.enabled ? "#16803C" : undefined }}>{gbp(result.onward.offer.priceGbp)}</div>
+                  <p className={s.reason}>
+                    Saves {gbp(result.onward.offer.savingGbp)} · leaves {gbp(result.onward.offer.contributionGbp)} after every cost, with nobody aboard on the way back
+                  </p>
+                  <ul className={s.reason} style={{ paddingLeft: 18, marginBottom: 0 }}>
+                    {[...(result.onward.fit?.reasons ?? []), ...result.onward.explanation].map((r) => (
+                      <li key={r}>{r.charAt(0).toUpperCase() + r.slice(1)}</li>
+                    ))}
+                  </ul>
+                </>
+              ) : (
+                <p className={s.reason} style={{ marginTop: 6 }}>None: {result.onward.reason}.</p>
+              )}
+            </section>
+          ) : null}
           {result.candidates.length ? <h3 className={s.sectionLabel}>Each fitting drive</h3> : null}
           {result.candidates.map((c) => (
             <CandidateCard
@@ -2053,6 +2097,68 @@ function PricingPreviewCard({ ownerKey, home, onChanged }: { ownerKey: string; h
         </>
       ) : null}
     </>
+  );
+}
+
+/** Onward fares: a discount for a journey starting near where a confirmed job ends. Saved on its own. */
+function OnwardCard({ saved, busy, onSave }: { saved: SjOnwardSettings; busy: boolean; onSave: (v: Partial<SjOnwardSettings>, ok: string) => Promise<SjOnwardSettings | null> }) {
+  const [v, setV] = useState<SjOnwardSettings>(saved);
+  // Shown as saved after a save of these figures; other saves on the page never discard what is being typed here.
+  const savedFigures = JSON.stringify({ ...saved, enabled: false });
+  useEffect(() => setV(JSON.parse(savedFigures) as SjOnwardSettings), [savedFigures]);
+  const set = <K extends keyof SjOnwardSettings>(k: K, n: SjOnwardSettings[K]) => setV((x) => ({ ...x, [k]: n }));
+  const { enabled: _on, ...figures } = v;
+  void _on;
+  return (
+    <section className={s.card} data-sj="pricing-onward">
+      <div className={s.switchRow}>
+        <span>
+          <span className={s.cardTitle} style={{ display: "block" }}>Onward fares</span>
+          <span className={s.fieldHint} style={{ marginTop: 0 }}>
+            {saved.enabled ? "On: customers starting near where a job ends can get a discount." : "Off: customers don't see onward fares."}
+          </span>
+        </span>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={saved.enabled}
+          aria-label="Onward fares"
+          disabled={busy}
+          className={`${s.toggle} ${saved.enabled ? s.toggleOn : ""}`}
+          onClick={() => void onSave({ enabled: !saved.enabled }, saved.enabled ? "Onward fares are off." : "Onward fares are on.")}
+        />
+      </div>
+      <p className={s.muted} style={{ margin: "10px 0" }}>
+        You stay available after each job unless you block the time or plan the gap yourself. After a job in the Republic, only journeys back to Northern Ireland are offered.
+      </p>
+      <label className={s.field}>
+        <span className={s.fieldLabel}>After a job in Northern Ireland</span>
+        <MoneyInput label="Onward discount" value={v.discountPercent} onChange={(n) => set("discountPercent", n)} suffix="% off" />
+      </label>
+      <label className={s.field}>
+        <span className={s.fieldLabel}>Back from the Republic</span>
+        <MoneyInput label="Return from the Republic discount" value={v.roiReturnDiscountPercent} onChange={(n) => set("roiReturnDiscountPercent", n)} suffix="% off" />
+        <span className={s.fieldHint}>Where your empty drive home already gives a bigger discount, the customer gets that one. Never both.</span>
+      </label>
+      <label className={s.field}>
+        <span className={s.fieldLabel}>Must leave at least</span>
+        <MoneyInput label="Onward minimum contribution" value={v.minimumContributionGbp} onChange={(n) => set("minimumContributionGbp", n)} />
+        <span className={s.fieldHint}>After every cost, including driving back with nobody aboard.</span>
+      </label>
+      <div className={s.twoCol}>
+        <label className={s.field}>
+          <span className={s.fieldLabel}>Tolls, Republic trips</span>
+          <MoneyInput label="Cross-border costs" value={v.crossBorderCostsGbp} onChange={(n) => set("crossBorderCostsGbp", n)} step={0.5} />
+        </label>
+        <label className={s.field}>
+          <span className={s.fieldLabel}>Longest wait</span>
+          <MoneyInput label="Longest wait after a job" value={v.maxWaitMinutes} onChange={(n) => set("maxWaitMinutes", n)} step={15} suffix="min" />
+        </label>
+      </div>
+      <button type="button" className={`${s.btn} ${s.btnPrimary}`} disabled={busy} onClick={() => void onSave(figures, "Onward figures saved.").then((now) => now && setV(now))} data-sj="save-onward">
+        Save onward figures
+      </button>
+    </section>
   );
 }
 
@@ -2081,10 +2187,12 @@ function PricingView({ ownerKey, home }: { ownerKey: string; home: SjPlace | nul
     try {
       const r = await smartJourneyApi.savePricing(ownerKey, { ...body, ...(data ? { ifVersion: data.version } : {}) });
       setData((d) => ({ ...(d ?? r), ...r }));
-      setValues(r.settings);
+      if (body.settings) setValues(r.settings);
       setMsg(ok);
+      return r;
     } catch (e) {
       setError(errorText(e));
+      return null;
     } finally {
       setBusy(false);
     }
@@ -2120,6 +2228,8 @@ function PricingView({ ownerKey, home }: { ownerKey: string; home: SjPlace | nul
           <span className={s.fieldHint}>Applies to your own drive prices too.</span>
         </label>
       </section>
+
+      {data.onward ? <OnwardCard saved={data.onward} busy={busy} onSave={(onward, ok) => save({ onward }, ok).then((r) => r?.onward ?? null)} /> : null}
 
       <section className={s.card} data-sj="pricing-vehicles">
         <h3 className={s.cardTitle}>Minimum fares and running costs</h3>
@@ -2210,6 +2320,221 @@ function PricingView({ ownerKey, home }: { ownerKey: string; home: SjPlace | nul
         )}
       </section>
     </>
+  );
+}
+
+/* ---------------------------------------------------------------- Belfast–Dublin pilot (17 Dec 2026) */
+
+/** The emergency stop and its lift are full-size buttons: easy to hit on a phone (44 px, Apple's minimum). */
+const STOP_BUTTON = { minHeight: 44 } as const;
+
+/** Exported so the isolated card harness (scripts/pilot-stop-card-harness.ts) can show this card on its own. */
+export function BelfastDublinPilotControls({ ownerKey }: { ownerKey: string }) {
+  const [data, setData] = useState<SjCorridorPilot | null>(null);
+  const [report, setReport] = useState<SjCorridorReport | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [confirmStop, setConfirmStop] = useState(false);
+  const [stopError, setStopError] = useState("");
+  const monthStart = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(new Date()).slice(0, 8) + "01";
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(new Date());
+  const later = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(new Date(Date.now() + 180 * 86_400_000));
+
+  const load = useCallback(() => {
+    smartJourneyApi.pilot(ownerKey).then(setData).catch((e) => setError(errorText(e)));
+    smartJourneyApi.pilotReport(ownerKey, monthStart, later).then((r) => setReport(r.report)).catch(() => undefined);
+  }, [ownerKey, monthStart, later]);
+  useEffect(load, [load]);
+
+  const run = async (fn: () => Promise<SjCorridorPilot>) => {
+    setBusy(true);
+    setError("");
+    try {
+      const next = await fn();
+      setData((d) => ({ ...(d ?? next), ...next }));
+      setConfirmStop(false);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  // The emergency stop and its lift. A failure is shown right at the button, and the card is read again so it
+  // shows where things really stand.
+  const runStop = async (resume: boolean) => {
+    setBusy(true);
+    setError("");
+    setStopError("");
+    try {
+      const next = await smartJourneyApi.stopPilot(ownerKey, resume);
+      setData((d) => ({ ...(d ?? next), ...next }));
+      setConfirmStop(false);
+    } catch (e) {
+      setStopError(errorText(e));
+      await smartJourneyApi.pilot(ownerKey).then(setData).catch(() => undefined);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const st = data?.settings;
+  // The stop is kept in the reservation ledger, the same everywhere at once. "Everywhere" is said only when the
+  // ledger itself confirms it. A stop showing only in this location's settings copy is a lift still on its way.
+  const central = data?.central;
+  const stopEverywhere = Boolean(st?.emergencyStop && (!central || (central.verified && central.stopped)));
+  const stopLocalOnly = Boolean(st?.emergencyStop && central?.verified && !central.stopped);
+  const stopUnreadable = Boolean(central && !central.verified);
+  const money = (n: number) => `£${n.toFixed(2)}`;
+  void today;
+  return (
+    <section className={s.card} data-sj="corridor-pilot">
+      <h3 className={s.cardTitle}>Smart Journey fares</h3>
+      <p className={s.fieldHint} style={{ marginTop: 0 }}>
+        {(st?.area ?? "service") === "service"
+          ? "Smart Journey fares for one-way journeys anywhere in your service area that fit a drive you would otherwise make empty, local airport runs included (never journeys wholly within the Republic). Everyone else gets the normal instant quote."
+          : "Smart Journey fares only for one-way journeys between the Belfast area (including Belfast International and Belfast City airports) and Dublin Airport or Dublin city, in either direction. Everyone else gets the normal instant quote."}{" "}
+        Customers see these fares only when this AND the customer fares switch above are on.
+      </p>
+      <div className={s.switchRow} data-sj="offer-area">
+        <span>
+          <span className={s.fieldLabel}>Where fares are offered</span>
+          <span className={s.fieldHint} style={{ marginTop: 0 }}>{(st?.area ?? "service") === "service" ? "My whole service area" : "Belfast–Dublin only"}</span>
+        </span>
+        <select
+          aria-label="Where Smart Journey fares are offered"
+          value={st?.area ?? "service"}
+          disabled={busy || !st}
+          onChange={(e) => run(() => smartJourneyApi.savePilot(ownerKey, { area: e.target.value === "belfast_dublin" ? "belfast_dublin" : "service" }))}
+          data-sj="offer-area-select"
+        >
+          <option value="service">My whole service area</option>
+          <option value="belfast_dublin">Belfast–Dublin only</option>
+        </select>
+      </div>
+      {stopEverywhere ? (
+        <Notice kind="error">
+          <span data-sj="pilot-stop-on">Emergency stop is ON everywhere: no pilot fares are offered, no new discounted payment can be started and unpaid discounted payment pages are closed. Bookings already confirmed and payments already being made are honoured. Ordinary bookings are not affected.</span>
+          {data?.unpaidDiscountedPages ? (
+            <span data-sj="pilot-stop-pages" style={{ display: "block", marginTop: 6 }}>
+              {!data.unpaidDiscountedPages.checked
+                ? "Open discounted payment pages could not be checked just now. They cannot be paid at a discount after 30 minutes at most. Press the stop again to retry."
+                : `Unpaid discounted payment pages closed: ${data.unpaidDiscountedPages.closed ?? 0}.${data.unpaidDiscountedPages.beingPaid ? ` Being paid at that moment (honoured): ${data.unpaidDiscountedPages.beingPaid}.` : ""}${data.unpaidDiscountedPages.notClosed ? ` Could not be closed (they lapse within 30 minutes): ${data.unpaidDiscountedPages.notClosed}.` : ""}`}
+            </span>
+          ) : null}
+        </Notice>
+      ) : null}
+      {stopLocalOnly ? (
+        <Notice kind="warning">
+          <span data-sj="pilot-stop-lifting">The emergency stop is still showing as on here, although it has been lifted centrally. A lift can take up to a minute to reach everywhere. If this message stays, press &ldquo;Lift emergency stop&rdquo; again.</span>
+        </Notice>
+      ) : null}
+      {stopUnreadable ? (
+        <Notice kind="warning">
+          <span data-sj="pilot-stop-unreadable">
+            {st?.emergencyStop ? "Emergency stop is showing as on. " : ""}The emergency stop could not be checked just now, so pilot fares are being refused until it can be.
+          </span>
+        </Notice>
+      ) : null}
+      <div className={s.switchRow}>
+        <span>
+          <span className={s.fieldLabel}>Smart Journey fares</span>
+          <span className={s.fieldHint} style={{ marginTop: 0 }}>{st ? (data?.pilotLive ? "On" : st.emergencyStop ? "Stopped" : stopUnreadable && st.enabled ? "Paused" : "Off") : "…"}</span>
+        </span>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={Boolean(st?.enabled)}
+          aria-label="Smart Journey fares"
+          className={`${s.toggle} ${st?.enabled ? s.toggleOn : ""}`}
+          disabled={busy || !st}
+          onClick={() => run(() => smartJourneyApi.savePilot(ownerKey, { enabled: !st?.enabled }))}
+          data-sj="pilot-toggle"
+        />
+      </div>
+      <div className={s.actions}>
+        {st?.emergencyStop ? (
+          <button type="button" className={s.btn} style={STOP_BUTTON} disabled={busy} onClick={() => runStop(true)} data-sj="pilot-resume">
+            Lift emergency stop
+          </button>
+        ) : confirmStop ? (
+          <button type="button" className={`${s.btn} ${s.btnDanger}`} style={STOP_BUTTON} disabled={busy} onClick={() => runStop(false)} data-sj="pilot-stop">
+            Confirm emergency stop
+          </button>
+        ) : (
+          <button type="button" className={`${s.btn} ${s.btnDanger}`} style={STOP_BUTTON} disabled={busy} onClick={() => setConfirmStop(true)} data-sj="pilot-stop-ask">
+            Emergency stop
+          </button>
+        )}
+      </div>
+      {stopError ? (
+        <div style={{ marginTop: 8 }}>
+          <Notice kind="error">
+            <span data-sj="pilot-stop-error">{stopError}</span>
+          </Notice>
+        </div>
+      ) : null}
+      <p className={s.fieldHint} data-sj="pilot-stop-hint">
+        The emergency stop works everywhere at once. The fares switch, the area choice and the town switches are ordinary settings and can take up to a minute to reach everywhere.
+      </p>
+      {(st?.area ?? "service") === "belfast_dublin" && data?.coverage ? (
+        <div data-sj="pilot-coverage" style={{ marginTop: 12 }}>
+          <p className={s.fieldHint} style={{ marginTop: 0 }}>
+            <strong>Belfast side (always included):</strong> {data.coverage.belfastSide.join(", ")}.
+          </p>
+          <p className={s.fieldHint} style={{ marginTop: 0 }}>
+            <strong>Dublin side (always included):</strong> {data.coverage.dublinSide.join(", ")}.
+          </p>
+          <p className={s.fieldHint} style={{ marginTop: 0 }}>
+            <strong>Not included:</strong> {data.coverage.notIncluded.join(", ")} and anywhere else, unless a town below is switched on.
+          </p>
+          <p className={s.fieldHint} style={{ marginTop: 0 }}>{data.coverage.rules.join(" · ")}.</p>
+        </div>
+      ) : null}
+      {(st?.area ?? "service") === "belfast_dublin" ? (
+        <>
+      <h4 className={s.fieldLabel} style={{ marginTop: 14 }}>Extra towns along the corridor</h4>
+      <p className={s.fieldHint} style={{ marginTop: 0 }}>Off until you turn them on. Each switch only adds places; it never removes the areas above. A pilot journey always runs between the Belfast side and the Dublin side, never within one side.</p>
+      {st?.towns.map((t) => (
+        <div key={t.id} className={s.switchRow}>
+          <span>
+            <span className={s.fieldLabel}>{t.name}</span>
+            <span className={s.fieldHint} style={{ marginTop: 0 }}>
+              {t.side === "north" ? "Belfast side" : "Dublin side"} · {t.radiusKm} km
+              {data?.coverage?.townsPartlyCovered.includes(t.id) ? " · the part nearest Dublin Airport is already included" : ""}
+            </span>
+          </span>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={t.enabled}
+            aria-label={`${t.name} in the pilot`}
+            className={`${s.toggle} ${t.enabled ? s.toggleOn : ""}`}
+            disabled={busy}
+            onClick={() => run(() => smartJourneyApi.savePilot(ownerKey, { towns: [{ id: t.id, enabled: !t.enabled }] }))}
+            data-sj={`pilot-town-${t.id}`}
+          />
+        </div>
+      ))}
+        </>
+      ) : null}
+      {report ? (
+        <div data-sj="pilot-report" style={{ marginTop: 14 }}>
+          <h4 className={s.fieldLabel}>This month (pickups from {report.from})</h4>
+          <p className={s.fieldHint} style={{ marginTop: 0 }}>
+            Offers shown to customers: {report.offersDisplayed} (generated: {report.offersGenerated}) · Booked: {report.acceptedBookings}
+            {report.acceptanceRatePercent !== null ? ` (${report.acceptanceRatePercent}% of those shown)` : ""} · Revenue on otherwise-empty drives: {money(report.additionalRevenueGbp)} · Estimated contribution after extra costs: {money(report.estimatedContributionGbp)} · Extra miles: {report.extraMiles} · Empty miles now carrying a passenger: {report.emptyMilesSaved} · Customer savings: {money(report.customerSavingsGbp)}
+          </p>
+          <p className={s.fieldHint} style={{ marginTop: 0 }}>
+            Belfast → Dublin: {report.byDirection.southbound.displayed} shown, {report.byDirection.southbound.accepted} booked · Dublin → Belfast: {report.byDirection.northbound.displayed} shown, {report.byDirection.northbound.accepted} booked · Local: {report.byDirection.local?.displayed ?? 0} shown, {report.byDirection.local?.accepted ?? 0} booked
+          </p>
+          {report.testOffers?.generated ? (
+            <p className={s.fieldHint} style={{ marginTop: 0 }} data-sj="pilot-report-tests">
+              Test offers, not counted above: {report.testOffers.displayed} shown (generated: {report.testOffers.generated})
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+      {error ? <Notice kind="error">{error}</Notice> : null}
+    </section>
   );
 }
 

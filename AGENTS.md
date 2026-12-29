@@ -43,8 +43,8 @@ explicit approval.
 
 ## CI minutes (owner instruction, 19 Dec 2026)
 
-The heavy pull-request checks (the browser reviews, `check-scripts`, booking approval, release
-preflight and events checks) run only when a pull request is **ready for review**, and again on
+The heavy pull-request checks (the browser reviews, `check-scripts`, booking approval and events
+checks) run only when a pull request is **ready for review**, and again on
 every push after that. They don't run on drafts. While a PR is a draft, run the targeted checks
 for what you changed locally. Before asking Colin to approve a merge, mark the PR ready for review
 and wait for the full checks; a draft can't be merged anyway. The customer-data guard and the small
@@ -63,6 +63,16 @@ This repository is public. Nothing that identifies a genuine customer may enter 
 - Do not bypass the guard (`--no-verify`), and do not add a customer's detail to `scripts/customer-data-allowlist.json`. That list is for public places, service senders and the business's own details; explain every addition in the pull request.
 - If a genuine customer detail turns up anywhere in the repository, on a branch or on GitHub: stop, do not copy it further, do not describe it on GitHub, and tell Colin privately. Do not rewrite shared Git history, contact GitHub, or contact anyone outside the business without his approval.
 
+## Testing safety (owner instruction, 22 Dec 2026 — applies to every agent)
+
+- Automated tests never contact a live or outside service, and previews never change production. The rules,
+  the safeguards and how to write a safe test: [docs/testing-safety.md](./docs/testing-safety.md).
+- Run one check with `npm run test:safe -- scripts/check-<name>.ts`. A "TEST SAFETY" failure means a real call was
+  not mocked: mock it. Never remove or bypass the guard, or add an exception, without Colin's approval.
+- Every pull request job that runs checks uses `scripts/ci/test-shell.sh` as its shell and holds no secrets.
+  `scripts/check-test-safety.ts` enforces this.
+- Never give a preview or test a live payment, email, messaging or advertising key, or live storage it can change.
+
 ## Test dates for standard fares (owner instruction, 20 Dec 2026)
 
 A test that expects standard (non-premium) fares must take its trip date from
@@ -76,6 +86,70 @@ pass; if a date-dependent test fails, fix how it picks its date.
 including its page, enquiry tool, SEO and internal links as agreed) and the site-wide emerald colour change
 (visual only). Everything else stays frozen, including decision 32, until the owner lifts the freeze.
 
+**Private transfer wording (owner, 21 Dec 2026):** a limited exception for four supporting-wording changes
+only. Body copy, no H1, title, meta description, URL, canonical, structured data, internal link, FAQ, town page
+or Belfast International change, and no keyword stuffing. The wider freeze and the 7 January review stay in place
+for every other proposal.
+- S1 homepage intro (`HOMEPAGE_INTRO` for tablets and the phone/desktop sentence "…private airport transfers across
+  Northern Ireland and Ireland." in `src/components/HeroSlideshow.tsx`).
+- S3a `/airports/belfast-city/` intro (also shown on its `/airports/` card): one sentence that every transfer is private.
+- S4 `/airport-transfer-prices/` header: the price covers the whole vehicle, not each passenger.
+- S5 `/events/` intro (`EVENTS_HUB_INTRO` and `EVENTS_HUB_INSTANT_INTRO`): the vehicle is reserved for the group.
+Exact before/after wording and the live date are recorded in the pull request, so the change can be measured in
+Search Console. Quote-result wording C1/C2 (PR #1290) is a separate conversion change, not part of this exception.
+- **S1 update (owner go-live, 23 Dec 2026, PR #1309):** the homepage intro on phones, tablets and desktop now reads
+  "Pre-booked private transfers to Belfast International, George Best Belfast City and Dublin Airport, across Northern
+  Ireland and Ireland." Only that line changed. Homepage Search Console comparisons start from its live date.
+
+**Airport pickup wording (owner, 25 Dec 2026):** a limited exception to correct statements that stopped being true
+when Belfast airport access became part of every fare. Owner: "All collections now are from the paid locations not
+long stay" and, asked about the pages under the freeze, "Regardless of freeze I want it all corrected". Five passages
+only: two paragraphs of the Belfast International page's own section (`src/app/airports/[slug]/page.tsx`) and three
+FAQ answers in `src/lib/location-pages.ts` (two for Belfast International, one for Belfast City, the last also shown
+on `/airport-transfer-prices/`). Each loses the claim that a free Long Stay or free-area pickup can be chosen in the
+quote. No title, meta description, H1, H2, URL, canonical, internal link or FAQ question changes; the FAQ answers also
+appear in those pages' FAQ structured data. Exact before/after wording and the live date are recorded in the pull
+request (#1328), so the change can be measured in Search Console. These pages are static and do not follow the
+dashboard switch "Always include Belfast airport access charges": if the owner turns it off, a free pickup is offered
+again and these passages need his review. The wider freeze and the 7 January review stay in place for every other
+proposal.
+
+**Belfast ⇄ Dublin route pages (owner, 26 Dec 2026):** a limited exception for one release on the four Belfast ⇄ Dublin
+pages (`/transfers/belfast-to-dublin-airport/`, `/transfers/dublin-airport-to-belfast/`, `/transfers/belfast-to-dublin-city/`,
+`/transfers/dublin-to-belfast/`). Asked whether to lift the freeze for this one release and build the fixes as a draft pull
+request, with nothing going live until he says so, the owner answered "Yes, build the draft". No title, meta description, H1,
+existing H2, URL or canonical changes. Three things only:
+- Internal links: a "Belfast ⇄ Dublin transfers" row in the footer of every page, one link to each of the four pages
+  (`DUBLIN_FOOTER_LINKS` in `src/lib/dublin-journey-links.ts`). The Dublin Airport → Belfast page's closing links now name
+  the Dublin city → Belfast page first.
+- One direction per page: the arrivals page's booking advice and summary line, and the departures page's Business Class note,
+  read for their own direction. The Belfast → Dublin city page no longer presents itself as both directions (eyebrow, intro,
+  first highlight, its "Dublin city to Belfast" paragraph with a link to that page, and one FAQ answer).
+- Private transfer, coach or train: a short factual section on the two airport pages (`comparison` in the route content: no
+  operator names, fares or timetables) and one comparison question in the FAQs of the two airport pages and the
+  Dublin → Belfast page. Those questions and the changed FAQ answer also appear in the pages' FAQ structured data.
+  The owner chose the wording Dot's review recommended (26 Dec 2026): the comparison says how each is priced (a coach per
+  person, a private transfer for the whole vehicle) and makes no claim about which costs more or less.
+`scripts/check-dublin-route-structure.ts` holds the unchanged titles, meta descriptions and H1s and the new structure. Exact
+before/after wording and the live date are recorded in pull request #1345, so the change can be measured in Search Console.
+The plan the owner sent with his decision: one controlled release, independent review and testing before publication, then
+four weeks without SEO changes to these four pages so the result can be measured. Site-wide template wording, policy
+statements and every other page's content are unchanged, apart from the one correction below. The wider freeze and the
+7 January review stay in place for every other proposal, and #1116 stays on hold.
+
+**Dublin Airport collection wording, in the same release (owner, 27 Dec 2026; approach decided by Dot at the owner's
+request):** every Dublin Airport passenger is met in Arrivals (owner, Oct 2026, confirmed 27 Dec 2026: "Dublin airport met
+in arrivals"), which the booking emails already say. Two website passages said otherwise. Pull request #1345 corrects them
+in a separate factual commit, and nothing else:
+- The last sentence of the route pages' "Vehicles, luggage and airport access" paragraph, on the 32 Dublin Airport route
+  pages only: "At Dublin Airport, Saloon, Estate and 7 Seater passengers are met by their driver in Arrivals at Terminal 1
+  or Terminal 2." Every other airport's route pages keep "use the agreed airport pickup point".
+- One passage of the Dublin Airport guide (`/airports/dublin/`), which keeps its warning not to go to the public taxi rank.
+Only Business Class and the paid Meet & Greet add the name board. No title, meta description, H1, H2, URL, canonical, FAQ
+or structured data changes come with this correction. Not included, and each needs its own decision: the home page's
+"Business Class Meet & Greet" card, because its text also generates the WhatsApp assistant's knowledge
+(`shared/whatsapp-knowledge.ts`, Worker code); and the out-of-date example emails in `public/email-previews/`.
+
 **Concerts & Events (owner, 7–8 Dec 2026):** the freeze is lifted only for (1) the artist / tour landing
 pages the owner publishes himself from Owner Dashboard → Tour pages, and (2) the `/events/` meta description
 used while the Events request pages are switched on (its title and H1 do not change). Both are off until the
@@ -85,6 +159,12 @@ journeys, emails and the rebuild token are described in `docs/events-activation-
 **Concerts & Events product decisions (owner, 8 Dec 2026 — every session must follow these):**
 - Concerts & Events is **personalised quotation only**. Removing the Events instant quote calculator was
   intentional: **do not restore it**. The homepage and airport instant quote calculators stay unchanged.
+- **One exception (owner, 22 Dec 2026): Down Royal, Boxing Day 2026.** The existing form can show a price and take card
+  payment for the Saloon (default) and Estate. It is **on** (owner go-live, 22 Dec 2026)
+  (`EVENT_INSTANT_BOOKING` on the Worker and `NEXT_PUBLIC_EVENT_INSTANT_BOOKING` in the site build). No discounts on
+  these bookings; both cars are one driver and one diary; the 7-Seater stays request-only and follows the owner's
+  "Block 7-Seater only" dates; Business Class stays a request. Do not add another event without his approval. See
+  `docs/events-activation-and-publishing.md` section 9.
 - The request form keeps Address / Hotel / Airport options, separate outbound and return journey details,
   and collections after midnight. Prices are set manually by the owner in the Owner Dashboard.
 - Individual SEO landing pages only for events the owner specifically selects and approves. Keep the

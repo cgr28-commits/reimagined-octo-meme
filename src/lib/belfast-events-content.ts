@@ -11,7 +11,7 @@ export const EVENTS_HUB_SEO_DESCRIPTION =
   "Private transfers to Belfast concerts, sport, theatre, comedy, festivals and exhibitions. Tell us your plans and we send a personal fixed quotation. Groups up to 7 on request.";
 export const EVENTS_HUB_H1 = "Belfast Event Transfers";
 export const EVENTS_HUB_INTRO =
-  "Going to a concert at The O2, a match at Windsor Park or a show at the Grand Opera House? We'll take you there and bring you home afterwards. Tell us your plans and we'll send a personal fixed quotation.";
+  "Going to a concert at The O2, a match at Windsor Park or a show at the Grand Opera House? We'll take you there and bring you home afterwards, in a vehicle reserved exclusively for your group. Tell us your plans and we'll send a personal fixed quotation.";
 
 export const EVENT_REQUEST_SEO_TITLE = "Request an Event Transfer in Belfast";
 export const EVENT_REQUEST_SEO_DESCRIPTION =
@@ -94,7 +94,7 @@ export const EVENTS_HUB_PERSONALISED_SEO_DESCRIPTION =
   "Private transport to concerts, matches and festivals in Belfast and Dublin. Request a personalised quote for a pre-booked driver and a lift home, even after midnight.";
 export const EVENTS_HUB_INSTANT_H1 = "Belfast & Dublin Event Transfers";
 export const EVENTS_HUB_INSTANT_INTRO =
-  "Going to Garth Brooks at Boucher Road, a Six Nations match at the Aviva or a summer gig at Croke Park? We'll take you there and bring you home afterwards. Get a fixed price online in seconds, or message us on WhatsApp.";
+  "Going to Garth Brooks at Boucher Road, a Six Nations match at the Aviva or a summer gig at Croke Park? We'll take you there and bring you home afterwards, in a vehicle reserved exclusively for your group. Get a fixed price online in seconds, or message us on WhatsApp.";
 
 export const EVENT_INSTANT_STEPS = [
   {

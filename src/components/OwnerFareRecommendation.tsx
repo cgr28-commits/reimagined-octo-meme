@@ -374,6 +374,12 @@ export default function OwnerFareRecommendation({ ownerKey, source, reference, r
                   </dl>
                 </div>
               ))}
+              {r.returnDiscount ? (
+                <div className="mt-3 flex justify-between gap-3 border-t border-white/10 pt-3 text-sm font-bold" data-return-pair-discount>
+                  <span>Return discount {r.returnDiscount.percent}%, both journeys together</span>
+                  <span className="whitespace-nowrap tabular-nums">−{gbp(r.returnDiscount.savingGbp)}</span>
+                </div>
+              ) : null}
               {r.notes.map((n) => (
                 <p key={n} className="mt-3 text-sm text-white/75">
                   {n}

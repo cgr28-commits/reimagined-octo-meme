@@ -294,6 +294,35 @@ export default function StripeCardPayClient() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // 30-minute payment window (21 Dec 2026): when the reserved time ends, ask the server again. If Stripe has closed
+  // the page, show the expired message instead of a form that can no longer be paid. Never while a payment is going
+  // through: a payment already started is left to finish.
+  useEffect(() => {
+    const until = info?.reservedUntil ? Date.parse(info.reservedUntil) : NaN;
+    if (!Number.isFinite(until) || view !== "ready") return;
+    const checkoutId = new URLSearchParams(window.location.search).get("checkout")?.trim() ?? "";
+    let timer = 0;
+    let stopped = false;
+    // Stripe can close a page a little after its stated time, so keep asking every 30 seconds until it has.
+    const ask = () => {
+      void fetchStripeSession(checkoutId)
+        .then((s) => {
+          if (stopped) return;
+          if (s.status === "complete") window.location.replace(confirmedUrl(checkoutId));
+          else if (s.status !== "open") setView((v) => (v === "ready" ? "expired" : v));
+          else timer = window.setTimeout(ask, 30_000);
+        })
+        .catch(() => {
+          if (!stopped) timer = window.setTimeout(ask, 30_000);
+        });
+    };
+    timer = window.setTimeout(ask, Math.max(0, until - Date.now()) + 5_000);
+    return () => {
+      stopped = true;
+      window.clearTimeout(timer);
+    };
+  }, [info?.reservedUntil, view]);
+
   const amountLabel = formatGbp(info?.amount ?? null);
   const showForm = view === "loading" || view === "ready" || view === "paying";
 
@@ -403,6 +432,15 @@ export default function StripeCardPayClient() {
             </p>
           ) : null}
 
+          {view !== "loading" && elementsReady && info?.reservedUntil ? (
+            <p
+              className="mt-3 rounded-xl border border-emerald/40 bg-emerald/10 px-3 py-2 text-xs leading-snug text-white/90"
+              data-pay-reserved-notice
+            >
+              Your journey is reserved for 30 minutes. Please complete your secure payment within this time to confirm
+              your booking. After this time, availability will need to be checked again.
+            </p>
+          ) : null}
           {view !== "loading" && elementsReady ? (
             <button
               type="button"
@@ -436,7 +474,7 @@ export default function StripeCardPayClient() {
           </h1>
           <p className="mt-2 text-sm leading-relaxed text-white/85">
             {view === "expired"
-              ? "Payment links last 24 hours. Please get a new quote on our website, or contact us and we'll send you a fresh link."
+              ? "No payment has been taken. Please get a new quote on our website, or contact us and we'll help."
               : message || "Please try again in a few minutes, or contact us and we'll help."}
           </p>
           <Link href="/" className="btn-primary mt-4 inline-flex min-h-11 items-center px-6" data-pay-error-home>

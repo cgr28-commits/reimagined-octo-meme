@@ -18,6 +18,9 @@ permissions:
 jobs:
   validate:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash ${{ github.workspace }}/scripts/ci/test-shell.sh {0}
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     timeout-minutes: 25
     steps:
@@ -68,6 +71,10 @@ jobs:
     # WebKit is the engine behind iPhone Safari. Microsoft's Playwright image ships
     # WebKit and its system libraries, so nothing is downloaded from apt mirrors.
     runs-on: ubuntu-latest
+    # In a container github.workspace names the folder outside it, so the path is relative here.
+    defaults:
+      run:
+        shell: bash scripts/ci/test-shell.sh {0}
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     container:
       image: mcr.microsoft.com/playwright:v1.56.1-noble

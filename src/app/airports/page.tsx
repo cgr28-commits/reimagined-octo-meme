@@ -6,6 +6,9 @@ import { LandingPageStickyQuoteCta } from "@/components/LandingPageQuoteCta";
 import HeroSlideshow from "@/components/HeroSlideshow";
 import DriverUpdatesShowcase from "@/components/DriverUpdatesShowcase";
 import { LANDING_PAGE_MAIN_WITH_QUOTE_HERO_CLASS } from "@/lib/landing-page-layout";
+import { HOMEPAGE_DESKTOP_HERO } from "@/lib/homepage-desktop-hero";
+import { HOMEPAGE_PHONE_HERO_PRELOAD } from "@/lib/homepage-hero-preload";
+import { withBasePath } from "@/lib/paths";
 import { AIRPORT_PAGES } from "@/lib/location-pages";
 import { getBreadcrumbJsonLd } from "@/lib/structured-data";
 
@@ -28,6 +31,14 @@ export default function AirportsIndexPage() {
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumb) }}
       />
+      <link
+        rel="preload"
+        as="image"
+        href={withBasePath(HOMEPAGE_PHONE_HERO_PRELOAD.href)}
+        type={HOMEPAGE_PHONE_HERO_PRELOAD.type}
+        media={HOMEPAGE_PHONE_HERO_PRELOAD.media}
+        fetchPriority="high"
+      />
       <Header />
       <main className={LANDING_PAGE_MAIN_WITH_QUOTE_HERO_CLASS}>
         {/* Quote tool first: the same quote hero as the homepage, with this page's heading. */}
@@ -36,6 +47,10 @@ export default function AirportsIndexPage() {
           headingSubject="Airport"
           navId="airports-index"
           intro="Fixed-price transfers to and from Belfast International, Belfast City and Dublin Airport."
+          airportQuickPicks
+          desktopRoomy
+          heroBackground={HOMEPAGE_DESKTOP_HERO}
+          heroBackgroundFrom={1200}
         />
         {/* Homepage "Book. Stay informed. Relax." showcase, once per hub, below the quote area (owner, 18 Dec 2026). */}
         <DriverUpdatesShowcase />

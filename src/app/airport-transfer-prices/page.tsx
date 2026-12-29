@@ -92,7 +92,8 @@ export default function AirportTransferPricesPage() {
             <h1 className="mt-2 text-3xl font-bold text-white sm:text-4xl">How airport transfer prices work</h1>
             <p className="mt-4 text-sm leading-relaxed text-white/70">
               The price for your journey comes from the quote, using your addresses, date, time, passengers and
-              suitcases. This page explains what that price includes.
+              suitcases. It covers the whole vehicle for you and your travelling party, not a price per passenger.
+              This page explains what that price includes.
             </p>
             <div className="mt-6">
               <QuoteNavLink

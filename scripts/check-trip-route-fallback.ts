@@ -13,6 +13,7 @@ import {
 } from "../src/lib/trip-route";
 import { applyBelfastAirportDistanceFloor } from "../src/lib/quote";
 import { calculateAuthoritativeWebsiteQuote } from "../src/lib/quote-service";
+import { mockOutside } from "./lib/mock-outside";
 import { SALOON_VEHICLE } from "../src/lib/vehicle-selection";
 
 const KNOCK = { lat: 54.618214, lng: -5.8582652 };
@@ -93,16 +94,22 @@ async function main() {
     "City Hall estimate must keep zone £55 when used only as math check",
   );
 
-  // Live OSRM (when reachable) is the commercial path.
-  const live = await fetchRoadTripRouteMetrics(KNOCK.lat, KNOCK.lng, BFS.lat, BFS.lng);
-  if (live) {
-    assert.equal(live.source, "osrm");
-    assert.equal(isRoadRouteMetrics(live), true);
-    assert.ok(live.distanceKm * 0.621371 > 0);
-    console.log("OK  live OSRM road metrics available");
-  } else {
-    console.log("OK  live OSRM unreachable in this environment (expected in some CI)");
+  // A real road route is the commercial path: the first routing service, or the second if the first is down.
+  const route = () => Response.json({ code: "Ok", routes: [{ distance: 34_000, duration: 2_100 }] });
+  for (const firstIsDown of [false, true]) {
+    const outside = mockOutside({
+      "router.project-osrm.org": () => (firstIsDown ? new Response("down", { status: 503 }) : route()),
+      "routing.openstreetmap.de": route,
+    });
+    const road = await fetchRoadTripRouteMetrics(KNOCK.lat, KNOCK.lng, BFS.lat, BFS.lng);
+    outside.restore();
+    assert.ok(road, "a road route is measured");
+    assert.equal(road.source, "osrm");
+    assert.equal(isRoadRouteMetrics(road), true);
+    assert.equal(road.distanceKm, 34);
+    assert.ok(outside.calls.length >= 1);
   }
+  console.log("OK  road metrics come from the routing service, with its backup");
 
   // Source assertions: commercial helpers never promote estimates.
   assert.equal(isRoadRouteMetrics({ distanceKm: 20, durationMinutes: 30, source: "estimate" }), false);

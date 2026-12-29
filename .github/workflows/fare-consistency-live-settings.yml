@@ -1,0 +1,38 @@
+# Fare channel consistency against the owner's LIVE dashboard pricing settings (read-only GET).
+# The settings file stays on the runner (never printed, uploaded or committed). Nothing is saved
+# live, nothing is charged, no message is sent.
+name: Fare consistency (live settings, read-only)
+
+"on":
+  workflow_dispatch:
+  push:
+    branches: [claude/postcode-pricing-test-dates]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Read live pricing settings (GET only)
+        env:
+          OWNER_KEY: ${{ secrets.OWNER_ACCESS_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          curl -fsS -H "X-Owner-Key: $OWNER_KEY" https://reimagined-octo-meme.cgr28.workers.dev/owner/pricing -o "$RUNNER_TEMP/pricing.json"
+          node -e 'const j=require(process.argv[1]); if(!j.settings) process.exit(1); console.log("settings version", j.settings.version)' "$RUNNER_TEMP/pricing.json"
+      - name: Channel consistency with live settings
+        run: |
+          set -o pipefail
+          PRICING_FILE="$RUNNER_TEMP/pricing.json" npx tsx scripts/check-fare-channel-consistency.ts | grep -v '^{"event"' | tee out.txt
+          { echo '```'; cat out.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          rm -f "$RUNNER_TEMP/pricing.json"

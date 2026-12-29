@@ -78,13 +78,28 @@ check("no customer-facing number or booking wording anywhere in the rendered car
   }
 });
 
-check("rendered card keeps the date, 10 segments, cancellation line and level wording", () => {
-  const html = renderToStaticMarkup(createElement(SeasonalBookingMessage, { tripDate: "2026-12-26" }));
-  assert.match(html, /Saturday 26 December 2026/);
-  assert.equal((html.match(/rounded-full/g) ?? []).length, 10);
-  assert.match(html, /Very high expected demand/);
-  assert.match(html, /Book early to secure your preferred pickup time/);
-  assert.match(html, /Free cancellation 24\+ hours before pickup/);
+check("customer quote hides demand and urgency for all dates, layouts and journey types", () => {
+  const dates = ["2026-11-28", "2026-12-26", "2027-01-01", "2027-02-10", "2027-03-26", "2027-12-24"];
+  for (const tripDate of dates) {
+    for (const hideFreeCancellation of [false, true]) {
+      for (const needsApproval of [false, true]) {
+        for (const returnDate of [undefined, "2027-12-31"]) {
+          const html = renderToStaticMarkup(createElement(SeasonalBookingMessage, {
+            tripDate, returnDate, pickup: "Belfast City Hall", dropoff: "Dublin Airport", hideFreeCancellation, needsApproval,
+          }));
+          assert.doesNotMatch(html, /expected demand|data-demand-bar|data-demand-kind="bar"|data-demand-level|Book early to secure|avail-seg-on/i, tripDate);
+          if (!hideFreeCancellation) assert.match(html, /Free cancellation 24\+ hours before pickup/, tripDate);
+          else assert.doesNotMatch(html, /Free cancellation 24\+ hours before pickup/, tripDate);
+        }
+      }
+    }
+  }
+  const desktop = renderToStaticMarkup(createElement(SeasonalBookingMessage, { tripDate: "2026-12-26" }));
+  assert.match(desktop, /Saturday 26 December 2026/);
+  assert.equal((desktop.match(/rounded-full/g) ?? []).length, 0);
+  // Cancellation already appears in Book with confidence: no empty demand panel remains.
+  const underVehicle = renderToStaticMarkup(createElement(SeasonalBookingMessage, { tripDate: "2026-12-26", hideFreeCancellation: true }));
+  assert.equal(underVehicle, "");
 });
 
 check("dates with no figure or flag get no bar and no demand claim", () => {

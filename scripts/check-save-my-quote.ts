@@ -85,7 +85,7 @@ async function main() {
     assert.equal(link.searchParams.has('phone'),false,'customer chooses recipient');
     assert.ok(link.searchParams.get('text')?.includes(saved.reference));
     assert.ok(link.searchParams.get('text')?.includes(saved.heldPrice.bookingUrl),'WhatsApp share uses the held booking link');
-    assert.match(link.searchParams.get('text')!,/each for 2 sharing/);
+    assert.match(link.searchParams.get('text')!,/each for your group of 2/);
     assert.doesNotMatch(link.searchParams.get('text')!,/recalculated|surcharge/i);
   }
   const lookup=await handleGetSavedQuote(new Request(origin+'/saved-quotes/by-token?t='+saved.token),env,origin);
@@ -121,7 +121,7 @@ async function main() {
   const whatsapp=await create({channel:'whatsapp',journey});assert.equal(whatsapp.status,200);assert.equal(sends,2,'WhatsApp does not send email');
   const regularQuote=await whatsapp.json() as any;
   assert.equal(regularQuote.quote.customerEmail,'');
-  assert.doesNotMatch(new URL(savedQuoteWhatsAppUrl(regularQuote,true)).searchParams.get('text')!,/each for 2 sharing/);
+  assert.doesNotMatch(new URL(savedQuoteWhatsAppUrl(regularQuote,true)).searchParams.get('text')!,/each for your group of 2/);
   const cron=await processSavedQuoteReminders(env);assert.equal(cron.firstReminders+cron.finalReminders,0);assert.equal(sends,2);
   failEmail=true;
   const failed=await create({channel:'email',customerEmail:'failure@example.invalid',journey});assert.equal(failed.status,200);

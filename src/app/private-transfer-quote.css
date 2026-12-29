@@ -1,0 +1,50 @@
+/* Private transfer wording on the quote results (owner, 21 Dec 2026, PR #1290: C1 and C2).
+   Kept out of globals.css so the homepage roomy block stays the last block there. */
+/* C1 (owner, 21 Dec 2026): private transfer wording on the quote results. Wording only.
+   The label under each vehicle price may wrap to two short lines rather than widen the price column. */
+[data-vehicle-desktop-price] > [data-vehicle-price-label] {
+  display: block;
+  max-width: 6.75rem;
+  white-space: normal;
+  text-align: right;
+  line-height: 1.15;
+}
+/* Phones and tablets: one line inside the chosen vehicle's card, under its price. Desktop shows it under the fare
+   in the journey panel instead. */
+[data-vehicle-private-note] {
+  display: block;
+  margin-top: 0.5rem;
+  text-align: right;
+  font-size: 0.84rem;
+  font-weight: 700;
+  line-height: 1.2;
+  color: #071c38;
+}
+@media (min-width: 1200px) {
+  [data-vehicle-private-note] { display: none !important; }
+}
+@media (max-width: 1199.98px) {
+  /* Two short lines ("Fixed private" / "transfer price") keep the price column as narrow as possible. */
+  [data-vehicle-desktop-price] > [data-vehicle-price-label] { max-width: 5.75rem; }
+}
+/* Narrowest phones: the chosen vehicle's price and its two-line label sit on their own row under the details,
+   so the longer label never squeezes the passenger and luggage lines. */
+@media (max-width: 339.98px) {
+  @layer base {
+    html:root:root:root:root:root:root:root[data-mobile-d3] [data-d2="vehicle"] [data-vehicle-category][aria-pressed="true"] [data-vehicle-option-layout] {
+      grid-template-columns: minmax(0, 1fr) !important;
+      grid-template-areas: "art" "copy" "action" !important;
+    }
+    html:root:root:root:root:root:root:root[data-mobile-d3] [data-d2="vehicle"] [data-vehicle-category][aria-pressed="true"] [data-vehicle-option-layout] > [data-vehicle-desktop-price] {
+      justify-self: end !important;
+    }
+  }
+}
+/* C2: the longer per-person line ("£63.75 each for your group of 4") wraps inside the sticky bar's summary
+   instead of widening it, so "Continue to booking details" stays on the same row. */
+[data-d2-sticky] [data-d2-sticky-summary] > [data-event-fare-share] {
+  display: block;
+  width: 0;
+  min-width: 100%;
+  text-wrap: balance;
+}

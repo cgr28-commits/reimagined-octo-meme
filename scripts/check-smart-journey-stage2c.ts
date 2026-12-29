@@ -108,6 +108,16 @@ function fakeKv() {
 }
 
 const quiet = () => undefined;
+// Belfast–Dublin pilot (17 Dec 2026): offers are made only while the pilot is on and only for corridor journeys.
+// These engine tests keep their own (Belfast → Newry) journeys: the pilot is switched on and its area rule is
+// replaced by "anywhere", so they still test matching, pricing and reservations. The real corridor rule is
+// tested in check-smart-journey-pilot.ts.
+// Offer-engine fixtures run on 20 Dec, inside the DEFAULT Christmas surcharge window. The offer engine reads the
+// owner-pricing defaults here (no settings are stored): their receipts carry version 1, and the Christmas rate applies
+// all day, so the pickups these tests move stay in the same fare period. Surcharge periods are tested end to end in
+// check-smart-journey-surcharge-periods.ts.
+const PILOT_ANYWHERE = () => ({ eligible: true as const, scope: "belfast-dublin" as const, direction: "southbound" as const, from: "test", to: "test" });
+const pilotOn = (kv: KVNamespace) => kv.put("smart-journey:pilot:belfast-dublin:v1", JSON.stringify({ enabled: true }));
 const DAY = "2026-12-20";
 const NOW = new Date("2026-12-14T09:00:00Z");
 
@@ -141,13 +151,17 @@ const booking = (ref: string, time: string, extra: Record<string, unknown> = {})
 });
 
 async function main() {
-  // ── Production: reservations watch-only at most, never enforced, no customer offers ─────────
+  // ── Production: reservations enforced (Colin's approval for 22 Dec), set once; no customer offers ─────────
   {
     const live = readFileSync("workers/addresses/wrangler.toml", "utf8");
     // Every uncommented setting of the switch anywhere in the live config (any section).
     const liveModes = [...live.matchAll(/^[ \t]*BOOKING_RESERVATIONS_MODE[ \t]*=[ \t]*(.*)$/gm)].map((m) => m[1].trim());
-    assert.deepEqual(liveModes, ['"shadow"'], "the live Worker sets reservations to watch-only, exactly once, and never to enforce");
-    assert.ok(!/SMART_JOURNEY_OFFERS/.test(live), "the live Worker never mentions the customer-offers switch");
+    assert.deepEqual(liveModes, ['"enforce"'], "the live Worker sets reservations exactly once, to enforce (approved 21 Dec for 22 Dec)");
+    const expected = [...live.matchAll(/^[ \t]*SMART_JOURNEY_EXPECTED_MODE[ \t]*=[ \t]*(.*)$/gm)].map((m) => m[1].trim());
+    assert.deepEqual(expected, ['"enforce"'], "the self-check expects the same mode, set once");
+    // Customer fares on production: Colin's approval (set exactly once, to "1"); the dashboard switches decide when and where.
+    const liveOffers = [...live.matchAll(/^[ \t]*SMART_JOURNEY_OFFERS[ \t]*=[ \t]*(.*)$/gm)].map((m) => m[1].trim());
+    assert.deepEqual(liveOffers, ['"1"'], "the live Worker allows customer fares exactly once (only merged with Colin's approval)");
     const staging = readFileSync("workers/addresses/wrangler.bespoke-preview.toml", "utf8");
     assert.match(staging, /^BOOKING_RESERVATIONS_MODE = "enforce"$/m);
     assert.match(staging, /^SMART_JOURNEY_OFFERS = "1"$/m);
@@ -352,9 +366,10 @@ async function main() {
     const src = (f: string) => readFileSync(`workers/addresses/src/${f}.ts`, "utf8");
     assert.match(src("driver-assignment-handlers"), /driverAssigned\(env as never, paidRecord/, "accepted in the driver portal");
     assert.equal((src("driver-assignment-handlers").match(/await returnJobToOwnerOnLedger\(env, record\);/g) ?? []).length, 2, "offered to a driver, and taken back");
-    assert.match(src("booking-job-handlers"), /await driverAssigned\(env as never, paidRecord, leg === "return" \? "return" : "outbound", acceptedBy\)/, "accepted from the emailed link");
+    // 18 Dec 2026: each path passes who accepted (name, profile, email, mobile, car), so the owner's own driver profile is recognised.
+    assert.match(src("booking-job-handlers"), /await driverAssigned\(env as never, paidRecord, leg === "return" \? "return" : "outbound", \{\s*name: acceptedBy,/, "accepted from the emailed link");
     assert.match(src("booking-job-handlers"), /await jobReturnedToOwner\(env as never, stored, leg\)/, "a whole booking offered to a driver");
-    assert.match(src("driver-jobs-wiring"), /wiring\.driverAssigned\(env as never, paid, leg, driver\.firstName\.trim\(\)\)/, "confirmed in the Driver Portal");
+    assert.match(src("driver-jobs-wiring"), /wiring\.driverAssigned\(env as never, paid, leg, \{ name: driver\.firstName\.trim\(\), email: driver\.email, mobile: driver\.mobile, registration: driver\.vehicleReg \}\)/, "confirmed in the Driver Portal");
     assert.match(src("driver-jobs-wiring"), /wiring\.jobReturnedToOwner\(env as never, paid, leg\)/, "released in the Driver Portal");
     assert.match(src("supersede-checkout"), /supersededReferences\.push\(oldReference\)/);
     // 17 Dec 2026: released once the old page is closed, and only while still unpaid (a page paid in a race keeps its time).
@@ -407,7 +422,8 @@ async function main() {
     const shadow = await reserveForCheckout({ ...broken, BOOKING_RESERVATIONS_MODE: "shadow" }, { booking: booking("B", "10:00"), reference: "B", channel: "website" }, quiet);
     assert.equal(shadow.ok, true, "shadow: never blocks a booking");
     const paid = await confirmPaid(broken, { booking: booking("B", "10:00"), checkoutReference: "B", paymentReference: "PAY-B" }, quiet);
-    assert.deepEqual(paid, { confirmed: 0, late: 0, conflicts: [] }, "a paid booking is never refused because of the ledger");
+    // 18 Dec 2026: it goes on the recovery list when there is storage for it; here there is none, so the owner is told.
+    assert.deepEqual([paid.confirmed, paid.late, paid.retrying, paid.conflicts.length], [0, 0, undefined, 1], "a paid booking is never refused because of the ledger");
     const changed = await bookingChanged(broken, { ...booking("B", "10:00") }, { ...booking("B", "10:00"), operationalStatus: "cancelled" }, quiet);
     assert.equal(changed.released, 0, "a cancellation never fails because of the ledger");
     ok("fail safe: enforced refuses a new payment page if the check can't run; payments and cancellations never fail");
@@ -540,11 +556,12 @@ async function main() {
         NOW.getTime(),
       );
     const locate = async () => ({ pickup: { lat: CITY.lat, lng: CITY.lng }, dropoff: { lat: NEWRY.lat, lng: NEWRY.lng } });
-    const deps = { routes: roads, now: () => NOW, locate };
+    const deps = { routes: roads, now: () => NOW, locate, corridorEligibility: PILOT_ANYWHERE };
 
     const off = await findSmartJourneyOffer(env as never, await receipt(), deps);
     assert.equal(off.offer, null, "owner switch off: no offer");
     await setOffersSwitch(kv, true, NOW);
+    await pilotOn(kv);
     const found = await findSmartJourneyOffer(env as never, await receipt(), deps);
     assert.ok(found.offer, `offer expected, got ${found.reason}`);
     assert.equal(found.offer!.priceGbp, 56, "20% off the £70 normal fare");
@@ -570,6 +587,11 @@ async function main() {
     assert.equal(d.ok && d.amountGbp, 56, "the price comes from the signed offer");
     const tampered = await decideSmartJourneyCheckout(env as never, { token: found.offer!.token, receipt: { ...r.claims, passengers: 6 }, nowMs });
     assert.equal(tampered.ok, false, "an offer for a different party is refused");
+    // Bound to the receipt's fare too (review of #1244, round 2): another pricing version, normal fare or airport charges.
+    for (const [name, other] of [["pricing version", { pricingVersion: 2 }], ["normal fare", { transferAmountGbp: 75 }], ["airport charges", { airportFixedCostsGbp: 3 }]] as const) {
+      const paidWithOther = await decideSmartJourneyCheckout(env as never, { token: found.offer!.token, receipt: { ...r.claims, ...other }, nowMs });
+      assert.equal(paidWithOther.ok, false, `an offer paid with a receipt of another ${name} is refused`);
+    }
     const forged = await decideSmartJourneyCheckout(env as never, { token: ((t: string) => { const i = t.length - 10; return t.slice(0, i) + (t[i] === "A" ? "B" : "A") + t.slice(i + 1); })(found.offer!.token), receipt: r.claims, nowMs });
     assert.equal(forged.ok, false, "a changed offer is refused");
     const expired = await decideSmartJourneyCheckout(env as never, { token: found.offer!.token, receipt: r.claims, nowMs: NOW.getTime() + 21 * 60_000 });
@@ -577,6 +599,7 @@ async function main() {
     await setOffersSwitch(kv, false, NOW);
     assert.equal((await decideSmartJourneyCheckout(env as never, { token: found.offer!.token, receipt: r.claims, nowMs })).ok, false, "emergency switch: no new Smart Journey payments");
     await setOffersSwitch(kv, true, NOW);
+    await pilotOn(kv);
 
     // Two customers pick the same offer at once: one gets it.
     const decided = d as Extract<typeof d, { ok: true }>;
@@ -641,9 +664,9 @@ async function main() {
     assert.deepEqual(readSmartJourneyFields({}), {});
     const lines = smartJourneyEmailLines({ smartJourney: fields, tripTime: "10:00" }, "customer");
     assert.equal(lines[0], "Smart Journey fare: £56 (normal fare £70, you saved £14)");
-    assert.equal(lines[1], "Your flight lands at 10:00. Your driver meets you in arrivals at 10:45. We still track your flight.", "the landing time is kept; the meeting time is shown separately");
+    assert.equal(lines[1], "Your flight lands at 10:00. Airport collection time: 10:45. We still track your flight.", "the landing time is kept; the meeting time is shown separately");
     const atLanding = smartJourneyEmailLines({ smartJourney: { ...fields, pickupTime: "10:00", collectionTime: "10:00" }, tripTime: "10:00" }, "customer");
-    assert.equal(atLanding[1], "Your flight lands at 10:00. Your driver will be waiting in arrivals, with up to 60 minutes' waiting included. We still track your flight.", "no promise of collection at touchdown");
+    assert.equal(atLanding[1], "Your flight lands at 10:00. Up to 60 minutes' complimentary waiting from landing is included. We still track your flight.", "no promise of collection at touchdown");
     assert.ok(!smartJourneyEmailLines({ smartJourney: fields, tripTime: "10:00" }, "customer").some((l) => /Smart Journey drive:|>/.test(l)), "no internal drive details for the customer");
     assert.deepEqual(smartJourneyEmailLines({}, "customer"), [], "other bookings' emails are unchanged");
     ok("booking keeps the agreed price and times (validated); emails gain lines only for Smart Journey bookings");
@@ -654,7 +677,7 @@ async function main() {
     const src = (f: string) => readFileSync(f, "utf8");
     const index = src("workers/addresses/src/index.ts");
     assert.match(index, /const reservation = booking\s*\? await reserveForCheckout/, "main checkout path reserves first");
-    assert.match(index, /if \(reservation\?\.ok\) await releaseCheckout\(env as never, checkoutReference, "payment page not created"\)/);
+    assert.match(index, /if \(reservation\?\.ok\) await releaseCheckout\(env as never, checkoutReference, "payment page not created", undefined, \{ onlyIfHeld: true \}\)/, "a page that wasn't made frees its own unpaid hold, never a paid one (#1296 review, finding 8)");
     assert.match(index, /reference: `\$\{created\.record\.reference\}-HOLD`/, "short-notice requests hold their time");
     assert.match(index, /await releaseCheckout\(env as never, `\$\{reference\.trim\(\)\}-HOLD`/, "declines free it");
     assert.match(src("workers/addresses/src/bespoke-payment.ts"), /reserveForCheckout\(env as never, \{ booking: reservationBooking/);
@@ -667,7 +690,8 @@ async function main() {
     // The normal quote is untouched: the quote handler never calls Smart Journey.
     assert.ok(!/smart-journey-offers|findSmartJourneyOffer/.test(src("workers/addresses/src/quote-handlers.ts")), "the normal instant quote never calls Smart Journey");
     assert.match(index, /new Promise<\{ offer: null; reason: string \}>\(\(resolve\) => setTimeout\(\(\) => resolve\(\{ offer: null, reason: "timeout" \}\), 8000\)\)/, "offers time out to 'no offer'");
-    assert.match(index, /const sjOut = ownerAuthorized\(request, env\) \? \{ offer: found\.offer, reason: found\.reason \} : \{ offer: found\.offer \};/, "customers never see why there was no offer (owner key only)");
+    // Owner key only: the reason and the timings (17 Dec 2026). Customers get the offer and nothing else.
+    assert.match(index, /const sjOut = ownerAuthorized\(request, env\) \? \{ offer: found\.offer, reason: found\.reason, timing: \(found as \{ timing\?: unknown \}\)\.timing \?\? null \} : \{ offer: found\.offer \};/, "customers never see why there was no offer (owner key only)");
     assert.match(src("workers/addresses/src/smart-journey-handlers.ts"), /j\.recurrence\s*\?\s*expandManualJourneys\(\[j\][^:]+:\s*\[manualOccurrenceId\(j, today\)\]/, "a one-off owner journey withdraws its offers however far ahead it is");
     ok("wiring: every channel reserves; one confirmation; all change paths notify; the normal quote is untouched");
   }
@@ -730,13 +754,14 @@ async function main() {
     await owner("POST", "/owner/smart-journey/settings", { activated: true });
     assert.equal((await owner("POST", "/owner/smart-journey/journeys", { kind: "planned_empty", label: "Belfast to Newry", date: DAY, time: "11:00", from: BELFAST, to: NEWRY })).status, 201);
     await setOffersSwitch(kv, true, NOW);
+    await pilotOn(kv);
     const claimsFor = { pricingVersion: 1, pickupPlaceId: "p1", dropoffPlaceId: "p2", pickupAddress: LISBURN.label, dropoffAddress: NEWRY.label,
       vehicleType: "Standard Saloon (1–4 passengers)", passengers: 2, suitcases: 1, outboundDate: DAY, outboundTime: "11:15",
       returnJourney: false, returnDate: "", returnTime: "", journeyFareGbp: 60, airportFixedCostsGbp: 0, nightWeekendSurchargeGbp: 0,
       transferAmountGbp: 60, preserveBfsMinimumPence: false, distanceKm: 50, durationMinutes: 40 } as unknown as QuoteReceiptClaims;
     const token = await signQuoteReceipt(claimsFor, SECRET, NOW.getTime());
     const locate = async () => ({ pickup: { lat: LISBURN.lat, lng: LISBURN.lng }, dropoff: { lat: NEWRY.lat, lng: NEWRY.lng } });
-    const found = await findSmartJourneyOffer(env as never, token, { routes: roads, now: () => NOW, locate });
+    const found = await findSmartJourneyOffer(env as never, token, { routes: roads, now: () => NOW, locate, corridorEligibility: PILOT_ANYWHERE });
     assert.ok(found.offer, `offer expected for the partial-route passenger, got ${found.reason}`);
     const rc = (await verifyQuoteReceipt(token, SECRET, NOW.getTime())) as { ok: true; claims: QuoteReceiptClaims };
     const d = await decideSmartJourneyCheckout(env as never, { token: found.offer!.token, receipt: rc.claims, nowMs: NOW.getTime() + 60_000 });
@@ -818,6 +843,7 @@ async function main() {
       await owner("POST", "/owner/smart-journey/settings", flex === undefined ? { activated: true } : { activated: true, settings: { emptyDriveFlexMinutes: flex } });
       for (const d of drives) assert.equal((await owner("POST", "/owner/smart-journey/journeys", { kind: "planned_empty", label: `Drive ${d.time}`, date: DAY, time: d.time, from: d.from, to: d.to })).status, 201);
       await setOffersSwitch(kv, true, now);
+      await pilotOn(kv);
       const receiptFor = (from: typeof BELFAST, time: string) =>
         signQuoteReceipt({ pricingVersion: 1, pickupPlaceId: "p1", dropoffPlaceId: "p2", pickupAddress: from.label, dropoffAddress: NEWRY.label,
           vehicleType: "Standard Saloon (1–4 passengers)", passengers: 2, suitcases: 1, outboundDate: DAY, outboundTime: time,
@@ -826,7 +852,7 @@ async function main() {
       const offerFor = async (from: typeof BELFAST, time: string) => {
         const token = await receiptFor(from, time);
         const locate = async () => ({ pickup: { lat: from.lat, lng: from.lng }, dropoff: { lat: NEWRY.lat, lng: NEWRY.lng } });
-        const found = await findSmartJourneyOffer(env as never, token, { routes: roads, now: () => now, locate });
+        const found = await findSmartJourneyOffer(env as never, token, { routes: roads, now: () => now, locate, corridorEligibility: PILOT_ANYWHERE });
         return { found, token };
       };
       const decide = async (token: string, offerToken: string) => {

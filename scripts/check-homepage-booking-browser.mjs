@@ -8,6 +8,7 @@ import fs from 'node:fs/promises';
 import { chromium, webkit } from 'playwright';
 import { defaultOwnerPricingSettings, toPublicOwnerPricingConfig } from '../shared/owner-pricing-config';
 import { skipCookieConsent } from './playwright-cookie-consent.mjs';
+import { gotoWhenQuiet, whenQuiet } from './playwright-open-when-quiet.mjs';
 
 const base = process.env.TEST_BASE_URL || 'http://localhost:3000';
 const engine = process.env.PLAYWRIGHT_BROWSER || 'chromium';
@@ -16,10 +17,17 @@ await fs.mkdir(output, { recursive: true });
 const results = [];
 const browser = await ({ chromium, webkit }[engine]).launch();
 function pass(label) { results.push(label); console.log('PASS', label); }
+// Worked out once per run. This check types a date and later compares the box with the date it typed; a run
+// that passes midnight between the two must not expect a different day (26 Dec 2026: typed 30 Dec at 23:59,
+// expected 31 Dec at 00:00:03, and failed with the page showing the right date).
+const futureDates = new Map();
 function futureDate(days = 5) {
-  const date = new Date();
-  date.setDate(date.getDate() + days);
-  return date.toISOString().slice(0, 10);
+  if (!futureDates.has(days)) {
+    const date = new Date();
+    date.setDate(date.getDate() + days);
+    futureDates.set(days, date.toISOString().slice(0, 10));
+  }
+  return futureDates.get(days);
 }
 async function disabled(page) {
   const buttons = page.locator('[data-get-fixed-price]');
@@ -85,6 +93,20 @@ async function book(page) {
   // Checkout mounts customer details; homepage quote #date can stay opacity:0 under the prompt.
   await page.getByText('Your details',{exact:true}).filter({visible:true}).first().waitFor();
   await page.locator('#name').waitFor({ state: 'visible' });
+  // Owner-approved checkout wording, with the original save action available.
+  const saveButton = page.locator('[data-checkout-email-quote]');
+  await saveButton.waitFor({ state: 'visible' });
+  assert.equal((await saveButton.innerText()).trim(), 'Save my quote');
+  {
+    const hint = page.locator('[data-d3-send-quote-note]');
+    await hint.waitFor({ state: 'visible' });
+    assert.equal((await hint.innerText()).trim(), 'Save your quote and return to book when you’re ready.');
+    const layout = await hint.evaluate(el => {
+      const a = el.getBoundingClientRect(), b = el.nextElementSibling.getBoundingClientRect();
+      return a.left >= 0 && a.right <= innerWidth && b.left >= 0 && b.right <= innerWidth && a.bottom <= b.top + 1;
+    });
+    assert.equal(layout, true, 'the longer save quote hint must wrap without overlapping its button');
+  }
   await page.locator('#date').waitFor({ state: 'attached' });
   await page.waitForTimeout(1100); // allow the existing 720ms scroll glide to finish
   // Desktop booking scroll can land on Your details; keep date/time above name in document order.
@@ -99,7 +121,7 @@ async function book(page) {
   assert.ok(pos.date < pos.name && pos.time < pos.name, 'pickup schedule stays above customer details');
 }
 try {
-  for (const width of [320, 360, 375, 390, 1280]) {
+  for (const width of [320, 360, 375, 390, 820, 1280]) {
     const mobile = width < 768;
     const context = await browser.newContext({
       viewport:{width,height:mobile ? 640 : 800},
@@ -112,6 +134,18 @@ try {
     });
     await skipCookieConsent(context);
     const writes = [];
+    const verifiedSearches = [];
+    // Vehicle photos (owner, 25 Dec 2026: "slow at loading vehicles"): when each picture file is first fetched.
+    const vehicleArtFetched = new Map();
+    // Every request for a vehicle picture file, in order: a file can be asked for more than once, and a
+    // browser may ask for a picture's plain fallback file as well as the file it shows.
+    const vehicleArtRequests = [];
+    context.on('request', request => {
+      const url = request.url();
+      if (!url.includes('/images/vehicles/')) return;
+      vehicleArtRequests.push({ url, at: Date.now() });
+      if (!vehicleArtFetched.has(url)) vehicleArtFetched.set(url, Date.now());
+    });
     await context.route('**/*', async route => {
       const req = route.request(), url = new URL(req.url());
       if (url.origin === new URL(base).origin) return route.continue();
@@ -122,12 +156,20 @@ try {
         if (url.searchParams.has('id')) return json({placeId:'test-dublin-airport',address:'Dublin, Ireland',formattedAddress:'Dublin, Ireland',displayAddress:'Dublin, Ireland',placeName:'Dublin',lat:53.4264,lng:-6.2499,countryCode:'IE',postalCode:null});
         return json({suggestions:[{id:'test-dublin-airport',label:'Dublin Airport Terminal 2, Ireland',mainText:'Dublin Airport Terminal 2',secondaryText:'Ireland'}]});
       }
+      if (url.pathname === '/saved-quotes/settings') return json({enabled:true,popupEnabled:false,popupDelaySeconds:20,validityDays:7,emailEnabled:true,whatsappEnabled:true});
       if (url.pathname === '/pricing/public') {
         const settings = defaultOwnerPricingSettings();
         settings.minibus.publicEnabled = true;
         return json({config:toPublicOwnerPricingConfig(settings)});
       }
-      if (url.pathname === '/quote/availability') return json({blocked:false,available:true,alternativeTimes:[]});
+      if (url.pathname === '/quote/availability') {
+        const payload = req.postDataJSON();
+        if (payload.findVerifiedNextTime === true) {
+          verifiedSearches.push(payload);
+          return json({ok:true,next:{tripDate:payload.tripDate,tripTime:'15:00',flightLanding:false,requiresApproval:true}});
+        }
+        return json({blocked:false,available:true,alternativeTimes:[]});
+      }
       if (url.pathname.endsWith('/quote/calculate')) {
         const journey = req.postDataJSON();
         const oneWay = 60;
@@ -141,7 +183,7 @@ try {
       return route.abort(); // prevent Google, live quotes, payment and booking writes
     });
     const page = await context.newPage();
-    await page.goto(base);
+    await gotoWhenQuiet(page, base);
     await page.locator('#quote-section-passengers').waitFor();
     await checkQuoteCountDefaults(page);
     const counters = await page.locator('#quote-section-passengers').evaluate(el=>el.tagName==='OUTPUT');
@@ -165,6 +207,10 @@ try {
     await page.screenshot({path:`${output}/${width}-fresh.png`});
     pass(`${width}px: fresh Select defaults, exact options, disabled CTA, side-by-side layout`);
 
+    // The page under test starts here. Pictures the first page fetched are reported apart from this page's,
+    // so the first page is left to finish fetching before the clock is read and the next page is opened.
+    await whenQuiet(page);
+    const pageUnderTestAt = Date.now();
     await page.goto(`${base}/?previewJourney=bfs&previewMinibus=1`);
     await page.locator('#pickup').waitFor();
     await page.waitForFunction(()=> document.getElementById('pickup')?.value.includes('City Hall'));
@@ -191,10 +237,32 @@ try {
     // Reset the underlying native controls after the displayed validation error.
     await page.locator('#date').fill('', {force: true});
     await page.locator('#time').fill('', {force: true});
+    // The journey has been filled in by now; a customer takes far longer over it than this pause.
+    await page.waitForTimeout(500);
+    const fareAskedAt = Date.now();
     await requestFixedPrice(page);
     await page.getByRole('button',{name:/BOOK THIS TRANSFER|Continue (?:with|to booking)/i}).waitFor();
     assert.match(await page.locator('[data-quote-results="ready"]').innerText(), /0 suitcases/);
     pass(`${width}px: missing either selection prevents quote; None accepted as numeric 0`);
+    // The pictures the Vehicle step shows are fetched while the journey is filled in, so they are already
+    // there when the step opens. Each file on screen must have been fetched before the fare was asked for.
+    const shownArt = await page.locator('.quote-flow [data-vehicle-art] img').evaluateAll(images =>
+      images.filter(image => image.getClientRects().length).map(image => image.currentSrc));
+    assert.ok(shownArt.length >= 3 && shownArt.every(Boolean), `${width}px: the Vehicle step shows its pictures: ${JSON.stringify(shownArt)}`);
+    for (const src of new Set(shownArt)) {
+      assert.ok(vehicleArtFetched.get(src) < fareAskedAt,
+        `${width}px: ${new URL(src).pathname} was fetched ${vehicleArtFetched.get(src) - fareAskedAt}ms after the fare was asked for; it must be fetched while the journey is filled in`);
+    }
+    pass(`${width}px: the ${new Set(shownArt).size} vehicle picture files on the Vehicle step were fetched before the fare was asked for`);
+    // Independent review of #1324 (25 Dec 2026): the pictures on screen are ready, but a browser could still
+    // fetch other vehicle picture files once the cards are drawn, such as a card's plain fallback file, which
+    // nobody sees. Reported for each engine so the data used after the tap is known; it is not a failure.
+    await page.waitForTimeout(600);
+    const onThisPage = vehicleArtRequests.filter(entry => entry.at >= pageUnderTestAt);
+    const when = entry => `${new URL(entry.url).pathname.split('/').pop()} ${entry.at < fareAskedAt ? `${fareAskedAt - entry.at}ms before` : `${entry.at - fareAskedAt}ms after`}`;
+    const lateArt = onThisPage.filter(entry => entry.at >= fareAskedAt);
+    console.log('INFO', `${width}px ${engine}: on the page under test, ${onThisPage.length - lateArt.length} vehicle picture request(s) before the fare was asked for and ${lateArt.length} after`
+      + (onThisPage.length ? `: ${onThisPage.map(when).join(', ')}` : ''));
     // Desktop (≥1024) hides the minibus when a car fits (data-vehicle-not-needed).
     const vehicles = [];
     for (const vehicle of ['saloon','estate','executive','minibus']) {
@@ -218,6 +286,29 @@ try {
     await page.locator('[data-vehicle-category="saloon"]').click();
     await page.getByRole('button', { name: /BOOK THIS TRANSFER|Continue (?:with|to booking)/i }).waitFor();
     pass(`${width}px: visible vehicle options retain images, selected summary artwork is visible and no horizontal overflow`);
+    // The quote screen keeps the primary green action and a separate save action.
+    const mobileDesign3 = await page.locator('html').getAttribute('data-mobile-d3') !== null;
+    if (mobileDesign3) {
+      const sticky = page.locator('[data-d2-sticky]');
+      const save = sticky.locator('[data-d3-sticky-send-quote]');
+      await save.waitFor({ state: 'visible' });
+      assert.equal((await save.innerText()).trim(), 'Save my quote');
+      assert.equal((await sticky.locator('[data-d3-sticky-save-quote-note]').innerText()).trim(), 'Save now, book later');
+      const spacing = await save.evaluate(el => {
+        const rect = el.getBoundingClientRect();
+        const button = el.closest('[data-d2-sticky]').querySelector('#quote-book-now-button').getBoundingClientRect();
+        const style = getComputedStyle(el);
+        return { gap: rect.top - button.bottom, color: style.color, border: style.borderTopColor, background: style.backgroundColor, withinViewport: rect.left >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight };
+      });
+      assert.ok(spacing.gap >= 8 && spacing.withinViewport, 'the two sticky actions must have space and remain within the viewport');
+      assert.deepEqual([spacing.color, spacing.border, spacing.background], ['rgb(7, 28, 56)', 'rgb(7, 28, 56)', 'rgb(255, 255, 255)']);
+    } else if (width >= 1200) {
+      const save = page.locator('[data-results-email-quote]');
+      await save.waitFor({ state: 'visible' });
+      assert.equal((await save.innerText()).trim(), 'Save my quote');
+      assert.equal(await save.evaluate(el => getComputedStyle(el.parentElement, '::before').content), '"Save now, book later"');
+    }
+
     await book(page);
     await page.screenshot({path:`${output}/${width}-booking.png`});
     // Checkout date/time can sit under opacity:0 styling; force keeps the schedule clearable.
@@ -264,13 +355,13 @@ try {
     await page.screenshot({path:`${output}/${width}-return.png`});
     pass(`${width}px: return fields visible; invalid return ordering fails validation and no payment is initiated`);
 
-    await page.goto(`${base}/?previewJourney=bfs&previewMinibus=0`);
+    await gotoWhenQuiet(page, `${base}/?previewJourney=bfs&previewMinibus=0`);
     await setQuoteCount(page,'passengers',7);
     await setQuoteCount(page,'suitcases',0);
     await disabled(page);
     assert.match(await page.locator('#homepage-quote-requirements').innerText(),/unavailable/);
     pass(`${width}px: 7-Seater unavailable blocks 5–7 passenger quote without removing options`);
-    await page.goto(`${base}/?previewJourney=bfs&previewMinibus=1`);
+    await gotoWhenQuiet(page, `${base}/?previewJourney=bfs&previewMinibus=1`);
     await setQuoteCount(page,'passengers',7);
     await setQuoteCount(page,'suitcases',5); await disabled(page);
     await page.getByRole('checkbox',{name:/My Airport Taxi NI has confirmed/}).check();
@@ -279,7 +370,7 @@ try {
     pass(`${width}px: 5+ requires explicit prior capacity confirmation; party edits reset it`);
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth));
     pass(`${width}px: no horizontal overflow`);
-    await page.goto(`${base}/?previewJourney=bfs&previewMinibus=1`);
+    await gotoWhenQuiet(page, `${base}/?previewJourney=bfs&previewMinibus=1`);
     await page.waitForFunction(()=> document.getElementById('pickup')?.value.includes('City Hall'));
     for (const field of ['dropoff','pickup']) {
       const input=page.locator(`#${field}`);
@@ -300,6 +391,49 @@ try {
     await page.locator('#pickup').scrollIntoViewIfNeeded();
     await page.screenshot({path:`${output}/${width}-dublin-airport-fields.png`});
     pass(`${width}px: selected Dublin Airport terminal is preserved in pickup and drop-off`);
+    // Explicit recovery is a separate read-only request. A blocked quote never silently edits its schedule.
+    if (width === 390 || width === 1280) {
+      for (const recoveryWidth of width === 1280 ? [1280,820] : [390]) {
+        await page.setViewportSize({width:recoveryWidth,height:800});
+        const day = futureDate(5);
+        await page.clock.setFixedTime(new Date());
+        await gotoWhenQuiet(page, `${base}/?previewJourney=bfs`);
+        await page.waitForFunction(()=>document.getElementById('pickup')?.value.includes('City Hall'));
+        // Freeze only after hydration; the server's initial date is real, and deliberately
+        // changing it before hydration can restart the preview page.
+        await page.clock.setFixedTime(new Date(day+'T12:00:00Z'));
+        await setQuoteCount(page,'passengers',2); await setQuoteCount(page,'suitcases',0);
+        await page.locator('#date').fill(day,{force:true});
+        await page.locator('#time').fill('12:30',{force:true});
+        await requestFixedPrice(page,{date:day});
+        await book(page);
+        await page.locator('#name').fill('Preview Test');
+        const tooSoon = page.locator('[data-too-soon-booking]');
+        await tooSoon.waitFor({state:'visible'});
+        const before=verifiedSearches.length;
+        await tooSoon.getByRole('button',{name:/Choose another pickup time/i}).click();
+        const later=page.locator('[data-verified-later-pickup]');
+        await later.getByText(/Next available pickup:/).waitFor();
+        assert.match(await later.innerText(),/15:00/);
+        assert.equal(verifiedSearches.length,before+1);
+        assert.equal(await page.locator('#time').inputValue(),'12:30','request alone does not change the pickup');
+        assert.equal(await page.locator('#name').inputValue(),'Preview Test');
+        await Promise.all([
+          page.waitForRequest(req => {
+            if (!new URL(req.url()).pathname.endsWith('/quote/calculate') || req.method() !== 'POST') return false;
+            return req.postDataJSON().outboundTime === '15:00';
+          }),
+          later.getByRole('button',{name:'Use this pickup time'}).click(),
+        ]);
+        await page.waitForFunction(()=>document.getElementById('time')?.value==='15:00');
+        assert.equal(verifiedSearches.length,before+2,'selection verifies the slot again');
+        assert.equal(await page.locator('#date').inputValue(),day);
+        assert.equal(await page.locator('#name').inputValue(),'Preview Test');
+        assert.deepEqual(writes,[]);
+        assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+        pass(`${recoveryWidth}px: verified later pickup is displayed before selection, rechecked on use, preserves route and details, no booking/payment writes`);
+      }
+    }
     await context.close();
   }
 } finally {

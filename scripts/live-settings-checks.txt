@@ -6,3 +6,5 @@ scripts/check-approved-profitability-routes.ts
 # Reads the live pricing (/pricing/public) and live quotes, and compares them with the approved preset.
 scripts/check-ideal-postcodes.ts
 # Calls the Ideal Postcodes service with its public test key.
+scripts/check-ots-pricing-daily.ts
+# Asks another company's website for prices (its own daily workflow also runs it).

@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import ReviewLinkClient from "./ReviewLinkClient";
 
 export const metadata: Metadata = {
-  title: "Google review | My Airport Taxi NI",
+  title: "Leave a Google Review | My Airport Taxi NI",
   robots: {
     index: false,
     follow: false,

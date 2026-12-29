@@ -23,6 +23,9 @@ jobs:
   validate:
     # Pin 24.04: Playwright 1.58.2 cannot install Chromium on ubuntu-latest (26.04).
     runs-on: ubuntu-24.04
+    defaults:
+      run:
+        shell: bash ${{ github.workspace }}/scripts/ci/test-shell.sh {0}
     # Allow the browser tests to finish after a slow system dependency install.
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     timeout-minutes: 45

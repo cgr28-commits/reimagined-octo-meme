@@ -295,16 +295,27 @@ async function main() {
     const again = await backfillReservations(env as never, { dryRun: false, nowMs: Date.now(), paid: [moved], pending: [] } as never);
     assert.equal(again.paidBookings.staleReleased ?? 0, 0);
     assert.equal(live(await all(ledger)).filter((r) => r.paymentReference === "OUT-L").length, 1);
-    // A length-only difference at the right time is NOT touched (that is for the owner-approved corrections).
+    // Length is checked too (owner decision, 18 Dec 2026). The booking now needs MORE time than reserved:
+    // the missing protection is restored at once, on the same entry.
     const { env: e2, ledger: l2 } = enforced();
     const k = await paid(e2 as never, "LEN-K", "10:00");
     const longer = { ...k, routeDurationMinutes: 90 };
     const r2 = await backfillReservations(e2 as never, { dryRun: false, nowMs: Date.now(), paid: [longer], pending: [] } as never);
     const kk = live(await all(l2));
     assert.equal(r2.paidBookings.staleReleased ?? 0, 0);
-    assert.equal(kk.length, 1);
-    assert.equal((kk[0].endMs - kk[0].startMs) / 60_000, 30 + 30 + 30, "the existing entry's length is unchanged");
-    ok("4. the protection pass releases an entry left at a time the booking moved away from and records the new time once; a length-only difference is left for owner-approved corrections");
+    assert.equal(r2.paidBookings.restored, 1, "missing protection restored");
+    assert.equal(kk.length, 1, "the same entry, never a second one");
+    assert.equal((kk[0].endMs - kk[0].startMs) / 60_000, 30 + 90 + 30, "the entry now covers the whole journey");
+    // The booking needs LESS time than reserved: nothing is cut; it is reported for the owner's approval.
+    const { env: e3, ledger: l3 } = enforced();
+    const m = await paid(e3 as never, "LEN-M", "10:00", { routeDurationMinutes: 90 });
+    const shorter = { ...m, routeDurationMinutes: 30 };
+    const r3 = await backfillReservations(e3 as never, { dryRun: false, nowMs: Date.now(), paid: [shorter], pending: [] } as never);
+    const mm = live(await all(l3));
+    assert.equal(mm.length, 1);
+    assert.equal((mm[0].endMs - mm[0].startMs) / 60_000, 30 + 90 + 30, "never reduced without approval");
+    assert.equal(r3.paidBookings.reductionsNeedingApproval?.length, 1, "reported for approval");
+    ok("4. the protection pass releases an entry left at a time the booking moved away from and records the new time once; missing length is restored at once on the same entry; extra length is never cut, only reported for the owner's approval");
   }
 
   // ── 4b. Owner edit during an outage: protected before the next booking, not an hour later ────────
@@ -339,6 +350,68 @@ async function main() {
     const am = await reserveAmendment(down as never, e as never, { ...e, tripTime: "16:00" } as never, {}, quiet);
     assert.equal(am.ok, false);
     ok("4b. an owner edit during an outage is reconciled by the very next checkout or amendment (a competitor for the new time is refused); while still down, enforced checkouts and amendments are refused");
+  }
+
+  // ── 4c. A failure between recording the new time and releasing the old one ─────────────────────
+  // Owner decision, 18 Dec 2026: an old slot is released only once the moved booking's new time is recorded and
+  // verified. If recording fails, the old protection stays, the owner is alerted once and it is retried.
+  {
+    const { ns } = fakeNamespace();
+    const { kv } = fakeKv();
+    let failConfirms = false;
+    const flaky = {
+      idFromName: (n: string) => ns.idFromName(n),
+      get: (id: unknown) => {
+        const stub = ns.get(id as never);
+        return {
+          fetch: async (url: string, init: RequestInit) => {
+            const op = JSON.parse(String(init.body ?? "{}")).op;
+            if (failConfirms && op === "confirm") return new Response("unavailable", { status: 503 });
+            return stub.fetch(url, init);
+          },
+        };
+      },
+    } as unknown as DurableObjectNamespace;
+    const env = { BOOKING_RESERVATIONS: flaky, BOOKING_RESERVATIONS_MODE: "enforce", TRACKING_STORE: kv };
+    const ledger = reservationLedger(ns);
+    const t = (ms: number) => new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(ms));
+    const times = async () => live(await all(ledger)).filter((r) => r.paymentReference === "MV-1").map((r) => t(r.startMs + 30 * 60_000)).sort();
+    const e = await paid(env as never, "MV-1", "10:00");
+    const moved = { ...e, tripTime: "15:00" };
+    await kv.put("booking:ref:MV-1", JSON.stringify({ ...moved, amount: 50, currency: "GBP" }));
+    // Recording the new time fails (between "record new" and "release old").
+    failConfirms = true;
+    const r1 = await backfillReservations(env as never, { dryRun: false, nowMs: Date.now(), paid: [moved], pending: [] } as never);
+    assert.equal(r1.paidBookings.staleReleased ?? 0, 0, "the old slot is NOT released");
+    assert.deepEqual(await times(), ["10:00"], "the old protection stays while the new time is not recorded");
+    const marks = (await kv.list({ prefix: "reservations:reconcile:" })).keys.length;
+    assert.equal(marks, 1, "the booking is marked for an automatic retry");
+    // The retry while it still fails: nothing released, still marked, and the strict pass reports failure.
+    assert.equal(await reconcilePending(env as never, Date.now(), quiet), false);
+    assert.deepEqual(await times(), ["10:00"]);
+    assert.equal((await kv.list({ prefix: "reservations:reconcile:" })).keys.length, 1);
+    // The ledger accepts confirmations again: the next pass records 15:00, verifies it, THEN releases 10:00.
+    failConfirms = false;
+    assert.equal(await reconcilePending(env as never, Date.now(), quiet), true);
+    assert.deepEqual(await times(), ["15:00"], "new time recorded and verified, old slot released");
+    assert.equal((await kv.list({ prefix: "reservations:reconcile:" })).keys.length, 0, "the mark is cleared");
+    ok("4c. a failure between recording a moved booking's new time and releasing the old one: the old protection stays, the booking is marked (one owner alert) and retried; once the new time is recorded and verified, the old slot is released");
+  }
+
+  // ── 4d. The moved booking carries its checkout reference (independent review, 19 Dec 2026) ─────────
+  // Recording the new time finds the entry by its checkout key and MOVES it onto the new time. That entry was on the
+  // "old slot" list; it must not then be released, or the booking would be left with no protection at all.
+  {
+    const { env, ledger } = enforced();
+    const t = (ms: number) => new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(ms));
+    const e = await paid(env as never, "MV-2", "10:00");
+    const moved = { ...e, tripTime: "15:00", checkoutReference: "CK-MV-2" };
+    await backfillReservations(env as never, { dryRun: false, nowMs: Date.now(), paid: [moved], pending: [] } as never);
+    const mine = live(await all(ledger)).filter((r) => r.paymentReference === "MV-2").map((r) => t(r.startMs + 30 * 60_000));
+    assert.deepEqual(mine, ["15:00"], "the booking keeps exactly its new time");
+    const other = await reserveForCheckout(env as never, { booking: booking("MV-OTHER", "15:00") as never, reference: "CK-MV-OTHER", channel: "website" }, quiet);
+    assert.equal(other.ok, false, "another customer cannot take the moved booking's time");
+    ok("4d. a moved booking that carries its checkout reference: the entry moved onto the new time is never released as an old slot; another customer is refused that time");
   }
 
   // ── 7. Cancellation: the owner-approval request path, no duplicate hold, then available again ───

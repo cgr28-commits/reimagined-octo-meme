@@ -108,6 +108,12 @@ main {
   font-family: var(--font-display), Georgia, "Times New Roman", serif;
   letter-spacing: -0.02em;
 }
+/* A Smart Journey fare is never shown beside "that time isn't available" (22 Dec 2026). The server already withholds it at such
+   times; this covers the moment the page's own check and the server's differ. */
+:is(section, form, main, .quote-flow):has(#customer-smart-availability-blocked) [data-smart-journey-offer] { display: none !important; }
+/* The same for the Smart Journey fare on the quote screen (owner decision, 22 Dec 2026). */
+:is(section, form, main, .quote-flow):has(#customer-smart-availability-blocked) [data-smart-journey-quote-offer] { display: none !important; }
+
 
 /* Premium surfaces — restrained, not glassy SaaS */
 .glass-card {
@@ -3888,7 +3894,11 @@ body:has(.cookie-consent-banner--modal) {
   :is(.homepage-hero, [data-hub-quote]) #quote-results-summary [data-quote-vehicle-categories] [data-vehicle-option-copy] > span.flex:has(svg) svg { width: 1rem; height: 1rem; }
   :is(.homepage-hero, [data-hub-quote]) #quote-results-summary [data-quote-vehicle-categories] [data-vehicle-desktop-price] { display: flex !important; flex-direction: column; align-items: flex-end; line-height: 1.05; }
   :is(.homepage-hero, [data-hub-quote]) #quote-results-summary [data-quote-vehicle-categories] [data-vehicle-desktop-price]::after {
-    content: "fixed price"; margin-top: 0.2rem; font-size: 0.72rem; font-weight: 600; letter-spacing: 0; color: var(--u-muted);
+    content: none;
+  }
+  /* C1 (owner, 21 Dec 2026): the label is real text now ("Fixed private transfer price"), styled like the old "fixed price". */
+  :is(.homepage-hero, [data-hub-quote]) #quote-results-summary [data-quote-vehicle-categories] [data-vehicle-desktop-price] > [data-vehicle-price-label] {
+    margin-top: 0.2rem; font-size: 0.72rem; font-weight: 600; letter-spacing: 0; color: var(--u-muted);
   }
   :is(.homepage-hero, [data-hub-quote]) #quote-results-summary [data-quote-vehicle-categories] [data-vehicle-desktop-request] {
     display: block; grid-column: 3; font-size: 0.95rem; font-weight: 800; color: #1f4f86; white-space: nowrap;
@@ -5546,6 +5556,9 @@ a[data-call-us-pill="compact"] [data-phone-number] { display: none; }
   /* Payment, availability and address errors: dark red on pale red, readable on the light design (Safari too). */
   html[data-mobile-light] .quote-flow [role="alert"]:is(.text-red-100, :has(> .text-red-100)) { background-color: #fef3f2 !important; border-color: #fda29b !important; }
   html[data-mobile-light] .quote-flow [role="alert"]:is(.text-red-100, .text-red-100 *, :has(> .text-red-100)), html[data-mobile-light] .quote-flow [role="alert"] .text-red-100 { color: #b42318 !important; -webkit-text-fill-color: #b42318; }
+  /* "Add a house number or building name to your drop-off": dark amber on pale amber on the light design (#1372). */
+  html[data-mobile-light] .quote-flow [data-incomplete-dropoff-address] { background-color: #fff7e6 !important; border-color: #e0b45c !important; }
+  html[data-mobile-light] .quote-flow [data-incomplete-dropoff-address] p { color: #7a4b00 !important; -webkit-text-fill-color: #7a4b00; }
   html[data-mobile-light] .btn-primary:disabled, html[data-mobile-light] .btn-primary[aria-disabled="true"] { background: #d6eadb !important; color: #4a6a55 !important; box-shadow: none !important; }
 
   /* Section furniture */
@@ -5929,7 +5942,7 @@ mark[data-suggestion-match] { background: none; color: inherit; }
   html[data-mobile-light] [data-d2="vehicle"] [data-vehicle-option-copy] > span:not([data-vehicle-name]):not([data-vehicle-desktop-desc]) { font-size: .78rem !important; font-weight: 600 !important; color: #1c2d49 !important; }
   html[data-mobile-light] [data-d2="vehicle"] [data-vehicle-on-request] { display: none !important; }
   html[data-mobile-light] [data-d2="vehicle"] [data-vehicle-desktop-price] { display: flex !important; flex-direction: column; align-items: flex-end; font-size: 1.4rem; font-weight: 800; color: #071c38; line-height: 1.1; }
-  html[data-mobile-light] [data-d2="vehicle"] [data-vehicle-desktop-price]::after { content: "fixed price"; font-size: .72rem; font-weight: 600; color: var(--d2-muted); margin-top: .2rem; }
+  html[data-mobile-light] [data-d2="vehicle"] [data-vehicle-desktop-price] > [data-vehicle-price-label] { font-size: .72rem; font-weight: 600; color: var(--d2-muted); margin-top: .2rem; }
   html[data-mobile-light] [data-d2="vehicle"] [data-vehicle-desktop-request] { display: flex !important; flex-direction: column-reverse; align-items: flex-end; gap: .3rem; text-align: right; }
   html[data-mobile-light] [data-d2="vehicle"] [data-vehicle-desktop-request-action] { font-size: 0; border: 1.5px solid #071c38; border-radius: .6rem; padding: .45rem .8rem; }
   html[data-mobile-light] [data-d2="vehicle"] [data-vehicle-desktop-request-action]::before { content: "Request"; font-size: .85rem; font-weight: 800; color: #071c38; }
@@ -9050,8 +9063,8 @@ html[data-mobile-light]:has([data-d2="details"]) [data-matni-whatsapp-qr-launche
     padding-top: 0.875rem !important;
     border-top: 1px solid rgba(255, 255, 255, 0.14) !important;
   }
-  html:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero [data-quote-result-card] [data-results-secondary-row]::before {
-    content: "Not ready to book yet?";
+  html:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero [data-quote-result-card] [data-results-secondary-row]:has(> button[data-results-email-quote]:not(:disabled))::before {
+    content: "Save now, book later";
     grid-column: 1 / -1;
     text-align: center;
     color: #e6edf7;
@@ -10091,13 +10104,13 @@ html[data-mobile-d3] .quote-flow[data-quote-presentation]:not([data-d3-render]) 
 }
 /* Design 3 results page (phones and tablets, below 1200px): compact sticky booking panel.
    Row 1: vehicle, journey type, total and Price details, with the green "Continue to booking details".
-   Row 2: "Not ready to book?" with a small green-outlined "Send me my quote" (secondary action).
+   Row 2: "Save now, book later" with a white, navy-outlined "Save my quote" (owner, 27 Dec 2026).
    Fixed flush to the bottom edge, clear of the iPhone home indicator. UI only (owner, 25 Nov 2026). */
 @layer base {
   html:root:root:root:root:root:root[data-mobile-d3] [data-d2-sticky] {
     flex-wrap: wrap !important;
     align-items: center !important;
-    gap: 0.375rem 0.75rem !important;
+    gap: 0.625rem 0.75rem !important;
     margin: 0 !important;
     padding: 0.5rem 1rem calc(0.5rem + env(safe-area-inset-bottom, 0px)) !important;
   }
@@ -10141,7 +10154,7 @@ html[data-mobile-d3] .quote-flow[data-quote-presentation]:not([data-d3-render]) 
     color: #51607a !important;
     -webkit-text-fill-color: #51607a;
   }
-  /* Secondary action: white, green outline, green text and icon; same width as the Continue button above. */
+  /* Secondary action: white, navy outline, navy text and icon; same width as the Continue button above. */
   html:root:root:root:root:root:root[data-mobile-d3] [data-d3-sticky-save-quote] > button[data-d3-sticky-send-quote] {
     position: relative;
     flex: 0 1 10.75rem;
@@ -10152,11 +10165,11 @@ html[data-mobile-d3] .quote-flow[data-quote-presentation]:not([data-d3-render]) 
     gap: 0.4rem;
     min-height: 2.25rem !important;
     padding: 0 0.75rem !important;
-    border: 1.5px solid #24a03d !important;
+    border: 1.5px solid #071c38 !important;
     border-radius: 0.8rem !important;
     background: #ffffff !important;
-    color: #0d6b21 !important;
-    -webkit-text-fill-color: #0d6b21;
+    color: #071c38 !important;
+    -webkit-text-fill-color: #071c38;
     font-size: 0.8125rem !important;
     font-weight: 700 !important;
     line-height: 1.1;
@@ -10178,10 +10191,10 @@ html[data-mobile-d3] .quote-flow[data-quote-presentation]:not([data-d3-render]) 
     height: 1rem;
   }
   html:root:root:root:root:root:root[data-mobile-d3] [data-d3-sticky-save-quote] > button[data-d3-sticky-send-quote]:hover {
-    background: #f2fbf4 !important;
+    background: #f2f5fa !important;
   }
   html:root:root:root:root:root:root[data-mobile-d3] [data-d3-sticky-save-quote] > button[data-d3-sticky-send-quote]:active {
-    background: #e4f6e9 !important;
+    background: #e6edf7 !important;
     transform: translateY(1px);
   }
   html:root:root:root:root:root:root[data-mobile-d3] [data-d3-sticky-save-quote] > button[data-d3-sticky-send-quote]:focus-visible {
@@ -10190,7 +10203,7 @@ html[data-mobile-d3] .quote-flow[data-quote-presentation]:not([data-d3-render]) 
   }
   /* Keep the page end (footer included) clear of the panel, home indicator too. */
   html:root:root:root:root[data-mobile-d3]:has([data-d3-sticky-save-quote]) body {
-    padding-bottom: calc(7.5rem + env(safe-area-inset-bottom, 0px)) !important;
+    padding-bottom: calc(7.75rem + env(safe-area-inset-bottom, 0px)) !important;
   }
 }
 /* Narrow phones (320–359px): slightly tighter so the price, Price details and both buttons never overlap. */

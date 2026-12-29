@@ -10,6 +10,7 @@
  * - The quote link carries its token after "#" so it never reaches web-server logs.
  */
 
+import { RACE_DAY_WAITING_PARAGRAPHS, RACE_DAY_WAITING_TITLE } from "./race-day-waiting";
 import {
   BRAND_EMERALD,
   BRAND_NAVY,
@@ -324,6 +325,7 @@ export function buildBespokeBookingConfirmationEmail(
     "",
     ...linesText(lines),
     "",
+    ...(record.waitingPolicy ? [RACE_DAY_WAITING_TITLE, ...RACE_DAY_WAITING_PARAGRAPHS, ""] : []),
     `Booking reference: ${details.bookingReference}`,
     `Quotation reference: ${record.reference}`,
     "",
@@ -338,6 +340,7 @@ export function buildBespokeBookingConfirmationEmail(
      <p style="margin:0 0 12px;"><strong style="color:#fff;">Thank you — your payment of ${escapeHtml(amount)} has been received and your booking is confirmed.</strong></p>
      <p style="margin:0 0 16px;">We'll send your driver's details closer to the pickup time.</p>
      ${linesHtml(lines)}
+     ${record.waitingPolicy ? `<p style="margin:16px 0 8px;"><strong style="color:#fff;">${escapeHtml(RACE_DAY_WAITING_TITLE)}</strong></p>${RACE_DAY_WAITING_PARAGRAPHS.map((p) => `<p style="margin:0 0 10px;">${escapeHtml(p)}</p>`).join("")}` : ""}
      <p style="margin:16px 0 0;">Booking reference: <strong style="color:#fff;">${escapeHtml(details.bookingReference)}</strong></p>
      <p style="margin:4px 0 0;font-size:13px;color:#9fb3c8;">Quotation reference: ${escapeHtml(record.reference)}</p>
      <p style="margin:16px 0 0;">Need to change something? Reply to this email or contact us and quote your booking reference.</p>`,

@@ -59,6 +59,18 @@ export type OpenCheckoutSession = {
   openedAt: string;
   /** Journey and price this link was created for; a different quote never resumes it. */
   journeyKey?: string;
+  /**
+   * Made at a Smart Journey fare (owner, 22 Dec 2026): the same journey's key at the NORMAL fare, and the agreed fare.
+   * The page keeps the agreed fare for its whole payment window, so it is offered again for this journey even after
+   * the 20-minute offer has run out or the page was reloaded (the browser no longer holds the offer).
+   */
+  smartJourney?: {
+    normalKey: string;
+    priceGbp: number;
+    normalFareGbp: number;
+    /** The agreed pickup, when the fare moved it (airport collections keep the landing time). */
+    pickup?: { date: string; time: string };
+  };
 };
 
 /** What identifies the journey a saved payment link belongs to. */

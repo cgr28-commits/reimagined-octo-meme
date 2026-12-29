@@ -5,7 +5,9 @@ import LandingBreadcrumbs from "@/components/LandingBreadcrumbs";
 import LandingHeroMedia from "@/components/LandingHeroMedia";
 import { LandingPageQuoteCta } from "@/components/LandingPageQuoteCta";
 import HeroSlideshow from "@/components/HeroSlideshow";
+import DriverUpdatesShowcase from "@/components/DriverUpdatesShowcase";
 import FromAirportText from "@/components/FromAirportText";
+import RouteBothWaysLabel from "@/components/RouteBothWaysLabel";
 import OptimizedHeroPicture from "@/components/OptimizedHeroPicture";
 import { SITE } from "@/lib/data";
 import { firstSentence, LANDING_PAGE_MAIN_WITH_QUOTE_HERO_CLASS } from "@/lib/landing-page-layout";
@@ -63,6 +65,8 @@ export type BelfastDublinLandingContent = {
   readonly faqs: readonly LandingFaq[];
   readonly quoteHeading?: string;
   readonly hero?: CreditedPhoto;
+  /** Photo behind the heading and quote tool, shown the way the airport pages show theirs. */
+  readonly design3HeroImageUrl?: string;
   readonly gallery?: readonly CreditedPhoto[];
   readonly galleryTitle?: string;
   readonly extraSections?: readonly { readonly title: string; readonly text: string }[];
@@ -119,6 +123,12 @@ export default function DublinCityTransferLanding({
     <section className={cardClass}>
       <h2 className="text-xl font-bold text-white">{page.dublinToBelfastTitle}</h2>
       <p className="mt-4 leading-relaxed text-white/75">{page.dublinToBelfastText}</p>
+      {/* The Belfast to Dublin city page sends this journey to its own page, as that page does the other way. */}
+      {!fromDublin && path === DUBLIN_CITY_TRANSFER_PATH ? (
+        <p className="mt-4 text-sm font-semibold">
+          <Link className="text-emerald underline underline-offset-4" href={DUBLIN_TO_BELFAST_PATH}>Dublin city to Belfast taxi</Link>
+        </p>
+      ) : null}
     </section>
   );
 
@@ -148,10 +158,13 @@ export default function DublinCityTransferLanding({
             quoteCardTitle="Get Your Fixed Price"
             benefits="city"
             journeyLinks={DUBLIN_JOURNEY_LINKS["dublin-to-belfast"]}
+            {...(page.design3HeroImageUrl
+              ? { design3TownHero: true, desktopRoomy: true, design3HeroImageUrl: page.design3HeroImageUrl, morePhoto: "day" as const, photoFocus: "0%" }
+              : {})}
           />
         ) : (
           <HeroSlideshow
-            heading={<FromAirportText text={page.h1} fromAirportText="Dublin City to Belfast Taxi" fromValue="dublin" highlight={headingSubject} fromAirportHighlight="Belfast" />}
+            heading={<FromAirportText text={page.h1} fromAirportText="Dublin City to Belfast Taxi" fromValue="dublin" highlight={headingSubject} fromAirportHighlight="Belfast" twoWay={path === CHRISTMAS_PATH} />}
             intro={firstSentence(page.intro)}
             introFromAirport="Fixed-price private taxi from Dublin city to anywhere in Belfast, door to door from your hotel, home or office."
             introFromValue="dublin"
@@ -160,6 +173,8 @@ export default function DublinCityTransferLanding({
             journeyLinks={path === DUBLIN_CITY_TRANSFER_PATH ? DUBLIN_JOURNEY_LINKS["belfast-to-dublin-city"] : undefined}
           />
         )}
+        {/* Homepage "Book. Stay informed. Relax." showcase, once per page, directly under the quote tool (owner, 23 Dec 2026). */}
+        <DriverUpdatesShowcase />
         <LandingHeroMedia baseName={heroImage.base} alt={heroImage.alt} />
         <div className="mx-auto max-w-4xl px-4 pb-12 sm:px-6 lg:px-8">
           <LandingBreadcrumbs
@@ -170,7 +185,7 @@ export default function DublinCityTransferLanding({
             ]}
           />
           <header className="mt-6">
-            <p className="text-sm font-semibold uppercase tracking-wider text-emerald">{page.eyebrow}</p>
+            <p className="text-sm font-semibold uppercase tracking-wider text-emerald"><RouteBothWaysLabel text={page.eyebrow} /></p>
             <p className="mt-5 max-w-3xl text-base leading-relaxed text-white/80 sm:text-lg">{page.intro}</p>
             <div className="mt-6 flex flex-wrap gap-3">
               <LandingPageQuoteCta label="Get a Fixed Quote" />

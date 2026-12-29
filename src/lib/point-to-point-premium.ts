@@ -95,9 +95,12 @@ export function tripSurchargeRate(
   const special = specialFareForLeg(date, time, endpoints, pricing);
   if (fixedPostcode) return special?.rate ?? 0;
   const options = pricing ? ownerPricingEngineOptions(pricing) : null;
+  // A matching 0% special-date rule means "normal price" for that journey: the Christmas seasonal rate is
+  // lifted, while the ordinary evening/night/weekend rules still apply as on any normal day.
+  const normalPrice = special?.rate === 0;
   const regular = surchargeRateForDateTime({
     ...parsed, date,
-    christmasRate: options?.christmasRate ?? 0,
+    christmasRate: normalPrice ? 0 : options?.christmasRate ?? 0,
     eveningRate: options?.eveningRate ?? 0,
     nightRate: options?.nightRate ?? fallbackRate,
     weekendRate: options?.weekendRate ?? fallbackRate,

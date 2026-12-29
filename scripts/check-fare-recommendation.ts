@@ -206,13 +206,27 @@ async function main() {
     assert.equal(amended.status, 200, amended.text);
   });
 
-  await check("a return by a different route is priced as two single journeys with no return discount", async () => {
+  await check("an event booked both ways with different addresses: two fares, then the return discount off both together", async () => {
     const back = { pickupAddress: "Croke Park, Jones' Road, Dublin 3", destinationAddress: "Sample Hotel, Belfast" };
     const ref = request("MATNI-BQ-270821-BBBBBB", "event", { returnJourney: true, returnDate: "2027-08-22", returnTime: "00:30", returnLeg: back });
-    const r = (await recommend("bespoke", ref, { vehicle: "saloon", suitcases: 0 })).body.recommendation;
-    assert.equal(r.journeys.length, 2);
-    assert.ok(r.journeys.every((j: Json) => !j.lines.some((l: Json) => /Return discount/.test(l.label))));
-    assert.equal(r.recommendedFareGbp, r.journeys[0].fareGbp + r.journeys[1].fareGbp);
+    const money = (v: string) => Number(v.replace(/[^\d.]/g, ""));
+    for (const vehicle of ["saloon", "estate"]) {
+      const r = (await recommend("bespoke", ref, { vehicle, suitcases: 0 })).body.recommendation;
+      assert.equal(r.journeys.length, 2);
+      assert.ok(r.journeys.every((j: Json) => !j.lines.some((l: Json) => /Return discount/.test(l.label))), "each journey is shown at its own full fare");
+      const apart = r.journeys[0].fareGbp + r.journeys[1].fareGbp;
+      const tolls = r.journeys.flatMap((j: Json) => j.lines).filter((l: Json) => /toll|M50|tunnel/i.test(l.label)).reduce((s: number, l: Json) => s + money(l.value), 0);
+      assert.ok(tolls > 0, "Dublin tolls on this trip");
+      const exact = r.journeys[0].calculatorFareGbp + r.journeys[1].calculatorFareGbp;
+      assert.equal(r.recommendedFareGbp, Math.round(exact - (exact - tolls) * 0.05), `${exact} less 5% of everything but £${tolls} tolls`);
+      assert.notEqual(Math.round(exact * 0.95), r.recommendedFareGbp, "the tolls are not discounted");
+      assert.deepEqual(r.returnDiscount, { percent: 5, savingGbp: Math.round((apart - r.recommendedFareGbp) * 100) / 100 });
+      const two = (await recommend("bespoke", ref, { vehicle, suitcases: 0, vehicleCount: 2 })).body.recommendation;
+      assert.equal(two.recommendedFareGbp, r.recommendedFareGbp * 2, "two vehicles, twice the fare");
+    }
+    // The way back to the same address, entered as its own journey: the calculator's own return price.
+    const oneWay = (await recommend("bespoke", request("MATNI-BQ-270821-DDDDDD", "event", { returnJourney: false }), { vehicle: "saloon", suitcases: 0 })).body.recommendation;
+    assert.equal(oneWay.returnDiscount, undefined, "one way: no discount");
     const plain = (await recommend("bespoke", request("MATNI-BQ-270821-CCCCCC", "event", { returnJourney: true, returnDate: "2027-08-22", returnTime: "00:30" }), { vehicle: "saloon", suitcases: 0 })).body.recommendation;
     assert.equal(plain.journeys.length, 1);
     assert.ok(plain.journeys[0].lines.some((l: Json) => /^Return discount 5%/.test(l.label) && l.value.startsWith("−")));

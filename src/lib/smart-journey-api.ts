@@ -18,7 +18,7 @@ import type {
   SjStoredChoice,
   SjStoredPlace,
 } from "../../shared/smart-journey-records";
-import type { SjNoOffer, SjPricedOffer, SjPricingOverride, SjPricingSettings, SjVehicleClass } from "../../shared/smart-journey-pricing";
+import type { SjNoOffer, SjPricedOffer, SjPricingOverride, SjPricingSettings, SjOnwardSettings, SjVehicleClass } from "../../shared/smart-journey-pricing";
 import { resolveWorkerBaseUrl } from "@/lib/worker-api";
 
 export type { SmartJourneySettings, SjPlace, SjRoute, SjCommitment, SjDayTotals, SjMovementChoice, SjSegment };
@@ -95,12 +95,15 @@ export type SjEnquiryInput = {
 
 export type SjRouteSketch = { points: [number, number][]; source: "road" | "straight_line_estimate" };
 
-export type { SjPricingSettings, SjPricingOverride, SjPricedOffer, SjVehicleClass };
+export type { SjPricingSettings, SjOnwardSettings, SjPricingOverride, SjPricedOffer, SjVehicleClass };
 
 export type SjPricingResponse = {
   version: number;
   settings: SjPricingSettings;
   overrides: Record<string, SjPricingOverride>;
+  /** Onward fares: their own switch and figures (22 Dec 2026). */
+  onward?: SjOnwardSettings;
+  onwardDefaults?: SjOnwardSettings;
   defaults?: SjPricingSettings;
   vehicles?: Record<SjVehicleClass, string>;
 };
@@ -120,10 +123,14 @@ export type SjPricingCandidate = {
 };
 
 export type SjPricingPreview = {
+  /** How the Worker read the journey: the customer-offer rule, whatever type the panel sent. */
+  enquiryType?: SjEnquiryType;
   fare: { normalFareGbp: number; airportChargesGbp: number; vehicle: SjVehicleClass; source: "entered" | "quote_tool" };
   offer: (SjPricedOffer & { movementId: string; driveKey: string | null; pickupMs: number | null; shiftMinutes: number | null }) | null;
   reason: string | null;
   candidates: SjPricingCandidate[];
+  /** The onward fare for this journey, on or off (22 Dec 2026). */
+  onward?: { enabled: boolean; offer: SjPricedOffer | null; reason: string | null; explanation: string[]; fit: { reasons: string[]; roiReturn: boolean; fullCostMiles: number } | null };
   note: string;
 };
 
@@ -163,13 +170,49 @@ async function callRoot<T>(path: string, ownerKey: string, init?: { method?: str
   return body as T;
 }
 
+export type SjCorridorTown = { id: string; name: string; side: "north" | "south"; radiusKm: number; enabled: boolean };
+export type SjCorridorPilot = {
+  settings: { enabled: boolean; area?: "service" | "belfast_dublin"; emergencyStop: boolean; towns: SjCorridorTown[]; extraCostsGbp: number; updatedAt: string | null };
+  pilotLive: boolean;
+  offersLive?: boolean;
+  /**
+   * The emergency stop as the reservation ledger holds it (one place, the same everywhere at once).
+   * verified false: it could not be read just now, and pilot fares are refused until it can be.
+   */
+  /** After a stop: unpaid discounted payment pages closed (pages being paid are honoured). */
+  unpaidDiscountedPages?: { checked: boolean; closed?: number; beingPaid?: number; notClosed?: number };
+  central?: { verified: boolean; stopped: boolean | null; atMs: number | null; /** What this location's copy of the settings says. It can lag the ledger by up to a minute. */ settingsCopyStopped?: boolean };
+  coverage?: { belfastSide: string[]; dublinSide: string[]; notIncluded: string[]; townsPartlyCovered: string[]; rules: string[] };
+};
+export type SjCorridorReport = {
+  from: string;
+  to: string;
+  offersGenerated: number;
+  offersDisplayed: number;
+  acceptedBookings: number;
+  acceptanceRatePercent: number | null;
+  additionalRevenueGbp: number;
+  customerSavingsGbp: number;
+  extraMiles: number;
+  emptyMilesSaved: number;
+  estimatedContributionGbp: number;
+  byDirection: Record<"southbound" | "northbound" | "local", { offers: number; displayed: number; accepted: number }>;
+  testOffers?: { generated: number; displayed: number };
+};
+
 export const smartJourneyApi = {
+  pilot: (k: string) => call<SjCorridorPilot>("pilot", k),
+  savePilot: (k: string, body: { enabled?: boolean; area?: "service" | "belfast_dublin"; towns?: Array<{ id: string; enabled: boolean }>; extraCostsGbp?: number }) =>
+    call<SjCorridorPilot>("pilot", k, { method: "POST", body }),
+  stopPilot: (k: string, resume = false) => call<SjCorridorPilot>("pilot/stop", k, { method: "POST", body: resume ? { resume: true } : {} }),
+  pilotReport: (k: string, from: string, to: string) =>
+    call<{ report: SjCorridorReport }>(`pilot/report?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`, k),
   offersSwitch: (k: string) => call<SjOffersSwitch>("offers", k),
   setOffersSwitch: (k: string, enabled: boolean) => call<SjOffersSwitch>("offers", k, { method: "POST", body: { enabled } }),
   activationStatus: (k: string) => callRoot<SjActivationStatus>("/owner/reservations/activation", k),
   activate: (k: string, dryRun: boolean) => callRoot<SjActivationReport>("/owner/reservations/activation", k, { method: "POST", body: { dryRun } }),
   pricing: (k: string) => call<SjPricingResponse>("pricing", k),
-  savePricing: (k: string, body: { settings?: Partial<SjPricingSettings>; override?: SjOverrideInput; ifVersion?: number }) =>
+  savePricing: (k: string, body: { settings?: Partial<SjPricingSettings>; onward?: Partial<SjOnwardSettings>; override?: SjOverrideInput; ifVersion?: number }) =>
     call<SjPricingResponse>("pricing", k, { method: "POST", body }),
   pricingPreview: (k: string, body: SjEnquiryInput & { vehicle: SjVehicleClass; passengers: number; suitcases: number; normalFareGbp?: number; airportChargesGbp?: number }) =>
     call<SjPricingPreview>("pricing/preview", k, { method: "POST", body }),

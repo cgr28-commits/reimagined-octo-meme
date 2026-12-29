@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { getLandingIdentity } from "@/lib/landing-identity";
-import Link from "next/link";
+import Link from "@/components/PageLink";
 import { notFound, permanentRedirect } from "next/navigation";
 import Footer from "@/components/Footer";
 import Header from "@/components/Header";
@@ -10,16 +10,19 @@ import LandingCtaRow from "@/components/LandingCtaRow";
 import GoogleReviewsBadge from "@/components/GoogleReviewsBadge";
 import LandingHeroMedia from "@/components/LandingHeroMedia";
 import HeroSlideshow from "@/components/HeroSlideshow";
+import DriverUpdatesShowcase from "@/components/DriverUpdatesShowcase";
 import FromAirportText from "@/components/FromAirportText";
 import { LandingPageQuoteCta } from "@/components/LandingPageQuoteCta";
 import { LANDING_WHY_BOOK } from "@/lib/landing-why-book";
 import { firstSentence, LANDING_PAGE_MAIN_WITH_QUOTE_HERO_CLASS } from "@/lib/landing-page-layout";
 import { SITE } from "@/lib/data";
+import { HOMEPAGE_PHONE_HERO_PRELOAD } from "@/lib/homepage-hero-preload";
 import { DUBLIN_JOURNEY_LINKS } from "@/lib/dublin-journey-links";
 import {
   getTownHubByTownSlug,
   getTransferRoutePage,
   getTransferStaticSlugs,
+  isTwoWayTransferRoute,
   TOWN_HUB_PAGES,
   TRANSFER_ROUTE_PAGES,
 } from "@/lib/location-pages";
@@ -149,13 +152,17 @@ export default async function TransferRoutePage({ params }: Props) {
       ) : null}
       {page.slug === "belfast-to-dublin-airport" || page.slug === "dublin-airport-to-belfast" ? (
         <div className="mt-5 rounded-2xl border border-emerald/30 bg-emerald/10 px-4 py-4">
-          <p className="text-sm font-semibold text-white">Travelling for business?</p>
+          {/* "text-white/95", not "text-white": inside the white intro card on phones and tablets only the
+              "text-white/NN" classes are turned dark, so a plain text-white heading was white on pale green. */}
+          <p className="text-sm font-semibold text-white/95">Travelling for business?</p>
           <p className="mt-1 text-sm leading-relaxed text-white/75">
             Upgrade to{" "}
             <Link href="/transfers/business-class-dublin-airport/" className="font-semibold text-emerald underline underline-offset-4">
               Business Class between Belfast and Dublin Airport
             </Link>
-            : a premium executive vehicle, luggage assistance, bottled water and phone charging, with Meet &amp; Greet and a name board when we collect you from Dublin Airport.
+            {isFromAirport
+              ? ": a premium executive vehicle, luggage assistance, bottled water and phone charging, with Meet & Greet and a name board when we collect you from Dublin Airport."
+              : ": a premium executive vehicle, luggage assistance, bottled water and phone charging on the way to your terminal. Meet & Greet with a name board is for airport collections, so it comes with the journey home if you add a return."}
           </p>
         </div>
       ) : null}
@@ -202,6 +209,17 @@ export default async function TransferRoutePage({ params }: Props) {
           dangerouslySetInnerHTML={{ __html: JSON.stringify(faqLd) }}
         />
       ) : null}
+      {/* Phones: the home page's hero picture starts with the page, as it does there. */}
+      {identity?.homepageHero ? (
+        <link
+          rel="preload"
+          as="image"
+          href={withBasePath(HOMEPAGE_PHONE_HERO_PRELOAD.href)}
+          type={HOMEPAGE_PHONE_HERO_PRELOAD.type}
+          media={HOMEPAGE_PHONE_HERO_PRELOAD.media}
+          fetchPriority="high"
+        />
+      ) : null}
       <Header />
       <main className={LANDING_PAGE_MAIN_WITH_QUOTE_HERO_CLASS}>
         {/* Quote tool first: the same quote hero as the homepage, with this route's heading. */}
@@ -213,6 +231,7 @@ export default async function TransferRoutePage({ params }: Props) {
                 fromAirportText={`${page.airport.name} to ${page.town.name} Taxi`}
                 highlight={identity?.headingHighlight?.toAirport ?? (page.h1.includes(page.airport.name) ? page.airport.name : page.airport.shortName)}
                 fromAirportHighlight={identity?.headingHighlight?.fromAirport ?? page.town.name}
+                twoWay={isTwoWayTransferRoute(page)}
               />
             ) : (
               <FromAirportText text={page.h1} highlight={identity?.headingHighlight?.fromAirport ?? page.town.name} />
@@ -227,7 +246,12 @@ export default async function TransferRoutePage({ params }: Props) {
           {...(identity
             ? { heroBackground: identity.heroBackground, showRotatingCards: identity.showRotatingCards }
             : {})}
+          {...(identity?.homepageHero ? { desktopRoomy: true, heroBackgroundFrom: 1200 } : {})}
+          {...(identity?.design3HeroImageUrl
+            ? { design3TownHero: true, desktopRoomy: true, design3HeroImageUrl: identity.design3HeroImageUrl, morePhoto: identity.design3HeroDaylight ? ("day" as const) : true, photoFocus: identity.design3HeroFocus }
+            : {})}
           journeyLinks={DUBLIN_JOURNEY_LINKS[page.slug]}
+          airportQuickPicks
           journey={{
             airportCode: page.airport.code,
             direction: page.direction,
@@ -235,7 +259,19 @@ export default async function TransferRoutePage({ params }: Props) {
             // starts empty so it never looks filled in while the price button is still locked.
           }}
         />
-        {identity ? (
+        {/* Shared homepage showcase directly beneath the quote tool. */}
+        <DriverUpdatesShowcase />
+        {identity?.homepageHero ? (
+          // One picture per device: this band keeps the photo's words without a second photo.
+          identity.photoCaption ? (
+            <div data-landing-hero className="bg-navy">
+              <div data-landing-photo-caption className="mx-auto max-w-3xl px-4 py-6 sm:px-6 lg:px-8">
+                <p className="text-lg font-bold text-white sm:text-xl">{identity.photoCaption.title}</p>
+                <p className="mt-1 max-w-xl text-sm leading-relaxed text-white/85 sm:text-base">{identity.photoCaption.text}</p>
+              </div>
+            </div>
+          ) : null
+        ) : identity ? (
           // Prototype: the page photo shows on phones too, with its own short caption.
           <LandingHeroMedia baseName={page.airport.heroBase} alt={page.airport.heroAlt} caption={identity.photoCaption} />
         ) : quoteFirstLede ? (
@@ -308,7 +344,11 @@ export default async function TransferRoutePage({ params }: Props) {
                   <p className="text-navy">
                     <span className="block text-xs font-semibold uppercase tracking-wider text-navy/60">Fixed price</span>
                     <span className="text-3xl font-extrabold text-emerald">Instant quote</span>
-                    <span className="mt-1 block text-sm text-navy/70">Enter your address, travel date, time, passengers and suitcases in the quote box for your exact price.</span>
+                    <span className="mt-1 block text-sm text-navy/70">
+                      {isFromAirport
+                        ? `Enter your ${page.town.name} address, travel date, flight arrival time, passengers and suitcases in the quote box for your exact price.`
+                        : "Enter your address, travel date, time, passengers and suitcases in the quote box for your exact price."}
+                    </span>
                   </p>
                 ) : null}
                 <GoogleReviewsBadge />
@@ -363,15 +403,30 @@ export default async function TransferRoutePage({ params }: Props) {
                 : page.airport.code === "DUB"
                   ? "Applicable M1 tolls are included. Dublin Airport collections also include the pickup and parking allowance shown in your quote. Share your terminal and flight number for the collection."
                   : "Applicable airport pickup or drop-off charges are included in your fixed fare."}
-              {" "}Airport pickups include up to 60 minutes complimentary waiting. Business Class
-              airport pickups include Meet &amp; Greet with a name board and luggage assistance.
-              Saloon, Estate and 7 Seater pickups use the agreed airport pickup point.
+              {" "}
+              {/* The last sentence depends on the airport: every Dublin Airport passenger is met in Arrivals
+                  (owner, Oct 2026, confirmed 27 Dec 2026), while every other airport keeps the agreed pickup
+                  point. It is one string, so the other airports' pages render exactly as before. */}
+              {`Airport pickups include up to 60 minutes complimentary waiting. Business Class airport pickups include Meet & Greet with a name board and luggage assistance. ${
+                page.airport.code === "DUB"
+                  ? "At Dublin Airport, Saloon, Estate and 7 Seater passengers are met by their driver in Arrivals at Terminal 1 or Terminal 2."
+                  : "Saloon, Estate and 7 Seater pickups use the agreed airport pickup point."
+              }`}
             </p>
+            {isFromAirport ? (
+              // An arrivals page: the advice is about the landing, not a departure from the town.
+              <p className="mt-4 text-sm leading-relaxed text-white/65">
+                Landing late at night or early in the morning? Book ahead and add your flight number, so
+                your collection follows the time your flight actually lands. Your fare is confirmed
+                before payment, with any applicable time-of-day charges included in the quote.
+              </p>
+            ) : (
             <p className="mt-4 text-sm leading-relaxed text-white/65">
               For an early-morning departure from {page.town.name}, book ahead and allow time
               for the journey and your airline’s check-in requirements. Your fare is confirmed
               before payment, with any applicable time-of-day charges included in the quote.
             </p>
+            )}
           </section>
           {isLanding ? (
             <>
@@ -413,6 +468,21 @@ export default async function TransferRoutePage({ params }: Props) {
                   </section>
                 </>
               )}
+
+              {page.comparison ? (
+                // The ways to make this journey, side by side (owner, 26 Dec 2026). Facts only.
+                <section data-route-comparison className="mt-8 rounded-2xl border border-white/10 bg-white/[0.03] p-6 sm:p-8">
+                  <h2 className="text-lg font-bold text-white">{page.comparison.title}</h2>
+                  <dl className="mt-4 space-y-4">
+                    {page.comparison.options.map((option) => (
+                      <div key={option.name}>
+                        <dt className="text-sm font-semibold text-white">{option.name}</dt>
+                        <dd className="mt-1 text-sm leading-relaxed text-white/65">{option.text}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                </section>
+              ) : null}
 
               <section className="mt-8 rounded-2xl border border-white/10 bg-white/[0.03] p-6 sm:p-8">
                 <h2 className="text-lg font-bold text-white">Why book with {SITE.name}?</h2>
@@ -614,7 +684,11 @@ export default async function TransferRoutePage({ params }: Props) {
                 sets out what is included on a pickup and on a drop-off.
               </p>
               <p className="mt-4 text-sm leading-relaxed text-white/65">
-                Going between Belfast and Dublin city instead? See{" "}
+                Starting from a Dublin city address rather than the airport? See{" "}
+                <Link href="/transfers/dublin-to-belfast/" className="text-emerald hover:text-emerald-light">
+                  Dublin city to Belfast taxi
+                </Link>
+                . Travelling the other way, see{" "}
                 <Link href="/transfers/belfast-to-dublin-city/" className="text-emerald hover:text-emerald-light">
                   Belfast to Dublin city taxi
                 </Link>

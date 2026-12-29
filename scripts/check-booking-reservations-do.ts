@@ -55,6 +55,7 @@ async function main() {
 
   const mf = new Miniflare({
     modules: true,
+    cf: false, // no lookup of Cloudflare's own details over the internet
     script: bundled.outputFiles[0].text,
     compatibilityDate: "2024-09-23",
     durableObjects: { BOOKING_RESERVATIONS: { className: "BookingReservations", useSQLite: true } },
@@ -167,6 +168,33 @@ async function main() {
       const done = await op({ op: "confirm", checkoutId: "cs_test_proc", paymentReference: "PI-PROC", nowMs: NOW + 3 * HOUR });
       assert.ok(done.ok && done.outcome === "confirmed" && !done.ownerAlert, "confirmed with no conflict");
       ok("real runtime: a payment in processing keeps its time past the hold and confirms without conflict");
+    }
+
+    // Strict short-notice cleanup must release the *requested* reservation as
+    // well as a held page, but never unwind a confirmed or processing payment.
+    {
+      const base = DAY + 26 * HOUR;
+      for (const [i,stage] of ["requested","held","processing","confirmed"].entries()) {
+        const key = `strict-cleanup-${stage}`;
+        assert.ok((await op({op:"hold",idempotencyKey:key,kind:"booking",startMs:base+i*2*HOUR,endMs:base+i*2*HOUR+HOUR,holdMs:30*MIN,stage:stage==="requested"?"requested":"held"})).ok);
+        if (stage==="processing") assert.ok((await op({op:"processing",idempotencyKey:key,paymentReference:"FICTIONAL-PROCESSING"})).ok);
+        if (stage==="confirmed") assert.ok((await op({op:"confirm",idempotencyKey:key,paymentReference:"FICTIONAL-CONFIRMED"})).ok);
+        const first = await op({op:"release",idempotencyKey:key,reason:"strict unpaid cleanup",onlyIfUnpaid:true});
+        const again = await op({op:"release",idempotencyKey:key,reason:"strict unpaid cleanup",onlyIfUnpaid:true});
+        assert.equal(first.ok,stage==="requested"||stage==="held");
+        assert.equal(again.ok,first.ok);
+        assert.equal(again.reservation.stage,first.ok?"released":stage);
+      }
+      const key="strict-raced-payment";
+      assert.ok((await op({op:"hold",idempotencyKey:key,kind:"booking",stage:"requested",startMs:base+10*HOUR,endMs:base+11*HOUR,holdMs:30*MIN})).ok);
+      const [released,paid] = await Promise.all([
+        op({op:"release",idempotencyKey:key,reason:"strict unpaid cleanup",onlyIfUnpaid:true}),
+        op({op:"confirm",idempotencyKey:key,paymentReference:"FICTIONAL-RACE"}),
+      ]);
+      assert.ok(paid.ok,JSON.stringify({released,paid}));
+      const replay=await op({op:"release",idempotencyKey:key,reason:"strict unpaid cleanup",onlyIfUnpaid:true});
+      assert.equal(replay.ok,false);assert.equal(replay.reservation.stage,"confirmed");
+      ok("real runtime: exact unpaid cleanup releases requested/held, never processing/confirmed, concurrent payment remains confirmed");
     }
 
     // ── Persisted state, owner list via the client ───────────────────────────────────────

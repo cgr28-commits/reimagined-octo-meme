@@ -56,6 +56,13 @@ export type BookingJobRecord = {
   /** Consented campaign attribution, visible only in the owner booking record. */
   attribution?: AdsAttribution;
   amountPaidLabel?: string;
+  /**
+   * Road time of the journey (and of the return, when measured on its own), saved when the owner marks the job
+   * paid or changes an address, so its reserved time holds the real drive (booking protection, 19 Dec 2026).
+   */
+  routeDurationMinutes?: number | null;
+  returnRouteDurationMinutes?: number | null;
+  routeDistanceKm?: number | null;
   /** Personalised quote (MATNI-AQ-…) linked to this enquiry: created by the website for a
    * manual-quote request, or by Owner "Send price". */
   sentQuoteReference?: string;
