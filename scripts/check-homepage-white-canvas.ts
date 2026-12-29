@@ -13,7 +13,10 @@
  *   5. The framed photograph: the smallest copy, a plain line for iPhones on iOS 16, and one 32:9 frame that
  *      shows the same slice of the picture at every size.
  *   6. On phones the address hints show in full without touching the size of typed words.
- *   7. In a built site, when one is present: one page carries the hook and links the stylesheet.
+ *   7. The round button that swaps the two addresses is white with navy arrows at every size, keeps its size and
+ *      place, and a chosen address stops short of it on phones and tablets.
+ *   8. Desktop: the house-number prompt is held inside its address box instead of spilling over the rows beneath.
+ *   9. In a built site, when one is present: one page carries the hook and links the stylesheet.
  *
  * Styling only. What the browser draws is covered by scripts/check-homepage-white-canvas-browser.mjs.
  * Run: npm run test:safe -- scripts/check-homepage-white-canvas.ts
@@ -110,6 +113,8 @@ function hasInsideHas(selector: string): boolean {
 
 type Rule = { media: string; selectors: string[]; declarations: string[] };
 
+/** Phones under 350px wide: one rule, the address hint's size. */
+const NARROW_PHONE = "(max-width: 349.98px)";
 const PHONE = "(max-width: 767.98px)";
 const TABLET = "(min-width: 768px) and (max-width: 1199.98px)";
 const BELOW_DESKTOP = "(max-width: 1199.98px)";
@@ -164,9 +169,12 @@ console.log("\n=== 2. Every rule: from the hook, first step only, right screen s
 {
   assert.deepEqual(
     [...new Set(rules.map((rule) => rule.media))].sort(),
-    [BELOW_DESKTOP, DESKTOP, PHONE, TABLET].sort(),
-    "phones, tablets, both together, and desktop from 1200px: the site's existing breakpoints",
+    [BELOW_DESKTOP, DESKTOP, NARROW_PHONE, PHONE, TABLET].sort(),
+    "phones, tablets, both together, and desktop from 1200px (the site's existing breakpoints), plus one step for phones under 350px",
   );
+  const narrow = rules.filter((rule) => rule.media === NARROW_PHONE);
+  assert.equal(narrow.length, 1, "the under-350px step holds one rule");
+  assert.ok(narrow[0].selectors.every((s) => s.endsWith(":is(#pickup, #dropoff)::placeholder")), "and it is the address hint's size, nothing else");
   for (const { media, selector } of selectors) {
     assert.ok(selector.includes(HOOK), `starts from the home page hook: ${short(selector)}`);
     assert.ok(selector.includes(FIRST_STEP), `first quote step only: ${short(selector)}`);
@@ -228,6 +236,9 @@ console.log("\n=== 4. Agreed colours, readable pairs ===");
     ["error lines on the card", "#ffb4b4", CARD, 4.5],
     ["One way, selected", WHITE, "#0d3558", 4.5],
     ["benefit icon on its chip", "#15803c", "#e6f7ea", 3],
+    ["swap button arrows on white", "#0a2642", WHITE, 3],
+    ["swap button ring against the white address boxes", "#143d60", WHITE, 3],
+    ["house-number prompt help line in its white box (desktop)", "#4a5d73", WHITE, 4.5],
   ];
   const lower = css.toLowerCase();
   const uses = (hex: string) => lower.includes(hex) || (hex === WHITE && /#fff\b/.test(lower));
@@ -280,7 +291,9 @@ console.log("\n=== 6. Phone address hints: shown in full, typed words still 16px
   assert.deepEqual(room[0].declarations, ["padding-right: 12px !important"], "and changes nothing else about the box");
   const size = phoneRules.filter((rule) => rule.selectors.some((s) => s.endsWith(":is(#pickup, #dropoff)::placeholder")));
   assert.equal(size.length, 1, "the hint steps down a little on narrower phones");
-  assert.deepEqual(size[0].declarations, ["font-size: clamp(12.5px, 3.6vw, 14px) !important"], "between 12.5px and today's 14px, and nothing else");
+  assert.deepEqual(size[0].declarations, ["font-size: clamp(12.5px, 3.5vw, 14px) !important"], "between 12.5px and today's 14px, and nothing else");
+  // Under 350px the longer hint needs one more step to show in full (a 320px screen has 214px for it).
+  assert.deepEqual(rules.find((rule) => rule.media === NARROW_PHONE)?.declarations, ["font-size: clamp(11px, 3.4vw, 12px) !important"], "under 350px: between 11px and 12px, and nothing else");
   // An iPhone zooms into a box whose own text is under 16px: only the hint may be smaller.
   for (const rule of rules) {
     if (!rule.declarations.some((d) => d.startsWith("font-size"))) continue;
@@ -288,10 +301,73 @@ console.log("\n=== 6. Phone address hints: shown in full, typed words still 16px
       assert.ok(!/(#pickup|#dropoff|\binput|\bselect|\btextarea)[^ ]*$/.test(selector) || selector.endsWith("::placeholder"), `sets the text size of a box people type in, which makes iPhones zoom: ${short(selector)}`);
     }
   }
-  console.log("OK  hints get the clear button's room when the box is empty and step down to 12.5px at most; no typing box has its text size changed");
+  console.log("OK  hints get the clear button's room when the box is empty and step down to 12.5px (11px under 350px) at most; no typing box has its text size changed");
 }
 
-console.log("\n=== 7. Built site (when present) ===");
+console.log("\n=== 7. The address swap button: white, navy arrows, same size and place ===");
+{
+  const swapRules = rules.filter((rule) => rule.selectors.some((s) => /\[data-(d2|desktop)-swap\]/.test(s)));
+  const ending = (media: string, end: string) => rules.filter((rule) => rule.media === media && rule.selectors.length === 1 && rule.selectors[0].endsWith(end));
+  for (const [media, button, ring] of [
+    [BELOW_DESKTOP, "button[data-d2-swap]", "border: 1.5px solid #143d60 !important"],
+    [DESKTOP, "button[data-desktop-swap]", "border: 2px solid #143d60 !important"],
+  ] as const) {
+    const [face] = ending(media, ` ${button}`);
+    assert.ok(face, `${media}: the swap button has its own rule`);
+    assert.ok(face.declarations.includes("background: #ffffff !important"), `${media}: the swap button is white`);
+    assert.ok(face.declarations.includes(ring), `${media}: with a navy ring, which marks its edge on the white address boxes`);
+    const [arrows] = ending(media, ` ${button} svg`);
+    assert.ok(arrows?.declarations.includes("stroke: #0a2642 !important") && arrows.declarations.includes("color: #0a2642 !important"), `${media}: navy arrows`);
+    const [focus] = ending(media, ` ${button}:focus-visible`);
+    // A navy line inside a white one: the ring shows on the white boxes and on the navy card.
+    assert.deepEqual(focus?.declarations, ["outline: 2px solid #0a2642 !important", "outline-offset: 2px !important", "box-shadow: 0 0 0 6px #ffffff !important"], `${media}: a keyboard focus ring that shows on white and on navy`);
+  }
+  // Same button: nothing here may move it, resize it or take it away. It only steps aside where it would be half
+  // covered: under an open address list (desktop), and beside an open house-number prompt (phones and tablets).
+  const stepsAside = (rule: Rule) => rule.selectors.every((s) => s.includes('[aria-expanded="true"]') || s.includes('.grid-rows-\\[1fr\\] input[id$="-house"]'));
+  for (const rule of swapRules) {
+    const aside = stepsAside(rule);
+    for (const declaration of rule.declarations) {
+      const property = declaration.split(":")[0];
+      assert.ok(!/#2fbf4a|#28a842|#16a34a/i.test(declaration), `the swap button is not green: ${declaration}`);
+      if (aside) continue;
+      assert.ok(!/^(width|height|min-width|min-height|position|inset|top|right|bottom|left|margin.*|padding.*|transform|translate|scale|display|visibility|opacity|pointer-events|grid-.*|z-index)$/.test(property), `the swap button keeps its size and place (${declaration})`);
+    }
+  }
+  const asideRules = swapRules.filter(stepsAside);
+  assert.deepEqual(asideRules.map((rule) => rule.media).sort(), [BELOW_DESKTOP, DESKTOP].sort(), "two rules let the button step aside: an open address list on desktop, an open house-number prompt on phones and tablets");
+  for (const rule of asideRules) assert.deepEqual(rule.declarations, ["visibility: hidden !important"], "stepping aside hides the button and nothing else, so it keeps its place in the layout");
+  // A chosen address stops short of the button on phones and tablets. Not while the box is being typed in:
+  // the button is hidden then, and the box has its full width.
+  const chosen = rules.filter((rule) => rule.selectors.some((s) => s.includes(":not(:placeholder-shown)")));
+  assert.equal(chosen.length, 1, "one rule for a chosen address");
+  assert.equal(chosen[0].media, BELOW_DESKTOP);
+  assert.ok(chosen[0].selectors.length === 1 && chosen[0].selectors[0].endsWith(' > [data-d2="journey"] :is(#pickup, #dropoff):not(:placeholder-shown):not(:focus)'), "both address boxes, when they hold an address and are not being typed in");
+  assert.deepEqual(chosen[0].declarations, ["padding-right: 76px !important"], "room for the swap button and the clear button, and nothing else about the box");
+  console.log("OK  white swap button with navy arrows and a two-tone focus ring at every size; size and place untouched; a chosen address keeps 76px clear on phones and tablets");
+}
+
+console.log("\n=== 8. Desktop: the house-number prompt stays inside its address box ===");
+{
+  const OPEN = "div:has(> div > :is(#pickup, #dropoff)):has(> .grid-rows-\\[1fr\\])";
+  const grow = rules.filter((rule) => rule.selectors.some((s) => s.endsWith(OPEN)));
+  assert.equal(grow.length, 1, "one rule for an address box whose house-number prompt is open");
+  assert.equal(grow[0].media, DESKTOP);
+  assert.deepEqual(grow[0].declarations, ["height: auto !important"], "the box grows to hold the prompt (the desktop layout otherwise holds it at one height), and nothing else changes");
+  // Only while the prompt is open: no rule here may free the height of a closed box.
+  for (const rule of rules) {
+    if (!rule.declarations.some((d) => /^(height|min-height|max-height)\s*:/.test(d))) continue;
+    for (const selector of rule.selectors) {
+      if (/:is\(#pickup, #dropoff\)/.test(selector)) assert.ok(selector.endsWith(OPEN), `changes an address box's height outside the open prompt: ${short(selector)}`);
+    }
+  }
+  const words = rules.filter((rule) => rule.media === DESKTOP && rule.selectors.some((s) => /div:has\(> div > :is\(#pickup, #dropoff\)\) > \.grid-rows-\\\[1fr\\\] (label|p)$/.test(s)));
+  assert.equal(words.length, 2, "the prompt's label and help line are recoloured for the white box");
+  assert.ok(words.some((rule) => rule.declarations.includes("color: #0a2642 !important")) && words.some((rule) => rule.declarations.includes("color: #4a5d73 !important")), "navy label, dark help line");
+  console.log("OK  an open house-number prompt makes its box grow; its label and help line are dark on the white box");
+}
+
+console.log("\n=== 9. Built site (when present) ===");
 {
   const out = path.join(root, "out");
   if (!fs.existsSync(path.join(out, "index.html"))) {

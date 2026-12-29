@@ -6,6 +6,11 @@
  * (Belfast International, Dublin, Belfast City; owner, 29 Dec 2026) sits in a rounded frame, and the
  * quote tool is a navy card with white boxes.
  *
+ * Also here, from the layout review asked for the same day (owner's feedback as passed on in #1388): the
+ * address hints show in full on phones; the round button that swaps the two addresses is white with navy
+ * arrows at every size, and a chosen address stops short of it; on desktop the house-number prompt makes
+ * its box grow instead of spilling over the rows beneath. All of it is looks only, on this page only.
+ *
  * What does not change: the wording, the heading and every search field (title, description, H1,
  * links, structured data); the quote tool's fields, validation, prices and booking steps; every
  * other page. Later booking steps (vehicle, details, payment) keep the design they already have.
@@ -29,8 +34,9 @@
  * Colours: canvas #ffffff; heading navy #0a2642 and green #15923e; text #334659; card navy #092a46
  * with border #143d60; light blue help text #bcd6ee; pale green #e6f7ea with dark green #15803c.
  *
- * Guarded by scripts/check-homepage-white-canvas.ts (scope, layer, colours and contrast, the photograph)
- * and scripts/check-homepage-white-canvas-browser.mjs (what Chrome's and Safari's engines draw).
+ * Guarded by scripts/check-homepage-white-canvas.ts (scope, layer, colours and contrast, the photograph, the
+ * swap button, the address boxes) and scripts/check-homepage-white-canvas-browser.mjs (what Chrome's and
+ * Safari's engines draw).
  */
 
 /* ---------- Phones (up to 767.98px): the photograph ---------- */
@@ -293,6 +299,36 @@
     outline-offset: 2px !important;
   }
 
+  /* The round button that swaps the two addresses: white, navy arrows, a navy ring (owner's feedback as passed
+     on in #1388, 29 Dec 2026). It sits on the white address boxes, so the ring is what marks its edge. Same
+     button, label, size and tap area. */
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-d2="journey"] button[data-d2-swap] {
+    background: #ffffff !important;
+    border: 1.5px solid #143d60 !important;
+    color: #0a2642 !important;
+  }
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-d2="journey"] button[data-d2-swap] svg {
+    color: #0a2642 !important;
+    stroke: #0a2642 !important;
+  }
+  /* Its keyboard focus ring has a navy line inside a white one, so it shows on the white boxes and on the navy. */
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-d2="journey"] button[data-d2-swap]:focus-visible {
+    outline: 2px solid #0a2642 !important;
+    outline-offset: 2px !important;
+    box-shadow: 0 0 0 6px #ffffff !important;
+  }
+  /* While a house-number prompt is open (after a postcode on its own) the button steps aside: the open box
+     grows over half of it, and there is nothing to swap until the address is chosen. */
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-d2="journey"] [data-d2-fields]:has(.grid-rows-\[1fr\] input[id$="-house"]) button[data-d2-swap] {
+    visibility: hidden !important;
+  }
+  /* A chosen address stops short of that button instead of running under it: the box keeps the button's width
+     clear as well as its own clear button's. While a box is being typed in the swap button is hidden, so the
+     box has its full width again. */
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-d2="journey"] :is(#pickup, #dropoff):not(:placeholder-shown):not(:focus) {
+    padding-right: 76px !important;
+  }
+
   /* ---------- Benefits: under the card, on white ---------- */
   [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-d2="journey"] [data-d2-benefits] {
     position: absolute !important;
@@ -347,14 +383,16 @@
     font-size: clamp(1.45rem, 6.9vw, 1.85rem) !important;
     white-space: nowrap !important;
   }
-  /* The address hints show in full on phones from 360px wide ("Destination address, postcode or airport" was
-     cut short at 390px). An empty box gives the hint the room it keeps for its clear button, and the hint steps
-     down a little on narrower phones. Typed words stay at 16px, so an iPhone does not zoom into the box. */
+  /* The address hints show in full on phones ("Destination address, postcode or airport" was cut short at
+     390px). An empty box gives the hint the room it keeps for its clear button, and the hint steps down a
+     little on narrower phones. The sizes leave room for a font about 5% wider than the site's own, which is
+     what shows if the site's font has not loaded. Typed words stay at 16px, so an iPhone does not zoom into
+     the box. Phones under 350px wide have their own, smaller step further down. */
   [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-d2="journey"] :is(#pickup, #dropoff):placeholder-shown {
     padding-right: 12px !important;
   }
   [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-d2="journey"] :is(#pickup, #dropoff)::placeholder {
-    font-size: clamp(12.5px, 3.6vw, 14px) !important;
+    font-size: clamp(12.5px, 3.5vw, 14px) !important;
   }
   [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > [data-d3-intro-sub] > :is([data-d3-intro-lead], [data-d3-intro-more]) {
     font-size: 0.875rem !important;
@@ -416,6 +454,15 @@
   }
   [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-d2="journey"] [data-d2-benefits] > li > span {
     font-size: 0.75rem !important;
+  }
+}
+}
+
+/* ---------- The narrowest phones (under 350px): the destination hint still shows in full ---------- */
+@media (max-width: 349.98px) {
+@layer brand-override {
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-d2="journey"] :is(#pickup, #dropoff)::placeholder {
+    font-size: clamp(11px, 3.4vw, 12px) !important;
   }
 }
 }
@@ -692,6 +739,53 @@
   html:not([data-mobile-d3]) main[data-home-white] > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"] :is(button, a, input[type="checkbox"]):focus-visible {
     outline: 3px solid #ffffff !important;
     outline-offset: 2px !important;
+  }
+
+  /* The round button that swaps the two addresses: white with navy arrows, as on phones and tablets (owner's
+     feedback as passed on in #1388, 29 Dec 2026; it was green here). Same button, label, place and size. */
+  html:not([data-mobile-d3]) main[data-home-white] > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"] button[data-desktop-swap] {
+    background: #ffffff !important;
+    border: 2px solid #143d60 !important;
+    color: #0a2642 !important;
+    box-shadow: 0 2px 8px rgba(3, 18, 38, 0.3) !important;
+  }
+  html:not([data-mobile-d3]) main[data-home-white] > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"] button[data-desktop-swap] svg {
+    color: #0a2642 !important;
+    stroke: #0a2642 !important;
+  }
+  html:not([data-mobile-d3]) main[data-home-white] > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"] button[data-desktop-swap]:hover {
+    background: #e6eff8 !important;
+  }
+  html:not([data-mobile-d3]) main[data-home-white] > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"] button[data-desktop-swap]:focus-visible {
+    outline: 2px solid #0a2642 !important;
+    outline-offset: 2px !important;
+    box-shadow: 0 0 0 6px #ffffff !important;
+  }
+  /* While a list of addresses is open under a box, the button steps aside, as it does on phones and tablets:
+     its top edge used to show above the list. */
+  html:not([data-mobile-d3]) main[data-home-white] > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"] [data-homepage-quote-fields]:has(:is(#pickup, #dropoff)[aria-expanded="true"]) button[data-desktop-swap] {
+    visibility: hidden !important;
+  }
+
+  /* The house-number prompt (after a postcode on its own). The desktop layout holds each address box at one
+     height, so the prompt spilled out of its box and over the rows beneath: the "Drop-off location" label showed
+     through its own label, and its help line ran across the One Way / Return buttons. While the prompt is open
+     the box now grows to hold it, as it does on phones and tablets, and the rows beneath move down. Its words
+     are navy, because the box is white. Nothing about what it asks, or what happens next, changes. */
+  html:not([data-mobile-d3]) main[data-home-white] > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"] div:has(> div > :is(#pickup, #dropoff)):has(> .grid-rows-\[1fr\]) {
+    height: auto !important;
+  }
+  html:not([data-mobile-d3]) main[data-home-white] > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"] div:has(> div > :is(#pickup, #dropoff)) > .grid-rows-\[1fr\] > div > div {
+    background: transparent !important;
+    border-top: 1px solid #d9e2ec !important;
+  }
+  html:not([data-mobile-d3]) main[data-home-white] > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"] div:has(> div > :is(#pickup, #dropoff)) > .grid-rows-\[1fr\] label {
+    color: #0a2642 !important;
+    -webkit-text-fill-color: #0a2642 !important;
+  }
+  html:not([data-mobile-d3]) main[data-home-white] > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"] div:has(> div > :is(#pickup, #dropoff)) > .grid-rows-\[1fr\] p {
+    color: #4a5d73 !important;
+    -webkit-text-fill-color: #4a5d73 !important;
   }
 }
 }

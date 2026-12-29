@@ -8,12 +8,17 @@
  *     four benefits, second sentence, reviews, in that order, and exactly one hero picture downloaded;
  *   - desktop: the photograph and benefits beside the card, card in the right-hand column;
  *   - the photograph's frame is 32:9 at every size, so the same slice of the picture always shows;
- *   - phones: the address hints show in full from 360px wide, and typed words stay at 16px;
+ *   - phones: the address hints show in full, and typed words stay at 16px;
+ *   - the round button that swaps the two addresses is white with navy arrows at every size, keeps its label,
+ *     size and tap area, still swaps, and a chosen address stops short of it on phones and tablets;
+ *   - the house-number prompt (after a postcode on its own) stays inside its address box at every size, so it
+ *     never lies over the drop-off box or the One way / Return buttons;
  *   - the design steps aside as soon as a price or the checkout shows, and never reaches another page.
  *
  * Styling only: it presses nothing that asks for a price. Outside requests are refused; the price settings
- * are invented (scripts/playwright-schedule-pricing.mjs). The rules themselves are checked without a browser
- * by scripts/check-homepage-white-canvas.ts.
+ * are invented (scripts/playwright-schedule-pricing.mjs), and so is the one address lookup answered here (a
+ * made-up postcode that needs a house number). The rules themselves are checked without a browser by
+ * scripts/check-homepage-white-canvas.ts.
  *
  *   TEST_BASE_URL=http://127.0.0.1:3000 node --import tsx scripts/check-homepage-white-canvas-browser.mjs
  *   PLAYWRIGHT_BROWSER=chromium (or webkit) runs one engine; both run by default.
@@ -39,6 +44,9 @@ const TEXT = 'rgb(51, 70, 89)';
 const SELECTED = 'rgb(13, 53, 88)';
 const SELECTED_OUTLINE = 'rgb(220, 235, 248)';
 const LINK_ON_CARD = 'rgb(155, 231, 173)';
+const PROMPT_HELP = 'rgb(74, 93, 115)';
+/** A made-up postcode. The lookup below answers it the way the live one answers a postcode on its own. */
+const POSTCODE = 'BT99 9ZZ';
 const FRAMED_PHOTO = /\/images\/hero\/optimized\/desktop-three-airports-dusk-960\.(avif|webp|jpg)$/;
 /** The photograph's frame, width to height, at every size. */
 const FRAME = 32 / 9;
@@ -97,14 +105,20 @@ function measure() {
       const [a, b] = [luminance(getComputedStyle(el).color), luminance(getComputedStyle(surface).backgroundColor)];
       return { id, surface: getComputedStyle(surface).backgroundColor, contrast: (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) };
     }),
-    // The address boxes' hint text: the size of typed words, the room for the hint and the width the hint needs.
+    // The address boxes' hint text: the size of typed words, the room for the hint and the width the hint needs
+    // (its letters, measured in its own font, plus the spacing between them that it takes from the box).
     hints: ['pickup', 'dropoff'].map((id) => {
       const el = document.getElementById(id);
       const own = getComputedStyle(el);
       const hint = getComputedStyle(el, '::placeholder');
       const pen = document.createElement('canvas').getContext('2d');
       pen.font = `${hint.fontWeight} ${hint.fontSize} ${hint.fontFamily}`;
-      return { id, text: el.placeholder, typed: parseFloat(own.fontSize), room: el.getBoundingClientRect().width - parseFloat(own.paddingLeft) - parseFloat(own.paddingRight), needs: pen.measureText(el.placeholder).width };
+      return { id, text: el.placeholder, typed: parseFloat(own.fontSize), room: el.getBoundingClientRect().width - parseFloat(own.paddingLeft) - parseFloat(own.paddingRight), needs: pen.measureText(el.placeholder).width + (parseFloat(hint.letterSpacing) || 0) * el.placeholder.length };
+    }),
+    // The round button that swaps the two addresses.
+    swap: [...document.querySelectorAll('#quote [data-d2-swap], #quote [data-desktop-swap]')].filter(shown).map((el) => {
+      const tap = getComputedStyle(el, '::after');
+      return { box: box(el), background: style(el).backgroundColor, ring: style(el).borderTopColor, arrows: style(el.querySelector('svg')).stroke, label: el.getAttribute('aria-label'), tap: [parseFloat(tap.width), parseFloat(tap.height)] };
     }),
     button: [...document.querySelectorAll('#quote button')].filter((el) => /Get My Fixed Price/.test(el.textContent) && shown(el)).map(box),
     phoneBenefits: { box: box(phoneBenefits), items: phoneBenefits ? [...phoneBenefits.children].filter(shown).map(box) : [], labelColour: firstBenefitText ? style(firstBenefitText).color : null },
@@ -143,6 +157,55 @@ function stepsAside(navy) {
   return result;
 }
 
+/** Both address boxes with an address in them: where the words may end, and where the swap button starts. */
+function chosenAddresses() {
+  const shown = (el) => Boolean(el) && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
+  const swap = [...document.querySelectorAll('#quote [data-d2-swap], #quote [data-desktop-swap]')].find(shown);
+  return {
+    swap: swap ? { left: swap.getBoundingClientRect().left, right: swap.getBoundingClientRect().right } : null,
+    boxes: ['pickup', 'dropoff'].map((id) => {
+      const el = document.getElementById(id);
+      const own = getComputedStyle(el);
+      return { id, value: el.value, wordsEnd: el.getBoundingClientRect().right - parseFloat(own.paddingRight), typed: parseFloat(own.fontSize) };
+    }),
+  };
+}
+
+/** The house-number prompt under the pickup box, and everything it must not lie over. */
+function housePrompt() {
+  // Drawn on screen: not hidden, and not inside one of the 1px clipped boxes that keep a label for screen readers only.
+  const rect = (el) => {
+    if (!el || el.getClientRects().length === 0 || getComputedStyle(el).visibility === 'hidden') return null;
+    for (let box = el; box && box !== document.body; box = box.parentElement) {
+      const size = box.getBoundingClientRect();
+      if (getComputedStyle(box).overflow !== 'visible' && (size.width <= 2 || size.height <= 2)) return null;
+    }
+    return el.getBoundingClientRect();
+  };
+  const house = document.getElementById('pickup-house');
+  const prompt = house.parentElement;
+  const box = document.getElementById('pickup').parentElement.parentElement;
+  const label = prompt.querySelector('label');
+  const help = prompt.querySelector('p');
+  // The page holds a phone and a desktop copy of the journey type: take the one that is drawn.
+  const journeyType = [...document.querySelectorAll('[data-d3-home-segment], [role="group"][aria-label="Journey type"]')].find((el) => rect(el));
+  const below = { 'drop-off box': document.getElementById('dropoff'), 'drop-off label': document.querySelector('label[for="dropoff"]'), 'One way / Return': journeyType };
+  let surface = prompt;
+  while (surface.parentElement && getComputedStyle(surface).backgroundColor === 'rgba(0, 0, 0, 0)') surface = surface.parentElement;
+  return {
+    box: rect(box) && { top: rect(box).top, bottom: rect(box).bottom },
+    parts: { label: rect(label)?.bottom, 'house number box': rect(house)?.bottom, 'help line': rect(help)?.bottom },
+    below: Object.fromEntries(Object.entries(below).map(([what, el]) => [what, rect(el)?.top ?? null])),
+    // The swap button, if it is drawn: where it starts.
+    swapTop: [...document.querySelectorAll('#quote [data-d2-swap], #quote [data-desktop-swap]')].map(rect).find(Boolean)?.top ?? null,
+    labelColour: getComputedStyle(label).color,
+    helpColour: getComputedStyle(help).color,
+    helpText: help.textContent.trim(),
+    surface: getComputedStyle(surface).backgroundColor,
+    overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  };
+}
+
 for (const [name, engine] of Object.entries(engines)) {
   const browser = await engine.launch();
   try {
@@ -152,6 +215,13 @@ for (const [name, engine] of Object.entries(engines)) {
       const context = await browser.newContext({ viewport: { width, height: 900 }, isMobile: phone, hasTouch: phone, locale: 'en-GB' });
       await skipCookieConsent(context);
       await routeWithSchedulePricing(context, base);
+      // The one address lookup this check makes: a postcode on its own, which the lookup answers by asking for a
+      // house number. Registered last, so it is tried first; every other outside request stays refused.
+      await context.route((url) => url.origin !== new URL(base).origin && url.pathname.endsWith('/addresses'), (route) =>
+        new URL(route.request().url()).searchParams.get('q')?.replace(/\s/g, '').toUpperCase() === POSTCODE.replace(' ', '')
+          ? route.fulfill({ contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: JSON.stringify({ suggestions: [], needsHouseNumber: true, postcode: POSTCODE, hint: 'Enter your house number or building name.' }) })
+          : route.abort(),
+      );
       const heroFiles = new Map();
       context.on('response', (response) => {
         const path = new URL(response.url()).pathname;
@@ -208,6 +278,18 @@ for (const [name, engine] of Object.entries(engines)) {
       assert.equal(m.button.length, 1, `${at}: one "Get My Fixed Price" button`);
       assert.ok(m.button[0].left >= m.card.box.left && m.button[0].right <= m.card.box.right + 1, `${at}: the button sits inside the card`);
 
+      // The round button that swaps the two addresses: white, navy arrows, a navy ring. Same label and size as
+      // before (26px on the narrowest phones, 28px on phones and tablets, 36px on desktop).
+      assert.equal(m.swap.length, 1, `${at}: one swap button shows`);
+      const [swap] = m.swap;
+      assert.equal(swap.background, WHITE, `${at}: swap button white`);
+      assert.equal(swap.arrows, HEADING_NAVY, `${at}: swap button arrows navy`);
+      assert.equal(swap.ring, CARD_BORDER, `${at}: swap button ring navy`);
+      assert.equal(swap.label, 'Swap pickup and drop-off', `${at}: swap button keeps its label`);
+      assert.ok(Math.abs(swap.box.width - swap.box.height) <= 0.5 && (desktop ? Math.abs(swap.box.width - 36) <= 0.5 : swap.box.width >= 26 && swap.box.width <= 28), `${at}: swap button keeps its size (${swap.box.width} x ${swap.box.height})`);
+      // Its tap area on phones is grown to 44px by an unseen ::after. Safari's engine does not report that size to a script.
+      if (phone && name === 'chromium') assert.ok(swap.tap[0] >= 44 && swap.tap[1] >= 44, `${at}: swap button tap area at least 44px (${swap.tap.join(' x ')})`);
+
       if (!desktop) {
         assert.ok(m.mobileDesign, `${at}: the current phone and tablet design is on`);
         assert.equal(m.green.display, 'block', `${at}: heading on two lines`);
@@ -245,13 +327,13 @@ for (const [name, engine] of Object.entries(engines)) {
         assert.equal(m.card.radius, 18, `${at}: quote card 18px corners`);
 
         if (phone) {
-          // The address hints keep their wording and show in full from 360px wide. Typed words stay at 16px or
-          // more, or an iPhone zooms into the box. The fit is measured in Chrome's engine only: Safari's does
-          // not report the hint's own text size to a script.
+          // The address hints keep their wording and show in full. Typed words stay at 16px or more, or an
+          // iPhone zooms into the box. The fit is measured in Chrome's engine only: Safari's does not report
+          // the hint's own text size to a script.
           assert.deepEqual(m.hints.map((hint) => hint.text), ['Pickup address, postcode or airport', 'Destination address, postcode or airport'], `${at}: address hints keep their wording`);
           for (const hint of m.hints) {
             assert.ok(hint.typed >= 16, `${at}: words typed into #${hint.id} are at least 16px (${hint.typed}px)`);
-            if (name === 'chromium' && width >= 360) assert.ok(hint.needs <= hint.room, `${at}: the #${hint.id} hint shows in full (needs ${hint.needs.toFixed(1)}px, has ${hint.room.toFixed(1)}px)`);
+            if (name === 'chromium') assert.ok(hint.needs <= hint.room, `${at}: the #${hint.id} hint shows in full (needs ${hint.needs.toFixed(1)}px, has ${hint.room.toFixed(1)}px)`);
           }
           // "Need help? WhatsApp us" inside the card, a full-size touch target.
           assert.ok(m.help.box, `${at}: WhatsApp help shows`);
@@ -282,7 +364,60 @@ for (const [name, engine] of Object.entries(engines)) {
       assert.equal(aside.after, CARD, `${at}: and returns for a new quote`);
 
       await page.screenshot({ path: `test-results/homepage-white-canvas/${name}-${width}.png`, fullPage: true, clip: { x: 0, y: 0, width, height: Math.ceil(m.hero.box.bottom) + 60 } });
-      console.log(`PASS ${at}: white page, navy card, white labels and boxes, ${desktop ? 'photograph and benefits beside the card' : 'one framed photograph, benefits and copy under the card'}, steps aside for results`);
+
+      // The house-number prompt, after a postcode on its own. It must sit inside its address box: on desktop it
+      // used to spill over the drop-off label and box and across the One Way / Return buttons.
+      await page.locator('#pickup').fill(POSTCODE);
+      await page.locator('#pickup-house').waitFor({ state: 'visible' });
+      // The box opens over a fifth of a second: wait until it has grown round the prompt's last line, then
+      // measure once its height has stopped changing.
+      await page.waitForFunction(() => { const help = document.getElementById('pickup-house').parentElement.querySelector('p'); const box = document.getElementById('pickup').parentElement.parentElement; return help.getBoundingClientRect().height > 0 && box.getBoundingClientRect().bottom >= help.getBoundingClientRect().bottom; }, null, { timeout: 5000 }).catch(() => {});
+      await page.evaluate(async () => {
+        const box = document.getElementById('pickup').parentElement.parentElement;
+        for (let frames = 0, same = 0, last = -1; same < 4 && frames < 240; frames++) {
+          await new Promise(requestAnimationFrame);
+          const height = box.getBoundingClientRect().height;
+          same = Math.abs(height - last) < 0.01 ? same + 1 : 0;
+          last = height;
+        }
+      });
+      const prompt = await page.evaluate(housePrompt);
+      for (const [part, bottom] of Object.entries(prompt.parts)) assert.ok(bottom !== undefined && bottom <= prompt.box.bottom + 0.5, `${at}: the house-number prompt's ${part} is inside its address box (ends at ${bottom}, box ends at ${prompt.box.bottom})`);
+      for (const [what, top] of Object.entries(prompt.below)) if (top !== null) assert.ok(top >= prompt.box.bottom - 0.5, `${at}: the ${what} starts under the open house-number prompt (${top}, prompt box ends at ${prompt.box.bottom})`);
+      assert.ok(prompt.below['drop-off box'] !== null && prompt.below['One way / Return'] !== null, `${at}: the drop-off box and the journey type still show`);
+      assert.match(prompt.helpText, new RegExp(`^Finding addresses at ${POSTCODE}`), `${at}: the prompt's help line keeps its words`);
+      assert.equal(prompt.surface, WHITE, `${at}: the prompt sits on white`);
+      if (desktop) {
+        assert.equal(prompt.labelColour, HEADING_NAVY, `${at}: the prompt's label is navy on its white box`);
+        assert.equal(prompt.helpColour, PROMPT_HELP, `${at}: the prompt's help line is dark on its white box`);
+        // The swap button moves down with the drop-off box and stays clear of the prompt's words.
+        assert.ok(prompt.swapTop !== null && prompt.swapTop >= prompt.parts['help line'], `${at}: the swap button sits under the open prompt's words (${prompt.swapTop}, help line ends at ${prompt.parts['help line']})`);
+      } else {
+        // On phones and tablets the open box would grow over half of the swap button, so the button steps aside.
+        assert.equal(prompt.swapTop, null, `${at}: the swap button steps aside while the house-number prompt is open`);
+      }
+      assert.ok(prompt.overflow <= 0, `${at}: no sideways scrolling with the prompt open`);
+      await page.screenshot({ path: `test-results/homepage-white-canvas/${name}-${width}-house-number.png`, fullPage: true, clip: { x: 0, y: 0, width, height: Math.ceil(m.hero.box.bottom) + 200 } });
+
+      // Two addresses chosen with the airport buttons. On phones and tablets the words stop short of the swap
+      // button instead of running under it; at every size the button still swaps them.
+      await page.goto(`${base}/`);
+      await page.locator('#date').waitFor();
+      for (const code of ['BFS', 'DUB']) await page.locator(`#quote button[data-quick-pick="${code}"]:visible`).first().click();
+      await page.waitForFunction(() => Boolean(document.getElementById('pickup').value && document.getElementById('dropoff').value));
+      await page.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur());
+      const chosen = await page.evaluate(chosenAddresses);
+      assert.ok(chosen.swap, `${at}: the swap button shows beside two chosen addresses`);
+      for (const boxed of chosen.boxes) {
+        assert.ok(boxed.typed >= 16 || desktop, `${at}: the chosen #${boxed.id} address is at least 16px (${boxed.typed}px)`);
+        if (!desktop) assert.ok(boxed.wordsEnd <= chosen.swap.left - 2, `${at}: the chosen #${boxed.id} address stops before the swap button (words may reach ${boxed.wordsEnd.toFixed(1)}px, button starts at ${chosen.swap.left.toFixed(1)}px)`);
+      }
+      await page.locator('#quote [data-d2-swap]:visible, #quote [data-desktop-swap]:visible').first().click();
+      await page.waitForFunction((was) => document.getElementById('pickup').value === was[1] && document.getElementById('dropoff').value === was[0], chosen.boxes.map((boxed) => boxed.value), { timeout: 5000 }).catch(() => {});
+      const swapped = await page.evaluate(() => [document.getElementById('pickup').value, document.getElementById('dropoff').value]);
+      assert.deepEqual(swapped, [chosen.boxes[1].value, chosen.boxes[0].value], `${at}: the swap button still swaps the two addresses`);
+      await page.screenshot({ path: `test-results/homepage-white-canvas/${name}-${width}-chosen.png`, fullPage: true, clip: { x: 0, y: 0, width, height: Math.ceil(m.hero.box.bottom) + 60 } });
+      console.log(`PASS ${at}: white page, navy card, white labels and boxes, ${desktop ? 'photograph and benefits beside the card' : 'one framed photograph, benefits and copy under the card'}, white swap button, house-number prompt inside its box, steps aside for results`);
       await context.close();
     }
 
