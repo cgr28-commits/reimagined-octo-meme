@@ -258,7 +258,7 @@ async function main() {
     assert.match(notice, /if \(!config\) return null;/, "and shows nothing unless the owner has it on");
     assert.ok(!notice.includes("quote-secondary"), "wording uses the terms tick box's text style, readable on every surface");
     // 2. The privacy page: paragraph gated by the same switch, and the page dated for it.
-    assert.match(read("src/lib/privacy.ts"), /PRIVACY_LAST_UPDATED = "19 December 2026"/, "privacy page dated for the review paragraph");
+    assert.match(read("src/lib/privacy.ts"), /PRIVACY_LAST_UPDATED = "29 December 2026"/, "privacy page carries its latest date");
     const privacyPage = read("src/app/privacy/page.tsx");
     assert.match(privacyPage, /REVIEW_REQUESTS_PRIVACY_LIVE \? \[\.\.\.PRIVACY_SECTIONS, \.\.\.REVIEW_REQUESTS_PRIVACY_SECTIONS\] : PRIVACY_SECTIONS/);
     assert.match(read("src/lib/privacy-review-requests.ts"), /process\.env\.NEXT_PUBLIC_REVIEW_NOTICE === "1"/);
