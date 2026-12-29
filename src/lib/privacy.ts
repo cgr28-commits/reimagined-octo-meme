@@ -164,9 +164,9 @@ const PRIVATE_TOURS_PRIVACY_SECTIONS = [
   {
     title: "Private Tours enquiries",
     content: [
-      "If you ask for a private tour quote, we keep the details you send (your name, email, phone number, the date, guests, your chosen attractions and any notes) so we can prepare and send your personal quote. They are visible only to us and are deleted automatically after 30 days.",
+      "If you ask for a private tour quote, we keep the details you send (your name, email, phone number, the date, guests, your chosen attractions, where you start and finish, any flight or cruise details and any notes) so we can prepare and send your personal quote. They are visible only to us and are deleted automatically after 30 days.",
       "If you tell us about mobility preferences and tick the box to agree, we keep them with your enquiry only to plan the day around them. We do not use them for advertising or analytics.",
-      "A saved Private Tours itinerary holds your chosen attractions, date and preferences only, with no contact details, and is deleted after 30 days. Your attraction selection while browsing is kept in your own browser. Sending an enquiry is not a booking and nothing is charged.",
+      "A saved Private Tours itinerary holds your chosen attractions, date and preferences only, with no contact details, and is deleted after 30 days. Your attraction selection and day settings while browsing are kept in your own browser. Sending an enquiry is not a booking and nothing is charged.",
     ],
   },
 ] as const;

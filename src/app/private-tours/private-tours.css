@@ -1,20 +1,28 @@
-/* Editorial Ivory: Private Tours (staging preview). All rules are scoped under .pt so nothing leaks into the live site. */
-.pt{--ivory:#F7F4EE;--paper:#FFFDF8;--ink:#071C38;--ink2:#41526E;--line:#E3DDD0;--green:#047857;--greenSoft:#E4F3EC;--amber:#8A5A00;--amberSoft:#FBF3D6;--red:#9B1C1C;--redSoft:#FCE8E6;--serif:var(--font-cormorant),Georgia,serif;--sans:var(--font-manrope),system-ui,sans-serif;background:var(--ivory);color:var(--ink);font-family:var(--sans);line-height:1.55;min-height:100vh}
+/* Private Tours, in the main site's navy, emerald and white. All rules are scoped under .pt so nothing leaks into the live site. */
+.pt{--ivory:#F4F7FA;--paper:#FFFFFF;--ink:#071C38;--ink2:#41526E;--line:#D5DEE8;--green:#16803C;--greenSoft:#E6F6EA;--amber:#8A5A00;--amberSoft:#FBF3D6;--red:#9B1C1C;--redSoft:#FCE8E6;--serif:var(--font-manrope),system-ui,sans-serif;--sans:var(--font-manrope),system-ui,sans-serif;background:var(--ivory);color:var(--ink);font-family:var(--sans);line-height:1.55;min-height:70vh}
 .pt *{box-sizing:border-box}
 .pt a{color:inherit}
-.pt h1,.pt h2,.pt h3{font-family:var(--serif);font-weight:600;line-height:1.1;margin:0;letter-spacing:-.01em}
-.pt h1{font-size:clamp(2.4rem,6vw,4.2rem)}
+.pt h1,.pt h2,.pt h3{font-family:var(--serif);font-weight:700;text-wrap:balance;line-height:1.1;margin:0;letter-spacing:-.01em}
+.pt h1{font-size:clamp(2rem,5vw,3.3rem)}
 .pt h2{font-size:clamp(1.7rem,3.6vw,2.5rem)}
-.pt h3{font-size:1.4rem}
+.pt h3{font-size:1.2rem}
 .pt p{margin:0}
 .pt-wrap{max-width:1120px;margin:0 auto;padding:0 20px}
 .pt-banner{background:var(--ink);color:#fff;font-size:.8rem;padding:8px 20px;text-align:center}
 .pt-banner b{color:#2FBF4A}
-.pt-nav{display:flex;flex-wrap:wrap;gap:6px 22px;align-items:center;justify-content:space-between;padding:16px 20px;max-width:1120px;margin:0 auto}
-.pt-nav strong{font-family:var(--serif);font-size:1.35rem}
-.pt-nav nav{display:flex;flex-wrap:wrap;gap:4px 18px;font-size:.9rem;font-weight:600}
-.pt-nav nav a{text-decoration:none;padding:6px 0;border-bottom:2px solid transparent}
-.pt-nav nav a:hover{border-color:var(--green)}
+/* Tours bar. The top space clears the site's fixed header at each size. */
+.pt-top{background:var(--ink);color:#fff;padding-top:var(--pt-header,64px)}
+.pt-top-in{max-width:1120px;margin:0 auto;padding:0 20px}
+.pt-back{display:flex;justify-content:space-between;gap:16px;font-size:.88rem;font-weight:600}
+.pt-back a,.pt-foot-links a{display:inline-flex;gap:6px;align-items:center;min-height:44px}
+.pt-back a{color:#fff;text-decoration:none}
+.pt-back a:hover{color:#2FBF4A}
+.pt-top nav{display:grid;grid-template-columns:repeat(4,auto);justify-content:space-between;gap:0 8px;border-top:1px solid rgba(255,255,255,.14)}
+.pt-top nav a{display:flex;align-items:center;justify-content:center;min-height:48px;font-size:.84rem;font-weight:700;text-align:center;line-height:1.2;color:rgba(255,255,255,.86);text-decoration:none;border-bottom:3px solid transparent}
+.pt-top nav a:hover{color:#fff}
+.pt-top nav a[aria-current]{color:#fff;border-color:#2FBF4A}
+.pt-top a:focus-visible,.pt-foot-links a:focus-visible{outline:3px solid #2FBF4A;outline-offset:1px}
+@media(min-width:768px){.pt-top{--pt-header:116px}.pt-top-in{display:flex;align-items:center;justify-content:space-between;gap:24px;flex-direction:row-reverse}.pt-back{gap:22px}.pt-top nav{border:0;gap:0 28px}.pt-top nav a{min-height:52px;font-size:.92rem}}
 .pt-kicker{font-size:.72rem;letter-spacing:.14em;text-transform:uppercase;font-weight:700;color:var(--green)}
 .pt-hero{padding-block:48px 36px}
 .pt-hero p.lead{font-size:1.15rem;color:var(--ink2);max-width:640px;margin-top:16px}
@@ -22,22 +30,23 @@
 .pt-btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:48px;padding:0 24px;border-radius:999px;border:1.5px solid var(--ink);background:var(--ink);color:#fff!important;font:700 .95rem var(--sans);text-decoration:none;cursor:pointer}
 .pt-btn:hover{background:#0c2d57}
 .pt-btn.alt{background:transparent;color:var(--ink)!important}
-.pt-btn.green{background:var(--green);border-color:var(--green)}
+.pt-btn.green{background:#2FBF4A;border-color:#2FBF4A;color:#071C38!important}
+.pt-btn.green:hover{background:#27a840}
 .pt-btn:disabled{opacity:.5;cursor:not-allowed}
-.pt-btn.small{min-height:38px;padding:0 16px;font-size:.85rem}
+.pt-btn.small{min-height:44px;white-space:nowrap;padding:0 16px;font-size:.85rem}
 .pt-section{padding-block:36px}
 .pt-grid{display:grid;gap:20px;grid-template-columns:repeat(auto-fill,minmax(300px,1fr))}
 .pt-card{background:var(--paper);border:1px solid var(--line);border-radius:18px;overflow:hidden;display:flex;flex-direction:column}
 .pt-card img{width:100%;aspect-ratio:3/2;object-fit:cover;display:block}
 .pt-card .body{padding:18px 20px 22px;display:flex;flex-direction:column;gap:10px;flex:1}
 .pt-card .meta{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin-top:auto;padding-top:8px}
-.pt-price{font-family:var(--serif);font-size:1.7rem;font-weight:600}
-.pt-price small{font:600 .72rem var(--sans);color:var(--ink2);display:block}
+.pt-price{font-family:var(--serif);font-size:1.4rem;font-weight:800;line-height:1.2}
+.pt-price small{margin-top:4px;font:500 .8rem/1.4 var(--sans);color:var(--ink2);display:block}
 .pt-muted{color:var(--ink2);font-size:.92rem}
 .pt-chips{display:flex;flex-wrap:wrap;gap:8px}
-.pt-chip{border:1.5px solid var(--line);background:#fff;border-radius:999px;padding:7px 14px;font:600 .85rem var(--sans);color:var(--ink);cursor:pointer}
+.pt-chip{border:1.5px solid var(--line);background:#fff;border-radius:999px;min-height:44px;padding:7px 14px;font:600 .85rem var(--sans);color:var(--ink);cursor:pointer}
 .pt-chip[aria-pressed=true]{background:var(--ink);color:#fff;border-color:var(--ink)}
-.pt-chip.static{cursor:default;padding:4px 11px;font-size:.75rem;color:var(--ink2)}
+.pt-chip.static{cursor:default;min-height:0;padding:4px 11px;font-size:.75rem;color:var(--ink2)}
 .pt-panel{background:var(--paper);border:1px solid var(--line);border-radius:18px;padding:22px}
 .pt-form{display:grid;gap:14px}
 .pt-two{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}
@@ -46,7 +55,7 @@
 .pt textarea{min-height:90px}
 .pt input:focus,.pt select:focus,.pt textarea:focus,.pt-chip:focus-visible,.pt-btn:focus-visible{outline:3px solid #2FBF4A;outline-offset:1px}
 .pt .check{display:flex;gap:10px;align-items:flex-start;font-weight:500;font-size:.9rem}
-.pt .check input{width:20px;min-height:20px;margin-top:3px}
+.pt .check input{flex:0 0 22px;width:22px;height:22px;min-height:22px;margin-top:1px}
 .pt-hp{position:absolute;left:-9999px;height:0;overflow:hidden}
 .pt-builder{display:grid;gap:24px;grid-template-columns:1fr}
 @media(min-width:960px){.pt-builder{grid-template-columns:380px 1fr;align-items:start}.pt-sticky{position:sticky;top:16px}}
@@ -54,7 +63,7 @@
 .pt-timeline li{display:grid;grid-template-columns:62px 1fr;gap:14px;padding:14px 0;border-bottom:1px solid var(--line)}
 .pt-timeline time{font:700 .95rem var(--sans);color:var(--green)}
 .pt-timeline .drive{color:var(--ink2);font-size:.82rem}
-.pt-timeline .name{font-family:var(--serif);font-size:1.35rem;font-weight:600}
+.pt-timeline .name{font-size:1.1rem;font-weight:700}
 .pt-row{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
 .pt-status{border-radius:14px;padding:14px 16px;font-size:.92rem;font-weight:600}
 .pt-status.fits{background:var(--greenSoft);color:#065f46}
@@ -69,7 +78,8 @@
 .pt-ok{background:var(--greenSoft);border-radius:14px;padding:18px}
 .pt-table{width:100%;border-collapse:collapse;font-size:.88rem}
 .pt-table th,.pt-table td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line);vertical-align:top}
-.pt-foot{padding:40px 20px 60px;text-align:center;color:var(--ink2);font-size:.82rem;max-width:760px;margin:0 auto}
+.pt-foot{padding:28px 20px 96px;text-align:center;color:var(--ink2);font-size:.85rem;max-width:760px;margin:0 auto}
+.pt-foot-links{display:flex;flex-wrap:wrap;justify-content:center;gap:0 24px;margin-top:8px!important;font-weight:700}
 .pt-split{display:grid;gap:28px;grid-template-columns:1fr}
 @media(min-width:860px){.pt-split{grid-template-columns:1.1fr .9fr;align-items:start}}
 .pt-hero-img{border-radius:22px;width:100%;aspect-ratio:16/10;object-fit:cover}
@@ -100,11 +110,24 @@
 .pt-fab b.on{background:var(--green)}
 .pt-fab:hover{background:#0c2d57}
 @media(min-width:900px){.pt-fab{left:auto;right:96px;transform:none}}
-@media(max-width:560px){.pt-nav nav{gap:2px 14px;font-size:.82rem}.pt-hero{padding-top:28px}}
-.pt-brand{display:inline-flex;align-items:center}
-.pt-brand img{height:42px;width:auto;display:block}
-@media(min-width:700px){.pt-brand img{height:50px}}
-
+@media(max-width:560px){.pt-hero{padding-top:28px}}
 /* Phones: grid children may shrink, and iOS date/time inputs stay inside the panel. */
 .pt-form>*,.pt-two>*,.pt-panel{min-width:0}
 .pt input[type=date],.pt input[type=time]{-webkit-appearance:none;appearance:none;display:block;text-align:left}
+
+/* Planner steps, start and finish, flights */
+.pt [hidden]{display:none!important}
+.pt-step{display:inline-grid;place-items:center;width:30px;height:30px;margin-right:10px;border-radius:50%;background:var(--ink);color:#fff;font:700 .9rem var(--sans);vertical-align:middle}
+.pt-flight{display:grid;gap:12px;min-width:0;margin:0;padding:14px;border:1.5px solid var(--line);border-radius:14px;background:var(--ivory)}
+.pt-flight legend{padding:0 6px;font-weight:700;font-size:.9rem}
+.pt-flight>*{min-width:0}
+.pt-help{border-top:1px solid var(--line);padding-top:6px}
+.pt-help-toggle{display:flex;align-items:center;justify-content:space-between;width:100%;min-height:48px;padding:0;background:none;border:0;color:var(--ink);font:700 .95rem var(--sans);cursor:pointer}
+.pt-help-toggle:focus-visible,.pt button.link:focus-visible,.pt-jump:focus-visible{outline:3px solid #2FBF4A;outline-offset:2px}
+.pt-route{background:var(--ivory);border-radius:12px;padding:12px 14px;font-size:.92rem}
+.pt-jump{display:inline-flex;align-items:center;min-height:44px;font-weight:700}
+#request,#tours{scroll-margin-top:84px}
+@media(min-width:768px){#request,#tours{scroll-margin-top:132px}}
+@media(min-width:1200px){.pt-top{--pt-header:76px}}
+/* One page background: the shared light-page rules would stripe each section. */
+#pt-main,#pt-main>section{background:transparent!important}

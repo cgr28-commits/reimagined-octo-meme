@@ -41,7 +41,7 @@ export default async function TourPage({ params }: { params: Promise<{ slug: str
             <p className="lead">{tour.tagline}</p>
             <div className="pt-price" style={{ marginTop: 18 }}>{guidePrice(tour.id).label}<small>{guidePrice(tour.id).note} Provisional timing: about {durationLabel(sample.customer?.durationMinutes ?? 0)}.</small></div>
             <div className="pt-actions">
-              <Link className="pt-btn green" href={planHref}>Customise this tour</Link>
+              <Link className="pt-btn green" href={planHref}>Choose your date and get a quote</Link>
               <Link className="pt-btn alt" href="/private-tours/plan/">Build from scratch</Link>
             </div>
           </div>
@@ -73,7 +73,7 @@ export default async function TourPage({ params }: { params: Promise<{ slug: str
               <ul className="pt-muted" style={{ paddingLeft: 18, margin: "10px 0 0" }}>
                 <li>Your own private local driver and car, up to 4 guests</li>
                 <li>Flexible pace: tell us what to linger over</li>
-                <li>Hotel or harbour pick-up in Greater Belfast</li>
+                <li>{tour.cruise ? "Pick-up and return at Belfast Harbour" : "Start and finish at your hotel, home, a Belfast airport or the harbour, in Greater Belfast"}</li>
               </ul>
               <p className="pt-muted" style={{ marginTop: 10 }}>Entry tickets and meals are not included unless your quote says so. Your driver is a private local driver; tours are driven, not guided.</p>
             </div>

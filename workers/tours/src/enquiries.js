@@ -14,6 +14,15 @@ export const STATUSES = Object.freeze(["new", "reviewing", "quoted", "declined",
 const clean = (v, max) => (typeof v === "string" ? v.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, max) : "");
 const EMAIL = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,}$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const FLIGHT = /^[A-Z0-9]{2,3} ?\d{1,4}[A-Z]?$/;
+/** One flight. `missing` marks details the customer has not given yet: the enquiry is still accepted and flagged for the owner. */
+function flightDetails(raw, field, errors) {
+  const number = clean(raw?.number, 10).toUpperCase();
+  const time = clean(raw?.time, 5);
+  if (number && !FLIGHT.test(number)) errors.push(`${field}.number`);
+  if (time && parseHM(time) === null) errors.push(`${field}.time`);
+  return { number, time, missing: !number || !time };
+}
 const int = (v, lo, hi) => (Number.isInteger(v) && v >= lo && v <= hi ? v : null);
 
 /** Nearest controls tour for an itinerary (conservative mapping for emergency pauses). */
@@ -51,6 +60,11 @@ export function validateEnquiry(body, now = Date.now()) {
   const pickupZoneId = ZONE_BY_ID.has(body.pickupZoneId) ? body.pickupZoneId : null;
   const dropoffZoneId = ZONE_BY_ID.has(body.dropoffZoneId) ? body.dropoffZoneId : pickupZoneId;
   if (!pickupZoneId) errors.push("pickupZoneId");
+  // Flights only count at an end that is an airport. Enquiries from an older page have none and are flagged, never refused.
+  const flights = {
+    arrival: ZONE_BY_ID.get(pickupZoneId)?.kind === "airport" ? flightDetails(body.flights?.arrival, "flights.arrival", errors) : null,
+    departure: ZONE_BY_ID.get(dropoffZoneId)?.kind === "airport" ? flightDetails(body.flights?.departure, "flights.departure", errors) : null,
+  };
   const stopIds = Array.isArray(body.stopIds) ? body.stopIds.filter((s) => typeof s === "string") : [];
   if (stopIds.length < 1 || stopIds.length > 8 || stopIds.some((s) => !ATTRACTION_BY_ID.has(s))) errors.push("stopIds");
   const tourId = typeof body.tourId === "string" && TOUR_BY_ID.has(body.tourId) ? body.tourId : null;
@@ -71,7 +85,7 @@ export function validateEnquiry(body, now = Date.now()) {
   if (body.consentToStore !== true) errors.push("consentToStore");
   const notes = clean(body.notes, 1000);
   if (errors.length) return { ok: false, errors };
-  return { ok: true, value: { name, email, phone, contactVia, date, startMinutes, guests, pickupZoneId, dropoffZoneId, pickupNote: clean(body.pickupNote, 200), stopIds, tourId, variantId: clean(body.variantId, 20) || null, luggage, cruise, mobility, notes, visitMinutes: sanitiseVisits(body.visitMinutes, stopIds) } };
+  return { ok: true, value: { name, email, phone, contactVia, date, startMinutes, guests, pickupZoneId, dropoffZoneId, pickupNote: clean(body.pickupNote, 200), dropoffNote: clean(body.dropoffNote, 200), flights, stopIds, tourId, variantId: clean(body.variantId, 20) || null, luggage, cruise, mobility, notes, visitMinutes: sanitiseVisits(body.visitMinutes, stopIds) } };
 }
 
 function sanitiseVisits(v, stopIds) {
@@ -92,7 +106,7 @@ export function buildEnquiryRecord(value, { id, now, controlsDecision, anchor })
   const result = buildSchedule({
     stopIds: value.stopIds, date: value.date, startMinutes: value.startMinutes, pickupZoneId: value.pickupZoneId, dropoffZoneId: value.dropoffZoneId, guests: value.guests,
     cruise: value.cruise ? { allAboard: value.cruise.allAboard, canLeaveTerminal: value.cruise.canLeaveTerminal, confirmed: value.cruise.confirmed } : undefined,
-    visitMinutes: value.visitMinutes, anchor: anchor || DEFAULT_ANCHOR,
+    flights: value.flights, visitMinutes: value.visitMinutes, anchor: anchor || DEFAULT_ANCHOR,
   });
   const flags = {
     infeasible: !result.ok,
@@ -100,6 +114,8 @@ export function buildEnquiryRecord(value, { id, now, controlsDecision, anchor })
     reviewRequired: Boolean(result.reviewRequired),
     luggageReview: luggageNeedsReview(value.luggage),
     cruise: Boolean(value.cruise),
+    differentFinish: value.pickupZoneId !== value.dropoffZoneId || Boolean(value.dropoffNote),
+    flightDetailsMissing: Boolean(value.flights?.arrival?.missing || value.flights?.departure?.missing),
     controlsManualReview: Boolean(controlsDecision?.manualReview),
     controlsFailSafe: Boolean(controlsDecision?.failSafe),
   };
@@ -112,7 +128,7 @@ export function buildEnquiryRecord(value, { id, now, controlsDecision, anchor })
     expiresAt: new Date(now + RETENTION_DAYS * 24 * 3600 * 1000).toISOString(),
     status: "new",
     contact: { name: value.name, email: value.email, phone: value.phone, via: value.contactVia },
-    request: { date: value.date, guests: value.guests, pickupZoneId: value.pickupZoneId, dropoffZoneId: value.dropoffZoneId, pickupNote: value.pickupNote, tourId: value.tourId, variantId: value.variantId, luggage: value.luggage, notes: value.notes },
+    request: { date: value.date, guests: value.guests, pickupZoneId: value.pickupZoneId, dropoffZoneId: value.dropoffZoneId, pickupNote: value.pickupNote, dropoffNote: value.dropoffNote || "", flights: value.flights ?? { arrival: null, departure: null }, tourId: value.tourId, variantId: value.variantId, luggage: value.luggage, notes: value.notes },
     cruise: value.cruise ? { ship: value.cruise.ship, allAboard: value.cruise.allAboard, canLeaveTerminal: value.cruise.canLeaveTerminal, scope: cruiseScopeFor(value.stopIds), latestBack: result.cruise?.latestBack ?? null } : null,
     itinerary: stored,
     stopIds: value.stopIds,
@@ -128,7 +144,7 @@ export function buildEnquiryRecord(value, { id, now, controlsDecision, anchor })
 
 /** The ONLY thing a customer ever gets back after submitting. */
 export function receipt(record) {
-  const review = record.flags.infeasible || record.flags.controlsManualReview || record.flags.controlsFailSafe || record.flags.luggageReview || record.flags.zoneReview || record.flags.reviewRequired;
+  const review = record.flags.infeasible || record.flags.controlsManualReview || record.flags.controlsFailSafe || record.flags.luggageReview || record.flags.zoneReview || record.flags.reviewRequired || record.flags.differentFinish || record.flags.flightDetailsMissing;
   return {
     ok: true,
     reference: record.id,
