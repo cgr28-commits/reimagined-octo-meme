@@ -16,6 +16,9 @@
  *   rounding the quote tool applies to the total is shared in the same proportion.
  * - When the components are missing, or do not explain the quoted total, nothing is returned. A
  *   journey amount is never invented.
+ * - It fails closed. Every figure the split rests on has to be present: each journey's fare, its
+ *   fixed costs, its airport access charge and the discount rate. A missing figure is never read as
+ *   zero, because an older record that did not keep it would then be split as if it had none.
  *
  * Wording only: prices, percentages, eligibility, fees, availability, owner approval and checkout are
  * untouched.
@@ -34,16 +37,19 @@ export type ReturnLegBreakdownInput = {
    */
   outboundOneWayBeforeAccessGbp?: number | null;
   returnOneWayBeforeAccessGbp?: number | null;
-  /** Engine figures (`outboundFixedGbp` / `returnFixedGbp`): the fixed costs inside the fares above. Never discounted. */
+  /**
+   * Engine figures (`outboundFixedGbp` / `returnFixedGbp`): the fixed costs inside the fares above.
+   * Never discounted. Required: pass 0 only when the quotation says the journey has none.
+   */
   outboundFixedGbp?: number | null;
   returnFixedGbp?: number | null;
-  /** Airport access charge added to each journey. Never discounted. */
+  /** Airport access charge added to each journey. Never discounted. Required: 0 only when the journey has none. */
   outboundAirportAccessGbp?: number | null;
   returnAirportAccessGbp?: number | null;
   /** Other charges that belong to one journey and are never discounted (Meet & Greet on that collection). */
   outboundExtrasGbp?: number | null;
   returnExtrasGbp?: number | null;
-  /** The return discount rate the engine applied (0.05 for 5%). 0 or missing: no return discount. */
+  /** The return discount rate the engine applied (0.05 for 5%). Required: 0 only when no return discount was applied. */
   returnDiscountRate?: number | null;
   /**
    * Any other amount already taken off the eligible fare of the whole booking (the owner's
@@ -71,9 +77,9 @@ export type ReturnLegAmount = {
 };
 
 export type ReturnLegBreakdownOmitReason =
-  /** The quotation holds a total only (an owner-typed price, an older record). */
+  /** The quotation holds a total only, or lacks one of the figures the split rests on (an owner-typed price, an older record). */
   | "components_missing"
-  /** A component is not a usable amount. */
+  /** A component is not a usable amount (negative, not a number, or fixed costs as large as the fare they sit in). */
   | "components_invalid"
   /** The components do not explain the quoted total (a price floor, a special price, a changed fare). */
   | "components_do_not_reconcile";
@@ -132,20 +138,28 @@ export function allocateProportionally(total: number, a: number, b: number): [nu
 
 /** The outbound and return amounts after discount, or the reason none can be shown. */
 export function buildReturnLegBreakdown(input: ReturnLegBreakdownInput): ReturnLegBreakdown {
-  if (input.outboundOneWayBeforeAccessGbp == null || input.returnOneWayBeforeAccessGbp == null) {
-    return { ok: false, reason: "components_missing" };
-  }
+  // Fail closed: a missing figure is "missing", never zero.
+  const required = [
+    input.outboundOneWayBeforeAccessGbp,
+    input.returnOneWayBeforeAccessGbp,
+    input.outboundFixedGbp,
+    input.returnFixedGbp,
+    input.outboundAirportAccessGbp,
+    input.returnAirportAccessGbp,
+    input.returnDiscountRate,
+  ];
+  if (required.some((value) => value == null)) return { ok: false, reason: "components_missing" };
   const payable = amountPence(input.payableTotalGbp);
   const outboundBeforeAccess = amountPence(input.outboundOneWayBeforeAccessGbp);
   const returnBeforeAccess = amountPence(input.returnOneWayBeforeAccessGbp);
-  const outboundFixed = optionalPence(input.outboundFixedGbp);
-  const returnFixed = optionalPence(input.returnFixedGbp);
-  const outboundAccess = optionalPence(input.outboundAirportAccessGbp);
-  const returnAccess = optionalPence(input.returnAirportAccessGbp);
+  const outboundFixed = amountPence(input.outboundFixedGbp);
+  const returnFixed = amountPence(input.returnFixedGbp);
+  const outboundAccess = amountPence(input.outboundAirportAccessGbp);
+  const returnAccess = amountPence(input.returnAirportAccessGbp);
   const outboundExtras = optionalPence(input.outboundExtrasGbp);
   const returnExtras = optionalPence(input.returnExtrasGbp);
   const otherDiscount = optionalPence(input.otherFareDiscountGbp);
-  const rate = input.returnDiscountRate == null ? 0 : Number(input.returnDiscountRate);
+  const rate = Number(input.returnDiscountRate);
   if (
     payable == null || outboundBeforeAccess == null || returnBeforeAccess == null ||
     outboundFixed == null || returnFixed == null || outboundAccess == null || returnAccess == null ||
@@ -216,6 +230,7 @@ export function buildReturnLegBreakdown(input: ReturnLegBreakdownInput): ReturnL
  * journey, with the access charges and the amount payable the quotation shows.
  */
 export type EngineReturnQuoteParts = {
+  /** True only when the quotation is known to be a return. Anything else gives no journey amounts. */
   returnJourney?: boolean | null;
   outboundOneWayBeforeAccessGbp?: number | null;
   returnOneWayBeforeAccessGbp?: number | null;
@@ -230,8 +245,8 @@ export function returnLegBreakdownFromEngineQuote(
     "outboundOneWayBeforeAccessGbp" | "returnOneWayBeforeAccessGbp" | "outboundFixedGbp" | "returnFixedGbp"
   >,
 ): ReturnLegBreakdown {
-  // The calculator only fills the return figures for a return journey; the Worker's reply also says so.
-  if (quote.returnJourney === false) return { ok: false, reason: "components_missing" };
+  // The caller has to say this is a return quotation. A record that does not say so is not guessed at.
+  if (quote.returnJourney !== true) return { ok: false, reason: "components_missing" };
   return buildReturnLegBreakdown({
     ...shown,
     outboundOneWayBeforeAccessGbp: quote.outboundOneWayBeforeAccessGbp,

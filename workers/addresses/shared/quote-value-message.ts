@@ -1,19 +1,25 @@
 /**
  * The value message for a quotation (issue #1390): reassurance first, then the fixed price with
- * the two journey amounts of a return, then an optional and clearly labelled meter estimate, then
- * the benefits that apply to this journey.
+ * the two journey amounts of a return, then a clearly labelled meter estimate where one can be
+ * supported, then the benefits that apply to this journey.
  *
  * When it is used (owner request, 29 Dec 2026):
- * - a customer says their quote is expensive: the reply; and
+ * - a customer says their quote is expensive: a brief reply; and
  * - a journey on Christmas Eve, Christmas Day, New Year's Eve or New Year's Day: the first quotation
- *   carries the same comparison (no extra follow-up message is created).
+ *   carries the same comparison with every applicable benefit (no extra follow-up message is created).
  *
  * Wording only. It never sends anything, never changes a price, never offers a discount and never
  * bypasses approval, availability, consent, payment or request-only rules: the channel that already
- * sends the quotation decides whether and when a message goes out.
+ * sends the quotation decides whether and when a message goes out. The existing one-time 5% offer
+ * is not read, repeated or changed here: the caller passes the amount the customer pays as it
+ * stands, after any offer the existing rules have already applied.
  *
  * Every number comes from the quotation or from shared/ni-taxi-meter.ts. Nothing here is worked out
- * by a language model. The fixed fare is never described as cheaper than a metered taxi.
+ * by a language model. The estimate is given whether or not our fare is above it, and the fixed
+ * fare is never described as cheaper than a metered taxi.
+ *
+ * Each channel is written from the same facts (`comparisonFacts`), so the spoken version carries
+ * the same tariff, waiting assumption, scope and maximum-estimate caveat as the written ones.
  */
 
 import { formatGbpAmount, penceToGbp } from "./gbp";
@@ -22,17 +28,25 @@ import {
   niMeterRange,
   type NiMeterComparison,
   type NiMeterLegEstimate,
-  type NiMeterRange,
   type NiMeterRateId,
 } from "./ni-taxi-meter";
-import { FREE_CANCELLATION_WINDOW_HOURS, type QuoteBenefit, type QuoteBenefits } from "./quote-benefits";
+import {
+  ADDRESS_WAITING_MINUTES,
+  AIRPORT_WAITING_MINUTES,
+  FREE_CANCELLATION_WINDOW_HOURS,
+  type QuoteBenefit,
+  type QuoteBenefits,
+} from "./quote-benefits";
 import type { OwnerEnteredLegAmounts, ReturnLegBreakdown } from "./return-leg-breakdown";
 
 export type QuoteValueTrigger = "price_objection" | "festive_quotation";
 
 export type QuoteValueMessageInput = {
   trigger: QuoteValueTrigger;
-  /** The fixed fare already quoted: what the customer pays. Shown whether or not it is below the estimate. */
+  /**
+   * The amount the customer pays for this quotation as it stands now: the existing approved amount,
+   * after any offer the existing rules have already applied. Shown whether or not it is below the estimate.
+   */
   fixedTotalGbp: number;
   returnJourney: boolean;
   /** The two journey amounts from the quote engine's components. Null: none can be shown. */
@@ -46,29 +60,71 @@ export type QuoteValueMessageInput = {
   /** Hours from now to the first pickup. Missing: the date and time are not chosen yet. */
   hoursUntilPickup?: number | null;
   /**
-   * What to do when our fixed fare is ABOVE the top of the estimate. "omit" (default): leave the
-   * comparison out, because it does not support the message. "show": state it anyway.
-   * Either way the fixed fare is shown, and it is never called cheaper.
+   * True only when the customer already holds a link that books this quotation now: approved where
+   * approval is needed, and not expired. Otherwise no booking line is written at all.
    */
-  comparisonWhenFixedAbove?: "omit" | "show";
+  bookingLinkAvailable?: boolean;
+  /**
+   * What to do when our fixed fare is ABOVE the top of the estimate. "show" (default; owner,
+   * 29 Dec 2026): give the estimate anyway, a fair comparison whichever is higher. "omit": leave it
+   * out. Either way the fixed fare is shown, and it is never called cheaper.
+   */
+  comparisonWhenFixedAbove?: "show" | "omit";
 };
 
 /** Why a message carries no meter estimate. For the owner's preview and for tests, never for the customer. */
 export type QuoteValueComparisonOmitted = "no_supportable_estimate" | "fixed_fare_above_estimate";
 
+/** The estimate as facts, so every channel says the same thing in its own words. */
+export type QuoteValueComparisonFacts = {
+  basis: "ni" | "cross_border_illustration";
+  /** The whole quotation, or the one journey an estimate exists for. */
+  scope: "quotation" | "outbound" | "return";
+  journeys: number;
+  lowPounds: number;
+  highPounds: number;
+  /** "around £74–£97" */
+  rangeLabel: string;
+  /** "17.6 miles each way" */
+  distance: string;
+  /** "Rate 1 out and Rate 2 back" */
+  tariff: string;
+  /** "That is at the weekday daytime rate out and the weekday night rate back." */
+  tariffSpoken: string;
+  highDelayMinutes: number;
+  /**
+   * left_out_in_our_fare: tolls and airport charges are not in the estimate; our fare includes them.
+   * left_out: not in the estimate (none known in our fare). verified_included: a checked charge is in
+   * the estimate on every journey. verified_partly: on some journeys only.
+   */
+  charges: "left_out_in_our_fare" | "left_out" | "verified_included" | "verified_partly";
+  /** "£3 for Belfast International Airport drop-off charge" */
+  verifiedCharges: string | null;
+  extraPassengerCharge: boolean;
+  /** The weekend and bank-holiday rate on every journey, as a labelled hypothetical. */
+  rate3: { lowPounds: number; highPounds: number; rangeLabel: string; note: string } | null;
+};
+
 export type QuoteValueMessage = {
   trigger: QuoteValueTrigger;
+  /** "brief": the reply to a price objection. "full": a first quotation, which keeps every applicable benefit. */
+  length: "brief" | "full";
   /** Always first (owner refinement, 29 Dec 2026). */
   reassurance: string;
   /** The fixed fare, with the two journey amounts of a return when they are known. */
   price: string;
-  /** The meter estimate and its assumptions. Empty when no estimate can be supported. */
+  /** The meter estimate with its assumptions, as written sentences. Empty when no estimate can be supported. */
   comparison: string[];
+  comparisonFacts: QuoteValueComparisonFacts | null;
   /** Set when the comparison was left out, with the reason. */
   comparisonOmitted: QuoteValueComparisonOmitted | null;
-  /** What the agreed fare covers, then the benefits that apply to this journey. */
+  /** What the agreed fare covers. */
   covers: string;
+  /** Every benefit that applies to this journey, one per line: for a first quotation. */
   benefits: string[];
+  /** What the fare covers and the same benefits by name, in one sentence: for the brief reply. */
+  benefitsReminder: string;
+  /** The booking line, or empty when the quotation cannot be booked with a link the customer holds. */
   closing: string;
 };
 
@@ -118,101 +174,160 @@ function distancePhrase(legs: EstimatedLeg[]): string {
     : `${milesLabel(first!.distanceMiles)} out and ${milesLabel(second!.distanceMiles)} back`;
 }
 
-function rateName(id: NiMeterRateId): string {
-  return `${NI_METER_RATES[id].name}, ${NI_METER_RATES[id].short}`;
-}
+const RATE_SPOKEN: Record<NiMeterRateId, string> = {
+  1: "the weekday daytime rate",
+  2: "the weekday night rate",
+  3: "the weekend and bank holiday rate",
+  4: "the Christmas and New Year rate",
+};
 
-/** "Rate 1, weekday daytime", "Rate 1 out, Rate 2 back", or a spread with the reason for it. */
-function tariffPhrase(legs: EstimatedLeg[]): string {
+/** The tariff as written ("Rate 1 out and Rate 2 back") and as a spoken sentence. */
+function tariffPhrases(legs: EstimatedLeg[]): { written: string; spoken: string } {
   const low = Math.min(...legs.map((leg) => leg.lowRate)) as NiMeterRateId;
   const high = Math.max(...legs.map((leg) => leg.highRate)) as NiMeterRateId;
-  if (low === high) return rateName(low);
-  if (legs.length === 2 && legs.every((leg) => leg.lowRate === leg.highRate)) {
-    return `${NI_METER_RATES[legs[0]!.lowRate].name} out, ${NI_METER_RATES[legs[1]!.lowRate].name} back`;
+  if (low === high) {
+    return { written: `${NI_METER_RATES[low].name} (${NI_METER_RATES[low].short})`, spoken: `That is at ${RATE_SPOKEN[low]}.` };
   }
-  const spread = `${NI_METER_RATES[low].name} to ${NI_METER_RATES[high].name}`;
-  return legs.some((leg) => leg.specialDayUnverified) && !legs.some((leg) => leg.crossesTariffChange)
-    ? `${spread}, as it is a bank holiday period`
-    : `${spread}, as your journey is close to a change of rate`;
+  if (legs.length === 2 && legs.every((leg) => leg.lowRate === leg.highRate)) {
+    const [out, back] = legs;
+    return {
+      written: `${NI_METER_RATES[out!.lowRate].name} out and ${NI_METER_RATES[back!.lowRate].name} back`,
+      spoken: `That is at ${RATE_SPOKEN[out!.lowRate]} out and ${RATE_SPOKEN[back!.lowRate]} back.`,
+    };
+  }
+  const bankHoliday = legs.some((leg) => leg.specialDayUnverified) && !legs.some((leg) => leg.crossesTariffChange);
+  const why = bankHoliday ? "it is a bank holiday period" : "your journey is close to a change of rate";
+  return {
+    written: `${NI_METER_RATES[low].name} to ${NI_METER_RATES[high].name}, as ${why}`,
+    spoken: `That covers ${RATE_SPOKEN[low]} up to ${RATE_SPOKEN[high]}, as ${why}.`,
+  };
 }
 
-function assumptionSentence(legs: EstimatedLeg[]): string {
-  const delay = Math.max(...legs.map((leg) => leg.highDelayMinutes));
-  const each = legs.length > 1 ? " on each journey" : "";
-  const charges = legs.reduce((sum, leg) => sum + leg.likeForLikePence, 0);
-  const passengers = legs.some((leg) => leg.extraPassengerPence > 0);
-  const extras = [
-    charges > 0 ? `includes the same ${gbp(charges)} of tolls and airport charges as your quote` : "",
-    passengers ? "includes the meter's £1 charge for each passenger after the fourth" : "",
-  ].filter(Boolean);
-  const waiting = delay > 0 ? `allows for 0 to ${delay} minutes of waiting or slow traffic${each}` : "allows for no waiting or slow traffic";
-  return `That ${[waiting, ...extras].join(" and ")}.`;
+function chargesFacts(legs: EstimatedLeg[]): Pick<QuoteValueComparisonFacts, "charges" | "verifiedCharges"> {
+  const verified = legs.filter((leg) => leg.charges === "verified");
+  if (verified.length) {
+    const pence = verified.reduce((sum, leg) => sum + leg.verifiedChargePence, 0);
+    const labels = [...new Set(verified.map((leg) => leg.verifiedChargeLabel).filter(Boolean))].join(" and ");
+    return { charges: verified.length === legs.length ? "verified_included" : "verified_partly", verifiedCharges: `${gbp(pence)} for ${labels}` };
+  }
+  const inOurFare = legs.some((leg) => (leg.chargesInOurQuotePence ?? 0) > 0);
+  return { charges: inOurFare ? "left_out_in_our_fare" : "left_out", verifiedCharges: null };
 }
 
-const ESTIMATE_CAVEAT = "It is an estimate of the legal maximum for Class A and B taxis, not a quote, and actual metered fares vary.";
+/** "assumes 0–30 minutes of extra waiting on each journey; tolls and airport charges excluded, though your fixed fare includes them" */
+function assumptionsWritten(facts: QuoteValueComparisonFacts): string {
+  const each = facts.journeys > 1 ? " on each journey" : "";
+  const waiting = facts.highDelayMinutes > 0 ? `assumes 0–${facts.highDelayMinutes} minutes of extra waiting${each}` : "assumes no extra waiting";
+  const charges =
+    facts.charges === "verified_included"
+      ? `includes ${facts.verifiedCharges}`
+      : facts.charges === "verified_partly"
+        ? `includes ${facts.verifiedCharges}, with other tolls and airport charges excluded`
+        : facts.charges === "left_out_in_our_fare"
+          ? "tolls and airport charges excluded, though your fixed fare includes them"
+          : "tolls, airport and parking charges excluded";
+  const passengers = facts.extraPassengerCharge ? "; includes the meter's £1 charge for each passenger after the fourth" : "";
+  return `${waiting}; ${charges}${passengers}`;
+}
+
+const ESTIMATE_CAVEAT = "It is an estimate, not a quote, and actual metered fares vary.";
 const CROSS_BORDER_CAVEAT =
   "The Northern Ireland meter is not confirmed to apply across the border, so this is an illustration, not a competing fare, and actual metered fares vary.";
 
-function rate3Sentence(range: NiMeterRange | null | undefined, scope: string): string {
-  return range
-    ? `For illustration only: at the weekend and bank-holiday rate (Rate 3) the same estimate would be ${range.label}${scope}. That rate does not apply at your journey times.`
-    : "";
+function rate3Facts(comparison: NiMeterComparison, journeys: number): QuoteValueComparisonFacts["rate3"] {
+  const illustration = comparison.rate3Illustration;
+  if (!illustration) return null;
+  // Name the journey the rate does not apply to. It is never said to apply where it does not.
+  const note =
+    illustration.appliesTo.length === 0
+      ? `It does not apply at your journey time${journeys > 1 ? "s" : ""}.`
+      : `It does not apply to your ${illustration.doesNotApplyTo[0] === "outbound" ? "outbound" : "return"} journey as booked.`;
+  return { lowPounds: illustration.lowPounds, highPounds: illustration.highPounds, rangeLabel: illustration.label, note };
 }
 
-function comparisonLines(input: QuoteValueMessageInput): { lines: string[]; omitted: QuoteValueComparisonOmitted | null } {
-  const none = { lines: [] as string[], omitted: "no_supportable_estimate" as const };
-  const above = { lines: [] as string[], omitted: "fixed_fare_above_estimate" as const };
-  const showAbove = input.comparisonWhenFixedAbove === "show";
+function rate3Sentence(facts: QuoteValueComparisonFacts): string {
+  if (!facts.rate3) return "";
+  const both = facts.journeys > 1 ? " on both journeys" : "";
+  return `Illustration only: the weekend and bank-holiday rate (Rate 3)${both} would give ${facts.rate3.rangeLabel}. ${facts.rate3.note}`;
+}
+
+type ComparisonResult = { lines: string[]; facts: QuoteValueComparisonFacts | null; omitted: QuoteValueComparisonOmitted | null };
+
+function comparisonLines(input: QuoteValueMessageInput): ComparisonResult {
+  const none: ComparisonResult = { lines: [], facts: null, omitted: "no_supportable_estimate" };
+  const above: ComparisonResult = { lines: [], facts: null, omitted: "fixed_fare_above_estimate" };
+  const omitAbove = input.comparisonWhenFixedAbove === "omit";
   const comparison = input.comparison;
   if (!comparison) return none;
   const estimated = comparison.legs.filter((leg): leg is EstimatedLeg => leg.ok);
   if (!estimated.length) return none;
-  const crossBorder = estimated.some((leg) => leg.basis === "cross_border_illustration");
+
+  const factsFor = (legs: EstimatedLeg[], scope: QuoteValueComparisonFacts["scope"], lowPence: number, highPence: number): QuoteValueComparisonFacts => {
+    const range = niMeterRange(lowPence, highPence);
+    const tariff = tariffPhrases(legs);
+    return {
+      basis: legs.some((leg) => leg.basis === "cross_border_illustration") ? "cross_border_illustration" : "ni",
+      scope,
+      journeys: legs.length,
+      lowPounds: range.lowPounds,
+      highPounds: range.highPounds,
+      rangeLabel: range.label,
+      distance: distancePhrase(legs),
+      tariff: tariff.written,
+      tariffSpoken: tariff.spoken,
+      highDelayMinutes: Math.max(...legs.map((leg) => leg.highDelayMinutes)),
+      ...chargesFacts(legs),
+      extraPassengerCharge: legs.some((leg) => leg.extraPassengerPence > 0),
+      rate3: scope === "quotation" ? rate3Facts(comparison, legs.length) : null,
+    };
+  };
 
   if (comparison.complete && comparison.total) {
-    if (comparison.fixedPosition === "fixed_above_range" && !showAbove) return above;
-    const tariff = tariffPhrase(estimated);
-    const scope = estimated.length > 1 ? " for both journeys" : "";
-    const lead = crossBorder
-      ? `For illustration only: if the Northern Ireland maximum meter tariff (${tariff}) applied to the whole journey of ${distancePhrase(estimated)}, the meter would show ${comparison.total.label}${scope}.`
-      : `For comparison: at the Northern Ireland maximum meter tariff for your journey times (${tariff}), a metered taxi for ${distancePhrase(estimated)} would show ${comparison.total.label}${scope}.`;
+    if (omitAbove) {
+      // Where our own charges are not known the fare cannot be placed like for like. A fare above the
+      // top of the estimate as it stands is then treated as above it: this setting errs towards leaving out.
+      const fixedPence = Math.round(Number(input.fixedTotalGbp) * 100);
+      const isAbove =
+        comparison.fixedPosition === "fixed_above_range" || (comparison.fixedPosition == null && fixedPence > comparison.total.highPence);
+      if (isAbove) return above;
+    }
+    const facts = factsFor(estimated, "quotation", comparison.total.lowPence, comparison.total.highPence);
+    const scope = facts.journeys > 1 ? " for both journeys" : "";
+    const lead =
+      facts.basis === "cross_border_illustration"
+        ? `For illustration only: if the Northern Ireland maximum meter tariff applied to the whole journey, based on ${facts.distance} at ${facts.tariff}, the meter would show ${facts.rangeLabel}${scope} (${assumptionsWritten(facts)}).`
+        : `For comparison, based on ${facts.distance} at ${facts.tariff}, an indicative Northern Ireland Class A/B maximum-meter fare is ${facts.rangeLabel}${scope} (${assumptionsWritten(facts)}).`;
     return {
-      lines: [
-        lead,
-        assumptionSentence(estimated),
-        crossBorder ? "" : rate3Sentence(comparison.rate3Illustration, scope),
-        crossBorder ? CROSS_BORDER_CAVEAT : ESTIMATE_CAVEAT,
-      ].filter(Boolean),
+      lines: [lead, facts.basis === "cross_border_illustration" ? CROSS_BORDER_CAVEAT : ESTIMATE_CAVEAT, rate3Sentence(facts)].filter(Boolean),
+      facts,
       omitted: null,
     };
   }
 
-  // One journey of a return can be estimated and the other cannot (it starts in the Republic of
-  // Ireland, for example). The estimate is then for that one journey, beside that journey's own
-  // amount. Without a reliable amount for the journey there is nothing to set it beside: leave it out.
+  // An estimate for one journey of a return exists only for the cross-border illustration the owner
+  // can choose: the outbound journey is illustrated and the journey back, which starts in the
+  // Republic of Ireland, has none. Any other half-estimated return (a missing route or time, a
+  // figure that was refused) shows no estimate at all.
   if (estimated.length !== 1 || !input.legs?.ok) return none;
   const leg = estimated[0]!;
+  if (leg.basis !== "cross_border_illustration") return none;
   if (leg.leg !== "outbound" && leg.leg !== "return") return none;
-  const name = leg.leg === "outbound" ? "outbound" : "return";
   const amount = input.legs[leg.leg].amountLabel;
-  if (input.legs[leg.leg].amountPence > leg.highPence && !showAbove) return above;
-  const tariff = tariffPhrase([leg]);
-  const range = niMeterRange(leg.lowPence, leg.highPence).label;
+  if (input.legs[leg.leg].amountPence > leg.highPence && omitAbove) return above;
+  const facts = factsFor([leg], leg.leg, leg.lowPence, leg.highPence);
   const other = comparison.legs.find((entry) => !entry.ok);
-  const otherName = name === "outbound" ? "return" : "outbound";
+  const otherName = leg.leg === "outbound" ? "return" : "outbound";
   const whyNot =
     other && !other.ok && other.reason === "roi_origin"
       ? `We give no estimate for your ${otherName} journey: it starts in the Republic of Ireland, where taxis have their own separate tariff.`
       : `We give no estimate for your ${otherName} journey.`;
   return {
     lines: [
-      leg.basis === "cross_border_illustration"
-        ? `For illustration only, for your ${name} journey (${amount} in your quote): if the Northern Ireland maximum meter tariff (${tariff}) applied to the whole ${milesLabel(leg.distanceMiles)}, the meter would show ${range}.`
-        : `For comparison, for your ${name} journey (${amount} in your quote): at the Northern Ireland maximum meter tariff for that time (${tariff}), a metered taxi for ${milesLabel(leg.distanceMiles)} would show ${range}.`,
-      assumptionSentence([leg]),
+      `For illustration only, for your ${leg.leg} journey (${amount} in your quote): if the Northern Ireland maximum meter tariff applied to the whole journey, based on ${facts.distance} at ${facts.tariff}, the meter would show ${facts.rangeLabel} (${assumptionsWritten(facts)}).`,
       whyNot,
-      leg.basis === "cross_border_illustration" ? CROSS_BORDER_CAVEAT : ESTIMATE_CAVEAT,
-    ].filter(Boolean),
+      CROSS_BORDER_CAVEAT,
+    ],
+    facts,
     omitted: null,
   };
 }
@@ -228,20 +343,44 @@ function benefitLines(benefits: QuoteBenefits): string[] {
   return lines;
 }
 
+function joinList(items: string[]): string {
+  return items.length <= 1 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
+}
+
+/**
+ * One sentence for the brief reply: what the agreed fare covers, then the service benefits that
+ * apply to this journey, by name only.
+ */
+function benefitsReminder(benefits: QuoteBenefits): string {
+  const items: string[] = [];
+  if (benefits.benefits.some((benefit) => benefit.id === "flight-monitoring")) items.push("flight monitoring");
+  if (benefits.waiting === "airport") items.push(`up to ${AIRPORT_WAITING_MINUTES} minutes' waiting from landing`);
+  else if (benefits.waiting === "address") items.push(`${ADDRESS_WAITING_MINUTES} minutes' waiting at your pickup`);
+  else if (benefits.waiting === "both") items.push(`up to ${AIRPORT_WAITING_MINUTES} minutes' waiting on your airport collection`);
+  // "unverified": which waiting applies is not known, so none is promised here.
+  // Driver contact details are already in the reassurance, so driver updates are not repeated here.
+  if (benefits.freeCancellationAvailable) items.push(`free cancellation up to ${FREE_CANCELLATION_WINDOW_HOURS} hours before collection`);
+  return items.length ? `${QUOTE_VALUE_COVERS.replace(/\.$/, "")}, with ${joinList(items)}.` : QUOTE_VALUE_COVERS;
+}
+
 /** The traffic point is already made in the reassurance, so it is not repeated here. */
 export const QUOTE_VALUE_COVERS = "Our agreed fare covers the whole private vehicle and the charges already in your quote.";
+export const QUOTE_VALUE_BOOKING_LINE = "You can book online 24/7 with your booking link.";
 
 export function buildQuoteValueMessage(input: QuoteValueMessageInput): QuoteValueMessage {
   const comparison = comparisonLines(input);
   return {
     trigger: input.trigger,
+    length: input.trigger === "price_objection" ? "brief" : "full",
     reassurance: quoteValueReassurance(input.hoursUntilPickup),
     price: priceSentence(input),
     comparison: comparison.lines,
+    comparisonFacts: comparison.facts,
     comparisonOmitted: comparison.omitted,
     covers: QUOTE_VALUE_COVERS,
     benefits: benefitLines(input.benefits),
-    closing: "You can book online 24/7 with your booking link.",
+    benefitsReminder: benefitsReminder(input.benefits),
+    closing: input.bookingLinkAvailable === true ? QUOTE_VALUE_BOOKING_LINE : "",
   };
 }
 
@@ -249,14 +388,24 @@ export function buildQuoteValueMessage(input: QuoteValueMessageInput): QuoteValu
 // Channel wording. Each channel says the same facts in the same order.
 // ---------------------------------------------------------------------------
 
-/** WhatsApp text: a reply to a price objection, or the note that goes with a festive-date quotation. */
+/**
+ * The estimate as paragraphs: the estimate with its limits, then the hypothetical bank-holiday
+ * line on its own, so the two are never read as one figure.
+ */
+export function quoteValueComparisonParagraphs(message: QuoteValueMessage): string[] {
+  const illustration = message.comparison.filter((line) => line.startsWith("Illustration only:"));
+  const estimate = message.comparison.filter((line) => !line.startsWith("Illustration only:"));
+  return [estimate.join(" "), ...illustration].filter(Boolean);
+}
+
+/** WhatsApp text: a brief reply to a price objection, or the note that goes with a festive-date quotation. */
 export function renderQuoteValueWhatsApp(message: QuoteValueMessage): string {
-  const opening = message.trigger === "price_objection" ? "I understand, and thank you for telling us. " : "";
+  const brief = message.length === "brief";
   return [
-    `${opening}${message.reassurance}`,
+    `${message.trigger === "price_objection" ? "I understand. " : ""}${message.reassurance}`,
     message.price.replace(/(Your fixed (?:return )?fare is )(£\d+(?:\.\d{2})?)/, "$1*$2*"),
-    message.comparison.join(" "),
-    [message.covers, ...message.benefits.map((line) => `✓ ${line}`)].join("\n"),
+    ...quoteValueComparisonParagraphs(message),
+    brief ? message.benefitsReminder : [message.covers, ...message.benefits.map((line) => `✓ ${line}`)].join("\n"),
     message.closing,
   ]
     .filter(Boolean)
@@ -264,11 +413,12 @@ export function renderQuoteValueWhatsApp(message: QuoteValueMessage): string {
 }
 
 export function renderQuoteValueEmailText(message: QuoteValueMessage): string {
+  const brief = message.length === "brief";
   return [
     message.reassurance,
     message.price,
-    message.comparison.join(" "),
-    [message.covers, ...message.benefits.map((line) => `- ${line}`)].join("\n"),
+    ...quoteValueComparisonParagraphs(message),
+    brief ? message.benefitsReminder : [message.covers, ...message.benefits.map((line) => `- ${line}`)].join("\n"),
     message.closing,
   ]
     .filter(Boolean)
@@ -286,7 +436,9 @@ function escapeHtml(value: string): string {
 export function renderQuoteValueEmailHtml(message: QuoteValueMessage, brand: { navy: string; emeraldText: string }): string {
   const paragraph = (text: string, extra = "") => `<p style="margin:0 0 14px;font-size:15px;line-height:1.6;color:#334155;${extra}">${escapeHtml(text)}</p>`;
   const comparison = message.comparison.length
-    ? `<div style="margin:0 0 14px;padding:12px 14px;border-left:3px solid ${brand.navy};background:#f1f5f9;font-size:14px;line-height:1.6;color:#334155;">${message.comparison.map(escapeHtml).join(" ")}</div>`
+    ? `<div style="margin:0 0 14px;padding:12px 14px;border-left:3px solid ${brand.navy};background:#f1f5f9;font-size:14px;line-height:1.6;color:#334155;">${quoteValueComparisonParagraphs(message)
+        .map((text, index) => `<p style="margin:${index ? "10px" : "0"} 0 0;">${escapeHtml(text)}</p>`)
+        .join("")}</div>`
     : "";
   const benefits = message.benefits
     .map((line) => `<tr><td style="padding:0 8px 6px 0;vertical-align:top;color:${brand.emeraldText};font-weight:bold;">&#10003;</td><td style="padding:0 0 6px;font-size:14px;line-height:1.5;color:#334155;">${escapeHtml(line)}</td></tr>`)
@@ -297,10 +449,13 @@ export function renderQuoteValueEmailHtml(message: QuoteValueMessage, brand: { n
     paragraph(rest.join(". ")),
     paragraph(message.price, `color:${brand.navy};font-weight:bold;`),
     comparison,
-    paragraph(message.covers),
-    `<table role="presentation" cellspacing="0" cellpadding="0" style="margin:0 0 14px;">${benefits}</table>`,
-    paragraph(message.closing),
-  ].join("\n");
+    ...(message.length === "brief"
+      ? [paragraph(message.benefitsReminder)]
+      : [paragraph(message.covers), `<table role="presentation" cellspacing="0" cellpadding="0" style="margin:0 0 14px;">${benefits}</table>`]),
+    message.closing ? paragraph(message.closing) : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
 }
 
 /** "£75.20" as it is spoken: "75 pounds 20". */
@@ -309,18 +464,43 @@ function spoken(label: string): string {
 }
 
 /**
- * The same message for the phone assistant: short sentences, "we" and "our", no brand name, no list.
- * The estimate keeps its two limits: it is a maximum-meter estimate, and real metered fares vary.
+ * The estimate as it is spoken. It is written from the facts, not cut down from the written text,
+ * so it always carries the tariff, the waiting assumption, what is left out, and that it is only an
+ * estimate of the legal maximum. If those cannot all be said, no number is said.
+ */
+function spokenComparison(message: QuoteValueMessage): string {
+  const facts = message.comparisonFacts;
+  if (!facts || !message.comparison.length) return "";
+  const range = facts.lowPounds === facts.highPounds ? `around ${facts.lowPounds} pounds` : `around ${facts.lowPounds} to ${facts.highPounds} pounds`;
+  const scope = facts.scope !== "quotation" ? ` for your ${facts.scope} journey` : facts.journeys > 1 ? " for both journeys" : "";
+  const each = facts.journeys > 1 ? " on each journey" : "";
+  const waiting = facts.highDelayMinutes > 0 ? `up to ${facts.highDelayMinutes} minutes of extra waiting${each}` : "no extra waiting";
+  const charges =
+    facts.charges === "verified_included"
+      ? `includes ${spoken(facts.verifiedCharges ?? "")}`
+      : facts.charges === "verified_partly"
+        ? `includes ${spoken(facts.verifiedCharges ?? "")}, and leaves out other tolls and airport charges`
+        : facts.charges === "left_out_in_our_fare"
+          ? "leaves out tolls and airport charges, which our fixed fare includes"
+          : "leaves out tolls, airport and parking charges";
+  const passengers = facts.extraPassengerCharge ? " It includes the meter's charge of 1 pound for each passenger after the fourth." : "";
+  const assumptions = `${facts.tariffSpoken} It allows for ${waiting} and ${charges}.${passengers}`;
+  return facts.basis === "cross_border_illustration"
+    ? `As an illustration only, if the Northern Ireland maximum meter tariff applied to the whole journey, it would show ${range}${scope}. ${assumptions} The Northern Ireland meter is not confirmed to apply across the border, so that is not a competing fare, and real metered fares vary.`
+    : `For comparison, the legal maximum meter fare for a taxi in Northern Ireland would be ${range}${scope}. ${assumptions} It's only an estimate of the maximum, not a quote, and real metered fares vary.`;
+}
+
+/**
+ * The same message for the phone assistant: short sentences, "we" and "our", no brand name, no
+ * list, and never the letters "NI". The hypothetical bank-holiday illustration is left to the
+ * written channels: a call carries one estimate, with its limits said in full.
  */
 export function renderQuoteValueVoice(message: QuoteValueMessage): string {
   const reassurance = message.reassurance
     .replace(/^Book with confidence\. /, "")
     .replace("your agreed fare stays fixed regardless of traffic", "the agreed fare stays fixed whatever the traffic");
-  const comparison = message.comparison.length
-    ? `${message.comparison[0]!.replace(/\s*\([^)]*\)/g, "").replace(/^For comparison: /, "For comparison, ").replace(/^For illustration only: /, "As an illustration only, ")} That's only an estimate of the maximum meter fare, and real metered fares vary.`
-    : "";
   const price = message.price.replace(/ \(a saving of ([^)]+)\)/, ", a saving of $1").replace(/(\d+)%/g, "$1 percent");
-  return spoken([message.trigger === "price_objection" ? "I understand." : "", reassurance, price, comparison].filter(Boolean).join(" "))
+  return spoken([message.trigger === "price_objection" ? "I understand." : "", reassurance, price, spokenComparison(message)].filter(Boolean).join(" "))
     .replace(/–/g, " to ")
     .replace(/\s+/g, " ")
     .trim();

@@ -24,6 +24,11 @@ function check(name: string, run: () => void) {
   console.log(`OK  ${name}`);
 }
 
+/** A journey with no fixed costs and no airport access charge says so: a missing figure is never read as zero. */
+const NO_FIXED = { outboundFixedGbp: 0, returnFixedGbp: 0 };
+const NO_ACCESS = { outboundAirportAccessGbp: 0, returnAirportAccessGbp: 0 };
+const NO_FEES = { ...NO_FIXED, ...NO_ACCESS };
+
 function ok(result: ReturnType<typeof buildReturnLegBreakdown>) {
   assert.equal(result.ok, true, JSON.stringify(result));
   return result as Extract<typeof result, { ok: true }>;
@@ -35,6 +40,7 @@ check("equal journeys: 5% off both, access kept in full, adds up to the whole-po
     payableTotalGbp: 150,
     outboundOneWayBeforeAccessGbp: 76,
     returnOneWayBeforeAccessGbp: 76,
+    ...NO_FIXED,
     outboundAirportAccessGbp: 3,
     returnAirportAccessGbp: 3,
     returnDiscountRate: 0.05,
@@ -57,6 +63,7 @@ check("different journeys: each keeps its own fare, tolls and access; never half
     returnOneWayBeforeAccessGbp: 131,
     outboundFixedGbp: 4,
     returnFixedGbp: 9,
+    outboundAirportAccessGbp: 0,
     returnAirportAccessGbp: 5,
     returnDiscountRate: 0.05,
   }));
@@ -88,6 +95,7 @@ check("odd penny: goes to the larger remainder, and to the outbound journey on a
     payableTotalGbp: 85.97,
     outboundOneWayBeforeAccessGbp: 45.25,
     returnOneWayBeforeAccessGbp: 45.25,
+    ...NO_FEES,
     returnDiscountRate: 0.05,
     wholePoundTotal: false,
   }));
@@ -101,6 +109,7 @@ check("no discount: the two journeys at their own fares; no saving is stated", (
     payableTotalGbp: 128,
     outboundOneWayBeforeAccessGbp: 58,
     returnOneWayBeforeAccessGbp: 69.6,
+    ...NO_FEES,
     returnDiscountRate: 0,
   }));
   assert.equal(legs.returnSavingPence, 0);
@@ -117,6 +126,7 @@ check("another discount on the eligible fare (owner's discretionary discount) is
     payableTotalGbp: 140,
     outboundOneWayBeforeAccessGbp: 80,
     returnOneWayBeforeAccessGbp: 80,
+    ...NO_FEES,
     returnDiscountRate: 0.05,
     otherFareDiscountGbp: 12,
   }));
@@ -131,6 +141,7 @@ check("fees that belong to one journey stay on that journey (Meet & Greet on the
     payableTotalGbp: 167,
     outboundOneWayBeforeAccessGbp: 80,
     returnOneWayBeforeAccessGbp: 80,
+    ...NO_FEES,
     returnExtrasGbp: 15,
     returnDiscountRate: 0.05,
   }));
@@ -139,44 +150,79 @@ check("fees that belong to one journey stay on that journey (Meet & Greet on the
 });
 
 check("nothing is invented: a total with no components, bad amounts, or amounts that do not add up", () => {
+  const full = { payableTotalGbp: 150, outboundOneWayBeforeAccessGbp: 76, returnOneWayBeforeAccessGbp: 76, ...NO_FIXED, outboundAirportAccessGbp: 3, returnAirportAccessGbp: 3, returnDiscountRate: 0.05 };
+  ok(buildReturnLegBreakdown(full));
   assert.deepEqual(buildReturnLegBreakdown({ payableTotalGbp: 150 }), { ok: false, reason: "components_missing" });
-  assert.deepEqual(
-    buildReturnLegBreakdown({ payableTotalGbp: 150, outboundOneWayBeforeAccessGbp: 76, returnOneWayBeforeAccessGbp: null }),
-    { ok: false, reason: "components_missing" },
-  );
+  assert.deepEqual(buildReturnLegBreakdown({ ...full, returnOneWayBeforeAccessGbp: null }), { ok: false, reason: "components_missing" });
   for (const bad of [Number.NaN, -1, Number.POSITIVE_INFINITY]) {
-    assert.deepEqual(
-      buildReturnLegBreakdown({ payableTotalGbp: 150, outboundOneWayBeforeAccessGbp: bad, returnOneWayBeforeAccessGbp: 76 }),
-      { ok: false, reason: "components_invalid" },
-    );
+    for (const field of ["payableTotalGbp", "outboundOneWayBeforeAccessGbp", "returnFixedGbp", "outboundAirportAccessGbp", "returnExtrasGbp", "otherFareDiscountGbp"] as const) {
+      assert.deepEqual(buildReturnLegBreakdown({ ...full, [field]: bad }), { ok: false, reason: "components_invalid" }, `${field} ${bad}`);
+    }
   }
-  assert.deepEqual(
-    buildReturnLegBreakdown({ payableTotalGbp: 150, outboundOneWayBeforeAccessGbp: 76, returnOneWayBeforeAccessGbp: 76, returnDiscountRate: 1.2 }),
-    { ok: false, reason: "components_invalid" },
-  );
-  // Fixed costs larger than the fare they are part of.
-  assert.deepEqual(
-    buildReturnLegBreakdown({ payableTotalGbp: 150, outboundOneWayBeforeAccessGbp: 76, returnOneWayBeforeAccessGbp: 76, outboundFixedGbp: 90 }),
-    { ok: false, reason: "components_invalid" },
-  );
+  for (const rate of [1.2, 1, -0.05, Number.NaN]) {
+    assert.deepEqual(buildReturnLegBreakdown({ ...full, returnDiscountRate: rate }), { ok: false, reason: "components_invalid" }, `rate ${rate}`);
+  }
   // A price floor, a special price or an owner-typed total: the components no longer explain the total.
   for (const total of [180, 120, 151, 149]) {
-    assert.deepEqual(
-      buildReturnLegBreakdown({ payableTotalGbp: total, outboundOneWayBeforeAccessGbp: 76, returnOneWayBeforeAccessGbp: 76, outboundAirportAccessGbp: 3, returnAirportAccessGbp: 3, returnDiscountRate: 0.05 }),
-      { ok: false, reason: "components_do_not_reconcile" },
-      `£${total}`,
-    );
+    assert.deepEqual(buildReturnLegBreakdown({ ...full, payableTotalGbp: total }), { ok: false, reason: "components_do_not_reconcile" }, `£${total}`);
   }
   // With pence kept there is no whole-pound rounding to explain a difference.
   assert.deepEqual(
-    buildReturnLegBreakdown({ payableTotalGbp: 86.2, outboundOneWayBeforeAccessGbp: 45.25, returnOneWayBeforeAccessGbp: 45.25, returnDiscountRate: 0.05, wholePoundTotal: false }),
+    buildReturnLegBreakdown({ payableTotalGbp: 86.2, outboundOneWayBeforeAccessGbp: 45.25, returnOneWayBeforeAccessGbp: 45.25, ...NO_FEES, returnDiscountRate: 0.05, wholePoundTotal: false }),
     { ok: false, reason: "components_do_not_reconcile" },
   );
+});
+
+check("fails closed: a missing fixed-cost, access or discount figure is missing, never zero (older records)", () => {
+  // An older record that kept each journey's fare but not the fixed costs inside it. Read as zero,
+  // the £10 of tolls would be discounted like fare and the split would move by pennies: refused instead.
+  const record = { payableTotalGbp: 150, outboundOneWayBeforeAccessGbp: 76, returnOneWayBeforeAccessGbp: 76, outboundAirportAccessGbp: 3, returnAirportAccessGbp: 3, returnDiscountRate: 0.05 };
+  ok(buildReturnLegBreakdown({ ...record, ...NO_FIXED }));
+  for (const missing of [undefined, null]) {
+    for (const field of ["outboundFixedGbp", "returnFixedGbp", "outboundAirportAccessGbp", "returnAirportAccessGbp", "returnDiscountRate"] as const) {
+      assert.deepEqual(buildReturnLegBreakdown({ ...record, ...NO_FIXED, [field]: missing }), { ok: false, reason: "components_missing" }, `${field} ${missing}`);
+    }
+  }
+  // The same record with its real fixed costs splits differently from the zero reading: proof the figure matters.
+  const withTolls = ok(buildReturnLegBreakdown({ ...record, payableTotalGbp: 151, outboundFixedGbp: 10, returnFixedGbp: 0 }));
+  assert.equal(withTolls.outbound.nonDiscountablePence, 1300);
+  assert.notEqual(withTolls.outbound.amountPence, withTolls.return.amountPence);
+  // A saved record that holds only a total, or only two stored halves, has no components at all.
+  assert.deepEqual(buildReturnLegBreakdown({ payableTotalGbp: 150, displayedReturnSavingGbp: 7.6 }), { ok: false, reason: "components_missing" });
+});
+
+check("fails closed: wrong or overstated fixed costs are refused when the total no longer adds up", () => {
+  const base = { payableTotalGbp: 150, outboundOneWayBeforeAccessGbp: 76, returnOneWayBeforeAccessGbp: 76, ...NO_FIXED, outboundAirportAccessGbp: 3, returnAirportAccessGbp: 3, returnDiscountRate: 0.05 };
+  // Fixed costs as large as, or larger than, the fare they are part of.
+  for (const fixed of [76, 90, 500]) {
+    assert.deepEqual(buildReturnLegBreakdown({ ...base, outboundFixedGbp: fixed }), { ok: false, reason: "components_invalid" }, `fixed £${fixed}`);
+  }
+  // Overstated by enough that the 5% no longer explains the quoted total.
+  for (const fixed of [25, 40, 60]) {
+    assert.deepEqual(buildReturnLegBreakdown({ ...base, returnFixedGbp: fixed }), { ok: false, reason: "components_do_not_reconcile" }, `fixed £${fixed}`);
+  }
+  // An access charge that is not in the quoted total.
+  assert.deepEqual(buildReturnLegBreakdown({ ...base, returnAirportAccessGbp: 8 }), { ok: false, reason: "components_do_not_reconcile" });
+  // Whatever is accepted still adds up to the amount quoted, to the penny.
+  for (const fixed of [0, 2, 5, 9]) {
+    const result = buildReturnLegBreakdown({ ...base, outboundFixedGbp: fixed });
+    if (result.ok) assert.equal(result.outbound.amountPence + result.return.amountPence, 15000, `fixed £${fixed}`);
+  }
+});
+
+check("fails closed: a quotation that is not known to be a return gets no journey amounts", () => {
+  const figures = { outboundOneWayBeforeAccessGbp: 76, returnOneWayBeforeAccessGbp: 76, ...NO_FIXED };
+  const shown = { payableTotalGbp: 150, outboundAirportAccessGbp: 3, returnAirportAccessGbp: 3, returnDiscountRate: 0.05 };
+  ok(returnLegBreakdownFromEngineQuote({ ...figures, returnJourney: true }, shown));
+  for (const status of [false, null, undefined]) {
+    assert.deepEqual(returnLegBreakdownFromEngineQuote({ ...figures, returnJourney: status }, shown), { ok: false, reason: "components_missing" }, `returnJourney ${status}`);
+  }
+  // A one-way record that happens to carry one journey's figure.
   assert.deepEqual(returnLegBreakdownFromEngineQuote({ returnJourney: false, outboundOneWayBeforeAccessGbp: 76 }, { payableTotalGbp: 76 }), { ok: false, reason: "components_missing" });
 });
 
 check("the saving already shown on the quotation is repeated, not a second figure", () => {
-  const base = { payableTotalGbp: 150, outboundOneWayBeforeAccessGbp: 76, returnOneWayBeforeAccessGbp: 76, outboundAirportAccessGbp: 3, returnAirportAccessGbp: 3, returnDiscountRate: 0.05 };
+  const base = { payableTotalGbp: 150, outboundOneWayBeforeAccessGbp: 76, returnOneWayBeforeAccessGbp: 76, ...NO_FIXED, outboundAirportAccessGbp: 3, returnAirportAccessGbp: 3, returnDiscountRate: 0.05 };
   assert.equal(ok(buildReturnLegBreakdown({ ...base, displayedReturnSavingGbp: 7.61 })).returnSavingPence, 761, "a penny of rounding: use the figure shown");
   assert.equal(ok(buildReturnLegBreakdown({ ...base, displayedReturnSavingGbp: 12 })).returnSavingPence, 760, "a different figure is not the return discount: ignored");
 });
@@ -220,7 +266,10 @@ check("airport returns from the real calculator: amounts add up to the amount pa
               returnJourney: true,
               preserveFixedFarePence: quote.preserveBfsMinimumPence,
             });
-            const legs = ok(returnLegBreakdownFromEngineQuote(quote, {
+            // The calculator always states each journey's fixed costs, as a number.
+            assert.equal(typeof quote.outboundFixedGbp, "number");
+            assert.equal(typeof quote.returnFixedGbp, "number");
+            const legs = ok(returnLegBreakdownFromEngineQuote({ ...quote, returnJourney: true }, {
               payableTotalGbp: breakdown.finalAmountPayableGbp,
               outboundAirportAccessGbp: access,
               returnAirportAccessGbp: access,
@@ -271,8 +320,9 @@ check("address-to-address returns with cross-border tolls: tolls stay in full on
           nightWeekendSurchargeGbp: quote.nightWeekendSurchargeGbp ?? 0,
           returnJourney: true,
         });
-        const legs = ok(returnLegBreakdownFromEngineQuote(quote, {
+        const legs = ok(returnLegBreakdownFromEngineQuote({ ...quote, returnJourney: true }, {
           payableTotalGbp: breakdown.finalAmountPayableGbp,
+          ...NO_ACCESS,
           returnDiscountRate: RETURN_JOURNEY_DISCOUNT_RATE,
           displayedReturnSavingGbp: breakdown.returnJourneySavingGbp,
         }));

@@ -97,7 +97,7 @@ check("the value panel: reassurance, then the price, then the labelled estimate,
   const message = scenarioClarity(S.newryNewYear).message;
   const html = renderToStaticMarkup(createElement(QuoteValuePanel, { message }));
   const shown = text(html);
-  const order = ["Book with confidence", "Once your booking is confirmed", "Your fixed fare is £186.", "Metered taxi estimate (for information)", "For comparison:", "Rate 4, Christmas and New Year", "around £184–£193", "not a quote", "Our agreed fare covers", "Live driver updates"];
+  const order = ["Book with confidence", "Once your booking is confirmed", "Your fixed fare is £186.", "Metered taxi estimate (for information)", "For comparison,", "Rate 4 (Christmas and New Year)", "around £181–£199", "tolls and airport charges excluded", "not a quote", "Our agreed fare covers", "Live driver updates"];
   let from = 0;
   for (const part of order) {
     const at = shown.indexOf(part, from);
@@ -109,10 +109,15 @@ check("the value panel: reassurance, then the price, then the labelled estimate,
   const crossBorder = renderToStaticMarkup(createElement(QuoteValuePanel, { message: scenarioClarity(S.dublinNewYear).message }));
   assert.doesNotMatch(crossBorder, /data-quote-meter-estimate|Metered taxi estimate|tariff/);
   assert.match(text(crossBorder), /^Book with confidence Once your booking is confirmed.*Your fixed fare is £300\./);
-  // Nor has a quotation whose fixed fare is above the estimate.
+  // A quotation whose fixed fare is above the estimate still shows it: a fair comparison whichever is higher, with no claim either way.
   const dear = renderToStaticMarkup(createElement(QuoteValuePanel, { message: scenarioClarity(S.lisburnReturnDear).message, tone: "light" }));
-  assert.doesNotMatch(dear, /data-quote-meter-estimate|Metered taxi estimate/);
+  assert.match(dear, /data-quote-meter-estimate/);
   assert.match(text(dear), /Your fixed return fare is £122, including your 5% return discount \(a saving of £6\.10\)\. Outbound £58\.15; return £63\.85\./);
+  assert.match(text(dear), /maximum-meter fare is around £74–£90 for both journeys/);
+  assert.doesNotMatch(text(dear), /cheaper|save money|less than/i);
+  // The setting that leaves it out removes the whole block.
+  const omitted = renderToStaticMarkup(createElement(QuoteValuePanel, { message: scenarioClarity(S.lisburnReturnDear, { comparisonWhenFixedAbove: "omit" }).message, tone: "light" }));
+  assert.doesNotMatch(omitted, /data-quote-meter-estimate|Metered taxi estimate/);
 });
 
 check("not mounted anywhere: no page, layout or other component uses the new components", () => {

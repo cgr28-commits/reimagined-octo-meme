@@ -125,6 +125,7 @@ function Page({ title, intro, children }: { title: string; intro: string; childr
 
 const lisburn = scenarioClarity(S.lisburnReturn);
 const lisburnDear = scenarioClarity(S.lisburnReturnDear);
+const weekend = scenarioClarity(S.weekendReturn);
 const dublinReturn = scenarioClarity(S.dublinReturn);
 const newYear = scenarioClarity(S.newryNewYear);
 const christmasEve = scenarioClarity(S.christmasEveMorning);
@@ -196,13 +197,16 @@ const PAGES: Array<{ file: string; title: string; node: ReactNode }> = [
     node: (
       <Page
         title="The value message: reassurance first, then the price, then the estimate"
-        intro="The reply when a customer says the price is expensive, and the wording that goes with a first quotation on Christmas Eve, Christmas Day, New Year's Eve and New Year's Day. Sample wording only: nothing is sent."
+        intro="The brief reply when a customer says the price is expensive, and the fuller wording that goes with a first quotation on Christmas Eve, Christmas Day, New Year's Eve and New Year's Day. The estimate is given whichever is higher. Sample wording only: nothing is sent."
       >
         <Example scenario={S.lisburnReturn} label="WhatsApp, price objection">
           <WhatsAppMock customerSays="That's a bit expensive" reply={renderQuoteValueWhatsApp(lisburn.message)} />
         </Example>
-        <Example scenario={S.lisburnReturnDear} label="WhatsApp, estimate left out">
+        <Example scenario={S.lisburnReturnDear} label="WhatsApp, fixed fare above the estimate">
           <WhatsAppMock customerSays="That's too dear for me" reply={renderQuoteValueWhatsApp(lisburnDear.message)} />
+        </Example>
+        <Example scenario={S.weekendReturn} label="WhatsApp, weekday out and weekend back">
+          <WhatsAppMock customerSays="Is that the best you can do?" reply={renderQuoteValueWhatsApp(weekend.message)} />
         </Example>
         <Example scenario={S.dublinReturn} label="WhatsApp, cross-border, no figure">
           <WhatsAppMock customerSays="Seems expensive?" reply={renderQuoteValueWhatsApp(dublinReturn.message)} />

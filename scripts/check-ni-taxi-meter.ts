@@ -9,6 +9,11 @@
  */
 import assert from "node:assert/strict";
 import {
+  NI_METER_DEFAULT_HIGH_DELAY_MINUTES,
+  NI_METER_MAX_COLLECTION_ALLOWANCE_MINUTES,
+  NI_METER_MAX_DELAY_MINUTES,
+  NI_METER_MAX_ROUTE_MILES,
+  NI_METER_MAX_ROUTE_MINUTES,
   NI_METER_RATES,
   NI_TAXI_METER_REFERENCE,
   buildNiMeterComparison,
@@ -205,7 +210,8 @@ const NI_LEG: NiMeterLegInput = {
   leg: "single", date: "2027-02-10", time: "10:00", distanceMiles: 20, durationMinutes: 35, origin: "NI", destination: "NI", passengers: 2,
 };
 
-check("an ordinary weekday journey in Northern Ireland: one rate, no delay to 15 minutes' delay", () => {
+check("an ordinary weekday journey in Northern Ireland: one rate, from no extra waiting to 30 minutes of it", () => {
+  assert.equal(NI_METER_DEFAULT_HIGH_DELAY_MINUTES, 30, "owner, 29 Dec 2026: a 0 to 30 minute range");
   const leg = ok(estimateNiMeterLeg(NI_LEG));
   assert.equal(leg.basis, "ni");
   assert.equal(leg.lowRate, 1);
@@ -213,22 +219,44 @@ check("an ordinary weekday journey in Northern Ireland: one rate, no delay to 15
   assert.equal(leg.crossesTariffChange, false);
   assert.equal(leg.distanceMiles, 20);
   assert.equal(leg.lowPence, niMeterFarePence(1, milesToDeciYards(20), 0));
-  assert.equal(leg.highPence, niMeterFarePence(1, milesToDeciYards(20), 900));
-  assert.equal(leg.highDelayMinutes, 15);
-  assert.equal(leg.extraPassengerPence + leg.likeForLikePence, 0);
-  assert.equal(leg.rate3Illustration, undefined, "only when asked for");
+  assert.equal(leg.highPence, niMeterFarePence(1, milesToDeciYards(20), 1800));
+  assert.equal(leg.highDelayMinutes, 30);
+  assert.equal(leg.extraPassengerPence + leg.verifiedChargePence, 0);
+  assert.equal(leg.charges, "left_out", "the estimate is the meter fare alone");
   const quiet = ok(estimateNiMeterLeg(NI_LEG, { highDelayMinutes: 0 }));
   assert.equal(quiet.lowPence, quiet.highPence, "no delay assumed: a single figure");
+  // The issue's own example of a shorter allowance still works as a setting.
+  assert.equal(ok(estimateNiMeterLeg(NI_LEG, { highDelayMinutes: 15 })).highPence, niMeterFarePence(1, milesToDeciYards(20), 900));
 });
 
-check("like-for-like charges and the fifth-passenger charge go on both ends of the range", () => {
+check("charges: our own tolls and airport allowance is never added; only a verified charge is", () => {
   const plain = ok(estimateNiMeterLeg(NI_LEG));
-  const withCharges = ok(estimateNiMeterLeg({ ...NI_LEG, passengers: 6, likeForLikeChargesGbp: 3.5 }));
-  assert.equal(withCharges.extraPassengerPence, 200, "£1 for the fifth and for the sixth passenger");
-  assert.equal(withCharges.likeForLikePence, 350);
-  assert.equal(withCharges.lowPence - plain.lowPence, 550);
-  assert.equal(withCharges.highPence - plain.highPence, 550);
+  // What is inside OUR fare is noted, so the wording can say it is left out. It does not move the estimate.
+  const ours = ok(estimateNiMeterLeg({ ...NI_LEG, chargesInOurQuoteGbp: 6 }));
+  assert.equal(ours.lowPence, plain.lowPence);
+  assert.equal(ours.highPence, plain.highPence);
+  assert.equal(ours.charges, "left_out");
+  assert.equal(ours.chargesInOurQuotePence, 600);
+  assert.equal(plain.chargesInOurQuotePence, null, "not known unless the quotation says");
+  assert.equal(ok(estimateNiMeterLeg({ ...NI_LEG, chargesInOurQuoteGbp: Number.NaN })).chargesInOurQuotePence, null);
+  // A charge checked against its published source is the only one that goes on, at both ends.
+  const verified = { amountGbp: 3.5, label: "airport drop-off charge", source: "https://charges.example.test/drop-off" };
+  const withCharge = ok(estimateNiMeterLeg({ ...NI_LEG, passengers: 6, verifiedMeterCharge: verified }));
+  assert.equal(withCharge.extraPassengerPence, 200, "£1 for the fifth and for the sixth passenger");
+  assert.equal(withCharge.verifiedChargePence, 350);
+  assert.equal(withCharge.verifiedChargeLabel, "airport drop-off charge");
+  assert.equal(withCharge.charges, "verified");
+  assert.equal(withCharge.lowPence - plain.lowPence, 550);
+  assert.equal(withCharge.highPence - plain.highPence, 550);
+  assert.equal(withCharge.rate3.lowPence - plain.rate3.lowPence, 550, "the illustration is on the same basis");
   assert.equal(ok(estimateNiMeterLeg({ ...NI_LEG, passengers: 4 })).extraPassengerPence, 0);
+  // A "verified" charge with no source, no label or an unusable amount is refused outright.
+  for (const bad of [
+    { ...verified, source: "" }, { ...verified, label: " " }, { ...verified, amountGbp: 0 }, { ...verified, amountGbp: -3 },
+    { ...verified, amountGbp: Number.NaN }, { ...verified, amountGbp: 5000 },
+  ]) {
+    assert.deepEqual(estimateNiMeterLeg({ ...NI_LEG, verifiedMeterCharge: bad }), { ok: false, leg: "single", reason: "invalid_input" }, JSON.stringify(bad));
+  }
 });
 
 check("a journey that reaches a change of rate covers both rates", () => {
@@ -238,12 +266,12 @@ check("a journey that reaches a change of rate covers both rates", () => {
   assert.equal(leg.highRate, 2);
   assert.equal(leg.crossesTariffChange, true);
   assert.equal(leg.lowPence, niMeterFarePence(1, milesToDeciYards(20), 0));
-  assert.equal(leg.highPence, niMeterFarePence(2, milesToDeciYards(20), 900));
+  assert.equal(leg.highPence, niMeterFarePence(2, milesToDeciYards(20), 1800));
   // The same journey at 6pm is over well before 8pm, even with the delay.
   const early = ok(estimateNiMeterLeg({ ...NI_LEG, date: "2027-01-14", time: "18:00", durationMinutes: 40 }));
   assert.equal(early.highRate, 1);
   assert.equal(early.crossesTariffChange, false);
-  // Christmas Eve 2026 at 1.20pm: over by 2.10pm with the delay, so it reaches Rate 4.
+  // Christmas Eve 2026 at 1.20pm: over by 2.25pm with the delay, so it reaches Rate 4.
   const eve = ok(estimateNiMeterLeg({ ...NI_LEG, date: "2026-12-24", time: "13:20", durationMinutes: 35 }));
   assert.deepEqual([eve.lowRate, eve.highRate], [1, 4]);
   // Friday night into Saturday, after midnight: the weekend rate throughout.
@@ -268,9 +296,9 @@ check("clock changes: a journey across the hour that does not exist, and the hou
   // Easter Monday is 29 March 2027, the day after the clocks change. Its Rate 3 period ends at 6am local
   // time on the Tuesday: the summer-time offset does not move that boundary.
   const easter = ok(estimateNiMeterLeg({ ...NI_LEG, date: "2027-03-30", time: "05:30", durationMinutes: 20 }));
-  assert.deepEqual([easter.lowRate, easter.highRate], [1, 3], "with the delay it could end at 6.05am: both rates");
+  assert.deepEqual([easter.lowRate, easter.highRate], [1, 3], "with the delay it could end at 6.20am: both rates");
   const beforeSix = ok(estimateNiMeterLeg({ ...NI_LEG, date: "2027-03-30", time: "05:00", durationMinutes: 20 }));
-  assert.deepEqual([beforeSix.lowRate, beforeSix.highRate], [3, 3], "over by 5.35am");
+  assert.deepEqual([beforeSix.lowRate, beforeSix.highRate], [3, 3], "over by 5.50am");
 });
 
 check("no figure when it cannot be supported", () => {
@@ -291,6 +319,46 @@ check("no figure when it cannot be supported", () => {
   assert.equal(reason(estimateNiMeterLeg({ ...NI_LEG, destination: "ROI" }, { crossBorder: "omit" })), "cross_border_omitted");
 });
 
+check("figures that are not usable are refused before any counting, so nothing can start a very long loop", () => {
+  const reason = (leg: NiMeterLegEstimate) => (leg.ok ? "ok" : leg.reason);
+  const started = Date.now();
+  for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, -5, 1e9, NI_METER_MAX_ROUTE_MILES + 1]) {
+    assert.equal(reason(estimateNiMeterLeg({ ...NI_LEG, distanceMiles: bad })), "invalid_input", `distance ${bad}`);
+  }
+  // The same limit in kilometres: 300 miles is just under 483 km.
+  for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, -5, 1e9, 484]) {
+    assert.equal(reason(estimateNiMeterLeg({ ...NI_LEG, distanceMiles: null, distanceKm: bad })), "invalid_input", `km ${bad}`);
+  }
+  assert.equal(reason(estimateNiMeterLeg({ ...NI_LEG, distanceMiles: null, distanceKm: 482 })), "ok");
+  for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, -1, 1e12, NI_METER_MAX_ROUTE_MINUTES + 1]) {
+    assert.equal(reason(estimateNiMeterLeg({ ...NI_LEG, durationMinutes: bad })), "invalid_input", `duration ${bad}`);
+  }
+  for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, -1, 1e12, NI_METER_MAX_DELAY_MINUTES + 1]) {
+    assert.equal(reason(estimateNiMeterLeg(NI_LEG, { highDelayMinutes: bad })), "invalid_input", `delay ${bad}`);
+  }
+  for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, -1, 1e12, NI_METER_MAX_COLLECTION_ALLOWANCE_MINUTES + 1]) {
+    assert.equal(reason(estimateNiMeterLeg({ ...NI_LEG, airportCollection: true }, { airportCollectionAllowanceMinutes: bad })), "invalid_input", `allowance ${bad}`);
+  }
+  for (const bad of [0, -2, 2.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+    assert.equal(reason(estimateNiMeterLeg({ ...NI_LEG, passengers: bad })), "invalid_input", `passengers ${bad}`);
+  }
+  // A figure given as text is not a figure.
+  assert.equal(reason(estimateNiMeterLeg({ ...NI_LEG, durationMinutes: "35" as unknown as number })), "invalid_input");
+  assert.ok(Date.now() - started < 2000, "every refusal is immediate");
+  // The largest accepted journey is still a bounded piece of work.
+  const longest = ok(estimateNiMeterLeg(
+    { ...NI_LEG, distanceMiles: NI_METER_MAX_ROUTE_MILES, durationMinutes: NI_METER_MAX_ROUTE_MINUTES, airportCollection: true },
+    { highDelayMinutes: NI_METER_MAX_DELAY_MINUTES, airportCollectionAllowanceMinutes: NI_METER_MAX_COLLECTION_ALLOWANCE_MINUTES },
+  ));
+  assert.ok(longest.highPence > longest.lowPence);
+  assert.ok(Date.now() - started < 4000);
+  // One bad journey leaves the whole quotation without a total.
+  const comparison = buildNiMeterComparison({ legs: [{ ...NI_LEG, leg: "outbound" }, { ...NI_LEG, leg: "return", durationMinutes: 1e12 }], fixedTotalGbp: 80 });
+  assert.equal(comparison.complete, false);
+  assert.equal(comparison.total, null);
+  assert.equal(comparison.fixedPosition, null);
+});
+
 check("a journey into the Republic of Ireland has no figure; by explicit choice it is an illustration, never an applicable fare", () => {
   const journey = { ...NI_LEG, destination: "ROI" as const, distanceMiles: 98, durationMinutes: 120 };
   assert.deepEqual(estimateNiMeterLeg(journey), { ok: false, leg: "single", reason: "cross_border_omitted" });
@@ -300,17 +368,76 @@ check("a journey into the Republic of Ireland has no figure; by explicit choice 
   assert.equal(ok(estimateNiMeterLeg(NI_LEG, { crossBorder: "illustration" })).basis, "ni");
 });
 
-check("the Rate 3 illustration is given only when asked for and only when Rate 3 does not already apply", () => {
-  const weekday = ok(estimateNiMeterLeg(NI_LEG, { includeRate3Illustration: true }));
-  assert.deepEqual(weekday.rate3Illustration, {
-    lowPence: niMeterFarePence(3, milesToDeciYards(20), 0),
-    highPence: niMeterFarePence(3, milesToDeciYards(20), 900),
+check("Rate 3 for one journey: always worked out on the same basis, with how it stands for that journey as booked", () => {
+  const fares = { lowPence: niMeterFarePence(3, milesToDeciYards(20), 0), highPence: niMeterFarePence(3, milesToDeciYards(20), 1800) };
+  const weekday = ok(estimateNiMeterLeg(NI_LEG));
+  assert.deepEqual(weekday.rate3, fares);
+  assert.equal(weekday.rate3Status, "does_not_apply");
+  assert.ok(weekday.rate3.lowPence > weekday.lowPence);
+  const saturday = ok(estimateNiMeterLeg({ ...NI_LEG, date: "2027-02-13" }));
+  assert.equal(saturday.rate3Status, "applies", "Rate 3 is the real rate on a Saturday");
+  assert.deepEqual(saturday.rate3, { lowPence: saturday.lowPence, highPence: saturday.highPence });
+  const christmas = ok(estimateNiMeterLeg({ ...NI_LEG, date: "2026-12-25" }));
+  assert.equal(christmas.rate3Status, "festive_rate_applies", "Rate 4 applies: a lower rate would understate it");
+  assert.equal(ok(estimateNiMeterLeg({ ...NI_LEG, date: "2026-12-24", time: "13:20" })).rate3Status, "festive_rate_applies", "reaches Rate 4 at 2pm");
+  assert.equal(ok(estimateNiMeterLeg({ ...NI_LEG, date: "2027-01-14", time: "19:40", durationMinutes: 40 })).rate3Status, "does_not_apply", "Thursday: Rate 1 into Rate 2");
+  assert.equal(ok(estimateNiMeterLeg({ ...NI_LEG, date: "2027-01-15", time: "19:40", durationMinutes: 40 })).rate3Status, "may_apply", "Friday: Rate 1 into the weekend rate at 8pm");
+  assert.equal(ok(estimateNiMeterLeg({ ...NI_LEG, date: "2026-12-28" })).rate3Status, "may_apply", "a substitute bank holiday whose treatment is unverified");
+});
+
+check("Rate 3 illustration for a quotation: one rate on EVERY journey, or no illustration at all", () => {
+  const rate3 = { includeRate3Illustration: true };
+  const wednesday = { ...NI_LEG, leg: "outbound" as const, date: "2027-02-10", time: "10:00" };
+  const thursday = { ...NI_LEG, leg: "return" as const, date: "2027-02-11", time: "15:00" };
+  const saturday = { ...NI_LEG, leg: "return" as const, date: "2027-02-13", time: "10:00", distanceMiles: 24 };
+  const low3 = (miles: number) => niMeterFarePence(3, milesToDeciYards(miles), 0);
+  const high3 = (miles: number) => niMeterFarePence(3, milesToDeciYards(miles), 1800);
+
+  // Both journeys on ordinary weekdays: Rate 3 on both, and it applies to neither.
+  const ordinary = buildNiMeterComparison({ legs: [wednesday, thursday], options: rate3 });
+  assert.equal(ordinary.rate3Illustration!.lowPence, 2 * low3(20));
+  assert.equal(ordinary.rate3Illustration!.highPence, 2 * high3(20));
+  assert.deepEqual(ordinary.rate3Illustration!.doesNotApplyTo, ["outbound", "return"]);
+  assert.deepEqual(ordinary.rate3Illustration!.appliesTo, []);
+  assert.ok(ordinary.rate3Illustration!.lowPence > ordinary.total!.lowPence);
+
+  // Mixed Rate 3 and ordinary (review, 29 Dec 2026): out on a Wednesday, back on a Saturday over a longer road.
+  // The illustration is Rate 3 on the Wednesday journey plus Rate 3 on the Saturday journey: the same rate on both.
+  const mixed = buildNiMeterComparison({ legs: [wednesday, saturday], options: rate3 });
+  const [out, back] = mixed.legs.map(ok);
+  assert.deepEqual([out!.lowRate, back!.lowRate], [1, 3]);
+  assert.equal(mixed.rate3Illustration!.lowPence, low3(20) + low3(24));
+  assert.equal(mixed.rate3Illustration!.highPence, high3(20) + high3(24));
+  assert.equal(mixed.rate3Illustration!.lowPence, out!.rate3.lowPence + back!.lowPence, "the Saturday journey's Rate 3 is its real estimate");
+  assert.deepEqual(mixed.rate3Illustration!.doesNotApplyTo, ["outbound"], "only the Wednesday journey is hypothetical");
+  assert.deepEqual(mixed.rate3Illustration!.appliesTo, ["return"]);
+  assert.ok(mixed.rate3Illustration!.lowPence > mixed.total!.lowPence);
+
+  // Mixed festive and ordinary (review, 29 Dec 2026): out on Wednesday 23 Dec, back on Christmas Day.
+  // Rate 3 on the Christmas journey would understate it, and Rate 3 plus Rate 4 is not "Rate 3": no illustration.
+  const festiveMixed = buildNiMeterComparison({
+    legs: [{ ...wednesday, date: "2026-12-23" }, { ...thursday, date: "2026-12-25", time: "01:00" }],
+    options: rate3,
   });
-  assert.ok(weekday.rate3Illustration!.lowPence > weekday.lowPence);
-  const saturday = ok(estimateNiMeterLeg({ ...NI_LEG, date: "2027-02-13" }, { includeRate3Illustration: true }));
-  assert.equal(saturday.rate3Illustration, undefined, "Rate 3 is the real rate on a Saturday");
-  const christmas = ok(estimateNiMeterLeg({ ...NI_LEG, date: "2026-12-25" }, { includeRate3Illustration: true }));
-  assert.equal(christmas.rate3Illustration, undefined, "Rate 4 applies: a lower rate would understate it");
+  assert.deepEqual(festiveMixed.legs.map((leg) => ok(leg).rate3Status), ["does_not_apply", "festive_rate_applies"]);
+  assert.equal(festiveMixed.rate3Illustration, null);
+  assert.ok(festiveMixed.total);
+
+  // A quotation wholly at Rate 4 is never padded with a hypothetical bank-holiday line.
+  const festive = buildNiMeterComparison({ legs: [{ ...wednesday, date: "2026-12-25" }, { ...thursday, date: "2026-12-26" }], options: rate3 });
+  assert.equal(festive.rate3Illustration, null);
+  assert.equal(buildNiMeterComparison({ legs: [{ ...NI_LEG, date: "2027-01-01" }], options: rate3 }).rate3Illustration, null);
+  // Rate 3 already applies to everything: it is the estimate, not an illustration.
+  assert.equal(buildNiMeterComparison({ legs: [{ ...NI_LEG, date: "2027-02-13" }], options: rate3 }).rate3Illustration, null);
+  // A weekend journey and a journey that only may be at Rate 3: nothing is certainly hypothetical.
+  assert.equal(buildNiMeterComparison({ legs: [{ ...wednesday, date: "2026-12-28" }, saturday], options: rate3 }).rate3Illustration, null);
+  // Only when asked for, only when every journey has an estimate, never across the border.
+  assert.equal(buildNiMeterComparison({ legs: [wednesday, thursday] }).rate3Illustration, null);
+  assert.equal(buildNiMeterComparison({ legs: [wednesday, { ...thursday, time: null }], options: rate3 }).rate3Illustration, null);
+  assert.equal(
+    buildNiMeterComparison({ legs: [{ ...NI_LEG, destination: "ROI" }], options: { ...rate3, crossBorder: "illustration" } }).rate3Illustration,
+    null,
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -355,16 +482,25 @@ check("a return: each journey at its own date and time, totals only when both ca
   assert.deepEqual(mixed.legs[1], { ok: false, leg: "return", reason: "roi_origin" });
 });
 
-check("the range is rounded DOWN to whole pounds at both ends, and the fixed fare is placed against it", () => {
+check("the range is rounded DOWN to whole pounds at both ends, and the fixed fare is placed against it like for like", () => {
   assert.deepEqual(niMeterRange(8699, 9801), { lowPence: 8699, highPence: 9801, lowPounds: 86, highPounds: 98, label: "around £86–£98" });
   assert.equal(niMeterRange(4020, 4080).label, "around £40", "both ends in the same pound: one figure");
-  const leg = ok(estimateNiMeterLeg(NI_LEG));
-  const position = (fixedGbp: number) => buildNiMeterComparison({ legs: [NI_LEG], fixedTotalGbp: fixedGbp }).fixedPosition;
+  const noCharges = { ...NI_LEG, chargesInOurQuoteGbp: 0 };
+  const leg = ok(estimateNiMeterLeg(noCharges));
+  const position = (fixedGbp: number, journey: NiMeterLegInput = noCharges) => buildNiMeterComparison({ legs: [journey], fixedTotalGbp: fixedGbp }).fixedPosition;
   assert.equal(position((leg.lowPence - 1) / 100), "fixed_below_range");
   assert.equal(position(leg.lowPence / 100), "fixed_within_range");
   assert.equal(position(leg.highPence / 100), "fixed_within_range");
   assert.equal(position((leg.highPence + 1) / 100), "fixed_above_range");
-  assert.equal(buildNiMeterComparison({ legs: [NI_LEG] }).fixedPosition, null, "no fixed fare given");
+  // The estimate leaves tolls and airport charges out, so the same charges come out of our fare before the two are compared.
+  const withCharges = { ...NI_LEG, chargesInOurQuoteGbp: 6 };
+  const likeForLike = buildNiMeterComparison({ legs: [withCharges], fixedTotalGbp: leg.highPence / 100 + 6 });
+  assert.equal(likeForLike.fixedLikeForLikePence, leg.highPence);
+  assert.equal(likeForLike.fixedPosition, "fixed_within_range");
+  assert.equal(position(leg.highPence / 100 + 6.01, withCharges), "fixed_above_range");
+  // Our own charges not known: the fare is not placed at all.
+  assert.equal(position(leg.highPence / 100, NI_LEG), null);
+  assert.equal(buildNiMeterComparison({ legs: [noCharges] }).fixedPosition, null, "no fixed fare given");
   assert.equal(buildNiMeterComparison({ legs: [] }).complete, false);
 });
 
@@ -385,31 +521,35 @@ check("regression fixture from #1390: a synthetic 98 miles at Rate 4 is £359.40
   assert.deepEqual([leg.lowRate, leg.highRate], [4, 4]);
   assert.equal(leg.lowPence, 35940);
   assert.equal(leg.highPence, 37660, "30 minutes stationary adds 86 increments: £17.20");
-  assert.equal(leg.likeForLikePence, 0);
+  assert.equal(leg.verifiedChargePence, 0);
   assert.equal(comparison.total!.label, "around £359–£376");
 });
 
 check("owner's acceptance example as an explicit illustration: Belfast City Hall to Dublin Airport, New Year's Day, 0 to 30 minutes", () => {
-  const legs = [{ leg: "single" as const, date: "2027-01-01", time: "10:00", distanceMiles: 98, durationMinutes: 120, origin: "NI" as const, destination: "ROI" as const, passengers: 2, likeForLikeChargesGbp: 4 }];
+  // The £4 toll in the example is fictional test input, not a verified charge (clarification on #1390),
+  // so it is noted as a charge inside the fictional fare and is NOT added to the estimate.
+  const legs = [{ leg: "single" as const, date: "2027-01-01", time: "10:00", distanceMiles: 98, durationMinutes: 120, origin: "NI" as const, destination: "ROI" as const, passengers: 2, chargesInOurQuoteGbp: 4 }];
   // By default a cross-border journey has no figure at all.
-  const byDefault = buildNiMeterComparison({ legs, fixedTotalGbp: 300, options: { highDelayMinutes: 30 } });
+  const byDefault = buildNiMeterComparison({ legs, fixedTotalGbp: 300 });
   assert.equal(byDefault.total, null);
   assert.deepEqual(byDefault.legs, [{ ok: false, leg: "single", reason: "cross_border_omitted" }]);
-  // The £4 toll is the example's fictional input (a charge in the quoted fare), not a verified toll. It is added once.
   const comparison = buildNiMeterComparison({
     legs,
     fixedTotalGbp: 300, // the fictional fixed fare from the example, not a real price
-    options: { highDelayMinutes: 30, crossBorder: "illustration" },
+    options: { crossBorder: "illustration" },
   });
   const leg = ok(comparison.legs[0]!);
   assert.equal(leg.basis, "cross_border_illustration");
   assert.deepEqual([leg.lowRate, leg.highRate], [4, 4]);
-  // Statutory increments: £5.80 + 1,768 increments of 20p = £359.40, plus the £4 toll.
-  assert.equal(leg.lowPence, 35940 + 400);
-  // Thirty minutes stationary adds 86 increments (£17.20): £376.60, plus the toll.
-  assert.equal(leg.highPence, 37660 + 400);
-  assert.equal(comparison.total!.label, "around £363–£380");
+  // Statutory increments: £5.80 + 1,768 increments of 20p = £359.40. No toll is added.
+  assert.equal(leg.lowPence, 35940);
+  // Thirty minutes stationary adds 86 increments (£17.20): £376.60.
+  assert.equal(leg.highPence, 37660);
+  assert.equal(leg.charges, "left_out");
+  assert.equal(comparison.total!.label, "around £359–£376");
+  assert.equal(comparison.fixedLikeForLikePence, 29600, "the fictional fare less the fictional toll the estimate leaves out");
   assert.equal(comparison.fixedPosition, "fixed_below_range");
+  assert.equal(comparison.rate3Illustration, null);
   // The issue's card-based approximation (first mile £7.80, then 97 miles at £3.60) is £357.00:
   // the statutory figure is within £3 of it, and never lower.
   const cardApproximation = 780 + 97 * 360;

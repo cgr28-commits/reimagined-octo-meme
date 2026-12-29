@@ -13,6 +13,9 @@ const casey = fictionalCustomer(1); // Bangor
 const robin = fictionalCustomer(2); // Belfast
 const taylor = fictionalCustomer(4); // Newry
 
+/** Every example is a quotation the customer can book now with the link they already hold. */
+const BOOKABLE = { status: "bookable", bookingLinkAvailable: true } as const;
+
 export type QuoteClarityScenario = {
   id: string;
   title: string;
@@ -54,12 +57,14 @@ const lisburnReturn: QuoteClarityScenario = {
       terminalAccessIncluded: true,
     },
     fixedTotalGbp: 82,
-    engine: { outboundOneWayBeforeAccessGbp: 38, returnOneWayBeforeAccessGbp: 42 },
+    ...BOOKABLE,
+    engine: { outboundOneWayBeforeAccessGbp: 38, returnOneWayBeforeAccessGbp: 42, outboundFixedGbp: 0, returnFixedGbp: 0 },
     outboundAirportAccessGbp: 3,
     returnAirportAccessGbp: 3,
     returnDiscountRate: 0.05,
     displayedReturnSavingGbp: 4,
     route: { distanceKm: 28.4, durationMinutes: 32 },
+    returnIsOutboundReversed: true,
     now: new Date("2027-01-20T12:00:00Z"),
   },
   breakdown: composeWebsiteFareBreakdown({
@@ -72,12 +77,12 @@ const lisburnReturn: QuoteClarityScenario = {
   returnWhen: "Wed 17 Feb, 9:15pm",
 };
 
-/** The same journeys quoted higher: the estimate is below the fixed fare, so the comparison is left out. */
+/** The same journeys quoted higher: the fixed fare is above the estimate, and the estimate is still given. */
 const lisburnReturnDear: QuoteClarityScenario = {
   ...lisburnReturn,
   id: "lisburn-bfs-return-above-estimate",
   title: "The same return at a higher fixed fare",
-  about: "When the fixed fare is above the top of the estimate the comparison is left out. The reassurance, the price and the benefits remain.",
+  about: "The fixed fare is above the top of the estimate. The estimate is still given, as a fair comparison whichever is higher, and nothing says or implies that the fixed fare is cheaper.",
   facts: [
     `Customer: ${alex.name} (fictional). Same journeys and times as the first example.`,
     "Fictional fares: £58 out, £64 back before discount. 5% return discount £6.10. Terminal access £3 each way. Amount payable £122.",
@@ -85,7 +90,7 @@ const lisburnReturnDear: QuoteClarityScenario = {
   input: {
     ...lisburnReturn.input,
     fixedTotalGbp: 122,
-    engine: { outboundOneWayBeforeAccessGbp: 58, returnOneWayBeforeAccessGbp: 64 },
+    engine: { outboundOneWayBeforeAccessGbp: 58, returnOneWayBeforeAccessGbp: 64, outboundFixedGbp: 0, returnFixedGbp: 0 },
     displayedReturnSavingGbp: 6.1,
   },
   breakdown: composeWebsiteFareBreakdown({
@@ -94,6 +99,57 @@ const lisburnReturnDear: QuoteClarityScenario = {
     returnAirportAccessChargeGbp: 3,
     returnJourney: true,
   }),
+};
+
+/**
+ * Out on a weekday, back at the weekend, and the road back is longer: the two journeys are at
+ * different rates and different distances, and the bank-holiday illustration is hypothetical for
+ * the outbound journey only.
+ */
+const weekendReturn: QuoteClarityScenario = {
+  id: "bangor-bhd-weekday-out-weekend-back",
+  title: "Bangor ⇄ Belfast City Airport, out on a weekday and back on a Sunday",
+  about: "The outbound journey is at the weekday rate and the return at the weekend rate, over a slightly longer road back. The illustration puts the weekend and bank-holiday rate on both journeys and says which journey it does not apply to.",
+  facts: [
+    `Customer: ${casey.name} (fictional). ${casey.address} to Belfast City Airport and back.`,
+    "Out Fri 12 Feb 2027 at 10:00am (12.4 miles); back Sun 14 Feb, flight lands 4:00pm (13.1 miles back). 2 passengers, Saloon.",
+    "Fictional fares: £30 out, £36 back before discount. 5% return discount £3.30. Terminal access £3 each way. Amount payable £69.",
+  ],
+  input: {
+    trigger: "price_objection",
+    journey: {
+      pickupAddress: casey.address,
+      dropoffAddress: "Belfast City Airport",
+      airportCode: "BHD",
+      fromAirport: false,
+      returnJourney: true,
+      outboundDate: "2027-02-12",
+      outboundTime: "10:00",
+      returnDate: "2027-02-14",
+      returnTime: "16:00",
+      vehicleType: SALOON,
+      passengers: 2,
+      terminalAccessIncluded: true,
+    },
+    fixedTotalGbp: 69,
+    ...BOOKABLE,
+    engine: { outboundOneWayBeforeAccessGbp: 30, returnOneWayBeforeAccessGbp: 36, outboundFixedGbp: 0, returnFixedGbp: 0 },
+    outboundAirportAccessGbp: 3,
+    returnAirportAccessGbp: 3,
+    returnDiscountRate: 0.05,
+    displayedReturnSavingGbp: 3.3,
+    route: { distanceKm: 12.4 * 1.609344, durationMinutes: 26 },
+    returnRoute: { distanceKm: 13.1 * 1.609344, durationMinutes: 28 },
+    now: new Date("2027-01-20T12:00:00Z"),
+  },
+  breakdown: composeWebsiteFareBreakdown({
+    journeyFareBeforeAirportAccessGbp: 62.7,
+    outboundAirportAccessChargeGbp: 3,
+    returnAirportAccessChargeGbp: 3,
+    returnJourney: true,
+  }),
+  outboundWhen: "Fri 12 Feb, 10:00am",
+  returnWhen: "Sun 14 Feb, 4:00pm",
 };
 
 /** A cross-border return: different tolls and parking each way, and no meter figure for either journey. */
@@ -122,10 +178,14 @@ const dublinReturn: QuoteClarityScenario = {
       passengers: 2,
     },
     fixedTotalGbp: 395,
+    ...BOOKABLE,
     engine: { outboundOneWayBeforeAccessGbp: 200, returnOneWayBeforeAccessGbp: 215, outboundFixedGbp: 4, returnFixedGbp: 9 },
+    outboundAirportAccessGbp: 0,
+    returnAirportAccessGbp: 0,
     returnDiscountRate: 0.05,
     displayedReturnSavingGbp: 20.1,
     route: { distanceKm: 104 * 1.609344, durationMinutes: 125 },
+    returnIsOutboundReversed: true,
     now: new Date("2027-02-01T12:00:00Z"),
   },
   breakdown: composeWebsiteFareBreakdown({
@@ -161,6 +221,8 @@ const newryNewYear: QuoteClarityScenario = {
       terminalAccessIncluded: true,
     },
     fixedTotalGbp: 186,
+    ...BOOKABLE,
+    engine: { outboundFixedGbp: 0 },
     outboundAirportAccessGbp: 3,
     route: { distanceKm: 49 * 1.609344, durationMinutes: 62 },
     now: new Date("2026-12-29T12:00:00Z"),
@@ -193,9 +255,10 @@ const dublinNewYear: QuoteClarityScenario = {
       passengers: 2,
     },
     fixedTotalGbp: 300,
+    ...BOOKABLE,
     engine: { outboundFixedGbp: 4 },
+    outboundAirportAccessGbp: 0,
     route: { distanceKm: 98 * 1.609344, durationMinutes: 120 },
-    meter: { highDelayMinutes: 30 },
     now: new Date("2026-12-29T12:00:00Z"),
   },
 };
@@ -224,6 +287,8 @@ const christmasEveMorning: QuoteClarityScenario = {
       terminalAccessIncluded: true,
     },
     fixedTotalGbp: 31,
+    ...BOOKABLE,
+    engine: { outboundFixedGbp: 0 },
     outboundAirportAccessGbp: 3,
     route: { distanceKm: 12.4 * 1.609344, durationMinutes: 26 },
     now: new Date("2026-12-10T12:00:00Z"),
@@ -254,6 +319,7 @@ const ownerTypedReturn: QuoteClarityScenario = {
       passengers: 2,
     },
     fixedTotalGbp: 240,
+    ...BOOKABLE,
     engine: null,
     now: new Date("2027-03-20T12:00:00Z"),
   },
@@ -262,6 +328,7 @@ const ownerTypedReturn: QuoteClarityScenario = {
 export const QUOTE_CLARITY_SCENARIOS = {
   lisburnReturn,
   lisburnReturnDear,
+  weekendReturn,
   dublinReturn,
   newryNewYear,
   dublinNewYear,

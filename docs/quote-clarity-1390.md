@@ -8,6 +8,11 @@ changes nothing a customer or Colin sees. Each channel is a separate step that n
 No price, percentage, eligibility rule, fee, availability rule, approval rule, checkout step, message template,
 SEO element or home page element is changed.
 
+**Second round, 29 Dec (evening).** Dot's independent review of the first commit is answered in section 11,
+finding by finding. The choices in section 7 marked "recorded" come from the note posted on the pull request at
+16:36 UK, which reports Colin's decisions made in his conversation with Dot. They are applied here as the
+draft's settings; each is one setting and can be changed back in a line.
+
 ## 1. What is here
 
 | File | What it does |
@@ -69,6 +74,13 @@ one is not a usable amount, or when they do not explain the quoted total to with
 (a Business Class minimum, a special price, a total Colin changed by hand). The quotation then says
 "£X for both journeys".
 
+**It fails closed** (review, 29 Dec). Every figure the split rests on has to be present: each journey's fare,
+its fixed costs, its airport access charge and the discount rate. A missing one is "missing", never zero. An
+older record that kept each journey's fare but not the tolls inside it would otherwise be split as if it had
+none, with the tolls discounted like fare. A quotation that is not known to be a return gets no journey
+amounts either. Fixed costs as large as the fare they sit in, or overstated by enough that the 5% no longer
+explains the total, are refused.
+
 Checked against the real calculator: 270 return journeys across the three airports, Saloon and Estate,
 weekday and Saturday-night returns, with and without access charges and cross-border tolls. Every one adds up
 to the amount the website would charge, and the saving equals the one the existing breakdown shows.
@@ -117,11 +129,36 @@ figures follow from these. A very short journey costs the initial fare, not the 
   taximeter uses when the change comes mid-journey, and this needs no assumption about it.
 - **Airport collections** can start up to our 60-minute waiting allowance after the landing time, so that hour
   is included when deciding which rates the journey could fall under.
-- **Lower and higher scenario.** No stationary time, and 15 minutes of it (configurable; the owner's example
-  uses 30). Stationary time and distance feed one counter, so time is not counted twice.
-- **Like-for-like charges.** The tolls and airport charges in our quoted fare for that journey are added to
-  both ends of the estimate (a metered taxi may add them at cost, regulation 14(2)(b)), and the meter's £1
-  charge for each passenger after the fourth (regulation 14(2)(a)). Meet & Greet is not added.
+- **Lower and higher scenario.** No extra waiting, and 30 minutes of it on each journey (recorded decision; the
+  issue's own example of 15 remains a setting). Stationary time and distance feed one counter, so time is not
+  counted twice. What the choice does to the range, for the fictional examples:
+
+  | Example | Fixed fare | 0 to 15 minutes | 0 to 30 minutes |
+  | --- | --- | --- | --- |
+  | Lisburn ⇄ Belfast International, weekday return | £82 | around £74–£82 | around £74–£90 |
+  | Bangor ⇄ Belfast City, weekday out, Sunday back | £69 | around £56–£64 | around £56–£72 |
+  | Newry → Belfast International, New Year's Day | £186 | around £181–£190 | around £181–£199 |
+  | Bangor → Belfast City, Christmas Eve morning | £31 | around £25–£29 | around £25–£33 |
+
+  The lower end does not move. The longer allowance raises the top of the range only, and the wording states it.
+- **Charges** (review, 29 Dec). The estimate is the meter fare alone. Our own tolls and airport allowance is our
+  pricing, not what a metered taxi is charged, so it is **never** added. The wording says what is left out:
+  "tolls and airport charges excluded, though your fixed fare includes them", or "tolls, airport and parking
+  charges excluded" when our fare has none or that is not known. The only charge that can be added is one a
+  metered taxi would pass on at cost (regulation 14(2)(b)), given with a label and the published source it was
+  checked against; none is supplied anywhere yet. The meter's £1 for each passenger after the fourth
+  (regulation 14(2)(a)) is included and said. Meet & Greet is not part of the comparison.
+- **The bank-holiday rate (Rate 3) as an illustration** (review, 29 Dec). The estimate itself always uses the rate
+  that applies. The illustration puts Rate 3 on **every** journey of the quotation, so its total is on one basis,
+  and names the journey it does not apply to: "It does not apply at your journey times", or "It does not apply to
+  your outbound journey as booked" when the return really is at the weekend rate. It is not given when Rate 3
+  already applies to everything, when any journey is in or reaches Rate 4 (a lower rate would understate that
+  journey, and the line would only pad a festive quotation), when a bank holiday's treatment is unverified and
+  nothing is certainly hypothetical, or across the border.
+- **Limits** (review, 29 Dec). A route longer than 300 miles or 600 minutes, a delay above 120 minutes, a
+  collection allowance above 180, a passenger count that is not a whole number from 1, and anything that is not
+  a number are refused before any counting. The minute-by-minute check of which rates a journey could fall
+  under is therefore at most 900 steps.
 - **Distance** is the passenger's journey by road from the existing quote, never empty running.
 - **Rounding.** Both ends are rounded *down* to whole pounds, so the estimate is never overstated.
 
@@ -136,6 +173,9 @@ figures follow from these. A very short journey costs the initial fare, not the 
 | A journey from Northern Ireland into the Republic | Neither the NI tariff's application across the border nor like-for-like tolls can be established (clarification, 29 Dec) |
 | A place that cannot safely be put in Northern Ireland or the Republic | No guess is made |
 | More than 8 passengers | Outside a taxi's capacity |
+| A distance, time, delay, passenger count or charge that is not a usable figure | Refused, never guessed |
+| A return whose road back is not given and not verified as the same road in reverse | The outbound distance is never assumed for the return. No half estimate is shown for the other journey |
+| A quotation waiting for Colin's approval, or expired | Nothing is shown at all: no price, no comparison, no booking line |
 
 The per-journey amounts and the reassurance never depend on the estimate: they are sent whether or not a
 figure can be given.
@@ -144,14 +184,14 @@ figure can be given.
 that starts in Northern Ireland ("For illustration only: if the Northern Ireland maximum meter tariff applied to
 the whole journey…", with the limit stated in the same paragraph: not confirmed to apply across the border, so
 not a competing fare). It is switched off and is not in the previews; it would only be used by Colin's explicit
-choice (decision 5).
+choice, and the recorded decision is not to use it (section 7, point 5).
 
 **The 98-mile fixture from the issue is a regression test.** By the Schedule's increments a synthetic 98 miles
 at Rate 4 is exactly £359.40 for the distance (£5.80 + 20p × 1,768), the figure given in the clarification.
 Thirty minutes stationary adds 86 increments, £17.20: £376.60. Inside Northern Ireland that is shown as
 "around £359–£376". The card-based approximation in the issue (£357.00) is within £3 of the statutory figure.
-The example's £4 toll is its own fictional input, not a verified toll; where it is used (the switched-off
-illustration) it is the charge already in the quoted fare, added once.
+The example's £4 toll is its own fictional input, not a verified toll, so it is not added to any estimate: the
+switched-off illustration for that journey is "around £359–£376" as well.
 
 ## 5. The value message
 
@@ -164,19 +204,65 @@ fare covers and the benefits that apply.**
 
 - Inside 24 hours of pickup the middle sentence becomes "We send your driver's contact details as soon as your
   driver is assigned".
+- **Two lengths.** The reply to a price objection is brief: the benefits already listed in the quotation above it
+  are one sentence, not a list. A first quotation on a festive date keeps every applicable benefit.
+- **The estimate follows the structure in the issue**: "For comparison, based on [distance] at [rate], an
+  indicative Northern Ireland Class A/B maximum-meter fare is around £[low]–£[high] (assumes 0–30 minutes of
+  extra waiting; [charges]). It is an estimate, not a quote, and actual metered fares vary."
+- **A fair comparison whichever is higher** (recorded decision). The estimate is given when our fixed fare is
+  above it, on a reply and on a first festive quotation alike. Nothing says or implies that the fixed fare is
+  cheaper. Leaving it out is a setting a caller would have to choose.
+- **The amount shown is the amount passed in**: the existing approved amount, after any offer the existing
+  rules have already applied. The existing one-time 5% offer is not read, repeated or changed.
+- **No booking line unless it is true.** "You can book online 24/7 with your booking link" is written only when
+  the customer already holds a link that books this quotation. A quotation waiting for approval, or expired,
+  produces no message at all.
 - The benefits come from `shared/quote-benefits.ts`, the one source every channel already uses: terminal
   access, Dublin parking and tolls, flight monitoring and waiting only where they apply to this journey, and
-  free cancellation only while the 24-hour window is open. "Live driver updates – on the way & arrived" is the
-  line the WhatsApp quotation already carries. No Wi-Fi or charging claim, no claim about every vehicle.
-- No discount, no deadline and no "book now" pressure is added by this message.
+  free cancellation only while the 24-hour window is open. No Wi-Fi or charging claim, no claim about every
+  vehicle. No discount, no deadline and no "book now" pressure is added.
 - **When it is used:** as the reply to a customer who says the price is expensive; and with the first quotation
   when a journey date is Christmas Eve, Christmas Day, New Year's Eve or New Year's Day (no extra follow-up
   message is created). It uses whatever permission the existing quotation already needs.
-- **When the fixed fare is above the top of the estimate** the estimate is left out by default (decision 3). The
-  fixed fare is shown either way.
 - **An owner-typed return price** shows "£X for both journeys". Journey amounts Colin chooses to type are shown
   only when both are real amounts that add up to the price exactly; otherwise he sees why not and the customer
   still sees only the total.
+
+**The brief reply, for the fictional Lisburn return** (1,161 characters; the first version was 1,354):
+
+> I understand. Book with confidence. Once your booking is confirmed, your driver is arranged for your agreed
+> pickup, day or night. We normally send your driver's contact details 24 hours before pickup, and your agreed
+> fare stays fixed regardless of traffic.
+>
+> Your fixed return fare is **£82**, including your 5% return discount (a saving of £4). Outbound £39.10; return
+> £42.90.
+>
+> For comparison, based on 17.6 miles each way at Rate 1 out and Rate 2 back, an indicative Northern Ireland
+> Class A/B maximum-meter fare is around £74–£90 for both journeys (assumes 0–30 minutes of extra waiting on each
+> journey; tolls and airport charges excluded, though your fixed fare includes them). It is an estimate, not a
+> quote, and actual metered fares vary.
+>
+> Illustration only: the weekend and bank-holiday rate (Rate 3) on both journeys would give around £80–£97. It
+> does not apply at your journey times.
+>
+> Our agreed fare covers the whole private vehicle and the charges already in your quote, with flight
+> monitoring, up to 60 minutes' waiting on your airport collection and free cancellation up to 24 hours before
+> collection.
+>
+> You can book online 24/7 with your booking link.
+
+Where the length goes: the reassurance is 242 characters, the price 114, the estimate 302 with its 62-character
+limit sentence, the bank-holiday line 146, what the fare covers 220 and the booking line 48. Without the
+bank-holiday line the reply is 1,013; with no estimate to give it is 646. Shorter than this needs one of those
+parts dropped.
+
+**Spoken (Olivia).** Written from the same facts, not cut down from the text, so a spoken figure always comes
+with its rate, the waiting assumption, what is left out and its limits: "For comparison, the legal maximum
+meter fare for a taxi in Northern Ireland would be around 74 to 90 pounds for both journeys. That is at the
+weekday daytime rate out and the weekday night rate back. It allows for up to 30 minutes of extra waiting on
+each journey and leaves out tolls and airport charges, which our fixed fare includes. It's only an estimate of
+the maximum, not a quote, and real metered fares vary." The hypothetical bank-holiday line is left to the
+written channels: a call carries one estimate.
 
 ## 6. Previews (fictional data)
 
@@ -199,51 +285,58 @@ seen inside the live quote card; that is part of connecting them.
 
 **The value message** (sample wording in mocks; nothing is sent).
 
-| WhatsApp, price objection | WhatsApp, estimate left out | WhatsApp, cross-border: no figure | WhatsApp, with the first quotation |
-| --- | --- | --- | --- |
-| ![1](quote-clarity-1390/3-value-message-whatsapp-price-objection-phone-390.png) | ![2](quote-clarity-1390/3-value-message-whatsapp-estimate-left-out-phone-390.png) | ![3](quote-clarity-1390/3-value-message-whatsapp-cross-border-no-figure-phone-390.png) | ![4](quote-clarity-1390/3-value-message-whatsapp-with-the-first-quotation-phone-390.png) |
+| WhatsApp, price objection | WhatsApp, fixed fare above the estimate | WhatsApp, weekday out and weekend back |
+| --- | --- | --- |
+| ![1](quote-clarity-1390/3-value-message-whatsapp-price-objection-phone-390.png) | ![2](quote-clarity-1390/3-value-message-whatsapp-fixed-fare-above-the-estimate-phone-390.png) | ![3](quote-clarity-1390/3-value-message-whatsapp-weekday-out-and-weekend-back-phone-390.png) |
+
+| WhatsApp, cross-border: no figure | WhatsApp, with the first quotation |
+| --- | --- |
+| ![4](quote-clarity-1390/3-value-message-whatsapp-cross-border-no-figure-phone-390.png) | ![5](quote-clarity-1390/3-value-message-whatsapp-with-the-first-quotation-phone-390.png) |
 
 | Website quote on a festive date | Email quotation | Phone, price objection | Phone, with the first quotation |
 | --- | --- | --- | --- |
-| ![5](quote-clarity-1390/3-value-message-website-quote-on-a-festive-date-phone-390.png) | ![6](quote-clarity-1390/3-value-message-email-quotation-phone-390.png) | ![7](quote-clarity-1390/3-value-message-phone-price-objection-phone-390.png) | ![8](quote-clarity-1390/3-value-message-phone-with-the-first-quotation-phone-390.png) |
+| ![6](quote-clarity-1390/3-value-message-website-quote-on-a-festive-date-phone-390.png) | ![7](quote-clarity-1390/3-value-message-email-quotation-phone-390.png) | ![8](quote-clarity-1390/3-value-message-phone-price-objection-phone-390.png) | ![9](quote-clarity-1390/3-value-message-phone-with-the-first-quotation-phone-390.png) |
 
-All eight on one page: [desktop](quote-clarity-1390/3-value-message-desktop-1440.png).
+All nine on one page: [desktop](quote-clarity-1390/3-value-message-desktop-1440.png).
 
-## 7. Decisions for Colin
+## 7. Decisions
 
-1. **The two journey rows.** Approve the look and the wording "Your two journeys · after your 5% return
-   discount"? Amounts are shown to the penny (£39.10 and £42.90 for an £82 total), because that is what adds up.
-2. **Driver details wording.** The reassurance says "We normally send your driver's contact details 24 hours
-   before pickup" (your wording). The system today sends driver details when the assigned driver accepts the
-   job, and the existing emails say "closer to the pickup time". Keep your wording, or use the existing one?
-3. **When our fixed fare is above the estimate.** Default: leave the estimate out and send the rest. The other
-   choice is to state it anyway. Either way nothing says we are cheaper.
-4. **Delay allowance.** 0 to 15 minutes by default. Your example used 0 to 30. One figure for every journey,
-   or a longer one for long journeys?
-5. **Cross-border journeys.** No figure, as the clarification on the issue asks. Your Belfast to Dublin
-   example would therefore go out with the reassurance and the fixed price only. The labelled illustration can
-   be switched on if you want it; it is built and tested, but off.
-6. **The bank-holiday rate as a baseline.** The estimate uses the rate that really applies at the journey time.
-   A second line can add "at the weekend and bank-holiday rate (Rate 3) the same estimate would be £X; that rate
-   does not apply at your journey times". Off by default. Do you want it?
-7. **Price objections on WhatsApp.** Today the first "too expensive" gets the one-time 5% book-now offer. This
-   message offers no discount. Options: (a) keep the offer as it is and add this message's reassurance to it;
-   (b) send this message first and keep the 5% offer for a second objection; (c) this message only. The 5% rule
-   is not touched by this pull request.
-8. **Length.** The WhatsApp reply runs to 900 to 1,600 characters. The benefits list is already in the
-   quotation above it; leaving it out of the objection reply would shorten it by about a third.
-9. **Owner-typed prices.** Total only (default), or optional boxes to type each journey's amount?
-10. **Substitute bank holidays.** Leave them as "both rates covered", or ask the Department for Infrastructure
-    how taximeters treat them?
-11. **Which channel first**, if you approve the previews.
+**Recorded** from the note on the pull request (29 Dec, 16:36 UK), which reports Colin's choices made with Dot.
+Applied as this draft's settings. Colin: say so if any of these is not what you chose.
+
+1. **Show the two return prices.** Amounts to the penny (£39.10 and £42.90 for an £82 total), because that is
+   what adds up.
+2. **Driver details:** keep "We normally send your driver's contact details 24 hours before pickup", with the
+   short-notice form inside 24 hours.
+3. **A fair comparison whichever is higher:** the estimate is given when the fixed fare is above it, especially
+   on a first festive quotation. Nothing claims the fixed fare is cheaper.
+4. **0 to 30 minutes** of extra waiting.
+5. **No unsupported cross-border figure.** The Belfast to Dublin example goes out with the reassurance and the
+   fixed price only.
+6. **The bank-holiday rate as a clearly labelled illustration**, beside the estimate at the rate that applies.
+7. **The existing 5% offer is kept** exactly as it works today: no change to its triggers or eligibility.
+8. **Concise replies.**
+9. **Owner-typed totals** show the total only, unless journey amounts are separately supplied and validated.
+10. **Substitute bank holidays:** no external contact; the uncertainty is handled by covering both rates.
+11. **Order of work:** the website, then WhatsApp and email quoting, then Olivia.
+
+**Still Colin's to decide**
+
+- The look and wording of the two journey rows ("Your two journeys · after your 5% return discount"), once they
+  are shown inside the real quote card.
+- How short the reply should be. With everything he asked for it is about 1,160 characters (section 5). The
+  bank-holiday line costs 146 of those.
+- Where the reply sits beside the existing 5% offer in a WhatsApp conversation. The offer rule is untouched;
+  the integrated draft will show the two together for approval.
+- Go-live for each channel, separately.
 
 ## 8. What connecting each channel needs (each a separate approval)
 
 | Step | Code | Settings, templates and deployments |
 | --- | --- | --- |
-| Website price details rows | Two extra figures kept in the quote card, `ReturnJourneyAmounts` mounted under the breakdown, behind a switch that starts off. Overlaps open drafts #1301 and #1319, which edit the same two files | Website build only. Full browser suite on phone, tablet, desktop and Safari's engine |
-| Quick Quote, WhatsApp quotation, Olivia | A snapshot of the four figures stored on the Quick Quote when it is priced | Worker deployment. No Meta template: replies in the customer's own conversation are free-form. The quotation's text is limited to 1,024 characters, so a festive-date comparison would go as one text bubble directly under the quotation in the same reply. Olivia needs a prompt change pasted into Fonio by Colin; no chargeable test calls |
-| Price-objection reply | The assistant is given the finished wording; it never works out a figure | Worker deployment. Decision 7 first |
+| Website price details rows (next) | Two extra figures kept in the quote card, `ReturnJourneyAmounts` mounted under the breakdown, from the exact figures the quote service returns. Overlaps open drafts #1301 and #1319, which edit the same two files | Website build only. Full browser suite on phone, tablet, desktop and Safari's engine. The rows appear once merged and published, so that is a go-live decision |
+| Quick Quote, WhatsApp quotation, Olivia | A snapshot of the four figures stored on the Quick Quote when it is priced, behind settings that start off. To be coordinated with #1393 (WhatsApp assistant addresses), which works in the same handler | Worker deployment. No Meta template: replies in the customer's own conversation are free-form. The quotation's text is limited to 1,024 characters, so a festive-date comparison would go as one text bubble directly under the quotation in the same reply. Olivia needs a prompt change pasted into Fonio by Colin; no chargeable test calls |
+| Price-objection reply | The assistant is given the finished wording; it never works out a figure. The existing one-time 5% offer keeps working exactly as it does | Worker deployment. Colin sees the reply and the offer together before it is switched on |
 | Quotation and saved-quote emails | A section in the existing branded template | Colin's approval of the rendered email. No new sender, no new template type |
 | Owner-typed journey amounts | Two optional boxes in Quick Quote and "Send a price", stored with the quote | Worker and website |
 
@@ -255,21 +348,29 @@ change in behaviour, but a deployment would still run. Merging also starts the u
 
 All four run behind the test safety guard, with fictional customers and no outside call.
 
-- `check-return-leg-breakdown.ts`: equal and different journeys, tolls and access kept in full, odd-penny
-  allocation, no discount, an extra owner discount, Meet & Greet on one journey, missing and inconsistent
-  figures, pence-preserved totals, owner-typed amounts, and 270 journeys through the real calculator.
-- `check-ni-taxi-meter.ts`: the tariff against the Schedule, the fare card's figures, short journeys, waiting
-  time without double counting, a higher rate never cheaper, every boundary of the ordinary week, Rate 4's
-  hours, named and unverified special days, rate changes mid-journey, journeys after midnight, airport
-  collections, both clock changes, every "no figure" case, cross-border (no figure by default), the Rate 3
-  illustration, mixed-date returns, rounding, the 98-mile fixture (£359.40) and the owner's example.
-- `check-quote-value-message.ts`: order in every channel, each price wording, the estimate's wording, no
-  "cheaper" and no unsupported promise, fixed fare above and below the estimate, request-only, Business Class,
-  the four festive dates, a festive journey inside Northern Ireland, cross-border quotations with no figure, a
-  return with one journey that cannot be estimated, benefits by journey, short notice, WhatsApp, email and
-  phone forms, Northern Ireland or Republic, and that no live code uses the new modules.
-- `check-quote-clarity-render.ts`: the components as rendered HTML, the scenarios' own consistency, and that
-  no page mounts them.
+- `check-return-leg-breakdown.ts` (14 groups): equal and different journeys, tolls and access kept in full,
+  odd-penny allocation, no discount, an extra owner discount, Meet & Greet on one journey, missing and
+  inconsistent figures, **missing fixed-cost, access and discount figures (older records), wrong or overstated
+  fixed costs, a quotation not known to be a return**, pence-preserved totals, owner-typed amounts, and 270
+  journeys through the real calculator.
+- `check-ni-taxi-meter.ts` (24 groups): the tariff against the Schedule, the fare card's figures, short journeys,
+  waiting time without double counting, a higher rate never cheaper, every boundary of the ordinary week,
+  Rate 4's hours, named and unverified special days, rate changes mid-journey, journeys after midnight, airport
+  collections, both clock changes, every "no figure" case, **figures that are not usable and the limits,
+  our own allowance never added and a verified charge only with its source, Rate 3 on every journey for mixed
+  weekend and weekday returns, no illustration for mixed festive and ordinary returns or a Rate 4 quotation,
+  the fixed fare placed like for like**, cross-border (no figure by default), mixed-date returns, rounding, the
+  98-mile fixture (£359.40) and the owner's example.
+- `check-quote-value-message.ts` (24 groups): order in every channel, each price wording, **older and incomplete
+  records, the amount after an existing offer, charges wording, the estimate given when the fixed fare is above
+  it (reply and first festive quotation), a return route that is not assumed and an asymmetric road back,
+  unapproved and expired quotations, the booking line, the illustration naming the journey it does not apply
+  to, the reply's length, and the spoken version always carrying rate, waiting, scope and limits**, no "cheaper"
+  and no unsupported promise, request-only, Business Class, the four festive dates, cross-border quotations
+  with no figure, benefits by journey, short notice, WhatsApp, email and phone forms, Northern Ireland or
+  Republic, and that no live code uses the new modules.
+- `check-quote-clarity-render.ts` (8 groups): the components as rendered HTML, the scenarios' own consistency,
+  and that no page mounts them.
 
 ## 10. Gaps and risks
 
@@ -278,10 +379,38 @@ All four run behind the test safety guard, with fictional customers and no outsi
 - Not established: how the NI meter applies to a journey that leaves Northern Ireland; which rate applies when
   the tariff changes mid-journey; how substitute bank holidays are treated. Cross-border journeys therefore get
   no figure, and the other two are covered by range.
-- The airport charge added to both sides is the amount in our own quoted fare. What a metered taxi would
-  actually pay at the airport is not verified separately; the wording says "the same £X … as your quote".
+- What a metered taxi would actually be charged at an airport or a toll is not verified for any journey, so
+  no such charge is in any estimate and the wording says they are excluded. Because our fare includes them, the
+  estimate is the lower of the two on that point, and the fare is placed against it only after the same charges
+  are taken out of ours.
+- A wrong fixed-cost figure that changes the expected total by less than the whole-pound rounding (under 50p,
+  which is a fee error of under £10) cannot be told from rounding. The two amounts still add up to the amount
+  quoted exactly; the split between them could then be out by pennies. The calculator's own figures do not have
+  this problem, and records without them are refused.
+- The reply is brief only as far as its required parts allow: about 1,160 characters with everything.
 - The estimate uses the quote's road distance and normal driving time, not a taximeter's own measurement.
 - The preview pictures use fictional fares chosen to show each case. Where a real fixed fare sits against the
-  estimate depends on the journey, the date and the current dashboard pricing (decision 3).
+  estimate depends on the journey, the date and the current dashboard pricing. With the estimate now given
+  whichever is higher, customers on shorter weekday journeys will often see an estimate below the fixed fare.
 - On main, `workers/addresses/shared/quote-confidence-inclusions.ts` differs from `shared/`. Not caused by this
   work and not touched here; the Worker build syncs the folder itself.
+
+## 11. Independent review (Dot, 29 Dec) and what changed
+
+| Finding | Checked against the first commit | Change |
+| --- | --- | --- |
+| A supportable estimate must not be suppressed because the fixed fare is higher | Confirmed: left out by default | Given whichever is higher, on replies and first festive quotations. Leaving it out is an explicit setting. Tested for both triggers |
+| No unsupported cross-border figure | Already the default | Unchanged. The example's fictional £4 toll is no longer added to the switched-off illustration |
+| Mixed returns: the Rate 3 total added Rate 3 on one journey to the other journey's real tariff and called it Rate 3 | Confirmed, in `buildNiMeterComparison` | Rate 3 is worked out for every journey on the same basis and the illustration is the sum of those, or nothing. It names the journey it does not apply to. Tested: weekday and weekend, festive and ordinary, Rate 4 only, unverified bank holiday |
+| No hypothetical bank-holiday line on a Rate 4 quotation | It could not appear on a single Rate 4 journey, but could on a mixed one | Never when any journey is in or reaches Rate 4 |
+| Fees must be like for like and verified, not the owner's allowance | Confirmed: our fixed and access components were added to both sides and described as "the same" | Never added. Stated as excluded. Only a charge with a label and a published source can be added; none is supplied yet |
+| The return distance defaulted to the outbound one | Confirmed, in `buildQuoteClarity` | Not assumed. The return needs its own route or an explicit flag that it is the verified reverse; otherwise no estimate |
+| Missing fixed-fee split read as zero in old quotes | Confirmed | Fails closed: missing is missing. Same for access charges, the discount rate and a quotation not known to be a return |
+| Cap route duration and delay before the minute scan; reject invalid values | Confirmed: no upper limit, and a non-number delay broke the result | Limits and validation before any counting; refusals are immediate. Tested with 1e12 minutes, NaN, infinity, negatives and text |
+| The spoken version dropped the waiting and charges assumptions and the tariff | Confirmed: it kept only the first sentence with its brackets removed | Written from the facts; always carries rate, waiting, scope and limits, or no number |
+| No booking link or guarantee for unapproved or expired quotes | Confirmed: the booking line was always written | Written only when the customer holds a link that books it. Unapproved and expired quotations produce nothing |
+| The reply was 1,354 characters and repeated the benefits | Confirmed | Brief form: 1,161 characters with everything, 1,013 without the illustration, 646 with no estimate. Benefits are one sentence. The owner's requirement that reassurance comes before the comparison is kept |
+| The existing 5% offer must work as it does; show the approved amount after any offer | Nothing here reads or changes it | Documented and tested: the amount passed in is the amount shown |
+| 0 to 30 minutes | Was 0 to 15, from the issue's own example | 30, with 15 still available as a setting. Section 4 shows both |
+| Total only for owner-typed totals | Already so | Unchanged |
+

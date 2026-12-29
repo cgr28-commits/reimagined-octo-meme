@@ -18,6 +18,7 @@ import {
   type NiMeterJurisdiction,
   type NiMeterLegInput,
   type NiMeterOptions,
+  type NiMeterVerifiedCharge,
 } from "./ni-taxi-meter";
 import {
   hoursUntilQuotedPickup,
@@ -66,14 +67,28 @@ export type QuoteClarityJourney = QuotedJourneyFacts & {
   dropoffCountryCode?: string | null;
 };
 
+export type QuoteClarityStatus = "bookable" | "awaiting_owner_approval" | "expired";
+
 export type QuoteClarityInput = {
   trigger: QuoteValueTrigger;
   journey: QuoteClarityJourney;
-  /** The fixed fare already quoted: what the customer pays. */
+  /**
+   * The amount the customer pays for this quotation as it stands now: the existing approved amount,
+   * after any offer the existing rules have already applied. Never recalculated here.
+   */
   fixedTotalGbp: number;
   /**
+   * Where the quotation stands. Only "bookable" (an instant quotation, or an owner-approved one,
+   * still inside its validity) shows anything. "awaiting_owner_approval" and "expired" show nothing:
+   * no price, no comparison and no booking line.
+   */
+  status: QuoteClarityStatus;
+  /** The customer already holds a link that books this quotation. Only then is the "book online" line written. */
+  bookingLinkAvailable?: boolean;
+  /**
    * The quote engine's own figures for this quotation. Null for an owner-typed price and for any
-   * record that did not keep them: no journey amount is then derived.
+   * record that did not keep them: no journey amount is then derived. Every figure has to be
+   * present; a missing one is never read as zero.
    */
   engine?: {
     outboundOneWayBeforeAccessGbp?: number | null;
@@ -81,7 +96,7 @@ export type QuoteClarityInput = {
     outboundFixedGbp?: number | null;
     returnFixedGbp?: number | null;
   } | null;
-  /** Airport access charges in the quoted total, for each journey. */
+  /** Airport access charges in the quoted total, for each journey. 0 only when the journey has none; missing means not known. */
   outboundAirportAccessGbp?: number | null;
   returnAirportAccessGbp?: number | null;
   /** Other fees in the quoted total that belong to one journey (Meet & Greet). Not part of the meter comparison. */
@@ -93,14 +108,26 @@ export type QuoteClarityInput = {
   displayedReturnSavingGbp?: number | null;
   /** Journey amounts the owner typed beside an owner-priced total. */
   ownerEnteredLegs?: { outboundGbp?: number | string | null; returnGbp?: number | string | null } | null;
-  /** The passenger journey by road, from the quotation's own route. The return uses `returnRoute`, or the same route. */
+  /** The outbound passenger journey by road, from the quotation's own route. */
   route?: { distanceKm?: number | null; durationMinutes?: number | null } | null;
+  /** The return journey's own route. The outbound route is never assumed for it. */
   returnRoute?: { distanceKm?: number | null; durationMinutes?: number | null } | null;
+  /**
+   * True only when the return is the same two places in reverse AND the quotation priced it on the
+   * same road distance, so the outbound route is the verified route back. Without it, and without
+   * `returnRoute`, the return has no route and the quotation gets no estimate.
+   */
+  returnIsOutboundReversed?: boolean;
+  /**
+   * Charges a metered taxi would pass on at cost for each journey, each checked against its
+   * published source. None by default: our own tolls and airport allowance is never used for this.
+   */
+  verifiedMeterCharges?: { outbound?: NiMeterVerifiedCharge | null; return?: NiMeterVerifiedCharge | null } | null;
   /** No owner-approved price exists yet: no price and no comparison are shown. */
   requestOnly?: boolean | null;
   meter?: Omit<NiMeterOptions, "executive" | "requestOnly">;
-  /** See QuoteValueMessageInput.comparisonWhenFixedAbove. Default: leave the comparison out. */
-  comparisonWhenFixedAbove?: "omit" | "show";
+  /** See QuoteValueMessageInput.comparisonWhenFixedAbove. Default: show the estimate whichever is higher. */
+  comparisonWhenFixedAbove?: "show" | "omit";
   now?: Date;
 };
 
@@ -120,6 +147,8 @@ export type QuoteClarity = {
 export function buildQuoteClarity(input: QuoteClarityInput): QuoteClarity | null {
   // Request-only journeys have no price until the owner approves one: nothing is shown.
   if (input.requestOnly === true) return null;
+  // A price that is waiting for the owner, or has expired, is not restated, compared or linked.
+  if (input.status !== "bookable") return null;
   const total = Number(input.fixedTotalGbp);
   if (!Number.isFinite(total) || !(total > 0)) return null;
 
@@ -162,12 +191,15 @@ export function buildQuoteClarity(input: QuoteClarityInput): QuoteClarity | null
     airportCode: benefits.dropoffAirport ?? (journey.fromAirport !== true && !String(journey.dropoffAddress ?? "").trim() ? flagged : ""),
   });
 
-  const fixedOut = Number(input.engine?.outboundFixedGbp ?? 0) || 0;
-  const fixedBack = Number(input.engine?.returnFixedGbp ?? 0) || 0;
-  const accessOut = Number(input.outboundAirportAccessGbp ?? 0) || 0;
-  const accessBack = Number(input.returnAirportAccessGbp ?? 0) || 0;
+  // Our own tolls and airport charges for each journey, exactly as the quotation holds them. They say
+  // what the estimate leaves out; they are never added to it. Not known unless both parts are present.
+  const ownCharges = (fixed: number | null | undefined, access: number | null | undefined): number | null =>
+    typeof fixed === "number" && Number.isFinite(fixed) && fixed >= 0 && typeof access === "number" && Number.isFinite(access) && access >= 0
+      ? fixed + access
+      : null;
   const route = input.route ?? null;
-  const returnRoute = input.returnRoute ?? route;
+  // The outbound route is the route back only when the caller has verified that it is.
+  const returnRoute = input.returnRoute ?? (input.returnIsOutboundReversed === true ? route : null);
   const meterLegs: NiMeterLegInput[] = [
     {
       leg: returnJourney ? "outbound" : "single",
@@ -179,7 +211,8 @@ export function buildQuoteClarity(input: QuoteClarityInput): QuoteClarity | null
       destination: dropoffEnd,
       airportCollection: Boolean(benefits.pickupAirport),
       passengers: journey.passengers,
-      likeForLikeChargesGbp: fixedOut + accessOut,
+      chargesInOurQuoteGbp: ownCharges(input.engine?.outboundFixedGbp, input.outboundAirportAccessGbp),
+      verifiedMeterCharge: input.verifiedMeterCharges?.outbound ?? null,
     },
     ...(returnJourney
       ? [{
@@ -192,14 +225,16 @@ export function buildQuoteClarity(input: QuoteClarityInput): QuoteClarity | null
           destination: pickupEnd,
           airportCollection: Boolean(benefits.dropoffAirport),
           passengers: journey.passengers,
-          likeForLikeChargesGbp: fixedBack + accessBack,
+          chargesInOurQuoteGbp: ownCharges(input.engine?.returnFixedGbp, input.returnAirportAccessGbp),
+          verifiedMeterCharge: input.verifiedMeterCharges?.return ?? null,
         }]
       : []),
   ];
   const comparison = buildNiMeterComparison({
     legs: meterLegs,
     fixedTotalGbp: total,
-    options: { ...(input.meter ?? {}), executive: isExecutiveVehicle(journey.vehicleType) },
+    // The labelled bank-holiday illustration is part of the comparison unless a caller turns it off (owner, 29 Dec 2026).
+    options: { includeRate3Illustration: true, ...(input.meter ?? {}), executive: isExecutiveVehicle(journey.vehicleType) },
   });
   const usable = comparison.legs.some((leg) => leg.ok) ? comparison : null;
 
@@ -212,6 +247,7 @@ export function buildQuoteClarity(input: QuoteClarityInput): QuoteClarity | null
     comparison: usable,
     benefits,
     hoursUntilPickup: hoursUntilQuotedPickup(journey, now),
+    bookingLinkAvailable: input.bookingLinkAvailable === true,
     comparisonWhenFixedAbove: input.comparisonWhenFixedAbove,
   });
 
