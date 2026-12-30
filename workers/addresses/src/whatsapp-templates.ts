@@ -88,7 +88,7 @@ const SITE = "https://www.myairporttaxini.co.uk";
  * approves the branded one.
  */
 export const WHATSAPP_BRAND_HEADER_URL = `${SITE}/whatsapp/header.jpg`;
-export type WhatsAppTemplateId = WhatsAppTemplateName | `${WhatsAppTemplateName}_v2` | typeof REVIEW_REQUEST_NO_TITLE_TEMPLATE;
+export type WhatsAppTemplateId = WhatsAppTemplateName | `${WhatsAppTemplateName}_v2` | typeof REVIEW_REQUEST_NO_TITLE_TEMPLATE | typeof QUOTE_OFFER_TEMPLATE;
 
 /**
  * Google review request without Meta's automatic changes (owner request, 21 Dec 2026).
@@ -169,6 +169,28 @@ type TemplateDefinition = {
   /** Meta's automatic creative changes (Marketing templates): sent with the submission when set. */
   degrees_of_freedom_spec?: Record<string, unknown>;
 };
+
+/**
+ * The website's 10% offer (#1407). Meta classes any message with a discount in it as marketing, so it has a message
+ * of its own and never borrows mat_web_quote_link, which is approved as utility. Kept out of the bulk definitions:
+ * nothing here submits it. Until Meta approves it the offer goes by email only.
+ */
+export const QUOTE_OFFER_TEMPLATE = "mat_quote_offer" as const;
+const QUOTE_OFFER_TEXT =
+  "Hi, here is the quote you asked us to send, with 10% off your vehicle fare.\n\n" +
+  "{{1}} on {{2}}: {{3}} instead of {{4}}, saving {{5}}.\n\n" +
+  "Offer valid until {{6}} (UK time). Tap the button below to check your details and book. Nothing is booked yet.";
+export function quoteOfferTemplateDefinition(): TemplateDefinition {
+  return {
+    name: QUOTE_OFFER_TEMPLATE,
+    category: "MARKETING",
+    components: [
+      { type: "BODY", text: QUOTE_OFFER_TEXT, example: { body_text: [["Newry to Dublin Airport", "Fri 15 Jan at 12:00", "£188.50", "£209", "£20.50", "Wednesday 30 December, 10:30am"]] } },
+      { type: "BUTTONS", buttons: [{ type: "URL", text: "Book now", url: `${SITE}/quote/?t={{1}}`, example: [`${SITE}/quote/?t=abc123`] }] },
+    ],
+    degrees_of_freedom_spec: NO_AUTOMATIC_CHANGES,
+  };
+}
 
 /** Exactly what would be submitted for mat_review_request_v3: the branded v2 copy, no automatic changes. */
 export function reviewRequestNoTitleDefinition(reviewUrl: string = DEFAULT_GOOGLE_REVIEW_URL, provider: WhatsAppProvider = "meta"): TemplateDefinition {
@@ -1510,6 +1532,44 @@ export function sendWebQuoteLinkWhatsApp(
       fetchImpl,
     ),
   );
+}
+
+/** Can the 10% offer go by WhatsApp? Only once Meta has approved its own message, and never while that switch is off. */
+export async function quoteOfferWhatsAppReady(env: WhatsAppTemplateEnv, fetchImpl: typeof fetch = fetch): Promise<boolean> {
+  try {
+    return (
+      Boolean(env.TRACKING_STORE && resolveWhatsAppProvider(env)) &&
+      (await templateApproved(env, QUOTE_OFFER_TEMPLATE, fetchImpl)) &&
+      (await centreSendDecision(env, "mat_web_quote_link", false)).allowed
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** The 10% offer the customer has just asked for, sent once to the number they typed. */
+export function sendQuoteOfferWhatsApp(
+  env: WhatsAppTemplateEnv,
+  input: { savedQuoteToken: string; mobile: string; journeyLabel: string; whenLabel: string; priceLabel: string; originalLabel: string; savingLabel: string; untilLabel: string },
+  fetchImpl: typeof fetch = fetch,
+): Promise<TemplateSendResult> {
+  return safely(async () => {
+    const store = env.TRACKING_STORE;
+    if (!store) return { sent: false, reason: "no_store" };
+    const to = whatsAppRecipient(input.mobile);
+    if (!to) return { sent: false, reason: "no_mobile" };
+    if (!(await quoteOfferWhatsAppReady(env, fetchImpl))) return { sent: false, reason: "disabled_or_not_approved" };
+    const markerKey = `whatsapp:tpl:${QUOTE_OFFER_TEMPLATE}:${input.savedQuoteToken}`;
+    if (await store.get(markerKey)) return { sent: false, reason: "already_sent" };
+    const words = [templateParam(input.journeyLabel, 200), ...[input.whenLabel, input.priceLabel, input.originalLabel, input.savingLabel, input.untilLabel].map((text) => templateParam(text, 60))];
+    const result = await postWhatsAppMessage(env, to, buildTemplatePayload(QUOTE_OFFER_TEMPLATE, words, input.savedQuoteToken), fetchImpl);
+    console.log(JSON.stringify({ event: result.sent ? "whatsapp_template_sent" : "whatsapp_template_failed", template: QUOTE_OFFER_TEMPLATE, phoneSuffix: to.slice(-4), ...(result.sent ? {} : { error: result.error }) }));
+    if (!result.sent) return { sent: false, reason: "send_failed", error: result.error };
+    await store.put(markerKey, new Date().toISOString(), { expirationTtl: SENT_MARKER_TTL_SECONDS });
+    // In the chat too, so the assistant knows what the customer was sent.
+    await appendWhatsAppChat(store, to, { from: "assistant", text: `${QUOTE_OFFER_TEXT.replace(/\{\{(\d+)\}\}/g, (_, n) => words[Number(n) - 1] ?? "")}\n\n[Button: Book now]` });
+    return { sent: true, messageId: result.messageId };
+  });
 }
 
 /**

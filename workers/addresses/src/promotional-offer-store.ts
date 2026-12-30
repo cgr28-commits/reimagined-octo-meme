@@ -45,6 +45,9 @@ export type PromotionalOfferClaim = {
   source: "website" | "whatsapp";
   channel: "email" | "whatsapp";
   journeyKey: string;
+  /** The same journey by position, when both ends have one. */
+  placeKey: string | null;
+  pickupDate: string;
   contactHash: string;
   amounts: PromotionalOfferAmounts;
   expiresAt: string;
@@ -52,22 +55,22 @@ export type PromotionalOfferClaim = {
 
 /**
  * Reserve the one offer this journey may have. Refused when the journey has had one from either
- * channel (ended or not), or when the same contact still has another waiting.
+ * channel (ended or not), or when the same contact had one in the last 24 hours or for the same day.
  */
 export async function claimPromotionalOffer(db: PromoDb, claim: PromotionalOfferClaim, now: Date): Promise<"claimed" | "journey_used" | "contact_busy"> {
   const at = now.toISOString();
   try {
     const result = await db
       .prepare(
-        "INSERT INTO promotional_offers (id, source, channel, journey_key, contact_hash, percent, original_pence, saving_pence, total_pence, issued_at, expires_at) " +
-          "SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (" +
-          "SELECT 1 FROM promotional_offers WHERE contact_hash = ? AND journey_key <> ? AND status IN ('issued', 'checkout') AND expires_at > ?)",
+        "INSERT INTO promotional_offers (id, source, channel, journey_key, place_key, pickup_date, contact_hash, percent, original_pence, saving_pence, total_pence, issued_at, expires_at) " +
+          "SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (" +
+          "SELECT 1 FROM promotional_offers WHERE contact_hash = ? AND journey_key <> ? AND status <> 'withdrawn' AND (pickup_date = ? OR issued_at > ?))",
       )
       .bind(
-        claim.id, claim.source, claim.channel, claim.journeyKey, claim.contactHash,
+        claim.id, claim.source, claim.channel, claim.journeyKey, claim.placeKey, claim.pickupDate, claim.contactHash,
         claim.amounts.percent, claim.amounts.originalPence, claim.amounts.savingPence, claim.amounts.totalPence,
         at, claim.expiresAt,
-        claim.contactHash, claim.journeyKey, at,
+        claim.contactHash, claim.journeyKey, claim.pickupDate, new Date(now.getTime() - 86_400_000).toISOString(),
       )
       .run();
     return changes(result) === 1 ? "claimed" : "contact_busy";
@@ -157,14 +160,14 @@ export async function promotionalOfferStats(db: PromoDb, now: Date): Promise<Pro
   return { issued: n("issued"), delivered: n("delivered"), booked: n("booked"), waiting: n("waiting"), savingGbp: n("saving") / 100, revenueGbp: n("revenue") / 100 };
 }
 
-/** Hourly: withdrawn rows go after a day, unused offers after 90 days, and a used one loses its hashes after a year. */
+/** Hourly: withdrawn rows go after a day, unused offers 90 days after they end and once the journey's day has passed (so waiting never earns a second), and a used one loses its hashes after a year. */
 export async function runPromotionalOfferRetention(db: PromoDb, now: Date): Promise<void> {
   const ago = (days: number) => new Date(now.getTime() - days * 86_400_000).toISOString();
   await db.prepare("DELETE FROM promotional_offers WHERE status = 'withdrawn' AND issued_at < ?").bind(ago(1)).run();
   // Never one whose payment page or request may still be open.
-  await db.prepare("DELETE FROM promotional_offers WHERE status = 'issued' AND expires_at < ?").bind(ago(90)).run();
+  await db.prepare("DELETE FROM promotional_offers WHERE status = 'issued' AND expires_at < ? AND pickup_date < ?").bind(ago(90), ago(1).slice(0, 10)).run();
   await db
-    .prepare("UPDATE promotional_offers SET contact_hash = '', journey_key = 'past:' || id WHERE status = 'redeemed' AND redeemed_at < ? AND contact_hash <> ''")
+    .prepare("UPDATE promotional_offers SET contact_hash = '', journey_key = 'past:' || id, place_key = NULL WHERE status = 'redeemed' AND redeemed_at < ? AND contact_hash <> ''")
     .bind(ago(365))
     .run();
 }

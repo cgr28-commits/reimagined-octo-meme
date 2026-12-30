@@ -3,6 +3,9 @@
 -- Apply once, before the owner turns the offer on:
 --   npx wrangler d1 migrations apply matni-drivers --remote
 -- Until it is applied the offer is simply off: quotes, saved quotes and payments are unaffected.
+-- To undo (switch the offer off first, and wait 30 minutes for any open offer to end):
+--   DROP TABLE promotional_offers; DROP TABLE promotional_offer_settings;
+-- Paid bookings keep their own note of the offer, so nothing about a booking is lost.
 
 CREATE TABLE IF NOT EXISTS promotional_offer_settings (
   id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -15,7 +18,10 @@ CREATE TABLE IF NOT EXISTS promotional_offers (
   id TEXT PRIMARY KEY,
   source TEXT NOT NULL CHECK (source IN ('website', 'whatsapp')),
   channel TEXT NOT NULL CHECK (channel IN ('email', 'whatsapp')),
+  -- Both ends and the day, by postcode; and again by position, so another spelling is the same journey.
   journey_key TEXT NOT NULL,
+  place_key TEXT,
+  pickup_date TEXT NOT NULL,
   contact_hash TEXT NOT NULL,
   percent INTEGER NOT NULL CHECK (percent BETWEEN 1 AND 10),
   original_pence INTEGER NOT NULL,
@@ -38,5 +44,7 @@ CREATE TABLE IF NOT EXISTS promotional_offers (
 -- One promotional offer per journey, from either channel, however many requests arrive at once.
 CREATE UNIQUE INDEX IF NOT EXISTS promotional_offers_one_per_journey
   ON promotional_offers (journey_key) WHERE status <> 'withdrawn';
-CREATE INDEX IF NOT EXISTS promotional_offers_contact ON promotional_offers (contact_hash, expires_at);
+CREATE UNIQUE INDEX IF NOT EXISTS promotional_offers_one_per_place
+  ON promotional_offers (place_key) WHERE status <> 'withdrawn' AND place_key IS NOT NULL;
+CREATE INDEX IF NOT EXISTS promotional_offers_contact ON promotional_offers (contact_hash, issued_at);
 CREATE INDEX IF NOT EXISTS promotional_offers_issued ON promotional_offers (issued_at);

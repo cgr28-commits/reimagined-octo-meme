@@ -8,7 +8,7 @@ import { OWNER_PANEL_CHECKING, OWNER_PANEL_SAVE_UNKNOWN, type OwnerPanelSave } f
 import { fetchSavedQuoteOffer, sameSavedQuoteOfferChoices, savedQuoteOfferChoices, saveSavedQuoteOffer, type SavedQuoteOfferReport } from "@/lib/saved-quote-offer-api";
 import { formatOfferPence, promotionalOfferAmounts, readPromotionalOfferChoices, type PromotionalOfferChoices } from "../../shared/promotional-offer";
 
-/** A made-up Lisburn to Dublin Airport fare: £205 for the vehicle and £4 airport charges. */
+/** A made-up Newry to Dublin Airport fare: £205 for the vehicle and £4 airport charges. */
 const EXAMPLE = promotionalOfferAmounts(209, 205)!;
 const money = (gbp: number) => `£${gbp.toLocaleString("en-GB", { minimumFractionDigits: gbp % 1 ? 2 : 0, maximumFractionDigits: 2 })}`;
 
@@ -85,7 +85,7 @@ export default function OwnerSavedQuoteOffer({ ownerKey }: { ownerKey: string })
       <div>
         <h3 className="text-base font-semibold text-white">10% website offer</h3>
         <p className="mt-1 text-sm text-white/75">
-          On the quote screen, beside the price: “Save 10% — send me my quote”. The customer picks email or WhatsApp, gets one message with a Book now button, and can carry straight on at the lower price.
+          On the quote screen, beside the price: “Save 10% — send me my quote”. The customer asks for the quote, gets one message with a Book now button, and can carry straight on at the lower price.
         </p>
       </div>
       {!report && reading ? <p role="status" className="text-sm text-white/80">Loading your settings…</p> : null}
@@ -121,12 +121,19 @@ export default function OwnerSavedQuoteOffer({ ownerKey }: { ownerKey: string })
           {formatOfferPence(EXAMPLE.originalPence)} quote, of which {formatOfferPence(EXAMPLE.vehicleFarePence)} is the vehicle. 10% off the vehicle is {formatOfferPence(EXAMPLE.savingPence)}, so the customer pays <strong>{formatOfferPence(EXAMPLE.totalPence)}</strong>.
         </p>
       </div>
+      {report ? (
+        <p data-offer-whatsapp={report.whatsappReady ? "ready" : "waiting"} className="rounded-lg border border-white/20 p-3 text-sm text-white">
+          {report.whatsappReady
+            ? "WhatsApp: ready. Customers can choose email or WhatsApp."
+            : "WhatsApp: not available yet. WhatsApp has to approve a marketing message for this offer first, so it goes by email only."}
+        </p>
+      ) : null}
       <ul className="list-disc space-y-1 pl-5 text-sm text-white/80">
         <li>Only one-way Saloon and Estate prices that can be booked straight away.</li>
         <li>Never on returns, Business Class, 7-seaters, events, Smart Journey or any other reduced price.</li>
-        <li>Belfast ⇄ Dublin journeys are left out until they have their own switch.</li>
-        <li>Every date, holidays included, at your holiday prices.</li>
-        <li>One offer per journey. Airport charges and tolls are never reduced, and it never goes under your minimum fares.</li>
+        <li>Greater Belfast ⇄ Dublin journeys are left out until they have their own switch.</li>
+        <li>Not on the dates your promo codes exclude, except New Year’s Eve and New Year’s Day, which are included at your holiday prices.</li>
+        <li>One offer per journey, and one per customer in 24 hours. Airport charges and tolls are never reduced, and it never goes under your minimum fares.</li>
       </ul>
 
       <div className="flex flex-wrap items-center gap-3">

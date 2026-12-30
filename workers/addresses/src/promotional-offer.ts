@@ -17,6 +17,7 @@ import {
   OFFER_CONTACT_MESSAGE,
   OFFER_ENDED_MESSAGE,
   OFFER_IN_USE_MESSAGE,
+  OFFER_NO_WHATSAPP_MESSAGE,
   OFFER_PRICE_CHANGED_MESSAGE,
   OFFER_UNAVAILABLE_MESSAGE,
   promotionalOfferExpiresAt,
@@ -32,7 +33,8 @@ import { buildQuickQuoteCustomerUrl, formatQuickQuoteAmount, generateQuickQuoteI
 import type { SavedQuoteJourneySnapshot, SavedQuotePromotionalOffer } from "../shared/saved-quote";
 import { matchServedAirportCode } from "../shared/served-airports";
 import { fareExplanationEligibility } from "./fare-explanation-eligibility";
-import { promoDb, sha256Hex, type PromoDb, type PromoEnv } from "./promo-store";
+import { promoExcludedRanges } from "../shared/promo-code";
+import { getPromoSettings, promoDb, sha256Hex, type PromoDb, type PromoEnv } from "./promo-store";
 import {
   attachPromotionalOffer,
   claimPromotionalOffer,
@@ -48,7 +50,7 @@ import {
 } from "./promotional-offer-store";
 import { getQuickQuote, saveQuickQuote } from "./quick-quote-store";
 import { standardWebsitePayable, type WebsiteQuoteFacts } from "./website-fare-comparison";
-import { whatsAppRecipient } from "./whatsapp-templates";
+import { quoteOfferWhatsAppReady, whatsAppRecipient, type WhatsAppTemplateEnv } from "./whatsapp-templates";
 
 type OfferEnv = PromoEnv & { TRACKING_STORE?: KVNamespace; SITE_ORIGIN?: string };
 
@@ -57,6 +59,11 @@ export function offerFareFloorGbp(pricing: OwnerPricingSettings, vehicleType: st
   const saloon = pricing.saloonFormula?.enabled ? pricing.saloonFormula.minimumFareGbp : pricing.saloon.minimumFareGbp;
   const general = saloon + (/estate/i.test(vehicleType) ? pricing.estate.upliftGbp : 0);
   return Math.max(general, applyBfsMinimumFare(0, vehicleType, airportCodes, pricing));
+}
+
+/** The database, and only with the key that keeps contacts and journeys unreadable in it. Without that there is no offer. */
+function offerDb(env: OfferEnv): PromoDb | null {
+  return secretOf(env) ? promoDb(env) : null;
 }
 
 /** For the quote page, beside an ordinary price the server has just routed and signed. Null on any doubt. */
@@ -68,7 +75,7 @@ export async function websiteQuoteOffer(
     now?: Date;
   },
 ): Promise<WebsiteQuoteOffer | null> {
-  const db = promoDb(env);
+  const db = offerDb(env);
   if (!db) return null;
   try {
     const { quote, journey, airports, pricing, ends } = facts;
@@ -84,6 +91,7 @@ export async function websiteQuoteOffer(
         alreadyDiscounted: breakdown.totalPromotionalSavingGbp > 0,
         heldAtMinimum: quote.preserveBfsMinimumPence === true,
         pickupDate: journey.outboundDate,
+        excludedDates: promoExcludedRanges(await getPromoSettings(db)),
         pickup: { label: journey.pickupAddress, airportCode: airports.pickupAirportCode ?? (airports.fromAirport ? airports.airportCode : null), ...ends.pickup },
         dropoff: { label: journey.dropoffAddress, airportCode: airports.dropoffAirportCode ?? (airports.fromAirport ? null : airports.airportCode), ...ends.dropoff },
         totalGbp: breakdown.finalAmountPayableGbp,
@@ -99,7 +107,7 @@ export async function websiteQuoteOffer(
       now, minutes: settings.minutes, fullPriceUntil: new Date(now.getTime() + 86_400_000).toISOString(),
       pickupDate: journey.outboundDate, pickupTime: journey.outboundTime, noticeHours: facts.noticeHours,
     })) return null;
-    return { ...offer.amounts, minutes: settings.minutes };
+    return { ...offer.amounts, minutes: settings.minutes, whatsapp: await quoteOfferWhatsAppReady(env as WhatsAppTemplateEnv) };
   } catch (error) {
     // Before migration 0010, or while the database can't be read, there is no offer.
     console.warn("[promotional-offer] not shown", error instanceof Error ? error.message : error);
@@ -119,10 +127,17 @@ function endKey(label: string): string {
  * The same journey, whichever channel asked and however the address was written: both ends and the
  * day. Not the time, vehicle or passengers, so changing one of those never earns a second offer.
  */
-export function promotionalOfferJourneyKey(input: { pickup: string; dropoff: string; date: string }, secret = ""): Promise<string> {
+export function promotionalOfferJourneyKey(input: { pickup: string; dropoff: string; date: string }, secret: string): Promise<string> {
   return sha256Hex(`offer-journey:${secret}:${endKey(input.pickup)}>${endKey(input.dropoff)}@${input.date.trim()}`);
 }
-export async function promotionalOfferContactHash(channel: "email" | "whatsapp", contact: string, secret = ""): Promise<string> {
+type Position = { label: string; lat?: number | null; lng?: number | null };
+/** The same journey by position (to about 100 metres), for an address written without its postcode. Null when an end has none. */
+export async function promotionalOfferPlaceKey(input: { pickup: Position; dropoff: Position; date: string }, secret: string): Promise<string | null> {
+  const at = (end: Position) => matchServedAirportCode(end.label) ?? (typeof end.lat === "number" && typeof end.lng === "number" ? `${end.lat.toFixed(3)},${end.lng.toFixed(3)}` : null);
+  const from = at(input.pickup), to = at(input.dropoff);
+  return from && to ? sha256Hex(`offer-place:${secret}:${from}>${to}@${input.date.trim()}`) : null;
+}
+export async function promotionalOfferContactHash(channel: "email" | "whatsapp", contact: string, secret: string): Promise<string> {
   const value = channel === "email" ? canonicalPromoEmail(contact) : whatsAppRecipient(contact);
   return value ? sha256Hex(`offer-contact:${secret}:${channel}:${value}`) : "";
 }
@@ -137,11 +152,13 @@ export type OfferIssueRefusal = { ok: false; status: number; code: "offer_unavai
 const refuse = (code: OfferIssueRefusal["code"], message: string, reason: string, status = 409): OfferIssueRefusal => ({ ok: false, status, code, message, reason });
 
 /** Is the switch on? Asked before anything is priced or stored, so a stale page costs nothing. */
-export async function websiteOfferOpen(env: OfferEnv): Promise<true | OfferIssueRefusal> {
-  const db = promoDb(env);
+export async function websiteOfferOpen(env: OfferEnv, channel: "email" | "whatsapp"): Promise<true | OfferIssueRefusal> {
+  const db = offerDb(env);
   if (!db) return refuse("offer_unavailable", OFFER_UNAVAILABLE_MESSAGE, "no_database");
   try {
-    return (await readPromotionalOfferSettings(db)).website === "on" ? true : refuse("offer_unavailable", OFFER_UNAVAILABLE_MESSAGE, "switched_off");
+    if ((await readPromotionalOfferSettings(db)).website !== "on") return refuse("offer_unavailable", OFFER_UNAVAILABLE_MESSAGE, "switched_off");
+    if (channel === "whatsapp" && !(await quoteOfferWhatsAppReady(env as WhatsAppTemplateEnv))) return refuse("offer_unavailable", OFFER_NO_WHATSAPP_MESSAGE, "no_approved_message");
+    return true;
   } catch (error) {
     // Before migration 0010 the offer doesn't exist yet, which is simply "off".
     if (/no such table/i.test(error instanceof Error ? error.message : "")) return refuse("offer_unavailable", OFFER_UNAVAILABLE_MESSAGE, "not_set_up");
@@ -171,7 +188,7 @@ export async function issueWebsiteOffer(
     now: Date;
   },
 ): Promise<{ ok: true; offer: IssuedWebsiteOffer } | OfferIssueRefusal> {
-  const db = promoDb(env);
+  const db = offerDb(env);
   if (!db) return refuse("offer_unavailable", OFFER_UNAVAILABLE_MESSAGE, "no_database");
   try {
     const settings = await readPromotionalOfferSettings(db);
@@ -188,6 +205,7 @@ export async function issueWebsiteOffer(
         alreadyDiscounted: (full.discountType ?? "none") !== "none" || full.emptyRun != null || full.createdByOwner === true || full.pricingSource !== "website-pricing-engine",
         heldAtMinimum: input.heldAtMinimum,
         pickupDate: full.journey.outboundDate,
+        excludedDates: promoExcludedRanges(await getPromoSettings(db)),
         pickup: { label: full.journey.pickupAddress, airportCode: fromAirport ? full.journey.airportCode : null, lat: journey.pickupLat, lng: journey.pickupLng },
         dropoff: { label: full.journey.dropoffAddress, airportCode: fromAirport ? null : full.journey.airportCode, lat: journey.dropoffLat, lng: journey.dropoffLng },
         totalGbp: input.totalGbp,
@@ -221,6 +239,12 @@ export async function issueWebsiteOffer(
       {
         id: claimId, source: "website", channel: input.channel, contactHash, amounts, expiresAt,
         journeyKey: await promotionalOfferJourneyKey({ pickup: full.journey.pickupAddress, dropoff: full.journey.dropoffAddress, date: full.journey.outboundDate }, secret),
+        placeKey: await promotionalOfferPlaceKey({
+          pickup: { label: full.journey.pickupAddress, lat: journey.pickupLat, lng: journey.pickupLng },
+          dropoff: { label: full.journey.dropoffAddress, lat: journey.dropoffLat, lng: journey.dropoffLng },
+          date: full.journey.outboundDate,
+        }, secret),
+        pickupDate: full.journey.outboundDate.trim(),
       },
       now,
     );
@@ -299,7 +323,7 @@ export async function checkOfferForPayment(
 ): Promise<{ ok: true } | Refused> {
   const offer = record.promotionalOffer;
   if (!offer) return { ok: true };
-  const db = promoDb(env);
+  const db = offerDb(env);
   if (!db) return stop(OFFER_CHECK_FAILED_MESSAGE, "offer_check_failed", 503);
   try {
     const claim = await promotionalOfferContact(db, offer.claimId);
@@ -395,6 +419,7 @@ export async function handleOwnerPromotionalOffer(request: Request, env: OfferEn
   const db = promoDb(env);
   const notReady = () => Response.json({ error: "The offer isn't set up on the server yet (database step 0010)." }, { status: 503, headers });
   if (!db) return notReady();
+  if (!secretOf(env)) return Response.json({ error: "The offer isn't set up on the server yet (PROMO_HASH_SECRET, which keeps customers' details unreadable)." }, { status: 503, headers });
   const now = new Date(Date.now());
   try {
     if (request.method === "POST") {
@@ -404,8 +429,8 @@ export async function handleOwnerPromotionalOffer(request: Request, env: OfferEn
       return Response.json({ ok: true, settings: await savePromotionalOfferSettings(db, choices, now) }, { headers });
     }
     if (request.method !== "GET") return Response.json({ error: "Method not allowed" }, { status: 405, headers });
-    const [settings, stats] = await Promise.all([readPromotionalOfferSettings(db), promotionalOfferStats(db, now)]);
-    return Response.json({ settings, stats }, { headers });
+    const [settings, stats, whatsappReady] = await Promise.all([readPromotionalOfferSettings(db), promotionalOfferStats(db, now), quoteOfferWhatsAppReady(env as WhatsAppTemplateEnv)]);
+    return Response.json({ settings, stats, whatsappReady }, { headers });
   } catch (error) {
     if (/no such table/i.test(error instanceof Error ? error.message : String(error))) return notReady();
     return Response.json({ error: "The saved settings could not be reached. Check them before trying again." }, { status: 503, headers });

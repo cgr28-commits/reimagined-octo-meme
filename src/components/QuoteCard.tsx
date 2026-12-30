@@ -9652,7 +9652,7 @@ function QuoteCard({
   /** The offer that can be claimed for the price on screen, or null. Never again for a journey already claimed here. */
   function openQuoteOffer() {
     const offer = currentServerFareParts?.savedQuoteOffer;
-    if (!offer || !saveQuoteSettings.enabled || !(saveQuoteSettings.emailEnabled || saveQuoteSettings.whatsappEnabled)) return null;
+    if (!offer || !saveQuoteSettings.enabled || !(saveQuoteSettings.emailEnabled || (saveQuoteSettings.whatsappEnabled && offer.whatsapp))) return null;
     if (claimedOffer?.journeyKey === offerJourneyKey() || bookingMeetGreetActive || childSeats > 0) return null;
     const total = ordinaryPriceOnScreen(offer);
     return total != null && Math.round(total * 100) === offer.originalPence ? offer : null;

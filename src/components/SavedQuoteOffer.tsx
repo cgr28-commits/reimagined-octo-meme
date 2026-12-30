@@ -73,7 +73,8 @@ export function SavedQuoteOfferDialog({ offer, settings, buildPayload, onClose, 
   onClaimed: (claimed: ClaimedQuoteOffer, contact: { email?: string; mobile?: string }) => void;
 }) {
   const id = useId();
-  const both = settings.emailEnabled && settings.whatsappEnabled;
+  const both = settings.emailEnabled && settings.whatsappEnabled && offer.whatsapp;
+  // By WhatsApp only once it has approved a message for this offer.
   const [channel, setChannel] = useState<"email" | "whatsapp">(settings.emailEnabled ? "email" : "whatsapp");
   const [contact, setContact] = useState({ email: "", whatsapp: "" });
   const [busy, setBusy] = useState(false);

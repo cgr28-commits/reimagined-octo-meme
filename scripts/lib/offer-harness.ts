@@ -7,7 +7,8 @@
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import type { PromotionalOfferChoices } from "../../shared/promotional-offer";
-import type { PromoDb } from "../../workers/addresses/src/promo-store";
+import { DEFAULT_PROMO_SETTINGS, type PromoSettings } from "../../shared/promo-code";
+import { savePromoSettings, type PromoDb } from "../../workers/addresses/src/promo-store";
 import { savePromotionalOfferSettings } from "../../workers/addresses/src/promotional-offer-store";
 import { isolatedShortNoticeCoordinator } from "../fixtures/payment-coordinator";
 import { channelEnv, installOutsideStandIns } from "./fare-explanation-harness";
@@ -36,7 +37,7 @@ class ClockDate extends RealDate {
 
 export type Sent = { to: string; subject: string; text: string; html: string };
 export const emails: Sent[] = [];
-export const whatsApps: { to: string; params: string[]; button: string }[] = [];
+export const whatsApps: { to: string; template: string; params: string[]; button: string }[] = [];
 export const checkouts: { id: string; amount: number; reference: string }[] = [];
 /** Next answers: a status refuses, "network" gives no answer. Empty: accepted. */
 export const emailAnswers: Array<number | "network"> = [];
@@ -65,14 +66,14 @@ export function installOfferStandIns(): void {
       return Response.json({ id: `email-${emails.length}` });
     }
     if (url.includes("/v1/configs/templates")) {
-      return Response.json({ waba_templates: [{ name: "mat_web_quote_link", status: "approved", language: "en_GB" }] });
+      return Response.json({ waba_templates: [{ name: "mat_web_quote_link", status: "approved", language: "en_GB" }, { name: "mat_quote_offer", status: whatsAppOffer.status, language: "en_GB" }] });
     }
     if (url.endsWith("/messages")) {
       const refused = answer(whatsAppAnswers);
       if (refused) return refused;
-      const body = JSON.parse(await text()) as { to: string; template: { components: { type: string; parameters: { text?: string }[] }[] } };
+      const body = JSON.parse(await text()) as { to: string; template: { name: string; components: { type: string; parameters: { text?: string }[] }[] } };
       const part = (type: string) => body.template.components.find((c) => c.type === type)?.parameters.map((p) => String(p.text)) ?? [];
-      whatsApps.push({ to: body.to, params: part("body"), button: part("button")[0] ?? "" });
+      whatsApps.push({ to: body.to, template: body.template.name, params: part("body"), button: part("button")[0] ?? "" });
       return Response.json({ messages: [{ id: `wamid.${whatsApps.length}` }] });
     }
     if (url.includes("api.sumup.com") && method === "POST") {
@@ -93,21 +94,27 @@ export function installOfferStandIns(): void {
   }) as typeof fetch;
 }
 export const paidIds = new Set<string>();
+/** What WhatsApp says about the offer's own message. */
+export const whatsAppOffer = { status: "approved" };
+/** The owner's promotion dates to avoid, in the tests: one Christmas, and no end date. */
+export const CHRISTMAS = { from: "2027-12-14", to: "2028-01-05", label: "Christmas & New Year" };
 
 export const OWNER_KEY = "test-owner-key";
 export const ON: PromotionalOfferChoices = { website: "on", minutes: 30, minimumVehicleFareGbp: 0 };
 
-export async function offerEnv(settings: Partial<PromotionalOfferChoices> | null = {}, options: { migrated?: boolean } = {}) {
+export async function offerEnv(settings: Partial<PromotionalOfferChoices> | null = {}, options: { migrated?: boolean; promoSettings?: PromoSettings; secret?: string } = {}) {
   const sqlite = new DatabaseSync(":memory:");
   if (options.migrated !== false) sqlite.exec(readFileSync("workers/addresses/migrations/driver-db/0010_promotional_offers.sql", "utf8"));
+  sqlite.exec(readFileSync("workers/addresses/migrations/driver-db/0005_promo_codes.sql", "utf8"));
   const db = d1(sqlite);
+  await savePromoSettings(db, options.promoSettings ?? { ...DEFAULT_PROMO_SETTINGS, blackoutDates: [CHRISTMAS], journeyBefore: null }, new Date());
   if (settings) await savePromotionalOfferSettings(db, { ...ON, ...settings }, new Date());
   const env = {
     ...(await channelEnv({}, { driveCharge: true, liveHolidays: true })),
     DRIVER_DB: db,
     SHORT_NOTICE_DECISION_COORDINATOR: isolatedShortNoticeCoordinator(),
     QUOTE_RECEIPT_SECRET: "test-only-quote-receipt-secret",
-    PROMO_HASH_SECRET: "test-only-pepper",
+    PROMO_HASH_SECRET: options.secret ?? "test-only-pepper",
     OWNER_ACCESS_KEY: OWNER_KEY,
     WHATSAPP_PROVIDER: "360dialog",
     RESEND_API_KEY: "test-email",

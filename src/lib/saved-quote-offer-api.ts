@@ -12,7 +12,7 @@ import { resolveWorkerBaseUrl } from "@/lib/worker-api";
 import { readPromotionalOfferChoices, type PromotionalOfferChoices, type PromotionalOfferSettings } from "../../shared/promotional-offer";
 
 export type SavedQuoteOfferStats = { issued: number; delivered: number; booked: number; waiting: number; savingGbp: number; revenueGbp: number };
-export type SavedQuoteOfferReport = { settings: PromotionalOfferSettings; stats: SavedQuoteOfferStats };
+export type SavedQuoteOfferReport = { settings: PromotionalOfferSettings; stats: SavedQuoteOfferStats; /** WhatsApp has approved this offer's own message. */ whatsappReady: boolean };
 
 /** Joined each time: the publishing step rewrites any script constant that starts with /owner/ (owner-panel-fetch.ts). */
 const url = () => [resolveWorkerBaseUrl(), "owner", "saved-quote-offer"].join("/");
@@ -34,7 +34,7 @@ export async function fetchSavedQuoteOffer(ownerKey: string): Promise<SavedQuote
   if (!settings) throw new Error(typeof reply.payload?.error === "string" && reply.status === 503 ? reply.payload.error : ownerPanelReadProblem(reply));
   const raw = (reply.payload?.stats ?? {}) as Record<string, unknown>;
   const n = (key: string) => (typeof raw[key] === "number" && Number.isFinite(raw[key]) ? (raw[key] as number) : 0);
-  return { settings, stats: { issued: n("issued"), delivered: n("delivered"), booked: n("booked"), waiting: n("waiting"), savingGbp: n("savingGbp"), revenueGbp: n("revenueGbp") } };
+  return { settings, whatsappReady: reply.payload?.whatsappReady === true, stats: { issued: n("issued"), delivered: n("delivered"), booked: n("booked"), waiting: n("waiting"), savingGbp: n("savingGbp"), revenueGbp: n("revenueGbp") } };
 }
 
 export function saveSavedQuoteOffer(ownerKey: string, shown: PromotionalOfferSettings, choices: PromotionalOfferChoices, onChecking?: () => void): Promise<OwnerPanelSave<SavedQuoteOfferReport>> {

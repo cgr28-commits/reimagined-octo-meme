@@ -8,6 +8,7 @@
  * booking rule: the ordinary full price stays available beside the offer.
  */
 import { cityOfResolvedPoint } from "./belfast-dublin-ends";
+import { isGreaterBelfastServiceAddress } from "./ldy-service-area";
 import { isExecutiveVehicle } from "./executive-vehicle";
 import { parseLondonLocalDateTime } from "./uk-time";
 
@@ -58,23 +59,38 @@ export function readPromotionalOfferChoices(raw: unknown): PromotionalOfferChoic
 
 type End = { label: string; airportCode?: string | null; lat?: number | null; lng?: number | null };
 const BELFAST_POSTCODE = /\bBT(?:[1-9]|1[0-7])\s?\d[A-Z]{2}\b/i;
-const DUBLIN_EIRCODE = /\bD(?:0[1-9]|1[0-8]|2[024]|6W)\s?[A-Z0-9]{4}\b/i;
+/** Dublin's own Eircodes and the county's (Swords, Malahide, Dún Laoghaire and so on). */
+const DUBLIN_EIRCODE = /\b(?:D(?:0[1-9]|1[0-8]|2[024]|6W)|A9[46]|K(?:3[2-6]|45|56|67|78))\s?[A-Z0-9]{4}\b/i;
 function cityOf(end: End): "belfast" | "dublin" | null {
   const code = String(end.airportCode ?? "").toUpperCase();
   if (code === "DUB") return "dublin";
   if (code === "BFS" || code === "BHD") return "belfast";
   if (/\bdublin\b/i.test(end.label) || DUBLIN_EIRCODE.test(end.label)) return "dublin";
-  if (/\bbelfast\b/i.test(end.label) || BELFAST_POSTCODE.test(end.label)) return "belfast";
+  if (/\bbelfast\b/i.test(end.label) || BELFAST_POSTCODE.test(end.label) || isGreaterBelfastServiceAddress(end.label)) return "belfast";
   return cityOfResolvedPoint({ lat: end.lat, lng: end.lng });
 }
+/** Somewhere this server can place: a full postcode or Eircode, a served airport, or a real position. */
+const placed = (end: End) =>
+  Boolean(end.airportCode) || /\b[A-Z]{1,2}\d[A-Z\d]?\s?\d[A-Z]{2}\b/i.test(end.label) || /\b[AC-FHKNPRTV-Y]\d[0-9W]\s?[0-9AC-FHKNPRTV-Y]{4}\b/i.test(end.label) ||
+  (typeof end.lat === "number" && typeof end.lng === "number");
 /**
- * Belfast ⇄ Dublin, city or airport, either way. Read widely on purpose: these journeys have a switch
- * of their own (#1419), so any sign of the route keeps the general offer away from it. Belfast is BT1 to BT17, its two
- * airports, or a central position: a Lisburn or Bangor journey to Dublin is not one and keeps the general offer.
+ * Belfast ⇄ Dublin, city or airport, either way. Read widely on purpose: these journeys have a switch of their
+ * own (#1419), so any sign of the route keeps the general offer away from it. "Belfast" is the whole greater
+ * Belfast service area, as in the WhatsApp offer (#1398), and an end that can't be placed counts as on the route.
  */
 export function isBelfastDublinOfferRoute(pickup: End, dropoff: End): boolean {
   const a = cityOf(pickup), b = cityOf(dropoff);
-  return a !== null && b !== null && a !== b;
+  if (a !== null && b !== null) return a !== b;
+  return (a !== null && !placed(dropoff)) || (b !== null && !placed(pickup));
+}
+
+/**
+ * Dates the owner keeps out of every promotion (Promo Codes: Christmas, Easter, big concerts). New Year's Eve and
+ * New Year's Day are the two he let in for this offer (30 Dec 2026, 16:53); nothing else about them changed.
+ */
+export function promotionalOfferDateExcluded(date: string, ranges: readonly { from: string; to: string }[]): boolean {
+  if (/-(?:12-31|01-01)$/.test(date)) return false;
+  return ranges.some((range) => date >= range.from && date <= range.to);
 }
 
 export type PromotionalOfferRefusal =
@@ -83,6 +99,7 @@ export type PromotionalOfferRefusal =
   | "event"
   | "discounted"
   | "belfast_dublin"
+  | "excluded_date"
   | "fixed_minimum"
   | "below_minimum"
   | "no_time_left"
@@ -98,6 +115,8 @@ export type PromotionalOfferFacts = {
   /** The fare rests on a fixed minimum, so a reduction would go under it. */
   heldAtMinimum: boolean;
   pickupDate: string;
+  /** The owner's promotion dates to avoid. */
+  excludedDates: readonly { from: string; to: string }[];
   pickup: End;
   dropoff: End;
   /** The whole price, and the vehicle fare inside it. */
@@ -134,9 +153,9 @@ export function promotionalOfferFor(
   if (isExecutiveVehicle(facts.vehicleType) || !/saloon|estate/i.test(facts.vehicleType)) return { ok: false, reason: "vehicle" };
   if (facts.eventTransfer) return { ok: false, reason: "event" };
   if (facts.alreadyDiscounted) return { ok: false, reason: "discounted" };
-  // Every date counts, New Year's Eve and New Year's Day included (owner, 30 Dec 2026, 16:53): a holiday rate is part of
-  // the ordinary fare, not a discount. A date that can't be read is no date.
+  // A holiday rate is part of the ordinary fare, not a discount. A date that can't be read is no date.
   if (!/^\d{4}-\d{2}-\d{2}$/.test(facts.pickupDate.trim())) return { ok: false, reason: "unclear" };
+  if (promotionalOfferDateExcluded(facts.pickupDate.trim(), facts.excludedDates)) return { ok: false, reason: "excluded_date" };
   if (isBelfastDublinOfferRoute(facts.pickup, facts.dropoff)) return { ok: false, reason: "belfast_dublin" };
   if (facts.heldAtMinimum) return { ok: false, reason: "fixed_minimum" };
   const amounts = promotionalOfferAmounts(facts.totalGbp, facts.vehicleFareGbp);
@@ -198,7 +217,11 @@ export function promotionalOfferScope(amounts: Pick<PromotionalOfferAmounts, "or
 }
 
 /** What the quote page is told: the figures for one exact total, never a promise that it is claimed. */
-export type WebsiteQuoteOffer = PromotionalOfferAmounts & { minutes: number };
+export type WebsiteQuoteOffer = PromotionalOfferAmounts & {
+  minutes: number;
+  /** WhatsApp has approved a message for this offer. Otherwise it goes by email only. */
+  whatsapp: boolean;
+};
 
 /** The server's reply read back. Anything that doesn't add up is no offer at all. */
 export function parseWebsiteQuoteOffer(raw: unknown): WebsiteQuoteOffer | null {
@@ -209,7 +232,7 @@ export function parseWebsiteQuoteOffer(raw: unknown): WebsiteQuoteOffer | null {
   if (![originalPence, vehicleFarePence, savingPence, totalPence].every((v) => whole(v, 1, 1_000_000))) return null;
   const again = promotionalOfferAmounts(Number(originalPence) / 100, Number(vehicleFarePence) / 100);
   if (!again || again.savingPence !== savingPence || again.totalPence !== totalPence) return null;
-  return { ...again, minutes: minutes as number };
+  return { ...again, minutes: minutes as number, whatsapp: (raw as { whatsapp?: unknown }).whatsapp === true };
 }
 
 /** Kept with a quotation that carries an offer. The claim itself is in the offers table. */
@@ -240,10 +263,11 @@ export type BookingPromotionalOffer = {
 
 export const OFFER_UNAVAILABLE_MESSAGE =
   "Sorry, the 10% offer isn't available for this journey. Your fixed price is unchanged and you can still book it.";
+export const OFFER_NO_WHATSAPP_MESSAGE = "We can't send this offer by WhatsApp yet. Please choose email.";
 export const OFFER_ALREADY_USED_MESSAGE =
   "A 10% offer has already been sent for this journey. Please use that message, or book at your usual fixed price.";
 export const OFFER_CONTACT_BUSY_MESSAGE =
-  "You already have a 10% offer waiting. Please use that one first, or book this journey at your usual fixed price.";
+  "We have already sent you a 10% offer. Please use that one, or book this journey at your usual fixed price.";
 export const OFFER_PRICE_CHANGED_MESSAGE =
   "Your price has just been updated. Please check it and try again.";
 export const OFFER_NOT_SENT_MESSAGE = {

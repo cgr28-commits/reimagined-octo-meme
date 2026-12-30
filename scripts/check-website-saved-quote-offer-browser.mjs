@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import { chromium, webkit } from 'playwright';
 import workerModule from '../workers/addresses/src/index';
 import { alex, casey } from './lib/fare-explanation-harness';
-import { checkouts, clock, emailAnswers, emails, installOfferStandIns, offerEnv, whatsApps } from './lib/offer-harness';
+import { checkouts, clock, emailAnswers, emails, installOfferStandIns, offerEnv, whatsApps, whatsAppOffer } from './lib/offer-harness';
 import { installLineReader } from './lib/line-reader.mjs';
 import { whenLive } from './lib/house-prompt.mjs';
 import { skipCookieConsent } from './playwright-cookie-consent.mjs';
@@ -29,7 +29,7 @@ const base = (process.env.TEST_BASE_URL || 'http://127.0.0.1:3000').replace(/\/$
 const engine = process.env.PLAYWRIGHT_BROWSER || 'chromium';
 const SHOTS = process.env.SHOTS || 'test-results/website-saved-quote-offer';
 fs.mkdirSync(SHOTS, { recursive: true });
-const HOME = alex.address;
+const HOME = casey.address;
 let days = 14;
 const nextDate = () => { const d = standardFareTestDate(days, '12:00'); days = Math.round((Date.parse(d) - Date.now()) / 86400000) + 2; return d; };
 
@@ -61,7 +61,7 @@ function faultsIn(selector) {
   return faults;
 }
 
-async function start(browser, env, { width, scale = 1, url = '/', date = nextDate(), from = HOME }) {
+async function start(browser, env, { width, scale = 1, url = '/', date = nextDate(), from = HOME, to = 'BFS' }) {
   const context = await browser.newContext({ viewport: { width, height: width < 768 ? 844 : width < 1200 ? 1180 : 900 }, deviceScaleFactor: width < 768 ? 2 : 1, isMobile: width < 768, hasTouch: width < 1200, reducedMotion: 'reduce', locale: 'en-GB', timezoneId: 'Europe/London', serviceWorkers: 'block' });
   await skipCookieConsent(context);
   const errors = [], posts = [];
@@ -71,9 +71,9 @@ async function start(browser, env, { width, scale = 1, url = '/', date = nextDat
     const headers = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': '*' };
     const json = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', headers, body: JSON.stringify(body) });
     if (request.method() === 'OPTIONS') return json({});
-    if (target.pathname.includes('/route/v1/driving')) return json({ code: 'Ok', routes: [{ distance: 168000, duration: 6900, geometry: { coordinates: [[-6.05, 54.5], [-6.25, 53.43]], type: 'LineString' } }] });
+    if (target.pathname.includes('/route/v1/driving')) return json({ code: 'Ok', routes: [{ distance: 52000, duration: 3000, geometry: { coordinates: [[-5.67, 54.66], [-6.216, 54.657]], type: 'LineString' } }] });
     if (target.pathname.endsWith('/addresses')) {
-      const place = { placeId: 'test-home', address: from, formattedAddress: from, lat: 54.5162, lng: -6.058, countryCode: 'GB', postalCode: 'BT28 1AA' };
+      const place = { placeId: 'test-home', address: from, formattedAddress: from, lat: 54.66, lng: -5.67, countryCode: 'GB', postalCode: 'BT20 3AA' };
       return json(target.searchParams.has('id') ? place : { suggestions: [{ id: 'test-home', label: from, mainText: from, secondaryText: '' }] });
     }
     if (target.hostname === 'checkout.sumup.com') return route.fulfill({ status: 200, contentType: 'text/html', body: '<title>Card page</title><p>Stand-in card page</p>' });
@@ -88,7 +88,8 @@ async function start(browser, env, { width, scale = 1, url = '/', date = nextDat
   };
   await context.route('**/*', answer);
   const page = await context.newPage();
-  page.on('pageerror', (error) => errors.push(error.message));
+  // Safari reports a link's early load that a page change cut short. Nothing was asked of it, so it is not a fault.
+  page.on('pageerror', (error) => { if (!(engine === 'webkit' && /\/index\.txt\?_rsc=\S* due to access control checks/.test(error.message))) errors.push(error.message); });
   await page.addInitScript((size) => {
     const style = document.createElement('style');
     style.textContent = `nextjs-portal{display:none!important}${size === 1 ? '' : `html{font-size:${size * 100}%!important}`}`;
@@ -102,12 +103,12 @@ async function start(browser, env, { width, scale = 1, url = '/', date = nextDat
   await whenLive(page);
   await page.waitForTimeout(400);
   if (!(await page.locator('#pickup').inputValue())) {
-    await page.locator('#pickup').fill('12 Example Street');
+    await page.locator('#pickup').fill('4 Sample Avenue');
     const option = page.locator('[role="option"]:visible, #quote li button:visible').first();
     await option.waitFor();
     await option.click();
   }
-  if (!(await page.locator('#dropoff').inputValue())) await page.locator('[data-quick-pick="DUB"]:visible').first().click();
+  if (!(await page.locator('#dropoff').inputValue())) await page.locator(`[data-quick-pick="${to}"]:visible`).first().click();
   if (width >= 1200) { await setQuoteCount(page, 'passengers', 2); await setQuoteCount(page, 'suitcases', 1); }
   await page.locator('#date').fill(date, { force: true });
   await page.locator('#time').fill('12:00', { force: true });
@@ -200,12 +201,28 @@ try {
   }
   for (const width of [390, 820, 1440].filter((w) => !only || only.includes(w))) {
     await check(`${width}px: the switch off, or Belfast to Dublin: nothing is added`, async () => {
-      for (const [settings, options] of [[{ website: 'off' }, {}], [{}, { from: 'Belfast City Hall, Donegall Square N, Belfast BT1 5GS' }]]) {
+      for (const [settings, options] of [[{ website: 'off' }, {}], [{}, { from: 'Belfast City Hall, Donegall Square N, Belfast BT1 5GS', to: 'DUB' }]]) {
         const { page, done } = await start(browser, await offerEnv(settings), { width, ...options });
         assert.equal(await page.locator(box).count(), 0);
         if (settings.website) await shot(page, `switch-off-${width}`, '[data-quote-fare-status="ready"]');
         await done();
       }
+    });
+    await check(`${width}px: before WhatsApp approves its message, email is the only choice`, async () => {
+      whatsAppOffer.status = 'pending';
+      try {
+        const { page, done } = await start(browser, await offerEnv(), { width });
+        await page.locator('[data-sqo-open]:visible').click();
+        const dialog = page.locator('[data-saved-quote-offer-dialog]');
+        assert.equal(await dialog.locator('[data-offer-channel]').count(), 0);
+        assert.equal(await dialog.locator('input').getAttribute('type'), 'email');
+        assert.doesNotMatch(await dialog.textContent(), /WhatsApp/);
+        await shot(page, `email-only-${width}`, '[data-saved-quote-offer-dialog]');
+        await dialog.locator('input').fill(casey.email);
+        await page.locator('[data-offer-send]').click();
+        await page.locator('[data-saved-quote-offer="claimed"]:visible').waitFor();
+        await done();
+      } finally { whatsAppOffer.status = 'approved'; }
     });
     await check(`${width}px: New Year's Day, beside its holiday notice`, async () => {
       const { page, done } = await start(browser, await offerEnv(), { width, date: '2028-01-01' });

@@ -1,7 +1,7 @@
 import { eventFareShareLabel } from "../shared/event-fare-share";
 import { normalizeDerryCorridor } from "../shared/corridor-fares";
 import { getBookingSettings } from "./booking-settings-store";
-import { sendWebQuoteLinkWhatsApp, tripWhen, whatsAppRecipient, type WhatsAppTemplateEnv } from "./whatsapp-templates";
+import { sendQuoteOfferWhatsApp, sendWebQuoteLinkWhatsApp, tripWhen, whatsAppRecipient, type WhatsAppTemplateEnv } from "./whatsapp-templates";
 import { VEHICLE_TYPES, type VehicleType } from "../../../src/lib/data";
 import { getReturnJourneySavingGbp } from "../shared/website-fare-breakdown";
 /**
@@ -790,7 +790,7 @@ export async function handleCreateSavedQuote(
   }
 
   if (claimingOffer) {
-    const open = await websiteOfferOpen(env);
+    const open = await websiteOfferOpen(env, sendToMobile ? "whatsapp" : "email");
     if (open !== true) return jsonResponse({ error: open.message, code: open.code }, open.status, origin);
   }
 
@@ -935,16 +935,24 @@ export async function handleCreateSavedQuote(
       console.log(JSON.stringify({ event: "saved_quote_whatsapp_not_sent", reference: record.reference, reason: "no_held_price" }));
     } else {
       const fareShare = eventFareShareLabel(held.amount, record.journey);
-      const sent = await sendWebQuoteLinkWhatsApp(env as unknown as WhatsAppTemplateEnv, {
-        savedQuoteToken: record.token,
-        mobile: whatsAppTo,
-        journeyLabel: `${shortPlaceLabel(record.journey.pickupLabel)} to ${shortPlaceLabel(record.journey.dropoffLabel)}${record.journey.returnJourney ? " (return)" : ""}`,
-        whenLabel: tripWhen(record.journey.tripDate, record.journey.tripTime),
-        amountLabel: offer
-          ? `${formatOfferPence(offer.saved.totalPence)} (was ${formatOfferPence(offer.saved.originalPence)}, you save ${formatOfferPence(offer.saved.savingPence)})`
-          : fareShare ? `${held.amountLabel} (${fareShare})` : held.amountLabel,
-        heldUntilLabel: offer ? `${promotionalOfferUntilLabel(offer.saved.expiresAt)} (UK time)` : held.heldUntilLabel,
-      });
+      const journeyLabel = `${shortPlaceLabel(record.journey.pickupLabel)} to ${shortPlaceLabel(record.journey.dropoffLabel)}${record.journey.returnJourney ? " (return)" : ""}`;
+      const whenLabel = tripWhen(record.journey.tripDate, record.journey.tripTime);
+      const sent = offer
+        ? await sendQuoteOfferWhatsApp(env as unknown as WhatsAppTemplateEnv, {
+            savedQuoteToken: record.token, mobile: whatsAppTo, journeyLabel, whenLabel,
+            priceLabel: formatOfferPence(offer.saved.totalPence),
+            originalLabel: formatOfferPence(offer.saved.originalPence),
+            savingLabel: formatOfferPence(offer.saved.savingPence),
+            untilLabel: promotionalOfferUntilLabel(offer.saved.expiresAt),
+          })
+        : await sendWebQuoteLinkWhatsApp(env as unknown as WhatsAppTemplateEnv, {
+            savedQuoteToken: record.token,
+            mobile: whatsAppTo,
+            journeyLabel,
+            whenLabel,
+            amountLabel: fareShare ? `${held.amountLabel} (${fareShare})` : held.amountLabel,
+            heldUntilLabel: held.heldUntilLabel,
+          });
       whatsappSent = sent.sent;
       // Refused by WhatsApp, or never asked: certainly not sent. No answer at all: it may have gone.
       offerOutcome = sent.sent ? "accepted" : sent.reason === "send_failed" && !/^HTTP \d{3}/.test(("error" in sent && sent.error) || "") ? "uncertain" : "not_sent";

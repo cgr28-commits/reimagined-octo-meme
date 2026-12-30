@@ -6,6 +6,8 @@
  * Runs the Worker's own quote, saved-quote, quotation link and payment routes from the first price to
  * the paid booking, with fictional customers. Nothing is sent, charged or looked up outside.
  */
+import { readdirSync, readFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import assert from "node:assert/strict";
 import {
   isBelfastDublinOfferRoute, parsePromotionalOfferSettings, parseWebsiteQuoteOffer, promotionalOfferAmounts, 
@@ -13,7 +15,9 @@ import {
   bookedPromotionalOffer,
 } from "../shared/promotional-offer";
 import { defaultOwnerPricingSettings } from "../shared/owner-pricing-config";
-import { offerFareFloorGbp } from "../workers/addresses/src/promotional-offer";
+import { DEFAULT_PROMO_SETTINGS } from "../shared/promo-code";
+import { offerFareFloorGbp, promotionalOfferPlaceKey } from "../workers/addresses/src/promotional-offer";
+import { quoteOfferTemplateDefinition, whatsAppTemplateDefinitions } from "../workers/addresses/src/whatsapp-templates";
 import type { QuickQuoteRecord } from "../shared/quick-quote";
 import { emailStillRelevant } from "../workers/addresses/src/email-centre-wiring";
 import { finalizePaidCheckout } from "../workers/addresses/src/finalize-paid-checkout";
@@ -23,9 +27,8 @@ import { getPendingCheckout } from "../workers/addresses/src/pending-checkout-st
 import { claimPromotionalOffer, holdPromotionalOffer, runPromotionalOfferRetention } from "../workers/addresses/src/promotional-offer-store";
 import { getQuickQuote } from "../workers/addresses/src/quick-quote-store";
 import { resumeLink } from "../workers/addresses/src/unfinished-payment";
-import { checkMessageStillValid } from "../workers/addresses/src/whatsapp-message-check";
 import { alex, casey, CITY_HALL, DUB, DUBLIN_CITY, morgan, robin, taylor } from "./lib/fare-explanation-harness";
-import { cardAnswers, checkouts, clock, emailAnswers, emails, installOfferStandIns, offerEnv, ON, OWNER_KEY, paidIds, whatsAppAnswers, whatsApps, type OfferEnv } from "./lib/offer-harness";
+import { CHRISTMAS, whatsAppOffer, cardAnswers, checkouts, clock, emailAnswers, emails, installOfferStandIns, offerEnv, ON, OWNER_KEY, paidIds, whatsAppAnswers, whatsApps, type OfferEnv } from "./lib/offer-harness";
 import { standardFareTestDate } from "./lib/standard-fare-date";
 
 installOfferStandIns();
@@ -64,7 +67,7 @@ async function call(env: OfferEnv, method: string, path: string, body?: unknown,
   return { status: response.status, body: (await response.json()) as Record<string, any> };
 }
 type Trip = { from: string; to: string; date: string; time?: string; vehicle?: string; returnDate?: string; airport?: string | null; fromAirport?: boolean };
-const trip = (more: Partial<Trip> = {}): Trip => ({ from: alex.address, to: DUB, date: nextDate(), airport: "DUB", fromAirport: false, ...more });
+const trip = (more: Partial<Trip> = {}): Trip => ({ from: taylor.address, to: DUB, date: nextDate(), airport: "DUB", fromAirport: false, ...more });
 
 const quote = (env: OfferEnv, t: Trip, more: Record<string, unknown> = {}) =>
   call(env, "POST", "/quote/calculate", {
@@ -116,14 +119,15 @@ async function main() {
       assert.equal(a.totalPence + a.savingPence, a.originalPence);
     }
     assert.equal(promotionalOfferAmounts(100, 120), null);
-    const facts: PromotionalOfferFacts = { returnJourney: false, vehicleType: "Standard Saloon (1–4 passengers)", alreadyDiscounted: false, heldAtMinimum: false, pickupDate: "2027-02-10", pickup: { label: alex.address }, dropoff: { label: DUB, airportCode: "DUB" }, totalGbp: 200, vehicleFareGbp: 191, fareFloorGbp: 30 };
+    const facts: PromotionalOfferFacts = { returnJourney: false, vehicleType: "Standard Saloon (1–4 passengers)", alreadyDiscounted: false, heldAtMinimum: false, pickupDate: "2027-02-10", excludedDates: [CHRISTMAS], pickup: { label: taylor.address }, dropoff: { label: DUB, airportCode: "DUB" }, totalGbp: 200, vehicleFareGbp: 191, fareFloorGbp: 30 };
     const says = (more: Partial<PromotionalOfferFacts>, min = 100) => { const r = promotionalOfferFor({ ...facts, ...more }, { minimumVehicleFareGbp: min }); return r.ok ? "ok" : r.reason; };
     assert.equal(says({}), "ok");
     assert.equal(says({ vehicleType: "Estate" }), "ok");
     assert.equal(says({ returnJourney: true }), "return");
     for (const vehicleType of ["Executive Mercedes (Business Class)", "Minibus (5–8 passengers)", ""]) assert.equal(says({ vehicleType }), "vehicle", vehicleType);
     assert.equal(says({ eventTransfer: true }), "event");
-    for (const pickupDate of ["2026-12-31", "2027-01-01", "2026-12-25"]) assert.equal(says({ pickupDate }), "ok", pickupDate);
+    for (const pickupDate of ["2027-12-13", "2027-12-31", "2028-01-01", "2028-01-06"]) assert.equal(says({ pickupDate }), "ok", pickupDate);
+    for (const pickupDate of ["2027-12-14", "2027-12-25", "2027-12-30", "2028-01-02", "2028-01-05"]) assert.equal(says({ pickupDate }), "excluded_date", pickupDate);
     assert.equal(says({ pickupDate: "" }), "unclear");
     assert.equal(says({ alreadyDiscounted: true }), "discounted");
     assert.equal(says({ heldAtMinimum: true }), "fixed_minimum");
@@ -142,11 +146,11 @@ async function main() {
 
   await check("Belfast and Dublin, city or airport, both ways: left to its own switch (#1419)", () => {
     const bfs = { label: "Belfast International Airport", airportCode: "BFS" }, dub = { label: DUB, airportCode: "DUB" };
-    for (const [a, b] of [[bfs, dub], [{ label: CITY_HALL }, dub], [{ label: CITY_HALL }, { label: DUBLIN_CITY }], [{ label: "10 Example Road, BT9 6AA" }, dub], [bfs, { label: "1 Example Street, D02 X285" }], [{ label: "A hotel", lat: 54.5964, lng: -5.9301 }, dub]] as const) {
+    for (const [a, b] of [[bfs, dub], [{ label: CITY_HALL }, dub], [{ label: CITY_HALL }, { label: DUBLIN_CITY }], [{ label: "10 Example Road, BT9 6AA" }, dub], [bfs, { label: "1 Example Street, D02 X285" }], [{ label: "A hotel", lat: 54.5964, lng: -5.9301 }, dub], [{ label: alex.address }, dub], [{ label: casey.address }, dub], [{ label: robin.address }, { label: "1 Example Road, Swords, K67 X285" }], [{ label: "A hotel" }, dub], [bfs, { label: "A hotel" }]] as const) {
       assert.equal(isBelfastDublinOfferRoute(a, b), true, JSON.stringify(a));
       assert.equal(isBelfastDublinOfferRoute(b, a), true);
     }
-    for (const [a, b] of [[{ label: alex.address }, dub], [{ label: taylor.address }, dub], [bfs, { label: casey.address }], [bfs, { label: CITY_HALL }]] as const) assert.equal(isBelfastDublinOfferRoute(a, b), false, JSON.stringify(a));
+    for (const [a, b] of [[{ label: taylor.address }, dub], [{ label: "A hotel", lat: 54.17, lng: -6.34 }, dub], [bfs, { label: taylor.address }], [bfs, { label: casey.address }], [bfs, { label: CITY_HALL }]] as const) assert.equal(isBelfastDublinOfferRoute(a, b), false, JSON.stringify(a));
   });
 
   await check("the deadline: 30 minutes at most, sooner when the quotation or booking window ends, shown with its real date and time", () => {
@@ -184,7 +188,7 @@ async function main() {
 
   await check("on: offered beside an ordinary one-way Saloon or Estate price only, and no price changes", async () => {
     const env = await offerEnv(), off = await offerEnv(null);
-    for (const t of [trip(), trip({ from: DUB, to: alex.address, fromAirport: true }), trip({ vehicle: "Estate" }), trip({ from: casey.address, to: taylor.address, airport: null })]) {
+    for (const t of [trip(), trip({ from: DUB, to: taylor.address, fromAirport: true }), trip({ vehicle: "Estate" }), trip({ from: casey.address, to: taylor.address, airport: null })]) {
       const [on, usual] = [await quote(env, t), await quote(off, t)];
       const o = on.body.savedQuoteOffer as WebsiteQuoteOffer;
       assert.ok(o, `${t.from} to ${t.to}: ${on.body.amount}`);
@@ -193,24 +197,27 @@ async function main() {
       assert.equal(on.body.journeyFareGbp, usual.body.journeyFareGbp);
       if (t.airport === "DUB") assert.ok(o.vehicleFarePence < o.originalPence, "Dublin Airport charges are not discounted");
     }
-    const belfast = trip({ from: robin.address });
+    const belfast = trip({ from: robin.address }), lisburn = trip({ from: alex.address });
     for (const [why, t] of [
       ["return", trip({ returnDate: standardFareTestDate(200, "12:00") })],
-      ["Belfast to Dublin", belfast], ["below the minimum", trip({ from: morgan.address, to: "Belfast International Airport, Airport Rd, Aldergrove BT29 4AB, UK", airport: "BFS" })],
+      ["Belfast to Dublin", belfast], ["Lisburn to Dublin, in the Belfast area", lisburn], ["below the minimum", trip({ from: morgan.address, to: "Belfast International Airport, Airport Rd, Aldergrove BT29 4AB, UK", airport: "BFS" })],
       ["Business Class", trip({ vehicle: "Executive" })],
     ] as const) {
       const reply = await quote(env, t);
       assert.equal("savedQuoteOffer" in reply.body, false, why);
     }
-    // Every date counts (owner, 30 Dec 2026, 16:53): the holiday rate is part of the fare, and 10% comes off that fare.
+    // The owner's promotion dates stay out, except the two he let in (30 Dec 2026, 16:53). The holiday rate is part of the fare, and 10% comes off that fare.
     const weekday = (await offered(env, trip()))!;
-    for (const [date, time] of [["2027-12-30", "23:59"], ["2027-12-31", "00:00"], ["2027-12-31", "20:00"], ["2028-01-01", "00:01"], ["2028-01-01", "12:00"], ["2028-01-02", "00:00"], ["2027-12-25", "12:00"]] as const) {
+    for (const [date, time] of [["2027-12-31", "00:00"], ["2027-12-31", "20:00"], ["2028-01-01", "00:01"], ["2028-01-01", "23:59"]] as const) {
       const t = trip({ date, time }), o = (await offered(env, t))!;
       assert.ok(o, `${date} ${time}`);
       assert.equal(o.savingPence, Math.floor(o.vehicleFarePence / 10));
       if (date === "2028-01-01") assert.ok(o.originalPence > weekday.originalPence, "at the holiday price, which is unchanged");
       assert.equal((await quote(env, t)).body.amount, (await quote(off, t)).body.amount);
     }
+    for (const [date, time] of [["2027-12-30", "23:59"], ["2028-01-02", "00:00"], ["2027-12-25", "12:00"]] as const) assert.equal(await offered(env, trip({ date, time })), undefined, `${date} ${time}`);
+    const ownerDates = await offerEnv({}, { promoSettings: { ...DEFAULT_PROMO_SETTINGS, blackoutDates: [], journeyBefore: "2027-06-01" } });
+    assert.equal(await offered(ownerDates, trip({ date: "2027-06-02" })), undefined, "past the date his promotions run to");
     const floor = await offerEnv({ minimumVehicleFareGbp: 500 });
     assert.equal(await offered(floor, trip()), undefined, "the owner's own floor");
     // Asked for by an owner tool, or not asked for at all: nothing.
@@ -257,7 +264,7 @@ async function main() {
     assert.ok(Date.parse(full.expiresAt!) > Date.now() + 86_400_000, "the ordinary price keeps its own validity");
     // Nothing that identifies the customer is kept with the claim.
     const kept = JSON.stringify(rows(env));
-    for (const secret of [alex.email, alex.address, link]) assert.equal(kept.toLowerCase().includes(secret.toLowerCase()), false);
+    for (const secret of [alex.email, taylor.address, link]) assert.equal(kept.toLowerCase().includes(secret.toLowerCase()), false);
   });
 
   await check("one offer for a journey: not again, not on the other channel, not for another time that day, and never a later deadline", async () => {
@@ -271,7 +278,7 @@ async function main() {
     // The same customer can't collect a second one for another journey while the first is waiting.
     const other = await claim(env, trip({ from: casey.address, to: taylor.address, airport: null }), { email: mail(alex).toUpperCase() });
     assert.equal(other.body.code, "offer_used");
-    assert.match(other.body.error, /use that one first/);
+    assert.match(other.body.error, /already sent you a 10% offer/);
     assert.equal(emails.filter((e) => /10%/.test(e.subject)).length, 0, "nothing more was sent");
     assert.equal(rows(env).length, 1);
     assert.equal(rows(env)[0]!.expires_at, before.expires_at);
@@ -340,8 +347,8 @@ async function main() {
     assert.equal(got.status, 200, JSON.stringify(got.body));
     const o = got.body.offer;
     assert.equal(whatsApps.length, 1);
-    assert.equal(whatsApps[0]!.params[2], `${pounds(o.totalPence)} (was ${pounds(o.originalPence)}, you save ${pounds(o.savingPence)})`);
-    assert.equal(whatsApps[0]!.params[3], `${o.untilLabel} (UK time)`);
+    assert.equal(whatsApps[0]!.template, "mat_quote_offer", "its own marketing message, never the utility one");
+    assert.deepEqual(whatsApps[0]!.params.slice(2), [pounds(o.totalPence), pounds(o.originalPence), pounds(o.savingPence), o.untilLabel]);
     assert.equal(whatsApps[0]!.button, got.body.token);
     assert.equal(emails.filter((e) => /10% off/.test(e.subject)).length, 0, "and no email as well");
     const opened = await call(wa, "GET", `/saved-quotes/by-token?t=${got.body.token}`);
@@ -398,8 +405,6 @@ async function main() {
     assert.equal("offer" in opened.body.quote, false, "the saved quote goes back to the ordinary price");
     assert.ok(opened.body.quote.heldPrice);
     assert.equal((await emailStillRelevant(e as never, { kind: "saved_quote_open", ref: `${got.body.token}|offer` })).ok, false, "a held email is never sent late");
-    const resent = await checkMessageStillValid(e, { context: { kind: "web_quote_link", savedQuoteToken: got.body.token }, to: "447700900101", purpose: "resend" });
-    assert.match(resent.ok ? "" : resent.reason, /10% offer in this message has ended/);
     assert.equal((await claim(e, t, { email: mail(alex) })).body.code, "offer_used", "and it can't be started again");
     assert.equal(saved.promotionalOffer.expiresAt, got.body.offer.expiresAt);
 
@@ -422,7 +427,7 @@ async function main() {
     const e = await offerEnv(), db = e.DRIVER_DB, now = new Date(), expiresAt = new Date(now.getTime() + 30 * MINUTE).toISOString();
     const amounts = promotionalOfferAmounts(200, 191)!;
     const outcomes = await Promise.all(["website", "whatsapp", "website", "whatsapp"].map((source, i) =>
-      claimPromotionalOffer(db, { id: `claim-${i}`, source: source as "website", channel: "email", journeyKey: "same", contactHash: `contact-${i}`, amounts, expiresAt }, now)));
+      claimPromotionalOffer(db, { id: `claim-${i}`, source: source as "website", channel: "email", journeyKey: "same", contactHash: `contact-${i}`, placeKey: null, pickupDate: "2027-02-10", amounts, expiresAt }, now)));
     assert.deepEqual(outcomes, ["claimed", "journey_used", "journey_used", "journey_used"]);
     const holds = await Promise.all(["a", "b", "c"].map((key) => holdPromotionalOffer(db, { id: "claim-0", key, now })));
     assert.deepEqual(holds, [true, false, false]);
@@ -499,6 +504,73 @@ async function main() {
     assert.equal("promotionalOffer" in (await getPendingCheckout(e.TRACKING_STORE, checkouts[0]!.id))!.booking, false);
   });
 
+  await check("another spelling, another time, another day: one offer for a journey, and one for a customer in 24 hours", async () => {
+    const claims = (e: OfferEnv, id: string, more: object) => claimPromotionalOffer(e.DRIVER_DB, { id, source: "website", channel: "email", journeyKey: id, placeKey: null, contactHash: id, pickupDate: "2027-02-10", amounts: promotionalOfferAmounts(200, 191)!, expiresAt: new Date(Date.now() + 30 * MINUTE).toISOString(), ...more }, new Date());
+    const at = { lat: 54.17012, lng: -6.33988 }, near = { lat: 54.17021, lng: -6.33979 };
+    const place = (label: string, p: { lat?: number; lng?: number }, date = "2027-02-10") => promotionalOfferPlaceKey({ pickup: { label, ...p }, dropoff: { label: DUB }, date }, "s");
+    const key = await place(taylor.address, at);
+    assert.equal(await place("Example Close, Newry", near), key, "no postcode, same place");
+    assert.notEqual(await place(taylor.address, at, "2027-02-11"), key);
+    assert.equal(await place("Example Close, Newry", {}), null);
+    const e = await offerEnv();
+    assert.equal(await claims(e, "a", { placeKey: key }), "claimed");
+    assert.equal(await claims(e, "b", { placeKey: key }), "journey_used");
+    assert.equal(await claims(e, "c", { contactHash: "a", pickupDate: "2027-02-20" }), "contact_busy", "within 24 hours");
+    const was = clock.shift;
+    clock.shift += 25 * 60 * MINUTE;
+    assert.equal(await claims(e, "d", { contactHash: "a" }), "contact_busy", "never two for one day");
+    assert.equal(await claims(e, "f", { contactHash: "a", pickupDate: "2027-02-20" }), "claimed");
+    clock.shift = was;
+  });
+
+  await check("WhatsApp only with its own approved message: until then email only, and the utility message never carries a discount", async () => {
+    for (const status of ["pending", "rejected", "paused"]) {
+      whatsAppOffer.status = status;
+      const e = await offerEnv(), t = trip();
+      emails.length = whatsApps.length = 0;
+      const preview = (await offered(e, t))!;
+      assert.equal(preview.whatsapp, false);
+      const refused = await save(e, t, { mobile: casey.mobile }, { claimOffer: true, offerTotalPence: preview.totalPence });
+      assert.equal(refused.status, 409);
+      assert.match(refused.body.error, /choose email/);
+      assert.deepEqual([rows(e).length, whatsApps.length, emails.length], [0, 0, 0]);
+      const report = await call(e, "GET", "/owner/saved-quote-offer", undefined, { "X-Owner-Key": OWNER_KEY });
+      assert.equal(report.body.whatsappReady, false);
+      assert.equal((await claim(e, t, { email: mail(casey) })).status, 200, "email still works");
+      // The ordinary full-price link by WhatsApp is unchanged.
+      assert.equal((await save(e, trip(), { mobile: taylor.mobile })).status, 200);
+      assert.equal(whatsApps.at(-1)!.template, "mat_web_quote_link");
+      assert.doesNotMatch(whatsApps.at(-1)!.params.join(" "), /save|was £|10%/i);
+    }
+    whatsAppOffer.status = "approved";
+    assert.equal((await offered(await offerEnv(), trip()))!.whatsapp, true);
+    assert.equal(quoteOfferTemplateDefinition().category, "MARKETING");
+    assert.equal(whatsAppTemplateDefinitions().some((d) => d.name === "mat_quote_offer"), false, "never submitted with the others");
+  });
+
+  await check("without the key that keeps details unreadable there is no offer at all", async () => {
+    const bare = await offerEnv({}, { secret: "" }), t = trip();
+    assert.equal(await offered(bare, t), undefined);
+    assert.equal((await save(bare, t, { email: mail(alex) }, { claimOffer: true, offerTotalPence: 100 })).body.code, "offer_unavailable");
+    assert.equal((await call(bare, "GET", "/owner/saved-quote-offer", undefined, { "X-Owner-Key": OWNER_KEY })).status, 503);
+    assert.equal(rows(bare).length, 0);
+  });
+
+  await check("the database step: adds only its own tables, can be run twice, and its undo leaves the rest alone", () => {
+    const db = new DatabaseSync(":memory:"), folder = "workers/addresses/migrations/driver-db";
+    const all = readdirSync(folder).filter((f) => f.endsWith(".sql")).sort();
+    const schema = () => db.prepare("SELECT name, sql FROM sqlite_master ORDER BY name").all().map((r) => ({ ...r })) as { name: string }[];
+    for (const f of all.filter((f) => !f.startsWith("0010"))) db.exec(readFileSync(`${folder}/${f}`, "utf8"));
+    const before = schema(), step = readFileSync(`${folder}/0010_promotional_offers.sql`, "utf8");
+    db.exec(step);
+    const after = schema();
+    db.exec(step);
+    assert.deepEqual(schema(), after);
+    assert.deepEqual(after.filter((r) => !/promotional_offer/.test(r.name)), before);
+    db.exec(/DROP TABLE promotional_offers; DROP TABLE promotional_offer_settings;/.exec(step)![0]);
+    assert.deepEqual(schema(), before);
+  });
+
   await check("the owner's settings: his key only, in range only, and says so when the database step is missing", async () => {
     const e = await offerEnv(null);
     assert.equal((await call(e, "GET", "/owner/saved-quote-offer")).status, 401);
@@ -516,11 +588,13 @@ async function main() {
     const e = await offerEnv(), db = e.DRIVER_DB, amounts = promotionalOfferAmounts(200, 191)!;
     const old = new Date(Date.now() - 400 * 86_400_000);
     for (const [id, status] of [["a", "issued"], ["b", "checkout"], ["c", "redeemed"], ["d", "withdrawn"]] as const) {
-      await claimPromotionalOffer(db, { id, source: "website", channel: "email", journeyKey: id, contactHash: `hash-${id}`, amounts, expiresAt: old.toISOString() }, old);
+      await claimPromotionalOffer(db, { id, source: "website", channel: "email", journeyKey: id, contactHash: `hash-${id}`, placeKey: null, pickupDate: old.toISOString().slice(0, 10), amounts, expiresAt: old.toISOString() }, old);
       e.sqlite.prepare("UPDATE promotional_offers SET status = ?, redeemed_at = ? WHERE id = ?").run(status, status === "redeemed" ? old.toISOString() : null, id);
     }
+    // An unused offer for a day still to come is kept: waiting for it to be tidied away never earns a second one.
+    await claimPromotionalOffer(db, { id: "e", source: "website", channel: "email", journeyKey: "e", contactHash: "hash-e", placeKey: null, pickupDate: "2099-01-01", amounts, expiresAt: old.toISOString() }, old);
     await runPromotionalOfferRetention(db, new Date());
-    assert.deepEqual(rows(e).map((r) => [r.id, r.contact_hash]).sort(), [["b", "hash-b"], ["c", ""]]);
+    assert.deepEqual(rows(e).map((r) => [r.id, r.contact_hash]).sort(), [["b", "hash-b"], ["c", ""], ["e", "hash-e"]]);
   });
 
   realLog(`\nWebsite saved-quote offer: all ${groups} groups passed.`);
