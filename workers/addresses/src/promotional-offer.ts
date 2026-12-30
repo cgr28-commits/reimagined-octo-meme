@@ -121,7 +121,16 @@ function endKey(label: string): string {
   const airport = matchServedAirportCode(label);
   if (airport) return airport;
   const code = UK_POSTCODE.exec(label)?.[0] ?? EIRCODE.exec(label)?.[0];
-  return (code ?? label).toLowerCase().replace(/[^a-z0-9]+/g, "");
+  const plain = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, "");
+  return code ? `${plain(code)}#${doorOf(label)}` : plain(label);
+}
+/**
+ * The house, flat or unit numbers in an address, in any order. A postcode or 100 metres covers a whole street, so
+ * without these a neighbour going to the same airport that day would be refused their own offer. "" when none is given.
+ */
+function doorOf(label: string): string {
+  const rest = label.replace(new RegExp(UK_POSTCODE, "gi"), " ").replace(new RegExp(EIRCODE, "gi"), " ").replace(/\bdublin\s+\d{1,2}w?\b/gi, " ");
+  return (rest.match(/\b\d+[a-z]?\b/gi) ?? []).map((n) => n.toLowerCase()).sort().join("-");
 }
 /**
  * The same journey, whichever channel asked and however the address was written: both ends and the
@@ -133,7 +142,7 @@ export function promotionalOfferJourneyKey(input: { pickup: string; dropoff: str
 type Position = { label: string; lat?: number | null; lng?: number | null };
 /** The same journey by position (to about 100 metres), for an address written without its postcode. Null when an end has none. */
 export async function promotionalOfferPlaceKey(input: { pickup: Position; dropoff: Position; date: string }, secret: string): Promise<string | null> {
-  const at = (end: Position) => matchServedAirportCode(end.label) ?? (typeof end.lat === "number" && typeof end.lng === "number" ? `${end.lat.toFixed(3)},${end.lng.toFixed(3)}` : null);
+  const at = (end: Position) => matchServedAirportCode(end.label) ?? (typeof end.lat === "number" && typeof end.lng === "number" ? `${end.lat.toFixed(3)},${end.lng.toFixed(3)}#${doorOf(end.label)}` : null);
   const from = at(input.pickup), to = at(input.dropoff);
   return from && to ? sha256Hex(`offer-place:${secret}:${from}>${to}@${input.date.trim()}`) : null;
 }

@@ -17,7 +17,7 @@ import { PRICE_OFFER_OFF, PRICE_OFFER_SETTINGS_KEY, parsePriceOfferSettings, typ
 import { toQuickQuotePublicSummary, type QuickQuoteRecord } from "../shared/quick-quote";
 import { handleOwnerPriceOffer, issueWhatsAppPriceOffer, readPriceOfferSettings, savePriceOfferSettings } from "../workers/addresses/src/price-offer";
 import { savePromoSettings } from "../workers/addresses/src/promo-store";
-import { redeemOfferForBooking } from "../workers/addresses/src/promotional-offer";
+import { promotionalOfferContactHash, promotionalOfferJourneyKey, promotionalOfferPlaceKey, redeemOfferForBooking } from "../workers/addresses/src/promotional-offer";
 import { promotionalOfferStats, savePromotionalOfferSettings } from "../workers/addresses/src/promotional-offer-store";
 import { saveQuickQuote } from "../workers/addresses/src/quick-quote-store";
 import { getOwnerPricingSettings, saveOwnerPricingSettings } from "../workers/addresses/src/owner-pricing-store";
@@ -456,6 +456,33 @@ async function main() {
     const ready = { ok: true as const, amounts: { percent: 10, originalPence: 9000, vehicleFarePence: 8700, savingPence: 870, totalPence: 8130 }, expiresAt: new Date(clock() + 30 * MINUTE).toISOString(), identity: { journeyKey: "j", placeKey: "p", pickupDate: DAY, contactHash: "c" } };
     const issued = await Promise.all(Array.from({ length: 5 }, () => issueWhatsAppPriceOffer(race as never, full, ready, new Date())));
     assert.deepEqual([issued.filter(Boolean).length, rows(race).length], [1, 1]);
+  });
+
+  await check("neighbours are not refused each other's offer; the same door written another way is one journey", async () => {
+    const secret = "test-only-pepper", at = { lat: 54.1751, lng: -6.3402 };
+    const same = async (a: string, b: string) => {
+      const key = (label: string) => promotionalOfferJourneyKey({ pickup: label, dropoff: BFS, date: DAY }, secret);
+      const place = (label: string) => promotionalOfferPlaceKey({ pickup: { label, ...at }, dropoff: { label: BFS }, date: DAY }, secret);
+      return (await key(a)) === (await key(b)) || (await place(a)) === (await place(b));
+    };
+    assert.ok(await same("27 Example Park, Newry BT34 1AA", "27 example pk, newry, bt341aa"));
+    assert.ok(await same("Flat 2, 27 Example Park, Newry BT34 1AA", "27 Example Park Flat 2 BT34 1AA"));
+    assert.ok(await same("27 Example Park, Newry BT34 1AA", "27 Example Park, Newry"), "without its postcode, by position");
+    assert.ok(await same("Example Hotel, Newry BT34 1AA", "Example Hotel, Newry"));
+    assert.ok(!(await same("27 Example Park, Newry BT34 1AA", "29 Example Park, Newry BT34 1AA")));
+    assert.ok(!(await same("Flat 1, 27 Example Park, Newry BT34 1AA", "Flat 2, 27 Example Park, Newry BT34 1AA")));
+    // Known limit: with the house number left out there is nothing to match it by, so it counts as another journey.
+    assert.ok(!(await same("27 Example Park, Newry BT34 1AA", "Example Park, Newry BT34 1AA")));
+
+    // All the way through: next door, the same day and airport, one on each channel.
+    const env = await offerEnv();
+    const nextDoor = taylor.address.replace(/\d+/, (n) => String(Number(n) + 2));
+    assert.notEqual(nextDoor, taylor.address);
+    await sentOffer(env);
+    assert.equal((await onWebsite(env, nextDoor, casey.email)).status, 200);
+    assert.equal(rows(env).length, 2);
+    // One number is one customer, on either channel, however it is written.
+    assert.equal(await promotionalOfferContactHash("whatsapp", `+${taylor.whatsappId}`, secret), await promotionalOfferContactHash("whatsapp", taylor.mobile, secret));
   });
 
   await check("no table, no key or no answer from it: no offer, no promise, and never the 5% one", async () => {

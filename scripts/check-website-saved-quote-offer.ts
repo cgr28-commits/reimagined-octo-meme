@@ -509,7 +509,9 @@ async function main() {
     const at = { lat: 54.17012, lng: -6.33988 }, near = { lat: 54.17021, lng: -6.33979 };
     const place = (label: string, p: { lat?: number; lng?: number }, date = "2027-02-10") => promotionalOfferPlaceKey({ pickup: { label, ...p }, dropoff: { label: DUB }, date }, "s");
     const key = await place(taylor.address, at);
-    assert.equal(await place("Example Close, Newry", near), key, "no postcode, same place");
+    const door = /\d+/.exec(taylor.address)![0];
+    assert.equal(await place(`${door} Example Close, Newry`, near), key, "no postcode, same door");
+    assert.notEqual(await place(`${Number(door) + 2} Example Close, Newry`, near), key, "a neighbour has their own offer (#1398 review)");
     assert.notEqual(await place(taylor.address, at, "2027-02-11"), key);
     assert.equal(await place("Example Close, Newry", {}), null);
     const e = await offerEnv();
