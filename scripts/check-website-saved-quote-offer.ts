@@ -16,7 +16,7 @@ import {
 } from "../shared/promotional-offer";
 import { defaultOwnerPricingSettings } from "../shared/owner-pricing-config";
 import { DEFAULT_PROMO_SETTINGS } from "../shared/promo-code";
-import { offerFareFloorGbp, promotionalOfferPlaceKey } from "../workers/addresses/src/promotional-offer";
+import { offerFareFloorGbp, promotionalOfferJourneyKeys } from "../workers/addresses/src/promotional-offer";
 import { quoteOfferTemplateDefinition, whatsAppTemplateDefinitions } from "../workers/addresses/src/whatsapp-templates";
 import type { QuickQuoteRecord } from "../shared/quick-quote";
 import { emailStillRelevant } from "../workers/addresses/src/email-centre-wiring";
@@ -507,12 +507,24 @@ async function main() {
   await check("another spelling, another time, another day: one offer for a journey, and one for a customer in 24 hours", async () => {
     const claims = (e: OfferEnv, id: string, more: object) => claimPromotionalOffer(e.DRIVER_DB, { id, source: "website", channel: "email", journeyKey: id, placeKey: null, contactHash: id, pickupDate: "2027-02-10", amounts: promotionalOfferAmounts(200, 191)!, expiresAt: new Date(Date.now() + 30 * MINUTE).toISOString(), ...more }, new Date());
     const at = { lat: 54.17012, lng: -6.33988 }, near = { lat: 54.17021, lng: -6.33979 };
-    const place = (label: string, p: { lat?: number; lng?: number }, date = "2027-02-10", time = "12:00") => promotionalOfferPlaceKey({ pickup: { label, ...p }, dropoff: { label: DUB }, date, time }, "s");
-    const key = await place(taylor.address, at);
-    assert.equal(await place("Example Close, Newry", near), key, "no postcode, same place");
-    assert.notEqual(await place(taylor.address, at, "2027-02-11"), key);
-    assert.notEqual(await place(taylor.address, at, "2027-02-10", "12:30"), key);
-    assert.equal(await place("Example Close, Newry", {}), null);
+    const keys = (label: string, p: { lat?: number; lng?: number } = {}, date = "2027-02-10") => promotionalOfferJourneyKeys({ pickup: { label, ...p }, dropoff: { label: DUB }, date }, "s");
+    const same = async (a: Parameters<typeof keys>, b: Parameters<typeof keys>) => {
+      const [x, y] = [await keys(...a), await keys(...b)];
+      assert.ok(x && y, `${a[0]} / ${b[0]}`);
+      return x.journeyKey === y.journeyKey || (x.placeKey !== null && x.placeKey === y.placeKey);
+    };
+    const home = "27 Example Park, Newry BT34 1AA";
+    for (const [b, p] of [["27 EXAMPLE PK NEWRY BT341AA", {}], ["27 Example Park, Newry", near], ["27, Example Park, Newry, Co Down, BT34 1AA, UK", {}]] as const) assert.ok(await same([home, at], [b, p]), b);
+    assert.ok(await same(["Flat 2, 27 Example Park, Newry BT34 1AA"], ["27 Example Park, Apt 2, BT34 1AA"]));
+    assert.ok(await same(["Example Hotel, 5 Example Street, Newry BT34 1AA"], ["Example Hotel, Newry BT34 1AA"]), "a hotel, with or without its street number");
+    assert.ok(await same(["1 Example Road, Swords, K67 X285"], ["Example House, Swords K67X285"]), "an Eircode is one address");
+    for (const b of ["29 Example Park, Newry BT34 1AA", "27a Example Park, Newry BT34 1AA", "Flat 2, 27 Example Park, Newry BT34 1AA"]) assert.ok(!(await same([home, at], [b, near])), `${b} is another customer`);
+    assert.ok(!(await same(["Flat A, 27 Example Park, Newry BT34 1AA"], ["Flat B, 27 Example Park, Newry BT34 1AA"])));
+    assert.ok(!(await same(["27 Example Hospital Road, Newry BT34 1AA"], ["29 Example Hospital Road, Newry BT34 1AA"])), "a road named after a hospital is not a hospital");
+    assert.ok(!(await same([home, at], [home, at, "2027-02-11"])), "another day");
+    // Not precise enough to tell one customer from the next: no offer, whatever else is known.
+    for (const [label, p] of [["Example Park, Newry BT34 1AA", at], ["Newry", at], ["BT34 1AA", at], ["Example Close, Newry", {}], ["27 Example Park, Newry", {}], ["", at]] as const) assert.equal(await keys(label, p), null, label);
+    const key = (await keys(home, at))!.placeKey;
     const e = await offerEnv();
     assert.equal(await claims(e, "a", { placeKey: key }), "claimed");
     assert.equal(await claims(e, "b", { placeKey: key }), "journey_used");
@@ -524,16 +536,23 @@ async function main() {
     clock.shift = was;
   });
 
-  await check("two guests of one hotel, or two neighbours, are two customers; one customer changing the time or vehicle is not", async () => {
+  await check("changing the time or vehicle never earns a second offer, from either contact; a neighbour still gets their own", async () => {
     const e = await offerEnv(), t = trip();
     assert.equal((await claim(e, t, { email: mail(alex) })).status, 200);
-    assert.equal((await claim(e, { ...t, time: "15:30" }, { email: mail(casey) })).status, 200, "another guest, another time");
-    assert.equal((await claim(e, { ...t, time: "16:00" }, { mobile: taylor.mobile })).status, 200, "and one who asks by WhatsApp");
-    for (const [again, to] of [[{ ...t, time: "17:00" }, { email: mail(alex) }], [{ ...t, time: "18:00", vehicle: "Estate" }, { email: mail(casey) }], [{ ...t, time: "19:00" }, { mobile: taylor.mobile }], [{ ...t, vehicle: "Estate" }, { mobile: alex.mobile }]] as const) {
+    for (const [again, to] of [[{ ...t, time: "17:00" }, { email: mail(alex) }], [{ ...t, time: "18:00", vehicle: "Estate" }, { email: mail(casey) }], [{ ...t, time: "19:00" }, { mobile: taylor.mobile }]] as const) {
       const r = await claim(e, again, to);
       assert.equal(r.body.code, "offer_used", JSON.stringify([again.time, to]));
     }
-    assert.equal(rows(e).filter((r) => r.status !== "withdrawn").length, 3);
+    const nextDoor = t.from.replace(/\d+/, (n) => String(Number(n) + 2));
+    assert.notEqual(nextDoor, t.from);
+    assert.equal((await claim(e, { ...t, from: nextDoor }, { email: mail(casey) })).status, 200, "next door, the same day and airport");
+    assert.equal(rows(e).filter((r) => r.status !== "withdrawn").length, 2);
+    // The house number left out: not offered, not given if asked for anyway, and the ordinary quote still saves.
+    const noDoor = { ...t, from: t.from.replace(/^\s*\d+\s+/, "") };
+    assert.notEqual(noDoor.from, t.from);
+    assert.equal(await offered(e, noDoor), undefined);
+    assert.equal((await save(e, noDoor, { email: mail(robin) }, { claimOffer: true, offerTotalPence: 1 })).body.code, "offer_unavailable");
+    assert.equal((await save(e, noDoor, { email: mail(robin) })).status, 200);
   });
 
   await check("WhatsApp only with its own approved message: until then email only, and the utility message never carries a discount", async () => {

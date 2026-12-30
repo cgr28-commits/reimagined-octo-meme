@@ -18,7 +18,7 @@ CREATE TABLE IF NOT EXISTS promotional_offers (
   id TEXT PRIMARY KEY,
   source TEXT NOT NULL CHECK (source IN ('website', 'whatsapp')),
   channel TEXT NOT NULL CHECK (channel IN ('email', 'whatsapp')),
-  -- Both ends, the day and the time, by postcode; and again by position, so another spelling is the same journey.
+  -- Both exact addresses and the day, by postcode and door; and again by position and door, so another spelling is the same journey.
   journey_key TEXT NOT NULL,
   place_key TEXT,
   pickup_date TEXT NOT NULL,

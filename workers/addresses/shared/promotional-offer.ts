@@ -10,6 +10,7 @@
 import { cityOfResolvedPoint } from "./belfast-dublin-ends";
 import { isGreaterBelfastServiceAddress } from "./ldy-service-area";
 import { isExecutiveVehicle } from "./executive-vehicle";
+import { matchServedAirportCode } from "./served-airports";
 import { parseLondonLocalDateTime } from "./uk-time";
 
 /** Owner, 30 Dec 2026: 10% is the most any promotional offer may take off one journey. */
@@ -84,6 +85,38 @@ export function isBelfastDublinOfferRoute(pickup: End, dropoff: End): boolean {
   return (a !== null && !placed(dropoff)) || (b !== null && !placed(pickup));
 }
 
+const UK_POSTCODE = /\b[A-Z]{1,2}\d[A-Z\d]?\s?\d[A-Z]{2}\b/gi;
+const EIRCODE = /\b[AC-FHKNPRTV-Y]\d[0-9W]\s?[0-9AC-FHKNPRTV-Y]{4}\b/gi;
+/** Somewhere to stay or visit that is one address by name. A house on "Example Hospital Road" is not. */
+const NAMED_PLACE = /\b(?:hotel|hostel|guest\s?house|b&b|bed (?:and|&) breakfast|hospital)\b(?!\s+(?:road|rd|street|st|lane|ln|avenue|ave|park|pk|close|cl|drive|dr|hill|way|terrace|gardens|court|mews)\b)/i;
+/** The flat and house numbers in an address, however they are ordered. "" when it has none. */
+function doorOf(label: string): string {
+  let rest = label.replace(UK_POSTCODE, " ").replace(EIRCODE, " ").replace(/\bdublin\s+\d{1,2}w?\b/gi, " ");
+  const doors: string[] = [];
+  rest = rest.replace(/\b(?:flat|apartment|apt|unit|room)\.?\s+(\d+[a-z]?|[a-z])\b/gi, (_, n: string) => (doors.push(`flat${n.toLowerCase()}`), " "));
+  for (const n of rest.match(/\b\d+[a-z]?\b/gi) ?? []) doors.push(n.toLowerCase());
+  return doors.sort().join("-");
+}
+
+/**
+ * Which address an end is, for "one offer for a journey", on either channel. An airport is its code. Otherwise it
+ * takes a postcode or a position together with the door (or the name of a hotel): a postcode or 100 metres alone is a whole
+ * street of different customers. An Eircode is one address by itself. Null: not precise enough to tell, so no
+ * offer is made and the full price stays open. `written` and `placed` are two ways to know the same address again.
+ */
+export function promotionalOfferEnd(end: End): { written: string; placed: string | null } | null {
+  const airport = matchServedAirportCode(end.label) || end.airportCode;
+  if (airport) return { written: airport, placed: airport };
+  const plain = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, "");
+  const position = typeof end.lat === "number" && typeof end.lng === "number" ? `${end.lat.toFixed(3)},${end.lng.toFixed(3)}` : null;
+  const postcode = end.label.match(UK_POSTCODE)?.[0], eircode = postcode ? undefined : end.label.match(EIRCODE)?.[0];
+  const door = NAMED_PLACE.test(end.label) ? "named" : doorOf(end.label);
+  const placed = position && door ? `${position}#${door}` : null;
+  if (eircode) return { written: plain(eircode), placed };
+  if (!door || !(postcode || position)) return null;
+  return { written: postcode ? `${plain(postcode)}#${door}` : plain(end.label), placed };
+}
+
 /**
  * Dates the owner keeps out of every promotion (Promo Codes: Christmas, Easter, big concerts). New Year's Eve and
  * New Year's Day are the two he let in for this offer (30 Dec 2026, 16:53); nothing else about them changed.
@@ -99,6 +132,7 @@ export type PromotionalOfferRefusal =
   | "event"
   | "discounted"
   | "belfast_dublin"
+  | "address_unclear"
   | "excluded_date"
   | "fixed_minimum"
   | "below_minimum"
@@ -157,6 +191,7 @@ export function promotionalOfferFor(
   if (!/^\d{4}-\d{2}-\d{2}$/.test(facts.pickupDate.trim())) return { ok: false, reason: "unclear" };
   if (promotionalOfferDateExcluded(facts.pickupDate.trim(), facts.excludedDates)) return { ok: false, reason: "excluded_date" };
   if (isBelfastDublinOfferRoute(facts.pickup, facts.dropoff)) return { ok: false, reason: "belfast_dublin" };
+  if (!promotionalOfferEnd(facts.pickup) || !promotionalOfferEnd(facts.dropoff)) return { ok: false, reason: "address_unclear" };
   if (facts.heldAtMinimum) return { ok: false, reason: "fixed_minimum" };
   const amounts = promotionalOfferAmounts(facts.totalGbp, facts.vehicleFareGbp);
   if (!amounts) return { ok: false, reason: "unclear" };
