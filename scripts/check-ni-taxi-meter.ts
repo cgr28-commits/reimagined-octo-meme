@@ -368,6 +368,22 @@ check("a journey into the Republic of Ireland has no figure; by explicit choice 
   assert.equal(ok(estimateNiMeterLeg(NI_LEG, { crossBorder: "illustration" })).basis, "ni");
 });
 
+check("both ways: a journey from the Republic into Northern Ireland is an illustration only by that choice; nothing within the Republic, nothing unknown", () => {
+  const both = { crossBorder: "illustration_both_ways" } as const;
+  const reason = (leg: NiMeterLegEstimate) => (leg.ok ? "ok" : leg.reason);
+  const north = ok(estimateNiMeterLeg({ ...NI_LEG, origin: "ROI" }, both));
+  const south = ok(estimateNiMeterLeg({ ...NI_LEG, destination: "ROI" }, both));
+  assert.deepEqual([north.basis, south.basis], ["cross_border_illustration", "cross_border_illustration"]);
+  assert.deepEqual([north.lowPence, north.highPence], [south.lowPence, south.highPence], "the same distance and time, either way");
+  assert.equal(ok(estimateNiMeterLeg(NI_LEG, both)).basis, "ni");
+  assert.equal(reason(estimateNiMeterLeg({ ...NI_LEG, origin: "ROI" }, { crossBorder: "illustration" })), "roi_origin");
+  assert.equal(reason(estimateNiMeterLeg({ ...NI_LEG, origin: "ROI", destination: "ROI" }, both)), "roi_origin");
+  for (const ends of [{ origin: "unknown" }, { destination: "unknown" }, { origin: "ROI", destination: "unknown" }, { origin: "unknown", destination: "ROI" }] as const) {
+    assert.equal(estimateNiMeterLeg({ ...NI_LEG, ...ends }, both).ok, false, JSON.stringify(ends));
+  }
+  assert.equal(reason(estimateNiMeterLeg({ ...NI_LEG, origin: "ROI", distanceKm: undefined, distanceMiles: undefined }, both)), "missing_route");
+});
+
 check("Rate 3 for one journey: always worked out on the same basis, with how it stands for that journey as booked", () => {
   const fares = { lowPence: niMeterFarePence(3, milesToDeciYards(20), 0), highPence: niMeterFarePence(3, milesToDeciYards(20), 1800) };
   const weekday = ok(estimateNiMeterLeg(NI_LEG));

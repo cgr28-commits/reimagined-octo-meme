@@ -89,6 +89,8 @@ export type WhatsAppConversation = {
   lastQuoteAmountLabel?: string;
   /** The one-time 5% "book now" offer was made for this journey (only after "too expensive"). */
   discountOffered?: boolean;
+  /** Quick Quote the fare explanation already went with (#1390): it is sent once for a quotation, never repeated. */
+  fareExplainedFor?: string;
   /** The last price was two one-way quotes (the return group needs a different vehicle). */
   splitQuote?: boolean;
   /** Google matches shown for an address the customer typed, awaiting their tap. */

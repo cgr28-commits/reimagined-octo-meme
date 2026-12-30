@@ -70,7 +70,17 @@ export type QuoteValueMessageInput = {
    * out. Either way the fixed fare is shown, and it is never called cheaper.
    */
   comparisonWhenFixedAbove?: "show" | "omit";
+  /**
+   * "from_belfast" only when the server's own record of this quotation shows that its fare includes
+   * the driver's travel from Belfast to a pickup outside the Belfast area (pickupPositioningFact in
+   * shared/quote-clarity.ts). Missing or anything else: nothing is said about where the driver
+   * starts. A Smart Journey fare, a driver already nearby or an owner-typed price never sets it.
+   */
+  pickupPositioning?: QuotePickupPositioning;
 };
+
+/** A server-side fact about the pickup. Only "from_belfast" writes anything. */
+export type QuotePickupPositioning = "from_belfast" | null;
 
 /** Why a message carries no meter estimate. For the owner's preview and for tests, never for the customer. */
 export type QuoteValueComparisonOmitted = "no_supportable_estimate" | "fixed_fare_above_estimate";
@@ -113,6 +123,12 @@ export type QuoteValueMessage = {
   reassurance: string;
   /** The fixed fare, with the two journey amounts of a return when they are known. */
   price: string;
+  /**
+   * Out-of-area pickup: that the service is based in Belfast and the fixed quote allows for the
+   * travel to reach the pickup. Empty unless the quotation's own record supports it. No amount, no
+   * mileage and no address is ever given.
+   */
+  outOfArea: string;
   /** The meter estimate with its assumptions, as written sentences. Empty when no estimate can be supported. */
   comparison: string[];
   comparisonFacts: QuoteValueComparisonFacts | null;
@@ -128,6 +144,14 @@ export type QuoteValueMessage = {
   closing: string;
 };
 
+/**
+ * The four points the owner asked to emphasise (29 Dec 2026, 19:53): a 24/7 service, guaranteed
+ * collection for confirmed bookings, the driver's contact details 24 hours before pickup, and a
+ * fixed fare whatever the traffic. The guarantee is only ever said of a confirmed booking. The owner
+ * confirmed this wording at 21:29 that day, told that the Terms let us cancel with a full refund.
+ */
+export const COLLECTION_GUARANTEED = "Our service runs 24/7, and once your booking is confirmed your collection is guaranteed, day or night.";
+
 /** Driver details: the owner's wording, with the short-notice form inside 24 hours. */
 export const DRIVER_DETAILS_NORMAL = "We normally send your driver's contact details 24 hours before pickup";
 export const DRIVER_DETAILS_SHORT_NOTICE = "We send your driver's contact details as soon as your driver is assigned";
@@ -135,7 +159,7 @@ export const DRIVER_DETAILS_SHORT_NOTICE = "We send your driver's contact detail
 export function quoteValueReassurance(hoursUntilPickup?: number | null): string {
   const shortNotice = typeof hoursUntilPickup === "number" && Number.isFinite(hoursUntilPickup) && hoursUntilPickup < 24;
   return (
-    "Book with confidence. Once your booking is confirmed, your driver is arranged for your agreed pickup, day or night. " +
+    `Book with confidence. ${COLLECTION_GUARANTEED} ` +
     `${shortNotice ? DRIVER_DETAILS_SHORT_NOTICE : DRIVER_DETAILS_NORMAL}, and your agreed fare stays fixed regardless of traffic.`
   );
 }
@@ -232,7 +256,7 @@ function assumptionsWritten(facts: QuoteValueComparisonFacts): string {
 
 const ESTIMATE_CAVEAT = "It is an estimate, not a quote, and actual metered fares vary.";
 const CROSS_BORDER_CAVEAT =
-  "The Northern Ireland meter is not confirmed to apply across the border, so this is an illustration, not a competing fare, and actual metered fares vary.";
+  "This is not an actual cross-border or Irish metered fare: the Northern Ireland tariff does not set fares in the Republic of Ireland.";
 
 function rate3Facts(comparison: NiMeterComparison, journeys: number): QuoteValueComparisonFacts["rate3"] {
   const illustration = comparison.rate3Illustration;
@@ -295,7 +319,7 @@ function comparisonLines(input: QuoteValueMessageInput): ComparisonResult {
     const scope = facts.journeys > 1 ? " for both journeys" : "";
     const lead =
       facts.basis === "cross_border_illustration"
-        ? `For illustration only: if the Northern Ireland maximum meter tariff applied to the whole journey, based on ${facts.distance} at ${facts.tariff}, the meter would show ${facts.rangeLabel}${scope} (${assumptionsWritten(facts)}).`
+        ? `For illustration only: Northern Ireland Class A/B maximum-meter rates over the whole route, ${facts.distance} at ${facts.tariff}, come to ${facts.rangeLabel}${scope} (${assumptionsWritten(facts)}).`
         : `For comparison, based on ${facts.distance} at ${facts.tariff}, an indicative Northern Ireland Class A/B maximum-meter fare is ${facts.rangeLabel}${scope} (${assumptionsWritten(facts)}).`;
     return {
       lines: [lead, facts.basis === "cross_border_illustration" ? CROSS_BORDER_CAVEAT : ESTIMATE_CAVEAT, rate3Sentence(facts)].filter(Boolean),
@@ -323,7 +347,7 @@ function comparisonLines(input: QuoteValueMessageInput): ComparisonResult {
       : `We give no estimate for your ${otherName} journey.`;
   return {
     lines: [
-      `For illustration only, for your ${leg.leg} journey (${amount} in your quote): if the Northern Ireland maximum meter tariff applied to the whole journey, based on ${facts.distance} at ${facts.tariff}, the meter would show ${facts.rangeLabel} (${assumptionsWritten(facts)}).`,
+      `For illustration only, for your ${leg.leg} journey (${amount} in your quote): Northern Ireland Class A/B maximum-meter rates over the whole route, ${facts.distance} at ${facts.tariff}, come to ${facts.rangeLabel} (${assumptionsWritten(facts)}).`,
       whyNot,
       CROSS_BORDER_CAVEAT,
     ],
@@ -366,6 +390,16 @@ function benefitsReminder(benefits: QuoteBenefits): string {
 /** The traffic point is already made in the reassurance, so it is not repeated here. */
 export const QUOTE_VALUE_COVERS = "Our agreed fare covers the whole private vehicle and the charges already in your quote.";
 export const QUOTE_VALUE_BOOKING_LINE = "You can book online 24/7 with your booking link.";
+/**
+ * Out-of-area pickups (owner's wording, 29 Dec 2026). Inside a value message the traffic point is
+ * already made by the reassurance, so only these two sentences are used there.
+ */
+export const OUT_OF_AREA_PICKUP =
+  "Our service is based in Belfast. For pickups outside the Belfast area, your fixed quote takes into account any necessary travel to reach you.";
+/** The same on its own, where no reassurance paragraph goes with it: the owner's three sentences in full. */
+export const OUT_OF_AREA_PICKUP_STANDALONE = `${OUT_OF_AREA_PICKUP} Once your booking is confirmed, your agreed fare will not increase because of traffic.`;
+/** As it is spoken: "we", no list, no brand name. */
+const OUT_OF_AREA_PICKUP_SPOKEN = "We are based in Belfast, so for a pickup outside the Belfast area your fixed quote already allows for the travel to reach you.";
 
 export function buildQuoteValueMessage(input: QuoteValueMessageInput): QuoteValueMessage {
   const comparison = comparisonLines(input);
@@ -374,6 +408,8 @@ export function buildQuoteValueMessage(input: QuoteValueMessageInput): QuoteValu
     length: input.trigger === "price_objection" ? "brief" : "full",
     reassurance: quoteValueReassurance(input.hoursUntilPickup),
     price: priceSentence(input),
+    // Only on the server's own fact. Never inferred from an address, a distance or a price.
+    outOfArea: input.pickupPositioning === "from_belfast" ? OUT_OF_AREA_PICKUP : "",
     comparison: comparison.lines,
     comparisonFacts: comparison.facts,
     comparisonOmitted: comparison.omitted,
@@ -404,6 +440,7 @@ export function renderQuoteValueWhatsApp(message: QuoteValueMessage): string {
   return [
     `${message.trigger === "price_objection" ? "I understand. " : ""}${message.reassurance}`,
     message.price.replace(/(Your fixed (?:return )?fare is )(£\d+(?:\.\d{2})?)/, "$1*$2*"),
+    message.outOfArea,
     ...quoteValueComparisonParagraphs(message),
     brief ? message.benefitsReminder : [message.covers, ...message.benefits.map((line) => `✓ ${line}`)].join("\n"),
     message.closing,
@@ -417,6 +454,7 @@ export function renderQuoteValueEmailText(message: QuoteValueMessage): string {
   return [
     message.reassurance,
     message.price,
+    message.outOfArea,
     ...quoteValueComparisonParagraphs(message),
     brief ? message.benefitsReminder : [message.covers, ...message.benefits.map((line) => `- ${line}`)].join("\n"),
     message.closing,
@@ -448,6 +486,7 @@ export function renderQuoteValueEmailHtml(message: QuoteValueMessage, brand: { n
     `<p style="margin:0 0 6px;font-size:17px;line-height:1.4;color:${brand.navy};font-weight:bold;">${escapeHtml(heading ?? "")}</p>`,
     paragraph(rest.join(". ")),
     paragraph(message.price, `color:${brand.navy};font-weight:bold;`),
+    message.outOfArea ? paragraph(message.outOfArea) : "",
     comparison,
     ...(message.length === "brief"
       ? [paragraph(message.benefitsReminder)]
@@ -486,8 +525,61 @@ function spokenComparison(message: QuoteValueMessage): string {
   const passengers = facts.extraPassengerCharge ? " It includes the meter's charge of 1 pound for each passenger after the fourth." : "";
   const assumptions = `${facts.tariffSpoken} It allows for ${waiting} and ${charges}.${passengers}`;
   return facts.basis === "cross_border_illustration"
-    ? `As an illustration only, if the Northern Ireland maximum meter tariff applied to the whole journey, it would show ${range}${scope}. ${assumptions} The Northern Ireland meter is not confirmed to apply across the border, so that is not a competing fare, and real metered fares vary.`
+    ? `As an illustration only, Northern Ireland meter rates over the whole route would come to ${range}${scope}. ${assumptions} It isn't a real cross-border or Irish meter fare.`
     : `For comparison, the legal maximum meter fare for a taxi in Northern Ireland would be ${range}${scope}. ${assumptions} It's only an estimate of the maximum, not a quote, and real metered fares vary.`;
+}
+
+const asSpeech = (text: string) => spoken(text).replace(/24\/7/g, "24 hours a day, 7 days a week").replace(/–/g, " to ").replace(/\s+/g, " ").trim();
+
+/** The reassurance as it is spoken, on its own (for a quotation whose price has just been said). */
+export function quoteValueSpokenReassurance(message: QuoteValueMessage): string {
+  return asSpeech(
+    message.reassurance
+      .replace(/^Book with confidence\. /, "")
+      .replace("your agreed fare stays fixed regardless of traffic", "the agreed fare stays fixed whatever the traffic"),
+  );
+}
+
+/** The out-of-area sentence as it is spoken, or empty when the quotation does not support it. */
+export function quoteValueSpokenOutOfArea(message: QuoteValueMessage): string {
+  return message.outOfArea ? OUT_OF_AREA_PICKUP_SPOKEN : "";
+}
+
+/** The estimate as it is spoken, with its tariff, waiting assumption, scope and limits, or empty. */
+export function quoteValueSpokenComparison(message: QuoteValueMessage): string {
+  return asSpeech(spokenComparison(message));
+}
+
+/**
+ * The shortest spoken form, for a call whose price has just been said: the meter figure for this
+ * journey's own date and time, then the reassurance in one sentence. Across the border the figure is
+ * said to be an example before it, and not an actual fare after it.
+ */
+export function quoteValueSpokenBrief(message: QuoteValueMessage): string {
+  const details = message.reassurance.includes(DRIVER_DETAILS_SHORT_NOTICE)
+    ? "we send your driver's contact details as soon as they are assigned"
+    : "we normally send your driver's contact details 24 hours before";
+  const facts = message.comparisonFacts;
+  let figure = "";
+  if (facts && message.comparison.length && facts.scope === "quotation") {
+    const range = `around ${facts.lowPounds === facts.highPounds ? facts.lowPounds : `${facts.lowPounds} to ${facts.highPounds}`} pounds${facts.journeys > 1 ? " for both journeys" : ""}`;
+    const each = facts.journeys > 1 ? " each way" : "";
+    const waiting = facts.highDelayMinutes > 0 ? `up to ${facts.highDelayMinutes} minutes' waiting${each}` : "no extra waiting";
+    const charges = facts.charges === "left_out_in_our_fare" || facts.charges === "left_out" ? "before tolls and airport charges" : `including ${spoken(facts.verifiedCharges ?? "")}`;
+    const rate = facts.tariffSpoken.replace(/^That is /, "").replace(/^That covers /, "covering ").replace(/\.$/, "");
+    const basis = `${rate}, with ${waiting}, ${charges}`;
+    figure =
+      facts.basis === "cross_border_illustration"
+        ? `As an example only, Northern Ireland meter rates over the whole route would be ${range}, ${basis}. That isn't an actual Irish or cross-border fare.`
+        : `For your journey, the estimated meter fare is ${range}, ${basis}.`;
+  }
+  return asSpeech(
+    [
+      figure,
+      quoteValueSpokenOutOfArea(message),
+      `Once your booking is confirmed your collection is guaranteed, day or night, ${details}, and your fare stays fixed whatever the traffic.`,
+    ].filter(Boolean).join(" "),
+  );
 }
 
 /**
@@ -496,12 +588,14 @@ function spokenComparison(message: QuoteValueMessage): string {
  * written channels: a call carries one estimate, with its limits said in full.
  */
 export function renderQuoteValueVoice(message: QuoteValueMessage): string {
-  const reassurance = message.reassurance
-    .replace(/^Book with confidence\. /, "")
-    .replace("your agreed fare stays fixed regardless of traffic", "the agreed fare stays fixed whatever the traffic");
   const price = message.price.replace(/ \(a saving of ([^)]+)\)/, ", a saving of $1").replace(/(\d+)%/g, "$1 percent");
-  return spoken([message.trigger === "price_objection" ? "I understand." : "", reassurance, price, spokenComparison(message)].filter(Boolean).join(" "))
-    .replace(/–/g, " to ")
-    .replace(/\s+/g, " ")
-    .trim();
+  return asSpeech(
+    [
+      message.trigger === "price_objection" ? "I understand." : "",
+      quoteValueSpokenReassurance(message),
+      price,
+      quoteValueSpokenOutOfArea(message),
+      quoteValueSpokenComparison(message),
+    ].filter(Boolean).join(" "),
+  );
 }
