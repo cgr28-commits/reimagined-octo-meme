@@ -12,6 +12,7 @@ import { sendGuestWifiEmailViaCentre, sendGuestWifiTestEmail } from "./tap-wifi-
 import { GUEST_WIFI_EMAIL_TYPE } from "../shared/tap-wifi-email";
 import { getTrackingJob as getTrackingJobForTapWifi } from "./tracking-store";
 import { getPaidBookingRecord as getPaidBookingRecordForTapWifi } from "./paid-booking-store";
+import { normalizeCityCentreFare } from "../shared/city-centre-fare";
 import { normalizeDerryCorridor } from "../shared/corridor-fares";
 import {
   handleQuoteFormRequest,
@@ -3164,6 +3165,7 @@ async function preparePaymentRequest(
       isProfitabilityProtectionActive(receiptPricing.profitability) ||
       isPositioningChargeActive(receiptPricing.profitability) ||
       normalizeDerryCorridor(receiptPricing.derryCorridor).enabled ||
+      normalizeCityCentreFare(receiptPricing.cityCentreFare).enabled ||
       body.quoteReceipt != null
     ) {
       const receiptSecret = env.QUOTE_RECEIPT_SECRET?.trim() ?? "";
@@ -3293,7 +3295,8 @@ async function preparePaymentRequest(
     const receiptCoordinates =
       receiptClaims &&
       (isPositioningChargeActive(receiptPricing.profitability) ||
-        normalizeDerryCorridor(receiptPricing.derryCorridor).enabled)
+        normalizeDerryCorridor(receiptPricing.derryCorridor).enabled ||
+        normalizeCityCentreFare(receiptPricing.cityCentreFare).enabled)
         ? await resolvePaymentRoute()
         : null;
     const routeOutcome = receiptClaims
