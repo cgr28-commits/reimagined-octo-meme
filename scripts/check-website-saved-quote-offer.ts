@@ -25,6 +25,7 @@ import worker from "../workers/addresses/src/index";
 import { getPaidBookingRecord } from "../workers/addresses/src/paid-booking-store";
 import { getPendingCheckout } from "../workers/addresses/src/pending-checkout-store";
 import { claimPromotionalOffer, holdPromotionalOffer, runPromotionalOfferRetention } from "../workers/addresses/src/promotional-offer-store";
+import { getOwnerPricingSettings, saveOwnerPricingSettings } from "../workers/addresses/src/owner-pricing-store";
 import { getQuickQuote } from "../workers/addresses/src/quick-quote-store";
 import { resumeLink } from "../workers/addresses/src/unfinished-payment";
 import { alex, casey, CITY_HALL, DUB, DUBLIN_CITY, morgan, robin, taylor } from "./lib/fare-explanation-harness";
@@ -491,6 +492,52 @@ async function main() {
       assert.equal((await pay(e, idOf(got.body.offer.bookingUrl), t, person(alex))).status, 200);
       assert.equal(Math.round(checkouts[0]!.amount * 100), got.body.offer.totalPence);
     }
+  });
+
+  await check("Belfast city centre to Belfast City Airport (#1426): its own price, off and on, day and night, unchanged by the offer and never taken under a minimum", async () => {
+    const BHD = "George Best Belfast City Airport (BHD), Belfast, UK", centre = "10 Example Street, Belfast BT1 5GS", seen: string[] = [];
+    const set = async (e: OfferEnv, cityCentre: boolean, bhdMinimum: number) => {
+      const owner = await getOwnerPricingSettings(e.TRACKING_STORE);
+      await saveOwnerPricingSettings(e.TRACKING_STORE, {
+        ...owner, bhdMinimumSaloonFareGbp: bhdMinimum, terminalAccess: { bfsGbp: 5, bhdGbp: 4, alwaysIncluded: true },
+        night: { ...owner.night, enabled: true, surchargeRate: 0.1, startMinutes: 1320, endMinutes: 600 },
+        cityCentreFare: { enabled: cityCentre, saloonFareGbp: 29, nightExtraGbp: 9 },
+      });
+      return e;
+    };
+    for (const cityCentre of [false, true]) for (const time of ["12:00", "05:00"]) for (const bhdMinimum of [0, 37]) for (const back of [false, true]) {
+      const t = trip(back ? { from: BHD, to: centre, airport: "BHD", fromAirport: true, time } : { from: centre, to: BHD, airport: "BHD", time });
+      const on = await set(await offerEnv(), cityCentre, bhdMinimum), off = await set(await offerEnv(null), cityCentre, bhdMinimum);
+      const [with_, without] = [await quote(on, t), await quote(off, t)];
+      const why = `${cityCentre ? "on" : "off"} ${time} minimum ${bhdMinimum} ${back ? "from" : "to"} the airport`;
+      const { savedQuoteOffer: o, ...rest } = with_.body as { savedQuoteOffer?: WebsiteQuoteOffer; amount: number; journeyFareGbp: number };
+      assert.deepEqual([rest.amount, rest.journeyFareGbp, with_.body.nightWeekendSurchargeGbp], [without.body.amount, without.body.journeyFareGbp, without.body.nightWeekendSurchargeGbp], why);
+      const floor = Math.max(30, bhdMinimum);
+      if (o) {
+        assert.ok(o.vehicleFarePence - o.savingPence >= floor * 100, `${why}: never under the minimum`);
+        assert.equal(o.savingPence, Math.floor(o.vehicleFarePence / 10), why);
+        assert.equal(o.originalPence - o.vehicleFarePence, 400, `${why}: the airport charge is not reduced`);
+      }
+      const saved = o ? await claim(on, t, { email: mail(alex) }) : await save(on, t, { email: mail(alex) });
+      assert.equal(saved.status, 200, why);
+      if (cityCentre) assert.equal(Math.round(saved.body.heldPrice.amount), time === "12:00" ? 29 : 38, `${why}: his price, and £9 more at night`);
+      if (o) assert.equal(Math.round(saved.body.heldPrice.amount * 100), o.originalPence, why);
+      // The full price is charged exactly, and so is the offer.
+      const plain = await save(off, t, { email: mail(casey) });
+      assert.equal(plain.body.heldPrice.amount, saved.body.heldPrice.amount, why);
+      checkouts.length = 0;
+      assert.equal((await pay(off, idOf(plain.body.heldPrice.bookingUrl), t, person(casey), {}, { airportCode: "BHD", isFromAirport: back })).status, 200, why);
+      assert.equal(checkouts[0]!.amount, plain.body.heldPrice.amount, why);
+      if (o) {
+        checkouts.length = 0;
+        assert.equal((await pay(on, idOf(saved.body.offer.bookingUrl), t, person(alex), {}, { airportCode: "BHD", isFromAirport: back })).status, 200, why);
+        assert.equal(Math.round(checkouts[0]!.amount * 100), o.totalPence, why);
+      }
+      if (!back) seen.push(`${why}: £${saved.body.heldPrice.amount}${o ? ` → ${pounds(o.totalPence)}` : ", no offer"}`);
+    }
+    assert.ok(seen.some((line) => line.startsWith("on 05:00 minimum 0") && line.includes("→")), "offered where the minimum allows it");
+    assert.ok(seen.every((line) => !line.includes("minimum 37") || line.includes("no offer")), seen.join("; "));
+    realLog(`    ${seen.join("\n    ")}`);
   });
 
   await check("a browser can't write an offer onto a booking: the full-price link stays full price, with no offer noted", async () => {
