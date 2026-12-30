@@ -1,9 +1,17 @@
-import { readOwnerPanel, saveOwnerPanel } from "@/lib/owner-panel-fetch";
-import { resolveWorkerBaseUrl } from "@/lib/worker-api";
 import {
+  ownerPanelHeaders,
+  ownerPanelReadingIsBehind,
+  ownerPanelReadProblem,
+  ownerPanelUrl,
+  readOwnerPanel,
+  saveOwnerPanelSettings,
+  sendOwnerPanelSave,
+  type OwnerPanelSave,
+} from "@/lib/owner-panel-fetch";
+import {
+  PICTURE_CARD_KINDS,
   parsePictureCardSettings,
   type PictureCardKind,
-  type PictureCardMode,
   type PictureCardSettings,
 } from "../../shared/whatsapp-picture-cards";
 
@@ -14,40 +22,69 @@ export type PictureCardsReport = {
   runnerReady: boolean;
   audit: { at: string; change: string }[];
 };
+/** What the panel sends: the mode, and which messages carry a card (a message not listed is on). */
+export type PictureCardChoices = Pick<PictureCardSettings, "mode" | "kinds">;
 
-const PATH = "/owner/whatsapp-centre/picture-cards";
+const ROUTE = "picture-cards";
 
-function headers(ownerKey: string): HeadersInit {
-  return { Accept: "application/json", "Content-Type": "application/json", "X-Owner-Key": ownerKey.trim() };
+export function samePictureCardChoices(a: PictureCardChoices, b: PictureCardChoices): boolean {
+  return a.mode === b.mode && PICTURE_CARD_KINDS.every((kind) => (a.kinds[kind] !== false) === (b.kinds[kind] !== false));
+}
+
+/**
+ * The settings as the server states them, or null when its reply doesn't. The shared parser reads
+ * anything unclear as "off", which is right for sending but would let this page show "Off" for a
+ * reply it could not read.
+ */
+function statedSettings(raw: unknown): PictureCardSettings | null {
+  if (!raw || typeof raw !== "object") return null;
+  const value = raw as { mode?: unknown; kinds?: unknown };
+  const complete = (value.mode === "off" || value.mode === "owner" || value.mode === "on") && Boolean(value.kinds) && typeof value.kinds === "object" && !Array.isArray(value.kinds);
+  return complete ? parsePictureCardSettings(value) : null;
 }
 
 export async function fetchPictureCards(ownerKey: string): Promise<PictureCardsReport> {
-  const response = await readOwnerPanel(resolveWorkerBaseUrl() + PATH, headers(ownerKey));
-  if (response.status === 401) throw new Error("Unauthorized");
-  const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
-  if (!response.ok || !payload) throw new Error(String(payload?.error ?? "Could not load picture cards."));
+  const reply = await readOwnerPanel(ownerPanelUrl(ROUTE), ownerPanelHeaders(ownerKey));
+  const settings = reply.status === 200 ? statedSettings(reply.payload?.settings) : null;
+  if (!settings) throw new Error(ownerPanelReadProblem(reply));
   return {
-    settings: parsePictureCardSettings(payload.settings),
-    kinds: Array.isArray(payload.kinds) ? (payload.kinds as PictureCardsReport["kinds"]) : [],
-    ownerReady: payload.ownerReady === true,
-    runnerReady: payload.runnerReady === true,
-    audit: Array.isArray(payload.audit) ? (payload.audit as PictureCardsReport["audit"]) : [],
+    settings,
+    kinds: Array.isArray(reply.payload?.kinds) ? (reply.payload.kinds as PictureCardsReport["kinds"]) : [],
+    ownerReady: reply.payload?.ownerReady === true,
+    runnerReady: reply.payload?.runnerReady === true,
+    audit: Array.isArray(reply.payload?.audit) ? (reply.payload.audit as PictureCardsReport["audit"]) : [],
   };
 }
 
-export async function savePictureCards(
+/**
+ * Saves the mode and the per-message switches. `shown` is what the page was showing when the change
+ * was made: if the server holds something else, nothing is sent. See saveOwnerPanelSettings.
+ */
+export function savePictureCards(
   ownerKey: string,
-  settings: { mode: PictureCardMode; kinds: PictureCardSettings["kinds"] },
-): Promise<string> {
-  const response = await saveOwnerPanel(resolveWorkerBaseUrl() + PATH, headers(ownerKey), { settings });
-  const payload = (await response.json().catch(() => null)) as { change?: string; error?: string } | null;
-  if (!response.ok) throw new Error(payload?.error ?? "Could not save.");
-  return payload?.change ?? "Saved.";
+  shown: PictureCardSettings,
+  choices: PictureCardChoices,
+  onChecking?: () => void,
+): Promise<OwnerPanelSave<PictureCardsReport>> {
+  const sent: PictureCardChoices = { mode: choices.mode, kinds: choices.kinds };
+  return saveOwnerPanelSettings<PictureCardSettings, PictureCardsReport>({
+    read: () => fetchPictureCards(ownerKey),
+    behind: (saved) => ownerPanelReadingIsBehind(saved.updatedAt, shown.updatedAt),
+    changedElsewhere: (saved) => !samePictureCardChoices(saved, shown),
+    send: () => sendOwnerPanelSave(ownerPanelUrl(ROUTE), ownerPanelHeaders(ownerKey), { settings: sent }),
+    confirmed: (payload) => {
+      const saved = payload.ok === true ? statedSettings(payload.settings) : null;
+      return saved !== null && samePictureCardChoices(saved, sent) ? saved : null;
+    },
+    savedMessage: (payload) => (typeof payload.change === "string" && payload.change && payload.change !== "No change" ? `Saved. ${payload.change}` : "Saved."),
+    holdsSent: (saved) => samePictureCardChoices(saved, sent),
+    onChecking,
+  });
 }
 
 /** A picture with a made-up booking, as an object URL for an <img>. */
 export async function fetchPictureCardPreview(ownerKey: string, kind: PictureCardKind): Promise<string> {
-  const response = await fetch(resolveWorkerBaseUrl() + PATH + "/preview", { method: "POST", headers: headers(ownerKey), body: JSON.stringify({ kind }) });
+  const response = await fetch(ownerPanelUrl(ROUTE, "preview"), { method: "POST", headers: ownerPanelHeaders(ownerKey), body: JSON.stringify({ kind }) });
   if (!response.ok || !response.headers.get("Content-Type")?.includes("image/png")) throw new Error("Preview not available right now.");
   return URL.createObjectURL(await response.blob());
 }

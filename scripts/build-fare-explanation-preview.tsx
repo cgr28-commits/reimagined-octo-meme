@@ -141,7 +141,8 @@ async function ownerPanelScript(): Promise<string> {
         let settings = { whatsapp: "off", email: "off", phone: "off", whenAbove: "omit", dublin: "omit", updatedAt: null };
         window.fetch = async (_url, init) => {
           if (init && init.method === "POST") settings = { ...settings, ...JSON.parse(init.body).settings };
-          return new Response(JSON.stringify({ settings, ownerReady: true, audit: [], change: "Preview only: nothing was saved" }), { headers: { "Content-Type": "application/json" } });
+          // Answers as the Worker does: a save is confirmed with ok and the settings now held.
+          return new Response(JSON.stringify({ ok: true, settings, ownerReady: true, audit: [], change: "Preview only: nothing was saved" }), { headers: { "Content-Type": "application/json" } });
         };
         createRoot(document.getElementById("owner-panel")).render(<OwnerFareExplanation ownerKey="preview" />);`,
     },

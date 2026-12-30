@@ -1,5 +1,13 @@
-import { readOwnerPanel, saveOwnerPanel } from "@/lib/owner-panel-fetch";
-import { resolveWorkerBaseUrl } from "@/lib/worker-api";
+import {
+  ownerPanelHeaders,
+  ownerPanelReadingIsBehind,
+  ownerPanelReadProblem,
+  ownerPanelUrl,
+  readOwnerPanel,
+  saveOwnerPanelSettings,
+  sendOwnerPanelSave,
+  type OwnerPanelSave,
+} from "@/lib/owner-panel-fetch";
 import { parseFareExplanationSettings, type FareExplanationSettings } from "../../shared/fare-explanation-settings";
 
 export type FareExplanationReport = {
@@ -7,28 +15,68 @@ export type FareExplanationReport = {
   ownerReady: boolean;
   audit: { at: string; change: string }[];
 };
+/** The five choices the panel sends. */
+export type FareExplanationChoices = Pick<FareExplanationSettings, "whatsapp" | "email" | "phone" | "whenAbove" | "dublin">;
 
-const PATH = "/owner/whatsapp-centre/fare-explanation";
+const ROUTE = "fare-explanation";
 
-function headers(ownerKey: string): HeadersInit {
-  return { Accept: "application/json", "Content-Type": "application/json", "X-Owner-Key": ownerKey.trim() };
+export const fareExplanationChoices = ({ whatsapp, email, phone, whenAbove, dublin }: FareExplanationChoices): FareExplanationChoices => ({ whatsapp, email, phone, whenAbove, dublin });
+
+export function sameFareExplanationChoices(a: FareExplanationChoices, b: FareExplanationChoices): boolean {
+  return a.whatsapp === b.whatsapp && a.email === b.email && a.phone === b.phone && a.whenAbove === b.whenAbove && a.dublin === b.dublin;
+}
+
+/**
+ * The switches as the server states them, or null when its reply doesn't state every one. The shared
+ * parser reads anything unclear as "off", which is right for sending but would let this page show
+ * "Off" for a reply it could not read.
+ */
+function statedSettings(raw: unknown): FareExplanationSettings | null {
+  if (!raw || typeof raw !== "object") return null;
+  const value = raw as Record<string, unknown>;
+  const oneOf = (field: unknown, allowed: readonly string[]) => typeof field === "string" && allowed.includes(field);
+  const complete =
+    oneOf(value.whatsapp, ["off", "owner", "on"]) &&
+    oneOf(value.email, ["off", "on"]) &&
+    oneOf(value.phone, ["off", "on"]) &&
+    oneOf(value.whenAbove, ["show", "omit"]) &&
+    oneOf(value.dublin, ["off", "omit", "show"]);
+  return complete ? parseFareExplanationSettings(value) : null;
 }
 
 export async function fetchFareExplanation(ownerKey: string): Promise<FareExplanationReport> {
-  const response = await readOwnerPanel(resolveWorkerBaseUrl() + PATH, headers(ownerKey));
-  if (response.status === 401) throw new Error("Unauthorized");
-  const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
-  if (!response.ok || !payload) throw new Error(String(payload?.error ?? "Could not load the fare explanation switches."));
+  const reply = await readOwnerPanel(ownerPanelUrl(ROUTE), ownerPanelHeaders(ownerKey));
+  const settings = reply.status === 200 ? statedSettings(reply.payload?.settings) : null;
+  if (!settings) throw new Error(ownerPanelReadProblem(reply));
   return {
-    settings: parseFareExplanationSettings(payload.settings),
-    ownerReady: payload.ownerReady === true,
-    audit: Array.isArray(payload.audit) ? (payload.audit as FareExplanationReport["audit"]) : [],
+    settings,
+    ownerReady: reply.payload?.ownerReady === true,
+    audit: Array.isArray(reply.payload?.audit) ? (reply.payload.audit as FareExplanationReport["audit"]) : [],
   };
 }
 
-export async function saveFareExplanation(ownerKey: string, settings: Pick<FareExplanationSettings, "whatsapp" | "email" | "phone" | "whenAbove" | "dublin">): Promise<string> {
-  const response = await saveOwnerPanel(resolveWorkerBaseUrl() + PATH, headers(ownerKey), { settings });
-  const payload = (await response.json().catch(() => null)) as { change?: string; error?: string } | null;
-  if (!response.ok) throw new Error(payload?.error ?? "Could not save.");
-  return payload?.change === "No change" ? "No change." : `Saved. ${payload?.change ?? ""}`.trim();
+/**
+ * Saves the five choices. `shown` is what the page was showing when the change was made: if the
+ * server holds something else, nothing is sent. See saveOwnerPanelSettings for the rest.
+ */
+export function saveFareExplanation(
+  ownerKey: string,
+  shown: FareExplanationSettings,
+  choices: FareExplanationChoices,
+  onChecking?: () => void,
+): Promise<OwnerPanelSave<FareExplanationReport>> {
+  const sent = fareExplanationChoices(choices);
+  return saveOwnerPanelSettings<FareExplanationSettings, FareExplanationReport>({
+    read: () => fetchFareExplanation(ownerKey),
+    behind: (saved) => ownerPanelReadingIsBehind(saved.updatedAt, shown.updatedAt),
+    changedElsewhere: (saved) => !sameFareExplanationChoices(saved, shown),
+    send: () => sendOwnerPanelSave(ownerPanelUrl(ROUTE), ownerPanelHeaders(ownerKey), { settings: sent }),
+    confirmed: (payload) => {
+      const saved = payload.ok === true ? statedSettings(payload.settings) : null;
+      return saved !== null && sameFareExplanationChoices(saved, sent) ? saved : null;
+    },
+    savedMessage: (payload) => (typeof payload.change === "string" && payload.change && payload.change !== "No change" ? `Saved. ${payload.change}` : "Saved."),
+    holdsSent: (saved) => sameFareExplanationChoices(saved, sent),
+    onChecking,
+  });
 }
