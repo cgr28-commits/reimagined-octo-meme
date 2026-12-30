@@ -1,0 +1,206 @@
+/*
+ * Starting prices over the home page photograph (HeroStartingPrices.tsx).
+ *
+ * The photograph is drawn by src/app/home-white-canvas.css: a 32:9 frame, on phones and tablets the layout's
+ * ::before, on desktop the page's own picture. This lies exactly over that frame and takes no room of its own, so
+ * nothing on the page moves when it appears. Keep the frame's shape, margins and corners below in step with it.
+ *
+ * Only opacity and transform change, so the browser never lays the page out again.
+ */
+.strip {
+  /* Off unless the framed photograph is on the page: first quote step only, and a browser that reads :has(). */
+  display: none;
+  --change: 600ms;
+  position: relative;
+  z-index: 1;
+  aspect-ratio: 32 / 9;
+  overflow: hidden;
+  container-type: inline-size;
+  pointer-events: none;
+}
+
+/* Phones and tablets: straight after the photograph (order 3), pulled back over it by the photograph's own height
+   (9/32 of the width) and bottom margin. The two cancel out, so the row adds nothing to the page. */
+@media (max-width: 767.98px) {
+  :global(html[data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside]))) .strip {
+    display: block;
+    order: 3;
+    margin: calc(-28.125% - 12px) 0 12px;
+    border-radius: 12px;
+  }
+}
+@media (min-width: 768px) and (max-width: 1199.98px) {
+  :global(html[data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside]))) .strip {
+    display: block;
+    order: 3;
+    margin: calc(-28.125% - 18px) 0 18px;
+    border-radius: 16px;
+  }
+}
+/* Desktop: the same grid cell as the photograph. */
+@media (min-width: 1200px) {
+  :global(html:not([data-mobile-d3]) main[data-home-white] > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside]))) .strip {
+    display: block;
+    grid-column: 1;
+    grid-row: 2;
+    width: 100%;
+    max-width: 40rem;
+    border-radius: 18px;
+  }
+}
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  height: 100%;
+}
+.card {
+  position: relative;
+  min-width: 0;
+  overflow: hidden;
+}
+/* The navy ground fades in over the photograph and stays put while one price changes to the next. */
+.card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: #071c38;
+  opacity: 0;
+  transition: opacity var(--change) ease-in-out;
+}
+.card:not([data-view="photo"])::before {
+  opacity: 1;
+}
+/* A hairline between two prices side by side. */
+.card + .card::after {
+  content: "";
+  position: absolute;
+  inset: 14% auto 14% 0;
+  width: 1px;
+  background: rgba(255, 255, 255, 0.22);
+  opacity: 0;
+  transition: opacity var(--change) ease-in-out;
+}
+.card:not([data-view="photo"]) + .card:not([data-view="photo"])::after {
+  opacity: 1;
+}
+
+.price {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 0 3px;
+  text-align: center;
+  color: #ffffff;
+  -webkit-text-fill-color: currentColor;
+  opacity: 0;
+  transform: translateY(-10px);
+  transition: opacity var(--change) ease-in-out, transform var(--change) ease-in-out;
+}
+.price[data-shown] {
+  opacity: 1;
+  transform: none;
+}
+/* Always rises: a price waiting its turn sits just below, and leaves upwards. */
+.card[data-view="photo"] .price:first-child,
+.card[data-view="to"] .price:not([data-shown]) {
+  transform: translateY(10px);
+}
+
+.route {
+  font-size: clamp(10px, 3.05cqw, 15px);
+  font-weight: 600;
+  line-height: 1.2;
+}
+.place {
+  display: inline-block;
+  white-space: nowrap;
+}
+/* Always two lines, so the prices line up across the cards. */
+.arrow + .place {
+  display: block;
+}
+.short {
+  display: none;
+}
+.from {
+  margin-top: clamp(1px, 0.9cqw, 6px);
+  font-size: clamp(10.5px, 3.1cqw, 16px);
+  font-weight: 700;
+  line-height: 1.1;
+  color: #2fbf4a;
+}
+.amount {
+  font-size: clamp(20px, 6.9cqw, 42px);
+  font-weight: 800;
+  line-height: 1.04;
+  letter-spacing: -0.03em;
+}
+.note {
+  margin-top: clamp(1px, 0.5cqw, 4px);
+  font-size: clamp(10px, 2.9cqw, 13px);
+  font-weight: 500;
+  line-height: 1.15;
+  color: #bcd6ee;
+}
+/* Small to look at, 44px to touch. */
+.toggle {
+  position: absolute;
+  right: 5px;
+  bottom: 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  background: rgba(7, 28, 56, 0.72);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.45);
+  color: #ffffff;
+  pointer-events: auto;
+}
+.toggle::after {
+  content: "";
+  position: absolute;
+  inset: -12px -5px -12px -19px;
+}
+.toggle:focus-visible {
+  outline: 3px solid #ffffff;
+  outline-offset: -1px;
+  box-shadow: 0 0 0 5px #071c38;
+}
+
+/* Only where the note clears the pause button with it. */
+@container (max-width: 619.98px) {
+  .saloon {
+    display: none;
+  }
+}
+/* Phones: shorter airport names, and the pause button beside the price, where the card has room for it. */
+@container (max-width: 520px) {
+  .full {
+    display: none;
+  }
+  .short {
+    display: inline;
+  }
+  .toggle {
+    right: 4px;
+    bottom: calc(36% - 10px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card::before,
+  .card + .card::after,
+  .price {
+    transition: none;
+  }
+  .price,
+  .card[data-view] .price {
+    transform: none;
+  }
+}
