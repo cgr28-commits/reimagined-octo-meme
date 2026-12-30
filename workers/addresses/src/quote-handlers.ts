@@ -37,6 +37,7 @@ import { resolveJourneyAirportFees } from "../shared/airport-fixed-costs";
 import type { RoutePointSource } from "../shared/route-metrics-resolver";
 import { cityOfResolvedPoint, type CityEnd } from "../shared/belfast-dublin-ends";
 import { websiteFareComparison, type WebsiteQuoteFacts } from "./website-fare-comparison";
+import { websiteQuoteOffer } from "./promotional-offer";
 import { signQuoteReceipt, verifyQuoteReceipt, LEGACY_QUOTE_RECEIPT_FORMAT, QUOTE_RECEIPT_FORMAT } from "./quote-receipt";
 import { isProfitabilityProtectionActive } from "../../../src/lib/owner-profitability-settings";
 import {
@@ -1134,6 +1135,32 @@ export async function handleQuoteCalculateRequest(
       cities: resolvedCities(),
     });
     if (comparison) quoteBody.fareComparison = comparison;
+  }
+
+  // The 10% saved-quote offer (#1407): figures for the quote page to show, beside an ordinary one-way fare
+  // that the server routed and signed itself. Nothing is added while the owner's switch is off.
+  if (
+    body.includeSavedQuoteOffer === true && !ownerMode && !internals && !legacyQuote &&
+    typeof quoteBody.quoteReceipt === "string" && routeMetricsSource === "worker" && !emptyRun?.applied &&
+    !profitabilityApplied && (quoteBody.ownerAvailability as { blocked?: boolean } | undefined)?.blocked !== true
+  ) {
+    const offer = await websiteQuoteOffer(env as Parameters<typeof websiteQuoteOffer>[0], {
+      pricing: pricingForRoute,
+      quote: quoteBody as WebsiteQuoteFacts["quote"],
+      journey: {
+        pickupAddress, dropoffAddress, passengers, suitcases, returnJourney,
+        outboundDate: schedule.outboundDate, outboundTime: schedule.outboundTime,
+        returnDate: schedule.returnDate, returnTime: schedule.returnTime,
+      },
+      airports: {
+        airportCode, fromAirport: Boolean(fromAirport), isAirportToAirport: Boolean(isAirportToAirport),
+        pickupAirportCode: addressAirport.ok ? addressAirport.context.pickupAirportCode : null,
+        dropoffAirportCode: addressAirport.ok ? addressAirport.context.dropoffAirportCode : null,
+      },
+      ends: { pickup: serverPickup, dropoff: serverDropoff },
+      noticeHours: Number(quoteBody.minimumBookingNoticeHours ?? 24),
+    });
+    if (offer) quoteBody.savedQuoteOffer = offer;
   }
 
   if (env?.TRACKING_STORE && !internals?.comparison) {

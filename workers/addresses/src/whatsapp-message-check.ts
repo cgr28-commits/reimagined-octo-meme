@@ -122,6 +122,9 @@ export async function checkMessageStillValid(
       if (quote.status !== "saved" || Date.parse(quote.expiresAt) <= now.getTime()) {
         return { ok: false, reason: "The quote has been booked or has expired, so its link is no longer valid." };
       }
+      if (quote.promotionalOffer && Date.parse(quote.promotionalOffer.expiresAt) <= now.getTime()) {
+        return { ok: false, reason: "The 10% offer in this message has ended. Send a fresh quote instead." };
+      }
       return { ok: true, booking: null, job: null };
     }
     if (!isBookingMessage(ctx.kind)) return { ok: true, booking: null, job: null };
