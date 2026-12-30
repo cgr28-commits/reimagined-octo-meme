@@ -37,6 +37,7 @@ import {
   sendOwnerPanelSave,
   type OwnerPanelSave,
 } from "../src/lib/owner-panel-fetch";
+import { fetchPriceOffer, samePriceOfferChoices, savePriceOffer, type PriceOfferChoices } from "../src/lib/price-offer-api";
 import { fetchFareExplanation, sameFareExplanationChoices, saveFareExplanation, type FareExplanationChoices } from "../src/lib/fare-explanation-api";
 import { fetchPictureCards, samePictureCardChoices, savePictureCards, type PictureCardChoices } from "../src/lib/whatsapp-picture-cards-api";
 import { PICTURE_CARD_KINDS } from "../shared/whatsapp-picture-cards";
@@ -430,7 +431,7 @@ async function panel<S extends object, R extends { settings: Stamped<S> }>(p: Pa
 // 3. The panels themselves: locked until settings load, the reason at the top, turning on asks twice.
 // ---------------------------------------------------------------------------------------------------
 function panels() {
-  for (const file of ["OwnerFareExplanation", "OwnerWhatsAppPictureCards"]) {
+  for (const file of ["OwnerFareExplanation", "OwnerPriceOffer", "OwnerWhatsAppPictureCards"]) {
     const source = readFileSync(`src/components/${file}.tsx`, "utf8");
     const firstSwitch = source.indexOf('role="radiogroup"');
     // Loading, and the reason for a lock with its button, come before the first switch.
@@ -463,7 +464,7 @@ function panels() {
     assert.doesNotMatch(source, /\bfetch\(/, file);
   }
   // The three settings modules ask through the shared address, and keep no path of their own.
-  for (const file of ["fare-explanation-api", "whatsapp-picture-cards-api", "whatsapp-centre-api"]) {
+  for (const file of ["fare-explanation-api", "price-offer-api", "whatsapp-picture-cards-api", "whatsapp-centre-api"]) {
     const source = readFileSync(`src/lib/${file}.ts`, "utf8");
     assert.match(source, /ownerPanelUrl\(ROUTE/, file);
     assert.doesNotMatch(source, /resolveWorkerBaseUrl|whatsapp-centre\//, file);
@@ -493,6 +494,20 @@ async function main() {
   assert.ok(sameFareExplanationChoices(fareOff, { ...fareOff }));
   const oneChange: Partial<FareExplanationChoices>[] = [{ whatsapp: "owner" }, { whatsapp: "on" }, { email: "on" }, { phone: "on" }, { website: "on" }, { whenAbove: "show" }, { dublin: "show" }, { dublin: "off" }];
   for (const change of oneChange) assert.ok(!sameFareExplanationChoices(fareOff, { ...fareOff, ...change }), JSON.stringify(change));
+
+  const offerOff: PriceOfferChoices = { whatsapp: "off", quickReminder: "off" };
+  await panel({
+    name: "10% price offer",
+    route: "price-offer",
+    extra: { runnerReady: true, results: null },
+    off: offerOff,
+    wanted: { whatsapp: "owner", quickReminder: "off" },
+    other: { whatsapp: "off", quickReminder: "on" },
+    unusable: [{}, { settings: null }, { settings: "off" }, { settings: { whatsapp: "on" } }, { settings: { quickReminder: "on" } }, { settings: { whatsapp: "always", quickReminder: "off" } }],
+    same: samePriceOfferChoices,
+    fetch: fetchPriceOffer,
+    save: savePriceOffer,
+  });
 
   const cardsOff: PictureCardChoices = { mode: "off", kinds: {} };
   for (const mode of ["owner", "on"] as const) assert.ok(!samePictureCardChoices(cardsOff, { mode, kinds: {} }), mode);

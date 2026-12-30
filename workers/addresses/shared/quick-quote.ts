@@ -175,6 +175,8 @@ export type QuickQuoteRecord = {
    * the calculator made. Never sent to the browser and never an input to a price.
    */
   fareParts?: QuickQuoteFareParts;
+  /** This quotation is a 10% offer made from another one, which stays at its full price (#1398). */
+  priceOffer?: import("./price-offer").QuickQuotePriceOffer;
 };
 
 /** The calculator's own figures for a Quick Quote. A figure it did not give is left out, never zero. */
@@ -223,6 +225,8 @@ export type QuickQuotePublicSummary = {
   pricingSource?: QuickQuotePriceSource;
   /** The price is no longer the one first quoted, and why. Shown to the customer before they pay. */
   priceChange?: { reason: "special_price_ended"; previousAmountLabel: string };
+  /** A 10% offer: what the page shows beside the price. Only for the date and time it was made for. */
+  priceOffer?: { percent: number; originalAmountLabel: string; savingLabel: string };
 };
 
 export function quickQuoteKey(id: string): string {
@@ -357,6 +361,9 @@ export function toQuickQuotePublicSummary(record: QuickQuoteRecord): QuickQuoteP
             previousAmountLabel: record.specialPriceEnded.previousAmountLabel,
           },
         }
+      : {}),
+    ...(record.priceOffer
+      ? { priceOffer: { percent: record.priceOffer.percent, originalAmountLabel: record.priceOffer.originalAmountLabel, savingLabel: record.priceOffer.savingLabel } }
       : {}),
   };
 }

@@ -27,6 +27,7 @@ import {
   type WhatsAppQuoteField,
 } from "./whatsapp-quote-bot";
 import { belfastTerminalAccessAssistantNote, freeCancellationClosedAssistantNote } from "./quote-benefits";
+import { whatsAppPriceOfferNote } from "./price-offer";
 import { todayLondonDate } from "./uk-time";
 import { isWhatsAppOutOfAreaJourney } from "./whatsapp-service-area";
 
@@ -342,6 +343,7 @@ export function applyClaudeLedTurn(
     delete conversation.lastQuoteUrl;
     delete conversation.lastQuoteAmountLabel;
     delete conversation.discountOffered;
+    delete conversation.priceOffer;
     delete conversation.splitQuote;
   }
 
@@ -490,7 +492,7 @@ export function buildClaudeLedContext(input: {
     belfastTerminalAccessAssistantNote(input.belfastTerminalAccessIncluded),
     freeCancellationClosedAssistantNote(draft, now),
     c?.lastQuoteAmountLabel ? `Price already sent: ${c.lastQuoteAmountLabel}.` : "",
-    c?.discountOffered ? "The one-time 5% book-now offer has already been sent for this journey." : "",
+    c?.priceOffer ? whatsAppPriceOfferNote(c.priceOffer) : c?.discountOffered ? "The one-time 5% book-now offer has already been sent for this journey." : "",
     input.bookingInfo ? `Their bookings (looked up just now):\n${input.bookingInfo}` : "",
     input.eventInfo ? `Event at this venue:\n${input.eventInfo}` : "",
     input.quoteFormAvailable

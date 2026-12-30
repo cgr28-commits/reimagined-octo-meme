@@ -10,6 +10,7 @@
  */
 
 import { quoteBenefitsForQuotedJourney } from "../shared/quote-benefits";
+import { QUICK_REMINDER_QUESTION, priceOfferDeadline } from "../shared/price-offer";
 import type { WhatsAppBenefitsJourney } from "../shared/whatsapp-quote-bot";
 import {
   QUOTE_CARD_BODY_MAX,
@@ -29,6 +30,8 @@ export type WhatsAppFollowUp = {
   bookingUrl: string;
   /** e.g. "BT9 5AB → Belfast International Airport, Fri 30 Oct at 05:00". */
   journeyLabel?: string;
+  /** The owner's five-minute reminder (#1398): his question and the fare, nothing else. */
+  quick?: true;
   dueAt: string;
   lastCustomerAt: string;
 };
@@ -168,6 +171,14 @@ export function buildWhatsAppFollowUpCardText(
   withPicture: boolean,
 ): { body: string; footer: string; button: string } {
   const now = input.now ?? new Date();
+  if (record.quick) {
+    const until = input.expiresAt ? priceOfferDeadline(input.expiresAt) : null;
+    return {
+      body: [QUICK_REMINDER_QUESTION, `Your fixed fare is *${record.amountLabel}*.`, until ? `*Quote valid until ${until}* (UK\u00A0time)` : ""].filter(Boolean).join("\n\n"),
+      footer: "Tap Book now to pay securely.",
+      button: QUOTE_CARD_BUTTON_LABEL,
+    };
+  }
   const lines: string[] = [];
   const journey = input.journey ?? null;
   const facts = journey ? buildQuoteCardFacts(journey, record.amountLabel, now) : null;

@@ -1,6 +1,8 @@
 import { normalizeQuoteAcquisitionSource, quoteAcquisitionSourceLabel } from "../shared/quote-acquisition-source";
 import { handleOwnerPictureCards } from "./whatsapp-picture-card-settings";
 import { handleOwnerFareExplanation } from "./fare-explanation";
+import { priceOfferRedeemable } from "../shared/price-offer";
+import { askPriceOfferLedger, handleOwnerPriceOffer } from "./price-offer";
 import { PREVIEW_WRITE_BLOCKED_CODE, PREVIEW_WRITE_BLOCKED_MESSAGE, previewWriteReachedLive } from "../shared/preview-write-guard";
 import { handleOwnerWhatsAppCentre, isWhatsAppCentrePath } from "./whatsapp-message-centre";
 import { handleOwnerSaveOurDetails, processDueSaveOurDetails } from "./save-our-details";
@@ -2472,6 +2474,8 @@ async function preparePaymentRequest(
   let personalQuoteCode: string | undefined;
   let singleUsePersonalQuote = false;
   let quickQuoteId: string | undefined;
+  /** This request holds the one turn to open a payment page for a 10% offer. */
+  let priceOfferTurn: { ledger: string; attempt: string } | null = null;
   let savedQuoteToken: string | undefined;
   let savedQuoteReference: string | undefined;
   let standardWebsiteAmount: number | undefined;
@@ -2871,6 +2875,13 @@ async function preparePaymentRequest(
       }
     }
 
+    // The 10% offer (#1398): its date rule, its deadline and "not already booked" are checked here, whatever the page shows.
+    if (record.priceOffer) {
+      const original = await getQuickQuote(env.TRACKING_STORE, record.priceOffer.originalQuoteId);
+      const redeemable = priceOfferRedeemable(record, original, new Date(Date.now()));
+      if (!redeemable.ok) return json({ error: redeemable.error }, 409, origin);
+    }
+
     // Prefer locked journey from KV for fare; customer contact comes from booking.
     const j = record.journey;
 
@@ -3000,6 +3011,16 @@ async function preparePaymentRequest(
       } catch {
         // Fall through and create a fresh checkout.
       }
+    }
+
+    // One payment page for a 10% offer, however many tabs or taps: storage that is the same everywhere at once decides.
+    if (record.priceOffer) {
+      const turn = await askPriceOfferLedger(env as never, record.priceOffer.ledger, "checkout", { quoteId: record.id, step: "begin", amountPence: Math.round(record.quotedAmount * 100) });
+      if (turn?.outcome === "existing" && turn.paymentUrl) {
+        return json({ ok: true, paymentUrl: turn.paymentUrl, checkoutId: turn.checkoutId, checkoutReference: turn.checkoutReference }, 200, origin);
+      }
+      if (turn?.outcome !== "granted") return json({ error: "Your payment page is already being opened. Please try again in a minute.", code: "price_offer_busy" }, 409, origin);
+      priceOfferTurn = { ledger: record.priceOffer.ledger, attempt: String(turn.attempt) };
     }
 
     quickQuoteId = record.id;
@@ -4928,6 +4949,12 @@ async function preparePaymentRequest(
         checkoutReference: checkout.checkoutReference,
         paymentUrl: checkout.paymentUrl,
       });
+      if (priceOfferTurn) {
+        await askPriceOfferLedger(env as never, priceOfferTurn.ledger, "checkout", {
+          quoteId: quickQuoteId, step: "ready", attempt: priceOfferTurn.attempt, amountPence: Math.round(amount * 100),
+          checkoutId: checkout.checkoutId, checkoutReference: checkout.checkoutReference, paymentUrl: checkout.paymentUrl,
+        });
+      }
     }
 
     if (shortNoticeToken) {
@@ -6305,6 +6332,15 @@ export default {
       if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(origin) });
       if (!ownerAuthorized(request, env)) return Response.json({ error: "Unauthorized" }, { status: 401, headers: corsHeaders(origin) });
       const res = await handleOwnerWhatsAppCentre(request, env as never, url.pathname);
+      const headers = new Headers(res.headers);
+      for (const [k, v] of Object.entries(corsHeaders(origin))) headers.set(k, v as string);
+      return new Response(res.body, { status: res.status, headers });
+    }
+    // WhatsApp Message Centre → 10% price offer switches (owner key only). Saving never sends anything.
+    if (url.pathname === "/owner/whatsapp-centre/price-offer" || url.pathname === "/api/owner/whatsapp-centre/price-offer") {
+      if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(origin) });
+      if (!ownerAuthorized(request, env)) return Response.json({ error: "Unauthorized" }, { status: 401, headers: corsHeaders(origin) });
+      const res = await handleOwnerPriceOffer(request, env as never);
       const headers = new Headers(res.headers);
       for (const [k, v] of Object.entries(corsHeaders(origin))) headers.set(k, v as string);
       return new Response(res.body, { status: res.status, headers });

@@ -597,6 +597,11 @@ function BookQuoteInner() {
             ? formatQuickQuoteAmount(displayPricing.totalGbp)
             : quote.quotedAmountLabel}
         </p>
+        {quote.priceOffer ? (
+          <p data-price-offer className="mt-1 text-sm font-semibold text-white">
+            {quote.priceOffer.percent}% off your journey fare: you save {quote.priceOffer.savingLabel} (was{"\u00A0"}{quote.priceOffer.originalAmountLabel})
+          </p>
+        ) : null}
         {fareShare ? <p data-event-fare-share className="mt-1 text-sm font-semibold text-white">{fareShare}</p> : null}
         {repricing ? (
           <p className="mt-2 text-sm text-white/70" role="status">Updating the price for your new pickup time…</p>
@@ -626,7 +631,7 @@ function BookQuoteInner() {
         <p className="mt-2 break-words text-sm text-white/70">
           {quote.expiresAt == null || quote.expiresAt === ""
             ? "Fixed price · no hidden extras"
-            : `Price held until ${new Date(quote.expiresAt).toLocaleString("en-GB", {
+            : `${quote.priceOffer ? "Offer valid until" : "Price held until"} ${new Date(quote.expiresAt).toLocaleString("en-GB", {
                 timeZone: "Europe/London",
                 weekday: "short",
                 day: "numeric",

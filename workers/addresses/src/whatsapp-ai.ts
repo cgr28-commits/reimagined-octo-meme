@@ -68,6 +68,8 @@ export type WhatsAppAiContext = {
   askFor?: { detail: string; example: string; justUpdated: boolean };
   priceObjection?: boolean;
   discountOffered?: boolean;
+  /** Set instead when the 10% offer is in use: what may be said about it. */
+  priceOfferNote?: string;
   /** The customer has said they no longer need a taxi. */
   declined?: boolean;
   /** Their upcoming paid booking(s), matched on this WhatsApp number (short summary). */
@@ -112,7 +114,7 @@ export async function answerWhatsAppQuestion(
           : "The customer's message did not add journey details.")
       : "",
     context.priceObjection ? "The customer is pushing back on the price they were quoted." : "",
-    context.discountOffered ? "They have already been sent a one-time 5% book-now offer with a new link (shown in the chat above); no further discount is available." : "",
+    context.priceOfferNote ? context.priceOfferNote : context.discountOffered ? "They have already been sent a one-time 5% book-now offer with a new link (shown in the chat above); no further discount is available." : "",
     context.declined
       ? "The customer has just said they no longer need a taxi. The quote is closed: say a short, warm goodbye and ask nothing."
       : "",

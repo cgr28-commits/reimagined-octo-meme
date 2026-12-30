@@ -3,7 +3,7 @@
  * 10 minutes on, the owner gets an alert with their details and the customer gets one
  * "finish your booking" email with a link back to a fixed price. See shared/unfinished-payment.
  */
-import { buildQuickQuoteCustomerUrl, parseQuickQuoteVehicleChoice } from "../shared/quick-quote";
+import { buildQuickQuoteCustomerUrl, parseQuickQuoteVehicleChoice, quickQuoteStandsAt } from "../shared/quick-quote";
 import { buildSavedQuoteCustomerUrl } from "../shared/saved-quote";
 import { buildA2aQuotePayUrl } from "./a2a-quote-handlers";
 import { getSumUpCheckout, isSumUpCheckoutPaid } from "../shared/sumup-checkout";
@@ -16,6 +16,7 @@ import {
 import type { MainQuoteEnv } from "./main-quote-pricing";
 import { getPendingCheckout, listRecentPendingCheckouts, patchPendingCheckout, type PendingCheckoutRecord } from "./pending-checkout-store";
 import { createPricedQuickQuote } from "./quick-quote-handlers";
+import { getQuickQuote } from "./quick-quote-store";
 import { trySendOwnerOperationalEmail, trySendResendOnlyCustomerEmail, type WorkerEmailEnv } from "./worker-email";
 
 type Env = WorkerEmailEnv & {
@@ -58,6 +59,13 @@ export function reusableResumeLink(
 
 async function resumeLink(env: Env, pending: PendingCheckoutRecord): Promise<ResumeLink> {
   const origin = site(env);
+  const quoted = pending.quickQuoteId && env.TRACKING_STORE ? await getQuickQuote(env.TRACKING_STORE, pending.quickQuoteId).catch(() => null) : null;
+  if (quoted?.priceOffer && env.TRACKING_STORE) {
+    // A 10% offer (#1398) lasts 30 minutes at most, so this email never repeats it: the full-price
+    // quotation it came from, while that stands, with no amount named.
+    const original = await getQuickQuote(env.TRACKING_STORE, quoted.priceOffer.originalQuoteId).catch(() => null);
+    return { url: original && quickQuoteStandsAt(original, new Date()) ? buildQuickQuoteCustomerUrl(original.id, origin) : `${origin}/#quote` };
+  }
   if (pending.quickQuoteId) return { url: buildQuickQuoteCustomerUrl(pending.quickQuoteId, origin), priceLabel: `£${pending.amount}` };
   if (pending.savedQuoteToken) return { url: buildSavedQuoteCustomerUrl(pending.savedQuoteToken, origin), priceLabel: `£${pending.amount}` };
   // Owner-approved personalised quote: send them back to that quote's own payment page, at the
