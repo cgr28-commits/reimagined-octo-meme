@@ -94,11 +94,12 @@ export default function HeroStartingPrices() {
     let stop = new AbortController();
     let askedAt = 0;
     const ask = () => {
+      const again = askedAt > 0;
       askedAt = Date.now();
       stop.abort();
       const mine = (stop = new AbortController());
       const limit = window.setTimeout(() => mine.abort(), ANSWER_WITHIN_MS);
-      void fetchStartingFares(mine.signal).then((found) => {
+      void fetchStartingFares(mine.signal, again).then((found) => {
         window.clearTimeout(limit);
         // No answer means no prices, also when there were some before. A newer request answers for itself.
         if (stop === mine) setFares(found);

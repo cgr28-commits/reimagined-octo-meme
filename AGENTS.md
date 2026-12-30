@@ -111,6 +111,12 @@ Newcastle's already has. Nothing else: no route page title, meta description, UR
 data or body text changes. Exact before/after wording and the live date are recorded in the pull request, so the change can
 be measured in Search Console. The wider freeze and the 7 January review stay in place for every other proposal.
 
+**Home page starting prices (owner, 30 Dec 2026, PR #1422):** a limited exception to the freeze and to the "no public
+'from £' price" rule, for the home page photograph only. The prices (`src/components/HeroStartingPrices.tsx`) are worked out
+live by the Worker (`/pricing/starting-fares`) from the owner's pricing settings; none is ever written into a page, and with
+no reliable price the photograph stays alone. No title, meta description, H1, URL, link or structured data changes, and
+`scripts/check-no-public-from-prices.ts` is unchanged: a fixed public price anywhere is still not allowed.
+
 **Belfast ⇄ Dublin route pages (owner, 26 Dec 2026):** a limited exception for one release on the four Belfast ⇄ Dublin
 pages (`/transfers/belfast-to-dublin-airport/`, `/transfers/dublin-airport-to-belfast/`, `/transfers/belfast-to-dublin-city/`,
 `/transfers/dublin-to-belfast/`). Asked whether to lift the freeze for this one release and build the fixes as a draft pull

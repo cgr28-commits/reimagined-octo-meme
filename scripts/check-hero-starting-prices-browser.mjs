@@ -35,7 +35,8 @@ async function open(browser, size, { fares = FARES, reducedMotion = 'no-preferen
   await routeWithSchedulePricing(context, base);
   const answer = { fares };
   await context.route('**/pricing/starting-fares', (route) => route.fulfill({
-    status: answer.fares ? 200 : 503, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' },
+    // The Worker's own headers.
+    status: answer.fares ? 200 : 503, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' },
     body: JSON.stringify(answer.fares ? { ok: true, fares: answer.fares } : { ok: false }),
   }));
   const page = await context.newPage();
