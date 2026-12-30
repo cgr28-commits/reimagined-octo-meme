@@ -32,6 +32,7 @@ import {
   type PublicOwnerPricingConfig,
 } from "../../shared/owner-pricing-config";
 import { destinationEligibleForStandardAirportPickup } from "../../shared/airport-pickup-service-area";
+import { resolveCityCentreSaloonFareGbp } from "../../shared/city-centre-fare";
 import { resolveDerryCorridorSaloonFareGbp, type CorridorPoint } from "../../shared/corridor-fares";
 
 export const QUOTE_SERVICE_MAX_PASSENGERS = INSTANT_QUOTE_MAX_PASSENGERS; // 4
@@ -120,6 +121,8 @@ export type QuoteServiceSuccess = {
   dublinTollsGbp?: number;
   /** Derry corridor Saloon fare used (owner breakdown only; never shown to customers). */
   corridorSaloonFareGbp?: number;
+  /** Belfast city centre ↔ Belfast City Airport Saloon fare used (owner breakdown only; never shown to customers). */
+  cityCentreSaloonFareGbp?: number;
   source: "website-pricing-engine";
   /** High combined passenger + luggage load — quote shown, payment held. */
   needsLuggageCapacityConfirmation: boolean;
@@ -317,6 +320,16 @@ export function calculateAuthoritativeWebsiteQuote(
         dropoff: input.corridorEndpoints.dropoff ?? null,
       })
     : null;
+  const cityCentreSaloonFareGbp = input.corridorEndpoints
+    ? resolveCityCentreSaloonFareGbp({
+        settings: input.pricing,
+        airportCode,
+        fromAirport: Boolean(input.fromAirport),
+        vehicle: vehicleType,
+        pickup: input.corridorEndpoints.pickup ?? null,
+        dropoff: input.corridorEndpoints.dropoff ?? null,
+      })
+    : null;
 
   let quote = null as ReturnType<typeof calculateQuote>;
 
@@ -377,7 +390,7 @@ export function calculateAuthoritativeWebsiteQuote(
       Boolean(input.fromAirport),
       input.pricing,
       undefined,
-      { positioningChargeGbp: input.positioningChargeGbp, corridorSaloonFareGbp },
+      { positioningChargeGbp: input.positioningChargeGbp, corridorSaloonFareGbp, cityCentreSaloonFareGbp },
     );
   } else {
     const dropoff = (input.dropoffAddress ?? "").trim();
@@ -467,6 +480,7 @@ export function calculateAuthoritativeWebsiteQuote(
     ...(typeof quote.returnFixedGbp === "number" ? { returnFixedGbp: quote.returnFixedGbp } : {}),
     ...(typeof quote.dublinTollsGbp === "number" && quote.dublinTollsGbp > 0 ? { dublinTollsGbp: quote.dublinTollsGbp } : {}),
     ...(typeof quote.corridorSaloonFareGbp === "number" ? { corridorSaloonFareGbp: quote.corridorSaloonFareGbp } : {}),
+    ...(typeof quote.cityCentreSaloonFareGbp === "number" ? { cityCentreSaloonFareGbp: quote.cityCentreSaloonFareGbp } : {}),
     source: "website-pricing-engine",
     needsLuggageCapacityConfirmation: needsLuggageCapacityConfirmation(
       passengers,

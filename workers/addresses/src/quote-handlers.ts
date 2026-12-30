@@ -10,6 +10,7 @@ import { validFareMinute } from "../shared/special-date-fares";
  * - force Minibus via vehicleChoice / vehicleType using existing multipliers
  */
 
+import { normalizeCityCentreFare } from "../shared/city-centre-fare";
 import { normalizeDerryCorridor } from "../shared/corridor-fares";
 import { corsHeaders } from "../shared/google-places";
 import {
@@ -402,7 +403,8 @@ export async function handleQuoteCalculateRequest(
   const serverRouting =
     protectionActive ||
     isPositioningChargeActive(pricingForRoute.profitability) ||
-    normalizeDerryCorridor(pricingForRoute.derryCorridor).enabled;
+    normalizeDerryCorridor(pricingForRoute.derryCorridor).enabled ||
+    normalizeCityCentreFare(pricingForRoute.cityCentreFare).enabled;
   let routeMetricsSource: "worker" | "client" | "none" = "none";
   let routeMetrics = serverRouting ? null : clientMetrics;
   let serverPickup: { lat: number; lng: number } | null = null;
@@ -772,7 +774,7 @@ export async function handleQuoteCalculateRequest(
     });
     internals?.onDriveToPickup?.({
       reason: positioning.reason,
-      corridorFareUsed: result.ok && typeof result.corridorSaloonFareGbp === "number",
+      corridorFareUsed: result.ok && (typeof result.corridorSaloonFareGbp === "number" || typeof result.cityCentreSaloonFareGbp === "number"),
     });
   }
 
@@ -1002,6 +1004,9 @@ export async function handleQuoteCalculateRequest(
   const corridorSaloonFareGbp =
     typeof quoteBody.corridorSaloonFareGbp === "number" ? quoteBody.corridorSaloonFareGbp : null;
   delete quoteBody.corridorSaloonFareGbp;
+  const cityCentreSaloonFareGbp =
+    typeof quoteBody.cityCentreSaloonFareGbp === "number" ? quoteBody.cityCentreSaloonFareGbp : null;
+  delete quoteBody.cityCentreSaloonFareGbp;
   if (ownerMode && body.includeOwnerFareBreakdown === true && result.ok) {
     try {
       quoteBody.ownerFareBreakdown = buildOwnerFareBreakdown({
@@ -1019,6 +1024,7 @@ export async function handleQuoteCalculateRequest(
         airportFixedCostsGbp: result.airportFixedCostsGbp,
         profitabilityProtectionApplied: profitabilityApplied,
         corridorSaloonFareGbp,
+        cityCentreSaloonFareGbp,
       });
     } catch (error) {
       console.warn(`[owner-fare-breakdown] ${error instanceof Error ? error.message : "failed"}`);

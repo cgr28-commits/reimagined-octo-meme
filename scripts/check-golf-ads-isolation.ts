@@ -159,10 +159,13 @@ const PROTECTED: Array<[string, string]> = [
   ["shared/open-website-payment-fares.ts", "5462889a6c52db7056a977f9324b1a7dbbca824bba3dc5768024921ab9250004"],
   // Owner request 19 Dec 2026 (same switch): adds terminalAccess.alwaysIncluded (stored only when on, so saved
   // settings are unchanged while off) and its change-history row. No other pricing value or rule changed.
+  // Owner request 30 Dec 2026 (Belfast city centre ↔ Belfast City Airport price; go-live needs Colin's approval): adds
+  // the cityCentreFare setting, off by default, and its change-history rows. No other pricing value or rule changed;
+  // scripts/check-city-centre-fare.ts asserts that every fare is identical while it is off.
   // Owner, 30 Dec 2026 (#1395; draft, merging needs his separate approval): vehicle names, the 8-passenger minibus limit
   // (eight is always a request) and "From" prices on request-only cards. No fare, tracking, attribution, conversion,
   // payment or golf change; scripts/check-vehicle-names-8-seater.ts asserts it.
-  ["shared/owner-pricing-config.ts", "e615aa1567cd2cc0758dbcba943129e94609bdad1a4424f6dc6593b12f4dcd2d"],
+  ["shared/owner-pricing-config.ts", "c416265a2890fc533ee8e5c71d720bcd31742bda4b9a4cfce1725ec91167232b"],
   ["shared/postcode-pricing.ts", "80722a0448d1560d33fcf9187254d8e70f2a045119fe1bc5531fc48bdfae593e"],
   // Owner request 20 Dec 2026 (pricing investigation, go-live needs Colin's approval): a 0% special-date rule
   // (his "City Hall normal price" rule for 22 Dec) is no longer skipped, so it can lift the Christmas rate.

@@ -1,3 +1,4 @@
+import { normalizeCityCentreFare, type CityCentrePricing } from "../../shared/city-centre-fare";
 import { applyBfsMinimumFare, bfsMinimumHasPence } from "../../shared/bfs-minimum-fare";
 import { ALL_AIRPORTS as AIRPORTS, AREAS, VEHICLE_TYPES } from "./data";
 import { isExecutiveVehicle } from "../../shared/executive-vehicle";
@@ -96,6 +97,8 @@ const A2A_DISTANCE_BANDS = PRICING_CONFIG.addressToAddressDistanceBands;
 export type QuoteResult = {
   /** Derry corridor Saloon fare used for this journey (Worker-resolved), if any. */
   corridorSaloonFareGbp?: number;
+  /** Belfast city centre ↔ Belfast City Airport Saloon fare used (owner breakdown only). */
+  cityCentreSaloonFareGbp?: number;
   /** Only a binding fractional BFS vehicle floor preserves final pence. */
   preserveBfsMinimumPence?: boolean;
   amount: number;
@@ -831,6 +834,11 @@ export function calculateQuote(
      * Replaces the mileage fare + drive-to-pickup charge only when lower.
      */
     corridorSaloonFareGbp?: number | null;
+    /**
+     * Worker-resolved Belfast city centre ↔ Belfast City Airport Saloon fare. Replaces the mileage fare, the
+     * airport minimum and the drive-to-pickup charge.
+     */
+    cityCentreSaloonFareGbp?: number | null;
   } = {},
 ): QuoteResult | null {
   const trimmedAddress = address.trim();
@@ -915,20 +923,23 @@ export function calculateQuote(
     vehicle: fareVehicle, estateSupplement: engine.estatePremiumGbp,
     returnJourney, outboundFixed, returnFixed,
   });
+  // Belfast City only, whatever the caller passes.
+  const cityCentre = airportCode === "BHD" && Number(options.cityCentreSaloonFareGbp) > 0 ? Number(options.cityCentreSaloonFareGbp) : null;
   // The corridor fare already covers the drive to and from Derry.
   const positioningCharge = corridor ? 0 : requestedPositioningCharge;
   // Whole-pound addition only: with the charge OFF (0) fares are byte-identical.
-  const outboundFare =
+  const outboundFare = cityCentre ??
     applyBfsMinimumFare(postcode.outbound ?? oneWayFare, fareVehicle, minimumAirportCodes, pricing) +
     (postcode.outbound == null ? positioningCharge : 0);
-  const inboundFare =
+  const inboundFare = cityCentre ??
     applyBfsMinimumFare(postcode.inbound ?? oneWayFare, fareVehicle, minimumAirportCodes, pricing) +
     (postcode.inbound == null ? positioningCharge : 0);
   const pricedSchedule = {
     ...schedule,
     endpoints: schedule.endpoints ?? (fromAirport ? { pickup: airportCode, dropoff: address } : { pickup: address, dropoff: airportCode }),
-    outboundFixedPostcode: postcode.outbound != null,
-    returnFixedPostcode: postcode.inbound != null,
+    outboundFixedPostcode: cityCentre == null && postcode.outbound != null,
+    returnFixedPostcode: cityCentre == null && postcode.inbound != null,
+    ...(cityCentre != null ? { nightExtraGbp: normalizeCityCentreFare((pricing as CityCentrePricing | null | undefined)?.cityCentreFare).nightExtraGbp } : {}),
   };
   const premium = applyTripPremium(
     outboundFare,
@@ -953,7 +964,8 @@ export function calculateQuote(
     {
       amount,
       ...(corridor ? { corridorSaloonFareGbp: corridor.saloonGbp } : {}),
-      preserveBfsMinimumPence: bfsMinimumHasPence(fareVehicle, minimumAirportCodes, pricing, [postcode.outbound ?? oneWayFare, ...(returnJourney ? [postcode.inbound ?? oneWayFare] : [])]),
+      ...(cityCentre != null ? { cityCentreSaloonFareGbp: cityCentre } : {}),
+      preserveBfsMinimumPence: cityCentre == null && bfsMinimumHasPence(fareVehicle, minimumAirportCodes, pricing, [postcode.outbound ?? oneWayFare, ...(returnJourney ? [postcode.inbound ?? oneWayFare] : [])]),
       area: matchedArea,
       areaSurcharge: Math.round(roadMiles * 10) / 10,
       airportBase: UNIVERSAL_SALOON_MINIMUM_GBP,
