@@ -36,6 +36,7 @@ import { noteDriveChargeMiss, type DriveChargeMonitorEnv } from "./drive-charge-
 import { resolveJourneyAirportFees } from "../shared/airport-fixed-costs";
 import type { RoutePointSource } from "../shared/route-metrics-resolver";
 import { cityOfResolvedPoint, type CityEnd } from "../shared/belfast-dublin-ends";
+import { websiteFareComparison, type WebsiteQuoteFacts } from "./website-fare-comparison";
 import { signQuoteReceipt, LEGACY_QUOTE_RECEIPT_FORMAT, QUOTE_RECEIPT_FORMAT } from "./quote-receipt";
 import { isProfitabilityProtectionActive } from "../../../src/lib/owner-profitability-settings";
 import {
@@ -903,18 +904,19 @@ export async function handleQuoteCalculateRequest(
     });
   }
 
-  if (result.ok && internals?.onResolvedCities) {
+  const resolvedCities = (): { pickup: CityEnd | null; dropoff: CityEnd | null } => {
     // An end counts only when the server found it by looking up the address text itself ("geocode").
     // Never a position sent with the request, and never a place id the request supplied: the id's
     // position is real, but that it belongs to this address is the caller's word.
     const ends = resolvedEnds as ResolvedRouteEnds | null;
     const fromItsOwnText = (point: { lat: number; lng: number } | undefined, source: RoutePointSource | null | undefined) =>
       point && source === "geocode" ? point : null;
-    internals.onResolvedCities({
+    return {
       pickup: cityOfResolvedPoint(fromItsOwnText(ends?.pickup, ends?.pickupSource)),
       dropoff: cityOfResolvedPoint(fromItsOwnText(ends?.dropoff, ends?.dropoffSource)),
-    });
-  }
+    };
+  };
+  if (result.ok && internals?.onResolvedCities) internals.onResolvedCities(resolvedCities());
 
   if (result.ok && internals?.onTravelInFare) {
     const chargeable = appliedPositioningChargeGbp > 0 && !profitabilityApplied && !emptyRun?.applied && quoteInput;
@@ -1104,6 +1106,31 @@ export async function handleQuoteCalculateRequest(
 
   if (!quoteBody.depositCash && !ownerMode) {
     quoteBody.depositCash = publicDepositCashOffer(result.amount, defaultDepositCashSettings());
+  }
+
+  // Website quote screen (#1405): the quote page asks for it. Only beside an ordinary fare that the server
+  // routed and signed itself, on a day the owner has not closed. Nothing is added while his switch is off.
+  if (
+    body.includeFareComparison === true && !ownerMode && !internals && !legacyQuote &&
+    typeof quoteBody.quoteReceipt === "string" && routeMetricsSource === "worker" && !emptyRun?.applied &&
+    (quoteBody.ownerAvailability as { blocked?: boolean } | undefined)?.blocked !== true
+  ) {
+    const comparison = await websiteFareComparison(env?.TRACKING_STORE, {
+      pricing: pricingForRoute,
+      quote: quoteBody as WebsiteQuoteFacts["quote"],
+      journey: {
+        pickupAddress, dropoffAddress, passengers, suitcases, returnJourney,
+        outboundDate: schedule.outboundDate, outboundTime: schedule.outboundTime,
+        returnDate: schedule.returnDate, returnTime: schedule.returnTime,
+      },
+      airports: {
+        airportCode, fromAirport: Boolean(fromAirport), isAirportToAirport: Boolean(isAirportToAirport),
+        pickupAirportCode: addressAirport.ok ? addressAirport.context.pickupAirportCode : null,
+        dropoffAirportCode: addressAirport.ok ? addressAirport.context.dropoffAirportCode : null,
+      },
+      cities: resolvedCities(),
+    });
+    if (comparison) quoteBody.fareComparison = comparison;
   }
 
   if (env?.TRACKING_STORE && !internals?.comparison) {

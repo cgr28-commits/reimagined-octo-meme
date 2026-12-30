@@ -11,6 +11,7 @@ import "./hero-more-photo.css";
 import "./tablet-d3-brand.css";
 import "./mobile-quote-results-compact.css";
 import "./private-transfer-quote.css";
+import "./website-fare-comparison.css";
 import { CHRISTMAS_DECORATIONS } from "@/lib/seasonal";
 import PreventHorizontalScroll from "@/components/PreventHorizontalScroll";
 import CookieConsent from "@/components/CookieConsent";

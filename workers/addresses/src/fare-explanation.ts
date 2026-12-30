@@ -2,7 +2,7 @@
  * Owner switches for the fare explanation (#1390), and the figures kept with a quotation for it.
  *
  *   GET  /owner/whatsapp-centre/fare-explanation   settings, whether the owner mobile is set, recent changes
- *   POST /owner/whatsapp-centre/fare-explanation   save { settings: { whatsapp, email, phone, whenAbove, dublin } }
+ *   POST /owner/whatsapp-centre/fare-explanation   save { settings: { whatsapp, email, phone, website, whenAbove, dublin } }
  *
  * Owner key only (checked in index.ts). Saving never sends anything. Settings that cannot be read
  * count as off, so a storage problem can only mean today's messages.
@@ -37,7 +37,7 @@ const figure = (value: unknown): number | undefined =>
  * out (never zero), so an amount or estimate that rests on it is simply not shown.
  */
 export function quickQuoteFareParts(
-  quote: Extract<MainQuoteResult, { ok: true }>,
+  quote: Pick<Extract<MainQuoteResult, { ok: true }>, "payload">,
   facts: {
     outboundAccessGbp: number;
     returnAccessGbp: number;
@@ -75,10 +75,10 @@ export function quickQuoteFareParts(
 export type FareExplanationAuditEntry = { at: string; change: string };
 
 const MODE_NAMES = { off: "Off", owner: "Owner only", on: "On" } as const;
-const CHANNEL_NAMES = { whatsapp: "WhatsApp", email: "Quote saved email", phone: "Phone (Olivia)" } as const;
+const CHANNEL_NAMES = { whatsapp: "WhatsApp", email: "Quote saved email", phone: "Phone (Olivia)", website: "Website quote screen" } as const;
 
 function describeChange(before: FareExplanationSettings, after: FareExplanationSettings): string {
-  const changes = (["whatsapp", "email", "phone"] as const)
+  const changes = (["whatsapp", "email", "phone", "website"] as const)
     .filter((channel) => before[channel] !== after[channel])
     .map((channel) => `${CHANNEL_NAMES[channel]}: ${MODE_NAMES[before[channel]]} → ${MODE_NAMES[after[channel]]}`);
   if (before.whenAbove !== after.whenAbove) changes.push(`Meter figure when our fare is higher: ${after.whenAbove === "omit" ? "left out" : "shown"}`);
@@ -98,8 +98,11 @@ export async function saveFareExplanationSettings(
   next: Record<string, unknown>,
   now: Date = new Date(),
 ): Promise<{ settings: FareExplanationSettings; change: string }> {
-  const before = await readFareExplanationSettings(store);
-  const after = parseFareExplanationSettings({ ...next, updatedAt: now.toISOString() });
+  // Read strictly: if what is saved cannot be read, nothing is written over it.
+  const before = parseFareExplanationSettings(await store.get(FARE_EXPLANATION_SETTINGS_KEY, "json"));
+  // A dashboard page opened before the website switch existed does not send it. That is not "off": keep the saved choice.
+  const website = next.website === undefined ? before.website : next.website;
+  const after = parseFareExplanationSettings({ ...next, website, updatedAt: now.toISOString() });
   const change = describeChange(before, after);
   if (change === "No change") return { settings: before, change };
   await store.put(FARE_EXPLANATION_SETTINGS_KEY, JSON.stringify(after));
@@ -117,9 +120,10 @@ export async function handleOwnerFareExplanation(
   if (request.method === "POST") {
     const body = (await request.json().catch(() => null)) as { settings?: Record<string, unknown> } | null;
     const s = body?.settings;
-    const valid = s && ["off", "owner", "on"].includes(String(s.whatsapp)) && ["off", "on"].includes(String(s.email)) && ["off", "on"].includes(String(s.phone)) && ["show", "omit"].includes(String(s.whenAbove)) && ["off", "omit", "show"].includes(String(s.dublin));
-    if (!valid) return Response.json({ error: "Choose a setting for WhatsApp, email, phone and the meter figure" }, { status: 400, headers });
-    const saved = await saveFareExplanationSettings(store, s);
+    const valid = s && ["off", "owner", "on"].includes(String(s.whatsapp)) && ["off", "on"].includes(String(s.email)) && ["off", "on"].includes(String(s.phone)) && (s.website === undefined || ["off", "on"].includes(String(s.website))) && ["show", "omit"].includes(String(s.whenAbove)) && ["off", "omit", "show"].includes(String(s.dublin));
+    if (!valid) return Response.json({ error: "Choose a setting for WhatsApp, email, phone, the website and the meter figure" }, { status: 400, headers });
+    const saved = await saveFareExplanationSettings(store, s).catch(() => null);
+    if (!saved) return Response.json({ error: "The saved settings could not be reached. Check them before trying again." }, { status: 503, headers });
     return Response.json({ ok: true, settings: saved.settings, change: saved.change }, { headers });
   }
   if (request.method !== "GET") return Response.json({ error: "Method not allowed" }, { status: 405, headers });

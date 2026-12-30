@@ -98,7 +98,11 @@ const PROTECTED: Array<[string, string]> = [
   // amounts out once (src/lib/website-return-legs.ts) and passes them to the breakdown in four places. Display only:
   // 22 added lines, none removed; no price, tracking, attribution, conversion, payment, Save My Quote or golf changes;
   // scripts/check-website-return-legs.ts asserts where the rows are used.
-  ["src/components/QuoteCard.tsx", "702ebc9dbacf8b8e303877a5d19a45602d5dcc3c6b45c2143593a390eb2bbd7f"],
+  // #1405, 30 Dec 2026 (draft; merging needs the owner's separate approval): the festive "Fixed fare vs metered fare"
+  // box under the selected vehicle. The card asks the quote service for it, keeps it with the fare it came with and
+  // shows it only beside that exact total. Display only, off by default; no price, tracking, attribution, conversion,
+  // payment, Save My Quote or golf change; scripts/check-website-fare-comparison.ts and its browser check assert it.
+  ["src/components/QuoteCard.tsx", "94124efde983e1fbf780df59485276687388cc9d97f7a23585c150a3b604bad9"],
   // Email migration stage 3 (owner order, 8 Dec 2026: branded paid confirmations): one routing hook
   // around the existing customer confirmation send, plus two imports. No tracking, pricing,
   // payment or Ads code changed; scripts/check-paid-confirmation.ts asserts the hook.

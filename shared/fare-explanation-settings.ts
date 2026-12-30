@@ -4,7 +4,7 @@
  */
 export const FARE_EXPLANATION_SETTINGS_KEY = "fare-explanation:settings";
 
-export type FareExplanationChannel = "whatsapp" | "email" | "phone";
+export type FareExplanationChannel = "whatsapp" | "email" | "phone" | "website";
 /** "owner" (WhatsApp only): sent solely to the owner's verified mobile, so he can try it before customers do. */
 export type FareExplanationMode = "off" | "owner" | "on";
 
@@ -12,6 +12,11 @@ export type FareExplanationSettings = {
   whatsapp: FareExplanationMode;
   email: "off" | "on";
   phone: "off" | "on";
+  /**
+   * The website's quote screen, for the four festive dates only (#1405, owner, 30 Dec 2026). Its own
+   * switch: turning another channel on never shows anything on the website, or the other way round.
+   */
+  website: "off" | "on";
   /**
    * What to do with the meter figure when our fixed fare is above it. "omit" (the
    * default; owner, 29 Dec 2026, 21:29) leaves the figure out in that case only: the fixed price and
@@ -28,7 +33,7 @@ export type FareExplanationSettings = {
   updatedAt: string | null;
 };
 
-export const FARE_EXPLANATION_OFF: FareExplanationSettings = { whatsapp: "off", email: "off", phone: "off", whenAbove: "omit", dublin: "omit", updatedAt: null };
+export const FARE_EXPLANATION_OFF: FareExplanationSettings = { whatsapp: "off", email: "off", phone: "off", website: "off", whenAbove: "omit", dublin: "omit", updatedAt: null };
 
 /** Anything unreadable is off. */
 export function parseFareExplanationSettings(raw: unknown): FareExplanationSettings {
@@ -39,6 +44,7 @@ export function parseFareExplanationSettings(raw: unknown): FareExplanationSetti
     whatsapp: value.whatsapp === "owner" ? "owner" : onOff(value.whatsapp),
     email: onOff(value.email),
     phone: onOff(value.phone),
+    website: onOff(value.website),
     whenAbove: value.whenAbove === "show" ? "show" : "omit",
     dublin: value.dublin === "show" || value.dublin === "off" ? value.dublin : "omit",
     updatedAt: typeof value.updatedAt === "string" ? value.updatedAt : null,
@@ -49,7 +55,10 @@ export function parseFareExplanationSettings(raw: unknown): FareExplanationSetti
 export type FareExplanationFigures = Pick<FareExplanationSettings, "whenAbove" | "dublin">;
 export const fareExplanationFigures = ({ whenAbove, dublin }: FareExplanationSettings): FareExplanationFigures => ({ whenAbove, dublin });
 
-/** Some channel is on, so quotations keep the calculator's figures for each journey. */
+/**
+ * A channel that sends stored quotations is on, so they keep the calculator's figures for each journey.
+ * The website is not one: its figure goes with the quote reply and nothing is stored for it.
+ */
 export function fareExplanationInUse(settings: FareExplanationSettings): boolean {
   return settings.whatsapp !== "off" || settings.email !== "off" || settings.phone !== "off";
 }

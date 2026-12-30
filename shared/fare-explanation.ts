@@ -31,12 +31,24 @@ import {
 } from "./quote-value-message";
 import { isGreaterBelfastServiceAddress } from "./ldy-service-area";
 import { isServedAirportLabel } from "./served-airports";
+import type { WebsiteFareComparison } from "./website-fare-comparison";
 
 // ---------------------------------------------------------------------------
 // The stored quotation → the explanation
 // ---------------------------------------------------------------------------
 
 type QuotationJourney = QuickQuoteRecord["journey"];
+
+/**
+ * What an explanation is worked out from. A stored Quick Quote has all of it. The website's quote
+ * reply, which is not stored, is put in the same shape by the server (website-fare-comparison.ts in
+ * the Worker), so the two can never state different figures for the same journey.
+ */
+export type ExplainableQuotation = Pick<
+  QuickQuoteRecord,
+  | "journey" | "fareParts" | "pricingSource" | "specialPriceEnded" | "emptyRun" | "expiresAt" | "status"
+  | "quotedAmount" | "quotedAmountLabel" | "discountType" | "discountAmount"
+>;
 
 /** A journey date is one of the four festive days the comparison goes with a first quotation for. */
 export function isFestiveQuotation(journey: Pick<QuotationJourney, "outboundDate" | "returnJourney" | "returnDate">): boolean {
@@ -55,7 +67,7 @@ function outOfAreaAddress(address: string | null | undefined): boolean {
  * drive to the end that is not an airport, or to the further end of an address-to-address journey.
  * When both ends are out of area it is not known which that was, so nothing is said.
  */
-export function positioningRecord(record: QuickQuoteRecord): QuotePositioningRecord | null {
+export function positioningRecord(record: ExplainableQuotation): QuotePositioningRecord | null {
   const parts = record.fareParts;
   if (!parts || record.pricingSource !== "website-pricing-engine") return null;
   const pickupOut = outOfAreaAddress(record.journey.pickupAddress);
@@ -167,7 +179,7 @@ export type FareExplanation = QuoteClarity & {
  * are all Quick Quotes, so every channel states the same figures for the same quotation.
  */
 export function explainQuickQuote(
-  record: QuickQuoteRecord,
+  record: ExplainableQuotation,
   trigger: QuoteValueTrigger,
   options: { basis: FareExplanationBasis | null; now?: Date } & Partial<FareExplanationFigures>,
 ): FareExplanation | null {
@@ -298,6 +310,46 @@ export function buildFareExplanationEmailSection(explanation: FareExplanation): 
   return {
     title: "Your fixed fare explained",
     paragraphs: [fixedFareLine(explanation, plain), ...meterLines(explanation, plain), explanation.message.outOfArea, reassurance(explanation)].filter(Boolean),
+  };
+}
+
+const FESTIVE_DAYS: Record<string, string> = { "12-24": "Christmas Eve", "12-25": "Christmas Day", "12-31": "New Year’s Eve", "01-01": "New Year’s Day" };
+
+/** "New Year’s Day tariff" only when the Christmas and New Year rate is the one that applies; otherwise the rate that does. */
+function websiteTariff(tariff: string, date: string, returnJourney: boolean): string {
+  const named = /^Rate (\d) \((.+)\)$/.exec(tariff);
+  if (!named) return tariff; // "Rate 4 out and Rate 1 back", or a journey close to a change of rate
+  const words = (named[1] === "4" && !returnJourney && FESTIVE_DAYS[date.slice(5)]) || named[2]!;
+  return `${words.charAt(0).toUpperCase()}${words.slice(1)} tariff`;
+}
+
+/**
+ * The "Fixed fare vs metered fare" box on the website's quote screen (#1405; owner's design, 30 Dec
+ * 2026), or null when there is no figure: the price and the page's own benefits are already there.
+ * The words are the server's. The page only decides whether its price is still the one named here.
+ */
+export function buildWebsiteFareComparison(
+  explanation: FareExplanation,
+  journey: Pick<QuotationJourney, "outboundDate">,
+  binding: { totalGbp: number; validUntil: string },
+): WebsiteFareComparison | null {
+  const facts = explanation.message.comparisonFacts;
+  if (!facts || facts.scope !== "quotation") return null;
+  const illustration = facts.basis === "cross_border_illustration";
+  const each = facts.journeys > 1 ? " each way" : "";
+  const waiting = facts.highDelayMinutes > 0 ? `0–${facts.highDelayMinutes} min waiting${each}` : "no extra waiting";
+  return {
+    totalPence: Math.round(binding.totalGbp * 100),
+    validUntil: binding.validUntil,
+    label: `${illustration ? "Illustrative" : "Estimated"} NI metered fare${facts.journeys > 1 ? ", both journeys" : ""}`,
+    range: facts.rangeLabel.replace(/^around /, ""),
+    basis: `${websiteTariff(facts.tariff, journey.outboundDate, explanation.returnJourney)} · ${waiting}`,
+    notes: [
+      illustration ? "NI tariff illustration only, not a cross-border fare." : "",
+      facts.charges === "left_out" || facts.charges === "left_out_in_our_fare" ? "Excludes tolls and airport charges." : `Includes ${facts.verifiedCharges}.`,
+      facts.extraPassengerCharge ? "Includes the meter’s £1 for each passenger after the fourth." : "",
+    ].filter(Boolean),
+    points: ["Guaranteed collection once confirmed", "No extra charge for traffic"],
   };
 }
 

@@ -183,7 +183,7 @@ async function standIn(page: Page): Promise<StandIn> {
   const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "GET,POST,OPTIONS" };
   const worker: StandIn = {
     saved: {
-      "fare-explanation": { whatsapp: "off", email: "off", phone: "off", whenAbove: "omit", dublin: "omit", updatedAt: null },
+      "fare-explanation": { whatsapp: "off", email: "off", phone: "off", website: "off", whenAbove: "omit", dublin: "omit", updatedAt: null },
       "picture-cards": { mode: "off", kinds: {}, updatedAt: null },
       "save-details": { enabled: false, text: "Save our details for next time." },
     },
@@ -297,7 +297,7 @@ async function main() {
       await until("Fare explanation unlocks", () => unlocked(fare));
       await until("Picture cards unlock", () => unlocked(cards));
       await until("Save our details loads", async () => !(await page.locator("#save-details-enabled").isDisabled()));
-      assert.equal(await fare.locator('[role="radio"]').count(), 10);
+      assert.equal(await fare.locator('[role="radio"]').count(), 12);
       assert.equal(await cards.locator('[role="radio"]').count(), 3);
       assert.ok(await saveButton(fare).isDisabled(), "nothing to save yet");
       assert.equal(await fare.locator("[data-panel-load-failed], [data-panel-unconfirmed]").count(), 0);
