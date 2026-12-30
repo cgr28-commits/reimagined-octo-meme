@@ -15,15 +15,15 @@ export type FareExplanationReport = {
   ownerReady: boolean;
   audit: { at: string; change: string }[];
 };
-/** The five choices the panel sends. */
-export type FareExplanationChoices = Pick<FareExplanationSettings, "whatsapp" | "email" | "phone" | "whenAbove" | "dublin">;
+/** The six choices the panel sends. */
+export type FareExplanationChoices = Pick<FareExplanationSettings, "whatsapp" | "email" | "phone" | "website" | "whenAbove" | "dublin">;
 
 const ROUTE = "fare-explanation";
 
-export const fareExplanationChoices = ({ whatsapp, email, phone, whenAbove, dublin }: FareExplanationChoices): FareExplanationChoices => ({ whatsapp, email, phone, whenAbove, dublin });
+export const fareExplanationChoices = ({ whatsapp, email, phone, website, whenAbove, dublin }: FareExplanationChoices): FareExplanationChoices => ({ whatsapp, email, phone, website, whenAbove, dublin });
 
 export function sameFareExplanationChoices(a: FareExplanationChoices, b: FareExplanationChoices): boolean {
-  return a.whatsapp === b.whatsapp && a.email === b.email && a.phone === b.phone && a.whenAbove === b.whenAbove && a.dublin === b.dublin;
+  return a.whatsapp === b.whatsapp && a.email === b.email && a.phone === b.phone && a.website === b.website && a.whenAbove === b.whenAbove && a.dublin === b.dublin;
 }
 
 /**
@@ -39,6 +39,7 @@ function statedSettings(raw: unknown): FareExplanationSettings | null {
     oneOf(value.whatsapp, ["off", "owner", "on"]) &&
     oneOf(value.email, ["off", "on"]) &&
     oneOf(value.phone, ["off", "on"]) &&
+    oneOf(value.website, ["off", "on"]) &&
     oneOf(value.whenAbove, ["show", "omit"]) &&
     oneOf(value.dublin, ["off", "omit", "show"]);
   return complete ? parseFareExplanationSettings(value) : null;
@@ -56,7 +57,7 @@ export async function fetchFareExplanation(ownerKey: string): Promise<FareExplan
 }
 
 /**
- * Saves the five choices. `shown` is what the page was showing when the change was made: if the
+ * Saves the six choices. `shown` is what the page was showing when the change was made: if the
  * server holds something else, nothing is sent. See saveOwnerPanelSettings for the rest.
  */
 export function saveFareExplanation(

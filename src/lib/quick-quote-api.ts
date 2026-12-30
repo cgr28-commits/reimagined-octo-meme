@@ -1,3 +1,4 @@
+import { parseWebsiteFareComparison, type WebsiteFareComparison } from "../../shared/website-fare-comparison";
 import type { OwnerFareBreakdown } from "./owner-fare-breakdown";
 import { resolveWorkerBaseUrl } from "@/lib/worker-api";
 import { withRequestDeadline } from "@/lib/request-deadline";
@@ -80,6 +81,8 @@ export type QuickQuoteCalculateResult =
       emptyRunNormalAmountGbp?: number;
       /** Empty Run: a cheaper pickup time (estimate; re-quote at that time). */
       emptyRunOffer?: EmptyRunTimeOfferPublic;
+      /** Festive meter comparison for the quote screen (#1405). Present only while the owner's switch is on. */
+      fareComparison?: WebsiteFareComparison;
       /** Owner-only itemised fare breakdown (present only for owner-key requests). */
       ownerFareBreakdown?: OwnerFareBreakdown;
     }
@@ -168,6 +171,7 @@ async function calculateServerQuoteOnce(
   journey: QuickQuoteJourney &
     QuickQuoteRoutePayload & {
       vehicleChoice?: QuickQuoteVehicleChoice;
+      includeFareComparison?: boolean;
     },
   ownerKey?: string,
   signal?: AbortSignal,
@@ -190,6 +194,8 @@ async function calculateServerQuoteOnce(
         quoteProtocol: "optional-terminal-access-v4",
         // Owner-only itemised breakdown; the Worker ignores it without a valid owner key.
         ...(ownerKey?.trim() ? { includeOwnerFareBreakdown: true } : {}),
+        // Only the public quote card asks for the festive comparison (#1405).
+        ...(!ownerKey?.trim() && journey.includeFareComparison === true ? { includeFareComparison: true } : {}),
       }),
       cache: "no-store",
       signal,
@@ -228,8 +234,10 @@ async function calculateServerQuoteOnce(
       }
     : undefined;
 
+  const fareComparison = parseWebsiteFareComparison(payload.fareComparison);
   return {
     ok: true,
+    ...(fareComparison ? { fareComparison } : {}),
     amount: Number(payload.amount),
     preserveBfsMinimumPence: payload.preserveBfsMinimumPence === true,
     amountLabel: String(payload.amountLabel ?? ""),
@@ -394,7 +402,7 @@ export async function rescheduleQuickQuote(
 
 /** A transient route/provider error retries once without changing fare or journey inputs. */
 export async function calculateServerQuote(
-  journey: QuickQuoteJourney & QuickQuoteRoutePayload & { vehicleChoice?: QuickQuoteVehicleChoice },
+  journey: QuickQuoteJourney & QuickQuoteRoutePayload & { vehicleChoice?: QuickQuoteVehicleChoice; includeFareComparison?: boolean },
   ownerKey?: string,
   signal?: AbortSignal,
 ): Promise<QuickQuoteCalculateResult> {

@@ -287,6 +287,8 @@ import {
   PromotionalPriceBreakdown,
   buildOpenWebsiteFareBreakdown,
 } from "@/components/QuoteFareTrust";
+import { WebsiteFareComparisonPanel } from "@/components/WebsiteFareComparison";
+import { websiteFareComparisonFor } from "../../shared/website-fare-comparison";
 import ShortNoticeRequestReceived from "@/components/ShortNoticeRequestReceived";
 import { customerFacingFareBreakdown } from "../../shared/website-fare-breakdown";
 import { PREVIEW_PAYMENTS_DISABLED_MESSAGE, previewPaymentsDisabled } from "@/lib/preview-payments";
@@ -2824,6 +2826,7 @@ function QuoteCard({
       // Browser OSRM metrics, when TripMap already has them, so the worker
       // can price without a second route lookup.
       routeMetrics: routeMetricsRef.current ?? undefined,
+      includeFareComparison: true,
       vehicleType: vehicle,
       vehicleChoice: vehicle.toLowerCase().includes("minibus")
         ? ("Minibus" as const)
@@ -2880,6 +2883,7 @@ function QuoteCard({
               passengers: requestedPassengers,
               suitcases,
               ...(alternate.quoteReceipt ? { quoteReceipt: alternate.quoteReceipt } : {}),
+              ...(alternate.fareComparison ? { fareComparison: { ...alternate.fareComparison, pickup, dropoff } } : {}),
               outboundDate: tripDate.trim(),
               outboundTime: tripTime.trim(),
               returnJourney,
@@ -2992,6 +2996,7 @@ function QuoteCard({
           passengers: requestedPassengers,
           suitcases: requestedSuitcases,
           ...(result.quoteReceipt ? { quoteReceipt: result.quoteReceipt } : {}),
+          ...(result.fareComparison ? { fareComparison: { ...result.fareComparison, pickup, dropoff } } : {}),
           ...(result.emptyRunSavingGbp
             ? { emptyRunSavingGbp: result.emptyRunSavingGbp, emptyRunNormalAmountGbp: result.emptyRunNormalAmountGbp }
             : {}),
@@ -3544,6 +3549,16 @@ function QuoteCard({
   })
     ? serverFareParts
     : null;
+
+  // Festive comparison (#1405): re-render when its signed fare runs out, so a page left open never keeps showing it.
+  const fareComparisonUntil = currentServerFareParts?.fareComparison?.validUntil ?? null;
+  const [, setFareComparisonClock] = useState(0);
+  useEffect(() => {
+    const left = Date.parse(fareComparisonUntil ?? "") - Date.now();
+    if (!(left > 0)) return;
+    const timer = window.setTimeout(() => setFareComparisonClock((n) => n + 1), Math.min(left + 50, 2_000_000_000));
+    return () => window.clearTimeout(timer);
+  }, [fareComparisonUntil]);
 
   // Smart Journey (Stage 2c): an optional fare offered beside the normal quote. Asked for only
   // with the signed receipt of the quote shown; the normal quote stays selected unless chosen.
@@ -9563,6 +9578,30 @@ function QuoteCard({
    * remainder after the other lines, so the lines always add up to the total shown. Shown only
    * when that breakdown is exactly the price on screen.
    */
+  /**
+   * Festive meter comparison under the selected vehicle card at every size (#1405, owner 30 Dec 2026), so it never
+   * pushes the desktop panel's Continue button down. Only beside a normal
+   * price that can be booked now, for these addresses, and only while the whole amount on screen (with any Meet &
+   * Greet added here) is exactly the total the server worked it out for. Otherwise nothing is shown.
+   */
+  function renderFareComparison() {
+    const comparison = currentServerFareParts?.fareComparison;
+    if (!comparison || quoteStep !== 1 || !quoteResultsReady || paymentAmount == null) return null;
+    if (comparison.pickup !== pickupAddress.trim() || comparison.dropoff !== dropoffAddress.trim()) return null;
+    if (
+      !openWebsiteFareBreakdown || testChargeAmount != null || appliedPersonalQuote || appliedPromo || smartJourneyActive ||
+      isVehiclePersonalQuote || isEnquiryOnly || showsRequestQuoteFlow || !canPayNowOnline || isAvailabilityRequest || isTooSoonPickup ||
+      smartAvailabilityBlocked || closedAvailabilityMessage || currentPositioningBlock() ||
+      !mayPaintNumericFare || vehicleFareUpdating || authoritativeQuoteFailed
+    ) {
+      return null;
+    }
+    const upgradesGbp = desktopMeetGreetUpgrades().reduce((sum, upgrade) => sum + (upgrade.selected ? upgrade.feeGbp : 0), 0);
+    const totalGbp = Math.round((paymentAmount + upgradesGbp) * 100) / 100;
+    const current = websiteFareComparisonFor(comparison, { totalGbp, now: Date.now() });
+    return current ? <WebsiteFareComparisonPanel comparison={current} fixedFareLabel={formatQuote(totalGbp)} /> : null;
+  }
+
   /** Price breakdown lines for the vehicle step (desktop panel and the mobile Price details sheet). */
   function resultsBreakdownData(): { rows: Array<[string, string]>; total: number } | null {
     if (!openWebsiteFareBreakdown || testChargeAmount != null || appliedPersonalQuote) return null;
@@ -10067,7 +10106,7 @@ function QuoteCard({
           design2Home && liveQuote && !isVehiclePersonalQuote && !appliedPersonalQuote && testChargeAmount === null &&
           !authoritativeQuoteFailed && holidayPricingNotices({ outboundDate: tripDate, returnJourney, returnDate }).length ? (
             <FestivePricingNotice tone="light" outboundDate={tripDate} returnJourney={returnJourney} returnDate={returnDate} />
-          ) : null
+          ) : renderFareComparison()
         }
       />
       </>
