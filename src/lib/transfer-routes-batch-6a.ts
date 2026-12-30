@@ -297,7 +297,7 @@ export const TRANSFER_ROUTE_BATCH_6A: TransferRouteContent[] = [
     townSlug: "newcastle",
     airportCode: "BFS",
     title: "Newcastle to Belfast International Airport Taxi",
-    h1: "Newcastle to Belfast International Airport Taxi",
+    h1: "Newcastle, Co. Down to Belfast International Airport Taxi",
     metaDescription:
       "Taxi from Newcastle, Co Down, Dundrum or Castlewellan to Belfast International Airport. Fixed fare for walkers, golfers and locals; Express Drop-Off included.",
     intro:
@@ -344,7 +344,7 @@ export const TRANSFER_ROUTE_BATCH_6A: TransferRouteContent[] = [
     townSlug: "newcastle",
     airportCode: "BHD",
     title: "Newcastle to Belfast City Airport Taxi",
-    h1: "Newcastle to Belfast City Airport Taxi",
+    h1: "Newcastle, Co. Down to Belfast City Airport Taxi",
     metaDescription:
       "Book a fixed-fare taxi from Newcastle, Co Down or Clough to George Best Belfast City Airport via the A24. Ideal for golfers flying from Great Britain.",
     intro:
@@ -391,7 +391,7 @@ export const TRANSFER_ROUTE_BATCH_6A: TransferRouteContent[] = [
     townSlug: "newcastle",
     airportCode: "DUB",
     title: "Newcastle to Dublin Airport Taxi",
-    h1: "Newcastle to Dublin Airport Taxi",
+    h1: "Newcastle, Co. Down to Dublin Airport Taxi",
     metaDescription:
       "Taxi from Newcastle, Co Down or Castlewellan to Dublin Airport via the A50 and A1. Fixed fare with M1 tolls included — popular with US golfers and Mourne visitors.",
     intro:

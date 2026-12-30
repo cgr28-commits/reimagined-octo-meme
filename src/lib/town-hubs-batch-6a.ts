@@ -93,7 +93,7 @@ export const TOWN_HUB_BATCH_6A: TownHubContent[] = [
     hubSlug: "newcastle-airport-taxis",
     title: "Newcastle Airport Taxi & Airport Transfers",
     seoTitle: "Newcastle Co Down Airport Taxi | Mournes & Golf Transfers",
-    h1: "Newcastle Airport Taxi & Airport Transfers",
+    h1: "Newcastle, Co. Down Airport Taxi & Airport Transfers",
     metaDescription:
       "Newcastle, Co Down airport taxis for Mourne walkers, golfers and locals. Fixed fares to Belfast International, Belfast City and Dublin Airport from your door.",
     intro:

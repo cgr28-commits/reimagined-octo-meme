@@ -65,6 +65,10 @@
     -webkit-text-fill-color: #15923e !important;
   }
   }
+  /* "Bangor, Co. Down" opening a heading has a line of its own: the next word is "Airport". */
+  [data-mobile-d3] main[data-white-quote]:not([data-home-white]) > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > h1 [data-hub-subject="line"] {
+    display: block !important;
+  }
   [data-mobile-d3] main[data-white-quote]:not([data-home-white]) > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > h1 [data-two-way-arrow] {
     stroke: #0a2642 !important;
   }
@@ -192,6 +196,9 @@
     color: #0a2642 !important;
     -webkit-text-fill-color: #0a2642 !important;
   }
+  }
+  html:not([data-mobile-d3]) main[data-white-quote]:not([data-home-white]) > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > h1 [data-hub-subject="line"] {
+    display: block !important;
   }
   html:not([data-mobile-d3]) main[data-white-quote]:not([data-home-white]) > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > h1 [data-two-way-arrow] {
     stroke: #0a2642 !important;
