@@ -187,8 +187,10 @@ for (const [name, engine] of Object.entries(engines)) {
         assert.ok(seen.heading.past <= 1 && seen.intro.past <= 1, `${at}: words stay inside their box`);
         await page.screenshot({ path: `${SHOTS}/${name}${url.replace(/\//g, '_')}${width}.png` });
 
-        // At most one photograph is fetched for the hero.
-        const own = [...photos].filter((file) => /dusk|concept|-hero-|landmarks/.test(file));
+        // At most one photograph is fetched for the hero. A picture further down the page (the station photograph on the
+        // Grand Central page) may use another size of the same file; it counts as the hero's only if the hero draws it.
+        const below = await page.evaluate(() => [...document.querySelectorAll('main img')].filter((img) => !img.closest('.homepage-hero')).map((img) => img.currentSrc.split('/').pop()));
+        const own = [...photos].filter((file) => /dusk|concept|-hero-|landmarks/.test(file) && !below.includes(file));
         assert.ok(own.length <= 1, `${at}: one hero photograph downloaded, found ${own.join(', ')}`);
 
         const swap = await page.evaluate((selector) => {
