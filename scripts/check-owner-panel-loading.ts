@@ -499,7 +499,7 @@ async function main() {
   await panel({
     name: "10% price offer",
     route: "price-offer",
-    extra: { runnerReady: true, results: null },
+    extra: { serverReady: true, results: null },
     off: offerOff,
     wanted: { whatsapp: "owner", quickReminder: "off" },
     other: { whatsapp: "off", quickReminder: "on" },

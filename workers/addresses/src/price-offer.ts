@@ -1,6 +1,7 @@
 /**
- * The 10% price-objection offer, Worker side (#1398): the owner's switches, the ledger's client, the
- * eligibility check, the offered quotation and the figures for the owner.
+ * The WhatsApp price-objection offer, Worker side (#1398): the owner's switches, what may have an offer,
+ * and issuing one. Offers are claimed, held for payment and marked as used by the same service and the same
+ * table as the website's offer (#1407), so a journey or a customer can never be given two.
  *
  *   GET  /owner/whatsapp-centre/price-offer   switches, readiness, recent changes and results
  *   POST /owner/whatsapp-centre/price-offer   save { settings: { whatsapp, quickReminder } }
@@ -8,25 +9,34 @@
  * Owner key only (checked in index.ts). Saving never sends anything and never changes an offer
  * already sent. Settings that cannot be read count as off.
  */
-import { applyBfsMinimumFare } from "../shared/bfs-minimum-fare";
-import type { OwnerPricingSettings } from "../shared/owner-pricing-config";
-import {
-  PRICE_OFFER_MIN_VALID_MS,
-  PRICE_OFFER_PERCENT,
-  priceOfferFor,
-  type PriceOfferAmounts,
-  type PriceOfferRefusal,
-} from "../shared/price-offer";
+import { promoExcludedRanges } from "../shared/promo-code";
 import { PRICE_OFFER_OFF, PRICE_OFFER_SETTINGS_KEY, parsePriceOfferSettings, type PriceOfferSettings } from "../shared/price-offer-settings";
-import { formatQuickQuoteAmount, type QuickQuoteRecord } from "../shared/quick-quote";
+import {
+  PROMOTIONAL_OFFER_MAX_MINUTES,
+  promotionalOfferExpiresAt,
+  promotionalOfferFor,
+  type PromotionalOfferAmounts,
+  type PromotionalOfferRefusal,
+} from "../shared/promotional-offer";
+import { formatQuickQuoteAmount, generateQuickQuoteId, quickQuoteCalculatedAmount, quickQuoteStandsAt, type QuickQuoteRecord } from "../shared/quick-quote";
+import { matchServedAirportCode } from "../shared/served-airports";
 import { sameCustomerPhone } from "../shared/whatsapp-pickup-info";
 import { fareExplanationEligibility, type FareExplanationEligibility } from "./fare-explanation-eligibility";
 import { listUpcomingPaidBookings } from "./paid-booking-store";
 import { listRecentPendingCheckouts } from "./pending-checkout-store";
-import type { PriceOfferJob } from "./price-offer-ledger";
-import { priceOfferResults } from "./price-offer-results";
+import { getPromoSettings, promoDb, type PromoEnv } from "./promo-store";
+import { offerDb, offerFareFloorGbp, promotionalOfferContactHash, promotionalOfferJourneyKey, promotionalOfferPlaceKey, secretOf } from "./promotional-offer";
+import {
+  claimPromotionalOffer,
+  notePromotionalOfferDelivery,
+  promotionalOfferStats,
+  promotionalOfferTaken,
+  readPromotionalOfferSettings,
+  withdrawPromotionalOffer,
+  type PromotionalOfferClaim,
+} from "./promotional-offer-store";
 import { priceQuickQuoteForOffer } from "./quick-quote-handlers";
-import { createQuickQuoteRecord } from "./quick-quote-store";
+import { saveQuickQuote } from "./quick-quote-store";
 
 // ---------------------------------------------------------------------------
 // The owner's switches
@@ -65,7 +75,13 @@ export async function savePriceOfferSettings(store: KVNamespace, next: Record<st
   return { settings: after, change };
 }
 
-export async function handleOwnerPriceOffer(request: Request, env: { TRACKING_STORE?: KVNamespace; OWNER_APPROVAL_WHATSAPP?: string; WHATSAPP_REPLY_RUNNER?: DurableObjectNamespace }): Promise<Response> {
+/** This channel's own counts and totals. Null: the shared offers table or its key isn't there, so no offer can be made. */
+async function offerResults(env: PromoEnv) {
+  const db = offerDb(env);
+  return db ? promotionalOfferStats(db, new Date(Date.now()), "whatsapp").catch(() => null) : null;
+}
+
+export async function handleOwnerPriceOffer(request: Request, env: { TRACKING_STORE?: KVNamespace; OWNER_APPROVAL_WHATSAPP?: string; WHATSAPP_REPLY_RUNNER?: DurableObjectNamespace } & PromoEnv): Promise<Response> {
   const headers = { "Cache-Control": "no-store" };
   const store = env.TRACKING_STORE;
   if (!store) return Response.json({ error: "Storage not available" }, { status: 503, headers });
@@ -80,133 +96,166 @@ export async function handleOwnerPriceOffer(request: Request, env: { TRACKING_ST
     return Response.json({ ok: true, settings: saved.settings, change: saved.change }, { headers });
   }
   if (request.method !== "GET") return Response.json({ error: "Method not allowed" }, { status: 405, headers });
-  const [settings, audit, results] = await Promise.all([readPriceOfferSettings(store), readAudit(store), priceOfferResults(store).catch(() => null)]);
+  const [settings, audit, results] = await Promise.all([readPriceOfferSettings(store), readAudit(store), offerResults(env)]);
   return Response.json(
-    { settings, ownerReady: Boolean(env.OWNER_APPROVAL_WHATSAPP?.trim()), runnerReady: Boolean(env.WHATSAPP_REPLY_RUNNER), audit: audit.slice(0, 20), results },
+    { settings, ownerReady: Boolean(env.OWNER_APPROVAL_WHATSAPP?.trim()), serverReady: Boolean(env.WHATSAPP_REPLY_RUNNER) && results !== null, audit: audit.slice(0, 20), results },
     { headers },
   );
 }
 
 // ---------------------------------------------------------------------------
-// The ledger
+// Eligibility
 // ---------------------------------------------------------------------------
 
-type LedgerEnv = { WHATSAPP_REPLY_RUNNER?: DurableObjectNamespace };
-
-/** An opaque code for one contact: the number itself is never kept with a quotation. */
-export async function priceOfferLedgerFor(phone: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`price-offer|${phone.replace(/\D/g, "")}`));
-  return [...new Uint8Array(digest)].slice(0, 16).map((b) => b.toString(16).padStart(2, "0")).join("");
-}
-
-/** Null: the ledger could not be asked, so nothing may be assumed. */
-export async function askPriceOfferLedger(env: LedgerEnv, ledger: string, path: "reserve" | "issue" | "release" | "checkout", body: Record<string, unknown>): Promise<{ outcome?: string; [key: string]: unknown } | null> {
-  const ns = env.WHATSAPP_REPLY_RUNNER;
-  if (!ns) return null;
-  try {
-    const stub = ns.get(ns.idFromName(`price-offer:${ledger}`));
-    const res = await stub.fetch(`https://whatsapp-runner/offer/${path}`, { method: "POST", body: JSON.stringify(body) });
-    return (await res.json().catch(() => null)) as { outcome?: string } | null;
-  } catch (err) {
-    console.error(JSON.stringify({ event: "price_offer_ledger_error", path, error: err instanceof Error ? err.message : String(err) }));
-    return null;
-  }
-}
-
-export async function reservePriceOffer(env: LedgerEnv, job: PriceOfferJob, pickupDate: string): Promise<boolean> {
-  return (await askPriceOfferLedger(env, job.ledger, "reserve", { quoteId: job.quoteId, pickupDate, job }))?.outcome === "reserved";
-}
-
-// ---------------------------------------------------------------------------
-// Eligibility and the offered quotation
-// ---------------------------------------------------------------------------
+type OfferEnv = PromoEnv & { TRACKING_STORE: KVNamespace };
+type Identity = Pick<PromotionalOfferClaim, "journeyKey" | "placeKey" | "pickupDate" | "contactHash">;
 
 export type PriceOfferCheck =
-  | { ok: true; amounts: PriceOfferAmounts; expiresAt: string }
-  | { ok: false; reason: PriceOfferRefusal | "already_booked" | "checkout_started" | Extract<FareExplanationEligibility, { ok: false }>["reason"] };
-
-/** The highest of the owner's own minimum fares that apply to this vehicle and airport. */
-function minimumFareForOffer(pricing: OwnerPricingSettings, journey: QuickQuoteRecord["journey"]): number {
-  const vehicle = String(journey.vehicleType ?? journey.vehicleChoice ?? "Saloon");
-  const formula = pricing.saloonFormula?.enabled ? pricing.saloonFormula.minimumFareGbp : 0;
-  const general = Math.max(pricing.saloon.minimumFareGbp, formula) + (/estate/i.test(vehicle) ? pricing.estate.upliftGbp : 0);
-  return Math.max(general, applyBfsMinimumFare(0, vehicle, [journey.airportCode], pricing));
-}
+  | { ok: true; amounts: PromotionalOfferAmounts; expiresAt: string; identity: Identity }
+  | {
+      ok: false;
+      reason: PromotionalOfferRefusal | "not_open" | "price_changed" | "not_set_up" | "already_had_one" | "already_booked" | "checkout_started" | Extract<FareExplanationEligibility, { ok: false }>["reason"];
+    };
 
 /**
  * May this quotation have the offer now? Asked when the customer objects and again just before it is
- * sent. The journey is priced again by the website's own calculator (nothing is stored), and the
- * availability checks are the payment step's own. Anything that can't be checked is a no.
+ * sent. The journey is priced again by the website's own calculator (nothing is stored), the rules are
+ * the website offer's own, and the availability checks are the payment step's. Any doubt is a no.
  */
-export async function checkPriceOffer(
-  env: { TRACKING_STORE: KVNamespace } & Record<string, unknown>,
-  record: QuickQuoteRecord,
-  quoteBody: Record<string, unknown>,
-  phone: string,
-  now = new Date(Date.now()),
-): Promise<PriceOfferCheck> {
+export async function checkPriceOffer(env: OfferEnv, record: QuickQuoteRecord, quoteBody: Record<string, unknown>, phone: string, now = new Date(Date.now())): Promise<PriceOfferCheck> {
   const store = env.TRACKING_STORE;
+  const no = (reason: Extract<PriceOfferCheck, { ok: false }>["reason"]) => ({ ok: false as const, reason });
   try {
-    // The rules that need no lookup first, so a journey that can never have the offer costs nothing.
-    const parts = { outboundFixedGbp: 0, wholePoundTotal: true, travelToPickupInFare: false };
-    const early = priceOfferFor(record, { calculatedFareGbp: record.calculatedAmount ?? NaN, specialPrice: false, fareParts: parts, minimumFareGbp: 0 }, now);
-    if (!early.ok) return early;
+    const db = offerDb(env);
+    if (!db) return no("not_set_up");
+    const j = record.journey;
+    // "open" only: once a payment page exists for the quotation, the customer is already paying.
+    if (record.status !== "open" || !record.expiresAt || !quickQuoteStandsAt(record, now)) return no("not_open");
+    // The common reasons first, so most objections cost no map lookup.
+    if (j.returnJourney) return no("return");
+    const alreadyDiscounted =
+      (record.discountType ?? "none") !== "none" || Boolean(record.promotionalOffer || record.emptyRun || record.specialPriceEnded) || record.createdByOwner === true || record.pricingSource !== "website-pricing-engine";
+    if (alreadyDiscounted) return no("discounted");
+    const [settings, promo] = await Promise.all([readPromotionalOfferSettings(db), getPromoSettings(db)]);
 
-    const day = record.journey.outboundDate;
     const [bookings, pages] = await Promise.all([
       listUpcomingPaidBookings(store, { pastDays: 0, futureDays: 400, limit: 250 }),
       listRecentPendingCheckouts(store, { limit: 80 }),
     ]);
-    if (bookings.some((b) => b.tripDate === day && sameCustomerPhone(b.mobileNumber, phone))) return { ok: false, reason: "already_booked" };
-    if (pages.some((p) => p.quickQuoteId === record.id || (p.booking?.tripDate === day && sameCustomerPhone(p.booking?.mobileNumber, phone) && Date.parse(p.createdAt) >= Date.parse(record.createdAt)))) {
-      return { ok: false, reason: "checkout_started" };
+    if (bookings.some((b) => b.tripDate === j.outboundDate && sameCustomerPhone(b.mobileNumber, phone))) return no("already_booked");
+    if (pages.some((p) => p.quickQuoteId === record.id || (p.booking?.tripDate === j.outboundDate && sameCustomerPhone(p.booking?.mobileNumber, phone) && Date.parse(p.createdAt) >= Date.parse(record.createdAt)))) {
+      return no("checkout_started");
     }
 
     const fresh = await priceQuickQuoteForOffer(quoteBody, env as never);
-    if (!fresh) return { ok: false, reason: "not_known" };
-    const offer = priceOfferFor(record, { ...fresh, minimumFareGbp: minimumFareForOffer(fresh.ownerPricing, record.journey) }, now);
-    if (!offer.ok) return offer;
+    if (!fresh || typeof fresh.fixedChargesGbp !== "number") return no("unclear");
+    const pence = (gbp: number) => Math.round(gbp * 100);
+    const calculated = quickQuoteCalculatedAmount(record);
+    // The price they were sent, exactly as the calculator gives it now, with only its airport access charge on top.
+    if (pence(fresh.calculatedFareGbp) !== pence(calculated) || pence(record.quotedAmount) - pence(calculated) !== pence(j.expressDropOffFee ?? 0)) return no("price_changed");
 
-    // Free now, and still bookable without the owner's approval when the offer runs out. Where the minimum
-    // notice falls inside the half hour, the offer ends before it.
-    for (let ends = Date.parse(offer.expiresAt); ends - now.getTime() >= PRICE_OFFER_MIN_VALID_MS; ends -= PRICE_OFFER_MIN_VALID_MS) {
-      const at = await fareExplanationEligibility(env, store, record, new Date(ends - 1));
-      if (!at.ok) continue;
-      const today = await fareExplanationEligibility(env, store, record, now);
-      return today.ok ? { ...offer, expiresAt: new Date(ends).toISOString() } : { ok: false, reason: today.reason };
-    }
-    return { ok: false, reason: "expiring" };
+    const fromAirport = j.fromAirport === true;
+    const pickup = { label: j.pickupAddress, airportCode: fromAirport ? j.airportCode : null, ...fresh.ends.pickup };
+    const dropoff = { label: j.dropoffAddress, airportCode: fromAirport ? null : j.airportCode, ...fresh.ends.dropoff };
+    const vehicleType = String(j.vehicleType ?? j.vehicleChoice ?? "");
+    const offer = promotionalOfferFor(
+      {
+        returnJourney: false,
+        vehicleType,
+        eventTransfer: Boolean(j.eventTransfer || j.eventName),
+        alreadyDiscounted: fresh.specialPrice,
+        heldAtMinimum: fresh.heldAtMinimum,
+        pickupDate: j.outboundDate,
+        excludedDates: promoExcludedRanges(promo),
+        pickup,
+        dropoff,
+        totalGbp: record.quotedAmount,
+        vehicleFareGbp: (pence(calculated) - pence(fresh.fixedChargesGbp)) / 100,
+        fareFloorGbp: offerFareFloorGbp(fresh.ownerPricing, vehicleType, [j.airportCode, matchServedAirportCode(j.pickupAddress), matchServedAirportCode(j.dropoffAddress)]),
+      },
+      settings,
+    );
+    if (!offer.ok) return no(offer.reason);
+
+    const expiresAt = promotionalOfferExpiresAt({
+      now, minutes: PROMOTIONAL_OFFER_MAX_MINUTES, fullPriceUntil: record.expiresAt,
+      pickupDate: j.outboundDate, pickupTime: j.outboundTime, noticeHours: fresh.noticeHours,
+    });
+    if (!expiresAt) return no("no_time_left");
+    // Open, free at that time, and paid straight away rather than a request the owner approves.
+    const bookable = await fareExplanationEligibility(env, store, record, now);
+    if (!bookable.ok) return no(bookable.reason);
+
+    const secret = secretOf(env), date = j.outboundDate.trim();
+    const identity: Identity = {
+      journeyKey: await promotionalOfferJourneyKey({ pickup: j.pickupAddress, dropoff: j.dropoffAddress, date }, secret),
+      placeKey: await promotionalOfferPlaceKey({ pickup, dropoff, date }, secret),
+      pickupDate: date,
+      contactHash: await promotionalOfferContactHash("whatsapp", `+${phone.replace(/\D/g, "")}`, secret),
+    };
+    if (!identity.contactHash) return no("unclear");
+    if (await promotionalOfferTaken(db, identity, now)) return no("already_had_one");
+    return { ok: true, amounts: offer.amounts, expiresAt, identity };
   } catch (err) {
     console.error(JSON.stringify({ event: "price_offer_check_failed", error: err instanceof Error ? err.message : String(err) }));
-    return { ok: false, reason: "not_known" };
+    return no("not_known");
   }
 }
 
+// ---------------------------------------------------------------------------
+// Issuing
+// ---------------------------------------------------------------------------
+
 /**
- * The offered quotation: the same journey, vehicle, party, date and charges as the full-price one, with
- * the saving taken off. The full-price quotation is not touched.
+ * Claim the customer's one offer, then make its quotation: a copy of the full-price one with the saving
+ * taken off and a shorter life. The full-price quotation is not touched. Null: another request, on
+ * either channel, had it first, or it could not be claimed.
  */
-export async function createOfferedQuotation(store: KVNamespace, original: QuickQuoteRecord, offer: Extract<PriceOfferCheck, { ok: true }>, ledger: string): Promise<QuickQuoteRecord> {
-  const { id: _id, createdAt: _createdAt, expiresAt: _expiresAt, status: _status, ...same } = original;
-  const { amounts } = offer;
-  const record = await createQuickQuoteRecord(store, {
+export async function issueWhatsAppPriceOffer(env: OfferEnv, full: QuickQuoteRecord, offer: Extract<PriceOfferCheck, { ok: true }>, now: Date): Promise<QuickQuoteRecord | null> {
+  const db = offerDb(env);
+  if (!db) return null;
+  const claimId = crypto.randomUUID();
+  const { amounts, expiresAt, identity } = offer;
+  try {
+    if ((await claimPromotionalOffer(db, { id: claimId, source: "whatsapp", channel: "whatsapp", amounts, expiresAt, ...identity }, now)) !== "claimed") return null;
+  } catch (err) {
+    console.error(JSON.stringify({ event: "price_offer_not_claimed", error: err instanceof Error ? err.message : String(err) }));
+    return null;
+  }
+  const { id: _id, createdAt: _createdAt, expiresAt: _expiresAt, status: _status, checkoutId: _c, checkoutReference: _r, paymentUrl: _p, ...same } = full;
+  const total = amounts.totalPence / 100, saving = amounts.savingPence / 100;
+  const quote: QuickQuoteRecord = {
     ...same,
-    quotedAmount: amounts.offerGbp,
-    quotedAmountLabel: formatQuickQuoteAmount(amounts.offerGbp),
+    id: generateQuickQuoteId(),
+    createdAt: now.toISOString(),
+    // One deadline everywhere: the quotation ends at the very instant the claim does.
+    expiresAt,
+    status: "open",
+    quotedAmount: total,
+    quotedAmountLabel: formatQuickQuoteAmount(total),
     // A fixed amount: 10% of the vehicle fare only, so the charges in the fare are never discounted.
     discountType: "fixed",
-    discountValue: amounts.savingGbp,
-    discountAmount: amounts.savingGbp,
-    ttlSeconds: Math.max(1, Math.floor((Date.parse(offer.expiresAt) - Date.now()) / 1000)),
-    priceOffer: {
-      channel: "whatsapp_price_objection",
-      percent: PRICE_OFFER_PERCENT,
-      originalQuoteId: original.id,
-      originalAmount: amounts.originalGbp,
-      originalAmountLabel: original.quotedAmountLabel,
-      savingLabel: formatQuickQuoteAmount(amounts.savingGbp),
-      ledger,
-    },
-  });
-  return record;
+    discountValue: saving,
+    discountAmount: saving,
+    promotionalOffer: { claimId, source: "whatsapp", channel: "whatsapp", amounts, fullPriceQuoteId: full.id },
+  };
+  try {
+    await saveQuickQuote(env.TRACKING_STORE, quote);
+    return quote;
+  } catch {
+    await withdrawPromotionalOffer(db, claimId).catch(() => undefined);
+    return null;
+  }
+}
+
+/** Certainly not sent: withdrawn, which is what closes its link, and the customer may still have one. Otherwise it stands. */
+export async function settleWhatsAppPriceOffer(env: OfferEnv, quote: QuickQuoteRecord, outcome: "accepted" | "uncertain" | "not_sent"): Promise<void> {
+  const db = promoDb(env), id = quote.promotionalOffer?.claimId;
+  if (!db || !id) return;
+  if (outcome !== "not_sent") {
+    await notePromotionalOfferDelivery(db, id, outcome).catch(() => undefined);
+    return;
+  }
+  await withdrawPromotionalOffer(db, id).catch(() => undefined);
+  await saveQuickQuote(env.TRACKING_STORE, { ...quote, status: "cancelled" }).catch(() => undefined);
 }

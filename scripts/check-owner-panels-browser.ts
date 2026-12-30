@@ -210,7 +210,7 @@ async function standIn(page: Page): Promise<StandIn> {
       settings: worker.saved[name],
       change: "Changed",
       ownerReady: true,
-      runnerReady: true,
+      runnerReady: true, serverReady: true,
       kinds: name === "picture-cards" ? [{ kind: "booking_confirmed", label: "Booking confirmed", urgent: false }, { kind: "driver_arrived", label: "Driver arrived", urgent: true }] : [],
       audit: [],
       history: [],

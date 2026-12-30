@@ -3,6 +3,7 @@
  * 10 minutes on, the owner gets an alert with their details and the customer gets one
  * "finish your booking" email with a link back to a fixed price. See shared/unfinished-payment.
  */
+import { bookedPromotionalOffer } from "../shared/promotional-offer";
 import { buildQuickQuoteCustomerUrl, parseQuickQuoteVehicleChoice, quickQuoteStandsAt } from "../shared/quick-quote";
 import { buildSavedQuoteCustomerUrl } from "../shared/saved-quote";
 import { buildA2aQuotePayUrl } from "./a2a-quote-handlers";
@@ -57,14 +58,19 @@ export function reusableResumeLink(
   return { url: pending.unfinishedResumeUrl, priceLabel: pending.unfinishedResumePriceLabel };
 }
 
-async function resumeLink(env: Env, pending: PendingCheckoutRecord): Promise<ResumeLink> {
+export async function resumeLink(env: Env, pending: PendingCheckoutRecord): Promise<ResumeLink> {
   const origin = site(env);
-  const quoted = pending.quickQuoteId && env.TRACKING_STORE ? await getQuickQuote(env.TRACKING_STORE, pending.quickQuoteId).catch(() => null) : null;
-  if (quoted?.priceOffer && env.TRACKING_STORE) {
-    // A 10% offer (#1398) lasts 30 minutes at most, so this email never repeats it: the full-price
-    // quotation it came from, while that stands, with no amount named.
-    const original = await getQuickQuote(env.TRACKING_STORE, quoted.priceOffer.originalQuoteId).catch(() => null);
-    return { url: original && quickQuoteStandsAt(original, new Date()) ? buildQuickQuoteCustomerUrl(original.id, origin) : `${origin}/#quote` };
+  if (pending.quickQuoteId && bookedPromotionalOffer(pending.booking)) {
+    // A 10% offer is never advertised after it ends (#1407): the same journey at its full price instead, if that still stands.
+    const offer = env.TRACKING_STORE ? await getQuickQuote(env.TRACKING_STORE, pending.quickQuoteId) : null;
+    const now = new Date();
+    if (!offer || !quickQuoteStandsAt(offer, now)) {
+      const full = offer?.promotionalOffer && env.TRACKING_STORE ? await getQuickQuote(env.TRACKING_STORE, offer.promotionalOffer.fullPriceQuoteId) : null;
+      return full && quickQuoteStandsAt(full, now)
+        ? { url: buildQuickQuoteCustomerUrl(full.id, origin), priceLabel: full.quotedAmountLabel, expiresAt: full.expiresAt }
+        : { url: `${origin}/#quote` };
+    }
+    return { url: buildQuickQuoteCustomerUrl(offer.id, origin), priceLabel: offer.quotedAmountLabel, expiresAt: offer.expiresAt };
   }
   if (pending.quickQuoteId) return { url: buildQuickQuoteCustomerUrl(pending.quickQuoteId, origin), priceLabel: `£${pending.amount}` };
   if (pending.savedQuoteToken) return { url: buildSavedQuoteCustomerUrl(pending.savedQuoteToken, origin), priceLabel: `£${pending.amount}` };

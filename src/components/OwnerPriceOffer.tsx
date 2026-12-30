@@ -187,7 +187,8 @@ export function OwnerPriceOffer({ ownerKey }: { ownerKey: string }) {
       <details className="rounded-lg border border-white/20 px-3 text-xs text-white/75">
         <summary className="min-h-11 cursor-pointer py-3 text-sm font-semibold text-white">Who never gets the offer</summary>
         <ul className="list-disc space-y-1 pb-3 pl-4">
-          <li>Journeys on 31 December or 1 January</li>
+          <li>Your promo code exclusion dates, except New Year’s Eve and New Year’s Day, which are included</li>
+          <li>Anyone who has already had a 10% offer for that journey, here or on the website</li>
           <li>Belfast ⇄ Dublin journeys, which will have their own switch</li>
           <li>Returns, 7 Seater, Business Class, events and prices you set yourself</li>
           <li>Smart Journey prices and anything already discounted</li>
@@ -198,12 +199,12 @@ export function OwnerPriceOffer({ ownerKey }: { ownerKey: string }) {
 
       {report?.results ? (
         <p data-price-offer-results className="text-sm text-white/80">
-          Last {report.results.days} days: {report.results.issued} sent, {report.results.booked} booked
-          {report.results.booked ? ` (${pounds(report.results.bookedGbp)} taken, ${pounds(report.results.discountGbp)} discount)` : ""}
+          So far: {report.results.issued} sent, {report.results.booked} booked
+          {report.results.booked ? ` (${pounds(report.results.revenueGbp)} taken, ${pounds(report.results.savingGbp)} discount)` : ""}
         </p>
       ) : null}
-      {report && !report.runnerReady ? (
-        <p className="rounded-lg border border-[#e0b44c] bg-[#fff4d6] px-3 py-2 text-xs font-semibold text-[#5c3d00]">The server can’t send timed offers yet, so customers would only be given their full price.</p>
+      {report && !report.serverReady ? (
+        <p className="rounded-lg border border-[#e0b44c] bg-[#fff4d6] px-3 py-2 text-xs font-semibold text-[#5c3d00]">The offer isn’t set up on the server yet, so customers would only be given their full price.</p>
       ) : null}
       {report && !report.ownerReady && draft.whatsapp === "owner" ? (
         <p className="rounded-lg border border-[#e0b44c] bg-[#fff4d6] px-3 py-2 text-xs font-semibold text-[#5c3d00]">

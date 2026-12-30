@@ -12,7 +12,6 @@ import {
   quickQuoteRateLimitKey,
   type QuickQuoteRecord,
 } from "../shared/quick-quote";
-import { recordPriceOfferResult } from "./price-offer-results";
 
 export async function getQuickQuote(
   store: KVNamespace,
@@ -124,22 +123,7 @@ export async function markQuickQuotePaid(
     paidAt: new Date().toISOString(),
   };
   await saveQuickQuote(store, next);
-  if (next.priceOffer) await settlePaidPriceOffer(store, next);
   return next;
-}
-
-/**
- * A 10% offer was paid for (#1398): the full-price quotation it came from is closed, so the same journey
- * is not booked twice, and the owner's figures count it. Never throws: the payment has gone through.
- */
-async function settlePaidPriceOffer(store: KVNamespace, record: QuickQuoteRecord): Promise<void> {
-  try {
-    await recordPriceOfferResult(store, record, true);
-    const original = await getQuickQuote(store, record.priceOffer!.originalQuoteId);
-    if (original?.status === "open") await saveQuickQuote(store, { ...original, status: "cancelled" });
-  } catch (err) {
-    console.error(JSON.stringify({ event: "price_offer_settle_failed", error: err instanceof Error ? err.message : String(err) }));
-  }
 }
 
 /** Simple per-owner hourly rate limit for link creation. */

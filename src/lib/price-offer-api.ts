@@ -10,11 +10,12 @@ import {
 } from "@/lib/owner-panel-fetch";
 import { parsePriceOfferSettings, type PriceOfferSettings } from "../../shared/price-offer-settings";
 
-export type PriceOfferResults = { days: number; issued: number; booked: number; discountGbp: number; bookedGbp: number };
+export type PriceOfferResults = { issued: number; booked: number; savingGbp: number; revenueGbp: number };
 export type PriceOfferReport = {
   settings: PriceOfferSettings;
   ownerReady: boolean;
-  runnerReady: boolean;
+  /** The timer, the shared offers table and its key are all there. */
+  serverReady: boolean;
   audit: { at: string; change: string }[];
   /** Null when the figures could not be read. */
   results: PriceOfferResults | null;
@@ -42,7 +43,7 @@ export async function fetchPriceOffer(ownerKey: string): Promise<PriceOfferRepor
   return {
     settings,
     ownerReady: payload.ownerReady === true,
-    runnerReady: payload.runnerReady === true,
+    serverReady: payload.serverReady === true,
     audit: Array.isArray(payload.audit) ? payload.audit : [],
     results: payload.results && typeof payload.results.issued === "number" ? payload.results : null,
   };

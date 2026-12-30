@@ -10,7 +10,8 @@
  */
 
 import { quoteBenefitsForQuotedJourney } from "../shared/quote-benefits";
-import { QUICK_REMINDER_QUESTION, priceOfferDeadline } from "../shared/price-offer";
+import { QUICK_REMINDER_QUESTION } from "../shared/price-offer";
+import { promotionalOfferUntilLabel } from "../shared/promotional-offer";
 import type { WhatsAppBenefitsJourney } from "../shared/whatsapp-quote-bot";
 import {
   QUOTE_CARD_BODY_MAX,
@@ -172,7 +173,7 @@ export function buildWhatsAppFollowUpCardText(
 ): { body: string; footer: string; button: string } {
   const now = input.now ?? new Date();
   if (record.quick) {
-    const until = input.expiresAt ? priceOfferDeadline(input.expiresAt) : null;
+    const until = input.expiresAt ? promotionalOfferUntilLabel(input.expiresAt) : null;
     return {
       body: [QUICK_REMINDER_QUESTION, `Your fixed fare is *${record.amountLabel}*.`, until ? `*Quote valid until ${until}* (UK\u00A0time)` : ""].filter(Boolean).join("\n\n"),
       footer: "Tap Book now to pay securely.",

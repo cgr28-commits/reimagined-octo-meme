@@ -5,6 +5,7 @@ import PaymentMethodLogos from "@/components/PaymentMethodLogos";
 import { formatUkDateTime } from "../../../shared/uk-time";
 import { emailAddressProblem } from "../../../shared/email-typo";
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import BookingTermsConsent from "@/components/BookingTermsConsent";
 import ReviewRequestNotice from "@/components/ReviewRequestNotice";
@@ -27,9 +28,12 @@ import {
 import { createPaymentReturnToken, savePendingPayment } from "@/lib/pending-payment";
 import {
   fetchQuickQuoteById,
+  QuoteOfferEndedError,
   rescheduleQuickQuote,
   type QuickQuotePublicSummary,
 } from "@/lib/quick-quote-api";
+import { OfferDeadline, recallOfferContact } from "@/components/SavedQuoteOffer";
+import { formatOfferPence } from "../../../shared/promotional-offer";
 import { TERMS_LAST_UPDATED } from "@/lib/terms";
 import { CANCELLATION_POLICY_VERSION } from "../../../shared/refund-ops";
 import { getPaymentBookingBlockers } from "../../../shared/paid-booking-gate";
@@ -81,6 +85,8 @@ function BookQuoteInner() {
   const [id, setId] = useState(() => searchParams.get("id")?.trim() ?? "");
   const [quote, setQuote] = useState<QuickQuotePublicSummary | null>(null);
   const [error, setError] = useState("");
+  /** A 10% offer that has ended (#1407), and the same journey at its full price. */
+  const [offerEnded, setOfferEnded] = useState<{ message: string; fullPrice: { url: string; amountLabel: string } | null } | null>(null);
   const [blockDetail, setBlockDetail] = useState<AvailabilityBlockDetail>(NO_BLOCK_DETAIL);
   const [availabilityAlternatives, setAvailabilityAlternatives] = useState<
     CustomerPublicAlternativeTime[]
@@ -158,8 +164,15 @@ function BookQuoteInner() {
         setExpressRemovalAck(false);
         setExpressAckRequired(false);
         setExpressEditing(false);
+        if (loaded.offer) {
+          // What they typed on the quote screen a moment ago, in this tab only.
+          const typed = recallOfferContact(loaded.id);
+          if (typed.email) setCustomerEmail((now) => now || typed.email!);
+          if (typed.mobile) setMobileNumber((now) => now || typed.mobile!);
+        }
       } catch (err) {
-        if (!cancelled) {
+        if (!cancelled && err instanceof QuoteOfferEndedError) setOfferEnded({ message: err.message, fullPrice: err.fullPrice });
+        else if (!cancelled) {
           setError(
             err instanceof Error
               ? err.message
@@ -176,6 +189,18 @@ function BookQuoteInner() {
   }, [id]);
 
   const journey = quote?.journey;
+  const offerUntil = quote?.offer?.expiresAt ?? null;
+  useEffect(() => {
+    // Left open past the deadline: ask the server, which answers with the full price.
+    const left = Date.parse(offerUntil ?? "") - Date.now();
+    if (!offerUntil || !(left > 0)) return;
+    const timer = window.setTimeout(() => {
+      void fetchQuickQuoteById(id).catch((err) => {
+        if (err instanceof QuoteOfferEndedError) setOfferEnded({ message: err.message, fullPrice: err.fullPrice });
+      });
+    }, left + 1500);
+    return () => window.clearTimeout(timer);
+  }, [offerUntil, id]);
 
   // Changing the pickup date/time re-prices the quote (night, evening, weekend and
   // Christmas surcharges) before payment.
@@ -284,7 +309,7 @@ function BookQuoteInner() {
 
   /** Quote was created without Express (e.g. WhatsApp) — offer it as an optional add-on. */
   const expressOptional =
-    journey?.expressDropOffSelected === false && expressSelection.freeAlternativeAvailable;
+    !quote?.offer && journey?.expressDropOffSelected === false && expressSelection.freeAlternativeAvailable;
 
   const displayPricing = useMemo(() => {
     if (!quote || !journey) return null;
@@ -544,8 +569,9 @@ function BookQuoteInner() {
         setQuote(latest);
         setPriceUpdatedFrom(null);
       }
-    } catch {
-      // Keep the page as it is; the message above already tells the customer what happened.
+    } catch (err) {
+      if (err instanceof QuoteOfferEndedError) setOfferEnded({ message: err.message, fullPrice: err.fullPrice });
+      // Otherwise keep the page as it is; the message above already tells the customer what happened.
     }
   }
 
@@ -577,6 +603,19 @@ function BookQuoteInner() {
     );
   }
 
+  if (offerEnded && !paying) {
+    return (
+      <div role="alert" data-offer-ended className="mx-auto w-full min-w-0 max-w-lg space-y-4 rounded-2xl border border-white/20 bg-navy-dark/70 p-6 text-center text-white">
+        <p className="text-balance text-base">{offerEnded.message}</p>
+        {offerEnded.fullPrice ? (
+          <a className="btn-primary block w-full text-center" href={offerEnded.fullPrice.url}>Book at {offerEnded.fullPrice.amountLabel}</a>
+        ) : (
+          <Link className="btn-primary block w-full text-center" href="/#quote">Get a new quote</Link>
+        )}
+      </div>
+    );
+  }
+
   if (error && !quote) {
     return (
       <div className="mx-auto w-full min-w-0 max-w-lg break-words rounded-2xl border border-red-400/30 bg-navy-dark/70 p-6 text-center text-red-200">
@@ -597,11 +636,6 @@ function BookQuoteInner() {
             ? formatQuickQuoteAmount(displayPricing.totalGbp)
             : quote.quotedAmountLabel}
         </p>
-        {quote.priceOffer ? (
-          <p data-price-offer className="mt-1 text-sm font-semibold text-white">
-            {quote.priceOffer.percent}% off your journey fare: you save {quote.priceOffer.savingLabel} (was{"\u00A0"}{quote.priceOffer.originalAmountLabel})
-          </p>
-        ) : null}
         {fareShare ? <p data-event-fare-share className="mt-1 text-sm font-semibold text-white">{fareShare}</p> : null}
         {repricing ? (
           <p className="mt-2 text-sm text-white/70" role="status">Updating the price for your new pickup time…</p>
@@ -628,10 +662,21 @@ function BookQuoteInner() {
             </p>
           </div>
         ) : null}
-        <p className="mt-2 break-words text-sm text-white/70">
+        {quote.offer ? (
+          <div data-offer-summary className="mt-3 space-y-1 text-white">
+            <p className="text-sm">
+              {quote.offer.percent}% off your vehicle fare: <span data-sqo-kept>was {formatOfferPence(quote.offer.originalPence)},</span> <span data-sqo-kept>you save {formatOfferPence(quote.offer.savingPence)}</span>
+            </p>
+            <p className="text-balance text-base font-bold"><OfferDeadline label={quote.offer.untilLabel} /></p>
+            <p className="text-balance text-xs text-white/75">
+              For this date and time. Please book with the {quote.offer.channel === "email" ? "email address" : "mobile number"} it was sent to.
+            </p>
+          </div>
+        ) : null}
+        <p className={quote.offer ? "hidden" : "mt-2 break-words text-sm text-white/70"}>
           {quote.expiresAt == null || quote.expiresAt === ""
             ? "Fixed price · no hidden extras"
-            : `${quote.priceOffer ? "Offer valid until" : "Price held until"} ${new Date(quote.expiresAt).toLocaleString("en-GB", {
+            : `Price held until ${new Date(quote.expiresAt).toLocaleString("en-GB", {
                 timeZone: "Europe/London",
                 weekday: "short",
                 day: "numeric",
@@ -643,7 +688,7 @@ function BookQuoteInner() {
         <PaymentMethodLogos className="mt-4" />
       </section>
 
-      {expressSelection.eligible && expressSelection.airportCode ? (
+      {expressSelection.eligible && expressSelection.airportCode && (!quote.offer || expressDropOffSelected) ? (
         <ExpressDropOffChoice
           mode="summary"
           terminalAccessIncluded={!expressOptional}
@@ -706,6 +751,7 @@ function BookQuoteInner() {
               id="book-quote-date"
               type="date"
               value={tripDate}
+              disabled={Boolean(quote.offer)}
               onChange={(e) => setTripDate(e.target.value)}
               className={`${fieldClass} block w-full min-w-0 max-w-full appearance-none`}
             />
@@ -716,6 +762,7 @@ function BookQuoteInner() {
               id="book-quote-time"
               type="time"
               value={tripTime}
+              disabled={Boolean(quote.offer)}
               onChange={(e) => setTripTime(e.target.value)}
               className={`${fieldClass} block w-full min-w-0 max-w-full appearance-none`}
             />

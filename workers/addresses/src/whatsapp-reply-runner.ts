@@ -9,14 +9,14 @@
  * The quote reminder (follow-up) is run here too (20 Dec 2026): the cron hands it to the customer's
  * runner, so the reminder gets the same personal picture as the quotation and never overlaps a reply.
  *
- * The 10% price offer (#1398) also runs here, handed over by its ledger three minutes after the objection.
+ * The 10% price offer (#1398) also runs here, handed over by its timer three minutes after the objection.
  *
  * Booking template messages with a picture card are run here too (20 Dec 2026), in a separate object
  * per phone ("cards:<phone>") so they never wait behind the assistant's replies.
  */
 
 import { isWhatsAppFollowUpJob, processWhatsAppWebhook, sendPriceOfferNow, sendWhatsAppFollowUpNow, type WhatsAppEnv } from "./whatsapp-handlers";
-import { handlePriceOfferLedger, isPriceOfferJob, runDuePriceOffer } from "./price-offer-ledger";
+import { acceptPriceOfferTimer, isPriceOfferJob, runDuePriceOffer } from "./price-offer-timer";
 import { isTemplateCardJob, isTemplateCardPrepareJob } from "./whatsapp-template-card-queue";
 import { pictureCardPreviewResponse, prepareJobsAfter, prepareTemplateCard, sendTemplateCardJob } from "./whatsapp-template-cards";
 
@@ -51,8 +51,8 @@ export class WhatsAppReplyRunner implements DurableObject {
       await this.ctx.storage.put(key, new Date().toISOString());
       return new Response("ok", { status: 200 });
     }
-    // The 10% price offer (#1398): one offer for a customer and one payment page for it, in an instance of its own.
-    if (path.startsWith("/offer/")) return handlePriceOfferLedger(this.ctx.storage, path, request);
+    // The 10% price offer's three-minute timer (#1398), in an instance of its own.
+    if (path === "/offer/schedule") return acceptPriceOfferTimer(this.ctx.storage, request);
     // Owner dashboard preview of a picture card (made-up booking): drawn here, where there is time.
     if (new URL(request.url).pathname === "/card-preview") return pictureCardPreviewResponse(request);
     const payload = await request.text();
@@ -63,7 +63,7 @@ export class WhatsAppReplyRunner implements DurableObject {
   }
 
   async alarm(): Promise<void> {
-    // An offer ledger's own alarm: the due offer goes to that customer's runner. Those instances hold no jobs.
+    // An offer timer's own alarm: the due offer goes to that customer's runner. Those instances hold no jobs.
     if (await runDuePriceOffer(this.ctx.storage, this.env)) return;
     // Oldest first; jobs that arrive while this runs are picked up by the next loop.
     for (;;) {

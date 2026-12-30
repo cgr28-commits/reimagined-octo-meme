@@ -7,6 +7,7 @@
  */
 
 import type { WebsiteFareComparison } from "../../shared/website-fare-comparison";
+import type { WebsiteQuoteOffer } from "../../shared/promotional-offer";
 
 export type ServerFareScheduleParts = {
   outboundDate?: string;
@@ -38,6 +39,8 @@ export type ServerFarePartyParts = {
   quoteReceipt?: string;
   /** Festive meter comparison (#1405), with the two addresses it was worked out for. */
   fareComparison?: WebsiteFareComparison & { pickup: string; dropoff: string };
+  /** Optional 10% saved-quote offer (#1407), with the two addresses it was worked out for. */
+  savedQuoteOffer?: WebsiteQuoteOffer & { pickup: string; dropoff: string };
   /** Empty Run discount already in amountGbp. */
   emptyRunSavingGbp?: number;
   emptyRunNormalAmountGbp?: number;

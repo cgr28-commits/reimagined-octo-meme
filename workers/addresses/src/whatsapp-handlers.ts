@@ -41,9 +41,8 @@ import {
   whatsAppPriceOfferNote,
   withCurrentPriceOffer,
 } from "../shared/price-offer";
-import { askPriceOfferLedger, checkPriceOffer, createOfferedQuotation, priceOfferLedgerFor, readPriceOfferSettings, reservePriceOffer } from "./price-offer";
-import { recordPriceOfferResult } from "./price-offer-results";
-import type { PriceOfferJob } from "./price-offer-ledger";
+import { checkPriceOffer, issueWhatsAppPriceOffer, readPriceOfferSettings, settleWhatsAppPriceOffer } from "./price-offer";
+import { schedulePriceOffer, type PriceOfferJob } from "./price-offer-timer";
 import { QUOTE_CARD_BUTTON_LABEL, buildQuoteCardInteractive, quoteCardFooter, quoteCardValidUntil, type QuoteCardMessageInput } from "../shared/whatsapp-quote-card";
 import { recordWhatsAppOptOutMessage, whatsAppCustomerOptedOut } from "./tap-wifi-invite";
 import { recordCentreStatus, whatsAppAutomaticMessagesHeld } from "./whatsapp-centre-store";
@@ -175,7 +174,7 @@ import {
   upcomingCustomerBookings,
 } from "../shared/whatsapp-pickup-info";
 import { buildManageBookingUrl } from "../shared/manage-booking-token";
-import { consumeQuickQuoteCreateQuota, getQuickQuote, saveQuickQuote } from "./quick-quote-store";
+import { consumeQuickQuoteCreateQuota, getQuickQuote } from "./quick-quote-store";
 import {
   WHATSAPP_FOLLOW_UP_MIN_REMAINING_MS,
   buildWhatsAppFollowUpCardText,
@@ -1466,7 +1465,7 @@ async function handleInboundMessage(
         const ok = priced.filter((p): p is Extract<(typeof priced)[number], { ok: true }> => p.ok);
         conversation.stage = "quoted";
         conversation.splitQuote = true;
-        await dropPriceOffer(env, phone, conversation);
+        dropPriceOffer(conversation);
         conversation.lastQuoteUrl = ok[0]!.bookingUrl;
         conversation.lastQuoteAmountLabel = ok.map((p) => p.record.quotedAmountLabel).join(" + ");
         text = buildWhatsAppSplitQuoteReply({
@@ -1522,7 +1521,7 @@ async function handleInboundMessage(
       if (priced.ok) {
         conversation.stage = "quoted";
         delete conversation.splitQuote;
-        await dropPriceOffer(env, phone, conversation);
+        dropPriceOffer(conversation);
         conversation.lastQuoteUrl = priced.bookingUrl;
         conversation.lastQuoteAmountLabel = priced.record.quotedAmountLabel;
         const pricedJourney = priced.record.journey;
@@ -1810,7 +1809,7 @@ const offerQuoteBody = (conversation: WhatsAppConversation) => whatsAppDraftToQu
 
 /**
  * The customer finds the fare too high. True when a check was really made, the journey can have the
- * offer, and the customer's one offer is held for it: only then is a check promised.
+ * offer, and the three-minute timer is set: only then is a check promised. Nothing is claimed yet.
  */
 async function startPriceOffer(env: WhatsAppEnv, store: KVNamespace, phone: string, conversation: WhatsAppConversation, quoteId: string): Promise<boolean> {
   const record = await quotationForOffer(env, store, conversation, quoteId);
@@ -1821,27 +1820,23 @@ async function startPriceOffer(env: WhatsAppEnv, store: KVNamespace, phone: stri
     logEvent("whatsapp_price_offer_none", phone, { idSuffix: quoteId.slice(-6), reason: check.reason });
     return false;
   }
-  const ledger = await priceOfferLedgerFor(phone);
   const job: PriceOfferJob = {
     kind: "whatsapp-price-offer",
     phone,
     quoteId,
     objectionAt: now.toISOString(),
     dueAt: new Date(now.getTime() + PRICE_OFFER_DELAY_MS).toISOString(),
-    ledger,
   };
-  const reserved = await reservePriceOffer(env, job, record.journey.outboundDate);
-  logEvent(reserved ? "whatsapp_price_offer_pending" : "whatsapp_price_offer_none", phone, { idSuffix: quoteId.slice(-6), ...(reserved ? {} : { reason: "already_or_unavailable" }) });
-  return reserved;
+  const waiting = await schedulePriceOffer(env, job);
+  logEvent(waiting ? "whatsapp_price_offer_pending" : "whatsapp_price_offer_none", phone, { idSuffix: quoteId.slice(-6), ...(waiting ? {} : { reason: "no_timer" }) });
+  return waiting;
 }
 
 /** A new price has been worked out: an offer still being checked for the old one is let go. One already sent is not affected. */
-async function dropPriceOffer(env: WhatsAppEnv, phone: string, conversation: WhatsAppConversation): Promise<void> {
-  const offer = conversation.priceOffer;
-  if (!offer) return;
+function dropPriceOffer(conversation: WhatsAppConversation): void {
+  if (!conversation.priceOffer) return;
   delete conversation.priceOffer;
   delete conversation.discountOffered;
-  if (offer.state === "checking") await askPriceOfferLedger(env, await priceOfferLedgerFor(phone), "release", { quoteId: offer.quoteId });
 }
 
 /**
@@ -1860,7 +1855,6 @@ export async function sendPriceOfferNow(env: WhatsAppEnv, job: PriceOfferJob, no
   const mine = conversation?.priceOffer?.state === "checking" && conversation.priceOffer.quoteId === job.quoteId;
   /** Nothing was offered: the customer keeps their one offer, for a later objection. */
   const stop = async (reason: string) => {
-    await askPriceOfferLedger(env, job.ledger, "release", { quoteId: job.quoteId });
     if (conversation && mine) {
       delete conversation.priceOffer;
       delete conversation.discountOffered;
@@ -1889,9 +1883,9 @@ export async function sendPriceOfferNow(env: WhatsAppEnv, job: PriceOfferJob, no
   if (!check.ok && (check.reason === "already_booked" || check.reason === "checkout_started" || check.reason === "not_open")) return stop(check.reason);
 
   const footer = "Tap Book now to pay securely.";
-  const offered = check.ok ? await createOfferedQuotation(store, record, check, job.ledger).catch(() => null) : null;
-  // Atomic: the same offer can be issued once, however often this runs.
-  if (check.ok && offered && (await askPriceOfferLedger(env, job.ledger, "issue", { quoteId: job.quoteId }))?.outcome === "issued") {
+  // Atomic, in the table the website offer uses: one offer, however often this runs and whichever channel asks.
+  const offered = check.ok ? await issueWhatsAppPriceOffer({ ...env, TRACKING_STORE: store } as OfferEnv, record, check, now) : null;
+  if (check.ok && offered) {
     const url = buildQuickQuoteCustomerUrl(offered.id, env.SITE_ORIGIN?.trim() || undefined);
     const original = { url: conversation.lastQuoteUrl!, amountLabel: conversation.lastQuoteAmountLabel! };
     conversation.priceOffer = { state: "issued", quoteId: job.quoteId, url, expiresAt: offered.expiresAt!, originalUrl: original.url, originalAmountLabel: original.amountLabel };
@@ -1902,21 +1896,19 @@ export async function sendPriceOfferNow(env: WhatsAppEnv, job: PriceOfferJob, no
     await cancelWhatsAppFollowUp(store, phone);
     const outcome = await sendBookNowMessage(env, store, phone, { body: buildPriceOfferText(check.amounts, offered.expiresAt!), bookingUrl: url, expiresAt: offered.expiresAt, footer });
     if (outcome === "refused") {
-      // Certainly not delivered: the offered quotation is closed and the full price stands.
-      await saveQuickQuote(store, { ...offered, status: "cancelled" });
+      // Certainly not delivered: the offer is withdrawn and the full price stands.
+      await settleWhatsAppPriceOffer({ ...env, TRACKING_STORE: store } as OfferEnv, offered, "not_sent");
       conversation.lastQuoteUrl = original.url;
       conversation.lastQuoteAmountLabel = original.amountLabel;
       conversation.priceOffer = { state: "checking", quoteId: job.quoteId };
       return stop("refused_by_whatsapp");
     }
-    await recordPriceOfferResult(store, offered, false).catch(() => undefined);
-    logEvent("whatsapp_price_offer_sent", phone, { idSuffix: offered.id.slice(-6), outcome, saving: check.amounts.savingGbp });
+    await settleWhatsAppPriceOffer({ ...env, TRACKING_STORE: store } as OfferEnv, offered, outcome === "accepted" ? "accepted" : "uncertain");
+    logEvent("whatsapp_price_offer_sent", phone, { idSuffix: offered.id.slice(-6), outcome, savingPence: check.amounts.savingPence });
     return { sent: true };
   }
 
-  if (offered) await saveQuickQuote(store, { ...offered, status: "cancelled" }).catch(() => undefined);
-  const reason = check.ok ? "ledger" : check.reason;
-  await askPriceOfferLedger(env, job.ledger, "release", { quoteId: job.quoteId });
+  const reason = check.ok ? "already_had_one" : check.reason;
   conversation.priceOffer = { state: "none", quoteId: job.quoteId };
   await save();
   logEvent("whatsapp_price_offer_none", phone, { idSuffix, reason });

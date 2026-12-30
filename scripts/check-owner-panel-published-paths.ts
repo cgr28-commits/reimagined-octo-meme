@@ -107,7 +107,7 @@ function standIn(): Asked[] {
     if (route === "picture-cards/preview") return new Response(new Uint8Array([137, 80, 78, 71]), { headers: { "Content-Type": "image/png" } });
     if (!(route in saved)) return json({ message: "Done", settings: {}, messages: [], rows: [] });
     if (method === "POST") saved[route] = { ...(JSON.parse(String(init?.body)) as { settings: object }).settings, updatedAt: "2026-12-30T00:00:00.000Z" };
-    return json({ ok: true, settings: saved[route], change: "Changed", ownerReady: true, runnerReady: true, kinds: [], audit: [], history: [], totals: { sent: 0, failed: 0 }, waiting: 0 });
+    return json({ ok: true, settings: saved[route], change: "Changed", ownerReady: true, runnerReady: true, serverReady: true, kinds: [], audit: [], history: [], totals: { sent: 0, failed: 0 }, waiting: 0 });
   }) as typeof fetch;
   return asked;
 }

@@ -1,8 +1,7 @@
 import { normalizeQuoteAcquisitionSource, quoteAcquisitionSourceLabel } from "../shared/quote-acquisition-source";
 import { handleOwnerPictureCards } from "./whatsapp-picture-card-settings";
 import { handleOwnerFareExplanation } from "./fare-explanation";
-import { priceOfferRedeemable } from "../shared/price-offer";
-import { askPriceOfferLedger, handleOwnerPriceOffer } from "./price-offer";
+import { handleOwnerPriceOffer } from "./price-offer";
 import { PREVIEW_WRITE_BLOCKED_CODE, PREVIEW_WRITE_BLOCKED_MESSAGE, previewWriteReachedLive } from "../shared/preview-write-guard";
 import { handleOwnerWhatsAppCentre, isWhatsAppCentrePath } from "./whatsapp-message-centre";
 import { handleOwnerSaveOurDetails, processDueSaveOurDetails } from "./save-our-details";
@@ -632,6 +631,7 @@ import {
   isQuickQuoteExpired,
   resolveQuickQuoteCheckoutAmount,
   toQuickQuotePublicSummary,
+  type QuickQuoteRecord,
 } from "../shared/quick-quote";
 import {
   composeFareWithExpressDropOff,
@@ -669,6 +669,19 @@ import { handlePromoRequest, isPromoPath } from "./promo-handlers";
 import { handleChristmasVideoRequest, isChristmasVideoPath } from "./christmas-video-stats";
 import { savedQuotePricingFor } from "./owner-pricing-store";
 import { promoDb, runPromoRetention } from "./promo-store";
+import { runPromotionalOfferRetention } from "./promotional-offer-store";
+import {
+  bookingOfferFields,
+  checkOfferForPayment,
+  endedOfferReply,
+  handleOwnerPromotionalOffer,
+  holdOfferForPayment,
+  isOwnerPromotionalOfferPath,
+  keepOfferForPayment,
+  letOfferGo,
+  type OfferCheckout,
+} from "./promotional-offer";
+import { OFFER_ENDED_MESSAGE, OFFER_IN_USE_MESSAGE } from "../shared/promotional-offer";
 import {
   PROMO_NOT_WITH_RETURN_DISCOUNT_MESSAGE,
   normalizePromoCode,
@@ -2474,8 +2487,6 @@ async function preparePaymentRequest(
   let personalQuoteCode: string | undefined;
   let singleUsePersonalQuote = false;
   let quickQuoteId: string | undefined;
-  /** This request holds the one turn to open a payment page for a 10% offer. */
-  let priceOfferTurn: { ledger: string; attempt: string } | null = null;
   let savedQuoteToken: string | undefined;
   let savedQuoteReference: string | undefined;
   let standardWebsiteAmount: number | undefined;
@@ -2503,6 +2514,9 @@ async function preparePaymentRequest(
       origin,
     );
   }
+  /** A quotation carrying a 10% offer (#1407): held just before a payment page or request is made. */
+  let offerQuote: QuickQuoteRecord | null = null;
+  let offerHold: OfferCheckout | null = null;
   /** Set once the code is checked and held for this checkout (see reservePromoForCheckout). */
   let promoReservation: { code: string; key: string } | null = null;
   let promoTerms: PromoTerms | null = null;
@@ -2774,13 +2788,19 @@ async function preparePaymentRequest(
     }
     if (isQuickQuoteExpired(record) || record.status === "expired" || record.status === "cancelled") {
       return json(
-        { error: "This quote link has expired. Please contact My Airport Taxi NI for a new quote." },
+        record.promotionalOffer
+          ? (await endedOfferReply(env, record)) ?? { error: OFFER_ENDED_MESSAGE }
+          : { error: "This quote link has expired. Please contact My Airport Taxi NI for a new quote." },
         410,
         origin,
       );
     }
     if (!booking) {
       return json({ error: "Missing customer booking details for this quote." }, 400, origin);
+    }
+    if (record.promotionalOffer) {
+      const allowed = await checkOfferForPayment(env, record, booking);
+      if (!allowed.ok) return json({ error: allowed.error, code: allowed.code }, allowed.status, origin);
     }
     const qqVehicleChoice = parseQuickQuoteVehicleChoice(
       record.journey.vehicleChoice ?? record.journey.vehicleType,
@@ -2875,13 +2895,6 @@ async function preparePaymentRequest(
       }
     }
 
-    // The 10% offer (#1398): its date rule, its deadline and "not already booked" are checked here, whatever the page shows.
-    if (record.priceOffer) {
-      const original = await getQuickQuote(env.TRACKING_STORE, record.priceOffer.originalQuoteId);
-      const redeemable = priceOfferRedeemable(record, original, new Date(Date.now()));
-      if (!redeemable.ok) return json({ error: redeemable.error }, 409, origin);
-    }
-
     // Prefer locked journey from KV for fare; customer contact comes from booking.
     const j = record.journey;
 
@@ -2900,8 +2913,9 @@ async function preparePaymentRequest(
     // Customer Express choice only — fee/total recomputed from journey + selection.
     // Never trust a customer-supplied amount or Express fee.
     // Quoted with the owner's "always include" switch on: the access charge cannot be removed.
+    // A 10% offer is one exact price, so its access choice is the one it was issued with (#1407).
     const customerExpressSelected = j.terminalAccessIncluded === true || parseCustomerExpressDropOffSelected(
-      body.expressDropOffSelected ?? booking?.expressDropOffSelected,
+      record.promotionalOffer ? j.expressDropOffSelected === true : body.expressDropOffSelected ?? booking?.expressDropOffSelected,
       j.expressDropOffSelected !== false,
     );
     const checkoutPricing = resolveQuickQuoteCheckoutAmount(record, customerExpressSelected);
@@ -2979,7 +2993,10 @@ async function preparePaymentRequest(
       tripLabel: quickQuoteTripLabel(j),
       // Owner record of a booking paid at an Empty Run special price (Phase 0).
       ...emptyRunBookingFields,
+      // And of one booked at a 10% offer price (#1407).
+      ...bookingOfferFields(record),
     };
+    if (record.promotionalOffer) offerQuote = record;
 
     const quickQuoteClosed = await blockedOwnerNoAvailabilityResponse(env, origin, booking);
     if (quickQuoteClosed) return quickQuoteClosed;
@@ -3011,16 +3028,6 @@ async function preparePaymentRequest(
       } catch {
         // Fall through and create a fresh checkout.
       }
-    }
-
-    // One payment page for a 10% offer, however many tabs or taps: storage that is the same everywhere at once decides.
-    if (record.priceOffer) {
-      const turn = await askPriceOfferLedger(env as never, record.priceOffer.ledger, "checkout", { quoteId: record.id, step: "begin", amountPence: Math.round(record.quotedAmount * 100) });
-      if (turn?.outcome === "existing" && turn.paymentUrl) {
-        return json({ ok: true, paymentUrl: turn.paymentUrl, checkoutId: turn.checkoutId, checkoutReference: turn.checkoutReference }, 200, origin);
-      }
-      if (turn?.outcome !== "granted") return json({ error: "Your payment page is already being opened. Please try again in a minute.", code: "price_offer_busy" }, 409, origin);
-      priceOfferTurn = { ledger: record.priceOffer.ledger, attempt: String(turn.attempt) };
     }
 
     quickQuoteId = record.id;
@@ -4262,6 +4269,12 @@ async function preparePaymentRequest(
       );
     }
     if (notice.shortNotice) {
+      if (offerQuote) {
+        // It became a request after the offer was issued: the request keeps the agreed price, once only.
+        const taken = await holdOfferForPayment(env, offerQuote);
+        if (!taken.ok) return json({ error: taken.error, code: taken.code }, taken.status, origin);
+        offerHold = taken.hold;
+      }
       let strictRecord: Awaited<ReturnType<typeof createShortNoticeRequest>>["record"] | undefined;
       let holdAttemptStarted = false;
       const closeUnsubmitted = async (): Promise<boolean> => {
@@ -4282,6 +4295,7 @@ async function preparePaymentRequest(
           const safe = await releaseShortNoticeHoldForReference(env, reference, "hold_setup_failed");
           if (!safe) return false;
           if (promoReservation) await releasePromoForCheckout(env, promoReservation.key);
+          await letOfferGo(offerHold);
           return true;
         } catch {
           console.error("Mandatory short-notice request cleanup needs review", reference);
@@ -4336,6 +4350,14 @@ async function preparePaymentRequest(
             await closeUnsubmitted();
             return json({ error: SHORT_NOTICE_CARD_REQUIRED_MESSAGE, code: "card_hold_not_started" }, 409, origin);
           }
+        }
+        if (offerHold) {
+          const requestKey = `sn:${created.record.reference}`;
+          if (!await keepOfferForPayment(offerHold, requestKey)) {
+            await closeUnsubmitted();
+            return json({ error: OFFER_IN_USE_MESSAGE, code: "offer_in_use" }, 409, origin);
+          }
+          offerHold = { ...offerHold, key: requestKey };
         }
         const amountLabel = formatPaidAmount(created.record.amount);
         // Shared reservations (Stage 2c): the request holds the time until the owner decides (or
@@ -4545,7 +4567,10 @@ async function preparePaymentRequest(
       } catch (error) {
         if (!holdAttemptStarted && (error instanceof ShortNoticeRevisionUnavailable || error instanceof ShortNoticeRevisionConflict)) {
           if (strictRecord) await closeUnsubmitted();
-          else if (promoReservation) await releasePromoForCheckout(env, promoReservation.key);
+          else {
+            if (promoReservation) await releasePromoForCheckout(env, promoReservation.key);
+            await letOfferGo(offerHold);
+          }
           return json({ error: SHORT_NOTICE_CARD_REQUIRED_MESSAGE, code: "card_hold_not_started" }, 503, origin);
         }
         if (strictRecord) {
@@ -4731,6 +4756,13 @@ async function preparePaymentRequest(
       }
     }
 
+    // The 10% offer (#1407): taken now, straight before the time is reserved and the page is made.
+    if (offerQuote) {
+      const taken = await holdOfferForPayment(env, offerQuote);
+      if (!taken.ok) return json({ error: taken.error, code: taken.code }, taken.status, origin);
+      offerHold = taken.hold;
+    }
+
     timing.validation = performance.now() - preparationStarted;
     // An approved short-notice request being paid now: its request hold makes way for this payment.
     if (shortNoticeReference && booking) {
@@ -4763,6 +4795,7 @@ async function preparePaymentRequest(
       ? await reserveForCheckout(env as never, reservationRequest!)
       : null;
     if (reservation && !reservation.ok) {
+      await letOfferGo(offerHold);
       if (personalQuoteCode && personalQuoteReservationAttemptId) {
         await clearPersonalQuoteReservation(env.TRACKING_STORE, personalQuoteCode, { attemptId: personalQuoteReservationAttemptId });
       }
@@ -4832,12 +4865,21 @@ async function preparePaymentRequest(
       if (personalQuoteCode && personalQuoteReservationAttemptId) {
         await clearPersonalQuoteReservation(env.TRACKING_STORE, personalQuoteCode, { attemptId: personalQuoteReservationAttemptId });
       }
+      await letOfferGo(offerHold);
       return json(
         smartJourneyCheckout ? { error: SJ_OFFER_GONE_MESSAGE, code: "smart_journey_unavailable" } : { error: RESERVATION_TAKEN_MESSAGE, code: "reservation_unavailable" },
         409,
         origin,
       );
     }
+
+    if (offerHold && !await keepOfferForPayment(offerHold, checkout.checkoutId)) {
+      // Another request holds the offer now: this page is closed and never handed out.
+      if (isStripeCheckoutId(checkout.checkoutId)) await expireStripeCheckoutSession(checkout.checkoutId).catch(() => undefined);
+      if (reservation?.ok) await releaseCheckout(env as never, checkoutReference, "payment page closed: its 10% offer is on another page", undefined, { onlyIfHeld: true });
+      return json({ error: OFFER_IN_USE_MESSAGE, code: "offer_in_use" }, 409, origin);
+    }
+    if (offerHold) offerHold = { ...offerHold, key: checkout.checkoutId };
 
     timing.sumup = performance.now() - sumupStarted;
     const persistenceStarted = performance.now();
@@ -4949,12 +4991,6 @@ async function preparePaymentRequest(
         checkoutReference: checkout.checkoutReference,
         paymentUrl: checkout.paymentUrl,
       });
-      if (priceOfferTurn) {
-        await askPriceOfferLedger(env as never, priceOfferTurn.ledger, "checkout", {
-          quoteId: quickQuoteId, step: "ready", attempt: priceOfferTurn.attempt, amountPence: Math.round(amount * 100),
-          checkoutId: checkout.checkoutId, checkoutReference: checkout.checkoutReference, paymentUrl: checkout.paymentUrl,
-        });
-      }
     }
 
     if (shortNoticeToken) {
@@ -5043,6 +5079,8 @@ async function preparePaymentRequest(
       stripePaymentsActive(env, booking ?? null) ? "Stripe checkout failed" : "SumUp checkout failed",
       error instanceof Error ? error.message : "",
     );
+    // No page address reached the customer, so nothing can be paid on it: their 10% offer is free to use again.
+    await letOfferGo(offerHold);
     return json({ error: "Could not create the card payment" }, 502, origin);
   }
 }
@@ -6332,6 +6370,15 @@ export default {
       if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(origin) });
       if (!ownerAuthorized(request, env)) return Response.json({ error: "Unauthorized" }, { status: 401, headers: corsHeaders(origin) });
       const res = await handleOwnerWhatsAppCentre(request, env as never, url.pathname);
+      const headers = new Headers(res.headers);
+      for (const [k, v] of Object.entries(corsHeaders(origin))) headers.set(k, v as string);
+      return new Response(res.body, { status: res.status, headers });
+    }
+    // Promo Codes → 10% saved-quote offer (owner key only). Saving never sends anything.
+    if (isOwnerPromotionalOfferPath(url.pathname)) {
+      if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(origin) });
+      if (!ownerAuthorized(request, env)) return Response.json({ error: "Unauthorized" }, { status: 401, headers: corsHeaders(origin) });
+      const res = await handleOwnerPromotionalOffer(request, env);
       const headers = new Headers(res.headers);
       for (const [k, v] of Object.entries(corsHeaders(origin))) headers.set(k, v as string);
       return new Response(res.body, { status: res.status, headers });
@@ -8306,6 +8353,13 @@ export default {
           runPromoRetention(promo, new Date()).catch((error) => {
             const message = error instanceof Error ? error.message : String(error);
             if (!/no such table/i.test(message)) console.error("promo retention failed", message);
+          }),
+        );
+        // Inert until migration 0010 exists.
+        ctx.waitUntil(
+          runPromotionalOfferRetention(promo, new Date()).catch((error) => {
+            const message = error instanceof Error ? error.message : String(error);
+            if (!/no such table/i.test(message)) console.error("promotional offer retention failed", message);
           }),
         );
       }
