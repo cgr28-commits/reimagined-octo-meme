@@ -36,8 +36,10 @@ const NEW_YEARS_DAY = nextFestive('01-01');
 const plus = (date, days) => new Date(Date.parse(`${date}T12:00:00Z`) + days * 86400000).toISOString().slice(0, 10);
 
 async function workerEnv(settings) {
+  const today = new Date(Date.now()).toISOString().slice(0, 10);
   const env = await channelEnv({}, { driveCharge: true, liveHolidays: true });
   await env.TRACKING_STORE.put(FARE_EXPLANATION_SETTINGS_KEY, JSON.stringify({ ...FARE_EXPLANATION_OFF, ...settings }));
+  await env.TRACKING_STORE.put('fare-explanation:eur-gbp', JSON.stringify({ date: today, gbpPerEur: 0.835 }));
   return { ...env, QUOTE_RECEIPT_SECRET: 'test-only-quote-receipt-secret' };
 }
 
@@ -67,7 +69,7 @@ function look() {
     if (parseFloat(cs.fontSize) < 12.9) faults.push(`small text (${cs.fontSize}): ${words}`);
     const [a, b] = [luminance(cs.webkitTextFillColor || cs.color), luminance(getComputedStyle(tile ?? box).backgroundColor)].sort((x, y) => y - x);
     if ((a + 0.05) / (b + 0.05) < 4.5) faults.push(`hard to read (${((a + 0.05) / (b + 0.05)).toFixed(1)}:1): ${words}`);
-    if (words.includes('£')) for (const word of window.__lines.words(el)) if (word.text.includes('£') && word.broken) faults.push(`amount split between lines: ${word.text}`);
+    if (/[£€]/.test(words)) for (const word of window.__lines.words(el)) if (/[£€]/.test(word.text) && word.broken) faults.push(`amount split between lines: ${word.text}`);
   }
   const amounts = [...box.querySelectorAll('[data-fc="amount"]')];
   if (amounts.some((el) => el.getBoundingClientRect().height > parseFloat(getComputedStyle(el).lineHeight) * 1.5)) faults.push('an amount is on two lines');
@@ -75,7 +77,7 @@ function look() {
   const card = document.querySelector('[data-vehicle-selected-footer]')?.contains(box)
     ? box.closest('[data-vehicle-selected-footer]').previousElementSibling?.getBoundingClientRect().bottom ?? null
     : document.querySelector('[data-quote-result-price]')?.getBoundingClientRect().bottom ?? null;
-  return { count: boxes.length, faults, amounts: text('amount'), labels: text('label'), basis: text('basis')[0], notes: text('note'), top: outer.top, card, sideBySide: amounts.length === 2 && Math.abs(amounts[0].getBoundingClientRect().top - amounts[1].getBoundingClientRect().top) < 30, buttons: box.querySelectorAll('button, a').length };
+  return { count: boxes.length, faults, amounts: text('amount'), approx: text('approx'), labels: text('label'), basis: text('basis')[0], notes: text('note'), top: outer.top, card, sideBySide: amounts.length === 2 && Math.abs(amounts[0].getBoundingClientRect().top - amounts[1].getBoundingClientRect().top) < 30, buttons: box.querySelectorAll('button, a').length };
 }
 
 async function open(browser, env, { width, url = '/', date, time = '12:00', back = null, scale = 1, endsIn = null }) {
@@ -176,6 +178,31 @@ try {
       if (width >= 1200 && scale === 1) assert.ok(await quote.page.getByRole('button', { name: /Continue to booking/i }).filter({ visible: true }).count(), 'the booking button is still there');
       if ((width === 390 || width >= 768) && scale === 1) assert.ok(seen.sideBySide, 'side by side from an ordinary phone up, as designed');
       await quote.done();
+    });
+  }
+  // The Irish illustration (#1427): with the Northern Ireland one, and alone.
+  for (const [width, scale] of [[320, 1], [375, 1], [390, 1], [430, 1], [768, 1], [820, 1], [1200, 1], [1440, 1], [320, 1.5], [390, 1.5], [820, 1.5], [1440, 1.5]].filter(([size]) => !only || only.includes(size))) {
+    const at = `${width}px${scale === 1 ? '' : ' at 150% text'}`;
+    const large = scale === 1 ? '' : '-large-text';
+    await check(`${at}: Irish and Northern Ireland figures together, and the Irish one alone`, async () => {
+      const both = await open(browser, await workerEnv({ website: 'on', dublin: 'show', irish: 'show' }), { width, scale, date: NEW_YEARS_DAY });
+      const seen = await both.page.evaluate(look);
+      await shot(both.page, `irish-and-ni-${width}${large}`);
+      sound(seen, await both.price(), at);
+      assert.deepEqual(seen.labels.slice(1), ['Illustrative NI metered fare', 'Illustrative Irish metered fare']);
+      assert.match(seen.amounts[2], /^€\d+–€\d+$/);
+      assert.match(seen.approx[0], /^about £\d+–£\d+$/);
+      assert.equal(seen.basis, 'NI meter: New Year’s Day tariff · 0–30 min waiting');
+      assert.equal(seen.notes.filter((note) => /not a cross-border fare/.test(note)).length, 2);
+      await both.done();
+      const alone = await open(browser, await workerEnv({ website: 'on', dublin: 'off', irish: 'show' }), { width, scale, date: NEW_YEARS_DAY });
+      const one = await alone.page.evaluate(look);
+      await shot(alone.page, `irish-only-${width}${large}`);
+      assert.deepEqual(one.faults, [], at);
+      assert.deepEqual([one.count, one.buttons, one.amounts[0]], [1, 0, await alone.price()]);
+      assert.equal(one.labels[1], 'Illustrative Irish metered fare');
+      assert.equal(one.basis, 'Premium rate · 0–30 min waiting');
+      await alone.done();
     });
   }
   for (const width of [390, 820, 1440].filter((size) => !only || only.includes(size))) {

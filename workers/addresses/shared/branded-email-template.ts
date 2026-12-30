@@ -16,7 +16,7 @@
  */
 
 import { businessWhatsAppChatUrl } from "./business-email";
-import type { FareComparisonEmailBox } from "./fare-comparison-card";
+import { fareComparisonFigures, fareFigureName as figureName, type FareComparisonEmailBox } from "./fare-comparison-card";
 
 export const BRAND_NAVY = "#071C38";
 export const BRAND_EMERALD = "#2FBF4A";
@@ -225,7 +225,7 @@ function journeysHtml(items: BrandedEmailJourney[]): string {
 
 /** Amounts and the waiting time stay on one line; everything else wraps. */
 const keepTogether = (text: string) =>
-  escapeEmailHtml(text).replace(/0–\d+ min waiting|cross-border|£[\d,.]*\d/g, (words) => `<span style="white-space:nowrap;">${words}</span>`);
+  escapeEmailHtml(text).replace(/0–\d+ min waiting|cross-border|[£€][\d,.]*\d/g, (words) => `<span style="white-space:nowrap;">${words}</span>`);
 
 /**
  * "Fixed fare vs metered fare", as on the website. Ordinary amounts sit side by side at every width; long ones
@@ -233,30 +233,33 @@ const keepTogether = (text: string) =>
  */
 function fareComparisonHtml(box: FareComparisonEmailBox): string {
   const line = (text: string, style: string) => `<div style="${style}${WRAP}">${text}</div>`;
-  const tile = (label: string, amount: string, ours: boolean) =>
+  const tile = (label: string, amount: string, ours: boolean, approx?: string) =>
     `<div style="font:600 13px/1.35 ${SANS};color:${INK};">${escapeEmailHtml(label)}</div>` +
-    `<div style="font:800 20px/1.25 ${SANS};color:${ours ? GREEN_TEXT : INK};margin-top:4px;white-space:nowrap;">${escapeEmailHtml(amount)}</div>`;
+    `<div style="font:800 20px/1.25 ${SANS};color:${ours ? GREEN_TEXT : INK};margin-top:4px;white-space:nowrap;">${escapeEmailHtml(amount)}</div>` +
+    (approx ? `<div style="font:600 13px/1.35 ${SANS};color:${INK};margin-top:2px;white-space:nowrap;">${escapeEmailHtml(approx)}</div>` : "");
   const cell = (ours: boolean) => `padding:12px 10px;border:1px solid ${ours ? "#BFE3C7" : "#D6DFEA"};border-radius:12px;background:${ours ? "#EFF9F1" : "#F8FAFC"};vertical-align:top;text-align:left;`;
+  const small = (text: string) => line(keepTogether(text), `margin-top:4px;font:13px/1.5 ${SANS};color:${MUTED};`);
   const bg = (ours: boolean) => (ours ? "#EFF9F1" : "#F8FAFC");
   const c = box.comparison;
+  const figures = c ? fareComparisonFigures(c) : [];
   let tiles = "";
   if (c) {
-    const prices: Array<[string, string, boolean]> = [["Your fixed fare", box.fixedFareLabel, true], [c.label, c.range, false]];
+    const prices: Array<[string, string, boolean, string?]> = [["Your fixed fare", box.fixedFareLabel, true], ...figures.map((one): [string, string, boolean, string?] => [one.label, one.range, false, one.approx])];
     tiles =
-      box.fixedFareLabel.length + c.range.length <= 13
+      figures.length === 1 && box.fixedFareLabel.length + c.range.length <= 13
         ? `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:12px 0 0;border-collapse:separate;"><tr>` +
-          prices.map(([label, amount, ours]) => `<td width="${ours ? "39%" : "59%"}" bgcolor="${bg(ours)}" style="${cell(ours)}">${tile(label, amount, ours)}</td>`).join(`<td width="2%" style="width:2%;min-width:6px;padding:0 3px;font-size:0;">&nbsp;</td>`) +
+          prices.map(([label, amount, ours, approx]) => `<td width="${ours ? "39%" : "59%"}" bgcolor="${bg(ours)}" style="${cell(ours)}">${tile(label, amount, ours, approx)}</td>`).join(`<td width="2%" style="width:2%;min-width:6px;padding:0 3px;font-size:0;">&nbsp;</td>`) +
           `</tr></table>`
         : `<div style="margin:4px 0 0;font-size:0;">` +
-          prices.map(([label, amount, ours]) => `<div style="display:inline-block;width:100%;max-width:226px;margin:8px 8px 0 0;vertical-align:top;"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse:separate;"><tr><td bgcolor="${bg(ours)}" style="${cell(ours)}">${tile(label, amount, ours)}</td></tr></table></div>`).join("") +
+          prices.map(([label, amount, ours, approx]) => `<div style="display:inline-block;width:100%;max-width:226px;margin:8px 8px 0 0;vertical-align:top;"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse:separate;"><tr><td bgcolor="${bg(ours)}" style="${cell(ours)}">${tile(label, amount, ours, approx)}</td></tr></table></div>`).join("") +
           `</div>`;
   }
   return (
     `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:${BRAND_WHITE};border:1px solid #BCD8C2;border-radius:14px;margin:8px 0 20px;border-collapse:separate;" bgcolor="${BRAND_WHITE}"><tr><td style="padding:16px;">` +
     `<div style="font:700 13px/1.3 ${SANS};letter-spacing:.04em;text-transform:uppercase;color:${GREEN_TEXT};">${escapeEmailHtml(box.title)}</div>` +
     tiles +
-    (c ? line(keepTogether(c.basis), `margin-top:12px;font:600 14px/1.45 ${SANS};color:${INK};`) : "") +
-    [...(c?.notes ?? []), ...box.details].map((text) => line(keepTogether(text), `margin-top:4px;font:13px/1.5 ${SANS};color:${MUTED};`)).join("") +
+    figures.map((one) => line(keepTogether(figures.length > 1 ? `${figureName(one.label)}: ${one.basis}` : one.basis), `margin-top:12px;font:600 14px/1.45 ${SANS};color:${INK};`) + one.notes.map(small).join("")).join("") +
+    box.details.map(small).join("") +
     `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin-top:12px;${c || box.details.length ? `border-top:1px solid ${LINE};` : ""}">` +
     box.points
       .map((point, i) => `<tr><td width="22" style="width:22px;padding:${i ? 5 : 10}px 0 0;font:700 14px/1.45 ${SANS};color:${GREEN_TEXT};vertical-align:top;">&#10003;</td><td style="padding:${i ? 5 : 10}px 0 0;font:600 14px/1.45 ${SANS};color:${INK};${WRAP}">${escapeEmailHtml(point)}</td></tr>`)
@@ -269,7 +272,7 @@ function fareComparisonText(box: FareComparisonEmailBox): string[] {
   const c = box.comparison;
   return [
     box.title,
-    ...(c ? [`Your fixed fare: ${box.fixedFareLabel}`, `${c.label}: ${c.range}`, c.basis, ...c.notes] : []),
+    ...(c ? [`Your fixed fare: ${box.fixedFareLabel}`, ...fareComparisonFigures(c).flatMap((one) => [`${one.label}: ${one.range}${one.approx ? ` (${one.approx})` : ""}`, one.basis, ...one.notes])] : []),
     ...box.details,
     ...box.points.map((point) => `✓ ${point}`),
     "",

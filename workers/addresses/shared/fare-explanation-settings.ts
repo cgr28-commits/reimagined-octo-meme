@@ -2,6 +2,8 @@
  * The owner's switches for the fare explanation (issue #1390). Light on purpose: the owner page and
  * the channels read it without the meter and wording modules. Everything is off by default.
  */
+import type { EurGbpRate } from "./irish-taxi-meter";
+
 export const FARE_EXPLANATION_SETTINGS_KEY = "fare-explanation:settings";
 
 export type FareExplanationChannel = "whatsapp" | "email" | "phone" | "website";
@@ -30,10 +32,16 @@ export type FareExplanationSettings = {
    * A channel still has to be on for anything to be said.
    */
   dublin: "off" | "omit" | "show";
+  /**
+   * Republic of Ireland meter rates over the same Belfast and Dublin journeys, as an illustration of its own
+   * (#1427, owner, 30 Dec 2026). "off" is the default: unlike `dublin`, nothing is shown until he chooses it.
+   * It changes nothing about the Northern Ireland figure, and `dublin` changes nothing about this one.
+   */
+  irish: "off" | "omit" | "show";
   updatedAt: string | null;
 };
 
-export const FARE_EXPLANATION_OFF: FareExplanationSettings = { whatsapp: "off", email: "off", phone: "off", website: "off", whenAbove: "omit", dublin: "omit", updatedAt: null };
+export const FARE_EXPLANATION_OFF: FareExplanationSettings = { whatsapp: "off", email: "off", phone: "off", website: "off", whenAbove: "omit", dublin: "omit", irish: "off", updatedAt: null };
 
 /** Anything unreadable is off. */
 export function parseFareExplanationSettings(raw: unknown): FareExplanationSettings {
@@ -47,13 +55,17 @@ export function parseFareExplanationSettings(raw: unknown): FareExplanationSetti
     website: onOff(value.website),
     whenAbove: value.whenAbove === "show" ? "show" : "omit",
     dublin: value.dublin === "show" || value.dublin === "off" ? value.dublin : "omit",
+    irish: value.irish === "show" || value.irish === "omit" ? value.irish : "off",
     updatedAt: typeof value.updatedAt === "string" ? value.updatedAt : null,
   };
 }
 
-/** The owner's two choices about the meter figure, as every channel passes them on. */
-export type FareExplanationFigures = Pick<FareExplanationSettings, "whenAbove" | "dublin">;
-export const fareExplanationFigures = ({ whenAbove, dublin }: FareExplanationSettings): FareExplanationFigures => ({ whenAbove, dublin });
+/** The settings as the channels read them, with the stored exchange rate when the Irish figure is on. Never saved. */
+export type FareExplanationInForce = FareExplanationSettings & { eurGbp?: EurGbpRate | null };
+
+/** The owner's choices about the meter figures, as every channel passes them on. */
+export type FareExplanationFigures = Pick<FareExplanationInForce, "whenAbove" | "dublin" | "irish" | "eurGbp">;
+export const fareExplanationFigures = ({ whenAbove, dublin, irish, eurGbp }: FareExplanationInForce): FareExplanationFigures => ({ whenAbove, dublin, irish, eurGbp: eurGbp ?? null });
 
 /**
  * A channel that sends stored quotations is on, so they keep the calculator's figures for each journey.

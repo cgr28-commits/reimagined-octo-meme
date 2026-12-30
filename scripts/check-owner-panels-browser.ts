@@ -183,7 +183,7 @@ async function standIn(page: Page): Promise<StandIn> {
   const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "GET,POST,OPTIONS" };
   const worker: StandIn = {
     saved: {
-      "fare-explanation": { whatsapp: "off", email: "off", phone: "off", website: "off", whenAbove: "omit", dublin: "omit", updatedAt: null },
+      "fare-explanation": { whatsapp: "off", email: "off", phone: "off", website: "off", whenAbove: "omit", dublin: "omit", irish: "off", updatedAt: null },
       "picture-cards": { mode: "off", kinds: {}, updatedAt: null },
       "save-details": { enabled: false, text: "Save our details for next time." },
     },
@@ -297,7 +297,7 @@ async function main() {
       await until("Fare explanation unlocks", () => unlocked(fare));
       await until("Picture cards unlock", () => unlocked(cards));
       await until("Save our details loads", async () => !(await page.locator("#save-details-enabled").isDisabled()));
-      assert.equal(await fare.locator('[role="radio"]').count(), 12);
+      assert.equal(await fare.locator('[role="radio"]').count(), 15);
       assert.equal(await cards.locator('[role="radio"]').count(), 3);
       assert.ok(await saveButton(fare).isDisabled(), "nothing to save yet");
       assert.equal(await fare.locator("[data-panel-load-failed], [data-panel-unconfirmed]").count(), 0);
@@ -396,6 +396,23 @@ async function main() {
       assert.ok(await unlocked(fare));
       assert.deepEqual([worker.saved["fare-explanation"].whenAbove, worker.posts("fare-explanation")], ["show", 7]);
       ok("outcome unknown: every switch locked, the reason beside Save, the save never repeated; Check saved settings reads and unlocks");
+
+      // The Irish illustration (#1427): turning it on for customers takes the second tap, and it changes nothing else.
+      const irish = (mode: string) => fare.locator(`[data-fare-explanation-irish="${mode}"]`);
+      const { irish: wasOff, updatedAt: _then, ...others } = worker.saved["fare-explanation"] as Record<string, unknown>;
+      assert.ok(wasOff === "off" && (await chosen(irish("off"))));
+      await irish("omit").tap();
+      await saveButton(fare).tap();
+      await until("the second-tap wording for the Irish figure", async () => (await saveButton(fare).innerText()).trim() === "Tap again to turn on for customers");
+      assert.equal(worker.posts("fare-explanation"), 7);
+      await saveButton(fare).tap();
+      await says(fare, "Saved. Changed");
+      const { irish: now, updatedAt: _now, ...same } = worker.saved["fare-explanation"] as Record<string, unknown>;
+      assert.deepEqual([now, worker.posts("fare-explanation")], ["omit", 8]);
+      assert.deepEqual(same, others);
+      assert.match(await fare.locator("[data-fare-explanation-rate]").innerText(), /No recent exchange rate yet/);
+      await fare.screenshot({ path: join(shots, `${ENGINE}-fare-irish-on.png`) });
+      ok("Irish illustration: off to start with, a second tap to turn on, and no other choice moves");
 
       // Picture cards: the same panel behaviour.
       await cardMode("owner").tap();

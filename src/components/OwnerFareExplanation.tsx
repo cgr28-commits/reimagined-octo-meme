@@ -75,7 +75,7 @@ function when(iso: string): string {
 
 export function OwnerFareExplanation({ ownerKey }: { ownerKey: string }) {
   const [report, setReport] = useState<FareExplanationReport | null>(null);
-  const [draft, setDraft] = useState<Draft>({ whatsapp: "off", email: "off", phone: "off", website: "off", whenAbove: "omit", dublin: "omit" });
+  const [draft, setDraft] = useState<Draft>({ whatsapp: "off", email: "off", phone: "off", website: "off", whenAbove: "omit", dublin: "omit", irish: "off" });
   const [confirmOn, setConfirmOn] = useState(false);
   const [busy, setBusy] = useState(false);
   /** Beside Save, once the settings have loaded. */
@@ -121,8 +121,8 @@ export function OwnerFareExplanation({ ownerKey }: { ownerKey: string }) {
   }, [ownerKey]);
 
   const changed = report ? CHANNELS.filter(({ channel }) => report.settings[channel] !== draft[channel]) : [];
-  const turningOn = changed.some(({ channel }) => draft[channel] === "on");
-  const dirty = Boolean(report) && (changed.length > 0 || report?.settings.whenAbove !== draft.whenAbove || report?.settings.dublin !== draft.dublin);
+  const turningOn = changed.some(({ channel }) => draft[channel] === "on") || (report?.settings.irish === "off" && draft.irish !== "off");
+  const dirty = Boolean(report) && (changed.length > 0 || report?.settings.whenAbove !== draft.whenAbove || report?.settings.dublin !== draft.dublin || report?.settings.irish !== draft.irish);
 
   async function save() {
     if (!report) return;
@@ -257,6 +257,43 @@ export function OwnerFareExplanation({ ownerKey }: { ownerKey: string }) {
             );
           })}
         </div>
+      </div>
+
+      <div className="space-y-2 rounded-lg border border-white/20 p-3">
+        <p className="text-sm font-bold text-white">Belfast ⇄ Dublin: Irish meter illustration</p>
+        <p className="text-xs text-white/65">
+          The same journeys at Republic of Ireland meter rates, in euro with the pounds beside it, labelled as not a real cross-border fare. “If lower” (recommended) shows it only when your whole fare is below its lowest pound figure. It is separate from the Northern Ireland illustration above: either, both or neither can be on. On WhatsApp, a longer quotation (most returns) has room for one of the two, and keeps the Northern Ireland one.
+        </p>
+        <div role="radiogroup" aria-label="Irish meter illustration" className="flex gap-2">
+          {([["off", "Off"], ["omit", "If lower"], ["show", "Always"]] as const).map(([mode, label]) => {
+            const selected = draft.irish === mode;
+            return (
+              <button
+                key={mode}
+                type="button"
+                role="radio"
+                aria-checked={selected}
+                data-fare-explanation-irish={mode}
+                disabled={!report || busy}
+                onClick={() => {
+                  setConfirmOn(false);
+                  setStatus("");
+                  setDraft({ ...draft, irish: mode });
+                }}
+                className={`flex min-h-11 flex-1 items-center justify-center whitespace-nowrap rounded-lg border px-1 text-sm font-bold text-white disabled:opacity-60 ${selected ? "border-2 border-[#2FBF4A] bg-[#2FBF4A]/15" : "border-white/20"}`}
+              >
+                {label}
+              </button>
+            );
+          })}
+        </div>
+        {report && report.settings.irish !== "off" ? (
+          <p data-fare-explanation-rate className="text-xs text-white/65">
+            {report.eurGbp
+              ? `Exchange rate: €1 = £${report.eurGbp.gbpPerEur.toFixed(4)}, European Central Bank, ${report.eurGbp.date.split("-").reverse().join("/")}.`
+              : "No recent exchange rate yet. It is collected within the hour. Until then “If lower” shows nothing, and “Always” shows euro only."}
+          </p>
+        ) : null}
       </div>
 
       {report && !report.ownerReady && draft.whatsapp === "owner" ? (

@@ -18,7 +18,11 @@ const SHOTS = process.env.SHOTS || 'test-results/email-readability/fare-comparis
 fs.mkdirSync(SHOTS, { recursive: true });
 const dublin = { label: 'Illustrative NI metered fare', range: '£360–£377', basis: 'New Year’s Day tariff · 0–30 min waiting', notes: ['NI tariff illustration only, not a cross-border fare.', 'Excludes tolls and airport charges.'] };
 const box = (more = {}) => ({ title: 'Fixed fare vs metered fare', fixedFareLabel: '£283', comparison: dublin, details: [], points: ['24/7 service · guaranteed collection once confirmed', 'Driver’s contact details normally 24 hours before pickup', 'No extra charge for traffic'], ...more });
+const irish = { label: 'Illustrative Irish metered fare', range: '€345–€368', approx: 'about £287–£307', basis: 'Premium rate · 0–30 min waiting', notes: ['Irish rates, whole route: illustration, not a cross-border fare.', 'Excludes booking and passenger fees, tolls and airport charges.', 'Pounds at ECB rate, 30 Dec.'] };
 const cases = {
+  'irish-only': box({ comparison: irish }),
+  'irish-and-ni': box({ comparison: { ...dublin, also: irish } }),
+  'irish-return': box({ fixedFareLabel: '£1,234.50', comparison: { ...dublin, label: `${dublin.label}, both journeys`, range: '£1,204–£1,268', also: { ...irish, label: `${irish.label}, both journeys`, range: '€1,204–€1,268', approx: 'about £1,005–£1,058', basis: 'Standard to Premium rate out, Special rate back · 0–30 min waiting each way' } } }),
   'one-way': box(),
   return: box({ fixedFareLabel: '£513', comparison: { ...dublin, label: `${dublin.label}, both journeys`, range: '£590–£615', basis: 'Rate 1 out and Rate 4 back · 0–30 min waiting each way' }, details: ['Outbound £243.13; return £269.87.'] }),
   'long-amounts': box({ fixedFareLabel: '£1,234.50', comparison: { ...dublin, range: '£1,204–£1,268' } }),
@@ -47,14 +51,15 @@ function look({ title, scale }) {
     while (back && /rgba\(0, 0, 0, 0\)|transparent/.test(getComputedStyle(back).backgroundColor)) back = back.parentElement;
     const [a, b] = [luminance(cs.color), luminance(getComputedStyle(back).backgroundColor)].sort((x, y) => y - x);
     if ((a + 0.05) / (b + 0.05) < 4.5) faults.push(`hard to read: ${words}`);
-    for (const word of window.__lines.words(el)) if (word.text.includes('£') && word.broken) faults.push(`split: ${word.text}`);
-    if (/^£/.test(words) && cs.whiteSpace === 'nowrap') { const t = el.closest('td').getBoundingClientRect(); tiles.push({ left: t.left, right: t.right, top: t.top, bottom: t.bottom }); }
+    for (const word of window.__lines.words(el)) if (/[£€]/.test(word.text) && word.broken) faults.push(`split: ${word.text}`);
+    if (/^[£€]/.test(words) && cs.whiteSpace === 'nowrap') { const t = el.closest('td').getBoundingClientRect(); tiles.push({ left: t.left, right: t.right, top: t.top, bottom: t.bottom }); }
   }
   if (tiles.length === 2) {
     const beside = Math.abs(tiles[0].top - tiles[1].top) < 2;
     if ((beside ? tiles[1].left - tiles[0].right : tiles[1].top - tiles[0].bottom) < 4) faults.push('the two prices touch');
     return { faults, tiles: 2, beside, height: outer.height };
   }
+  for (const [i, a] of tiles.entries()) for (const b of tiles.slice(i + 1)) if (a.left < b.right + 4 && b.left < a.right + 4 && a.top < b.bottom + 4 && b.top < a.bottom + 4) faults.push('two prices touch');
   return { faults, tiles: tiles.length, height: outer.height };
 }
 
@@ -72,8 +77,8 @@ try {
       const seen = await page.evaluate(look, { title: fareComparison.title, scale });
       if (scale === 1 && [320, 390, 768].includes(width)) await page.screenshot({ path: `${SHOTS}/${engine}-${name}-${width}-${colorScheme}.png`, fullPage: true });
       assert.deepEqual(seen.faults, [], at);
-      assert.equal(seen.tiles, fareComparison.comparison ? 2 : 0, at);
-      if (fareComparison.comparison && (width >= 600 || (scale === 1 && ['one-way', 'return'].includes(name)))) assert.ok(seen.beside, `${at}: side by side`);
+      assert.equal(seen.tiles, fareComparison.comparison ? (fareComparison.comparison.also ? 3 : 2) : 0, at);
+      if (fareComparison.comparison && !fareComparison.comparison.also && (width >= 600 || (scale === 1 && ['one-way', 'return'].includes(name)))) assert.ok(seen.beside, `${at}: side by side`);
       seenCount += 1;
       await page.close();
     }

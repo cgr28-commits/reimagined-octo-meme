@@ -21,7 +21,7 @@ import {
   type QuoteCardWeight,
 } from "./quote-card-render";
 import { quoteBenefitsForQuotedJourney, type QuotedJourneyFacts } from "./quote-benefits";
-import { fareComparisonLines, type FareComparisonCard, type QuoteCardFareComparison } from "./fare-comparison-card";
+import { fareComparisonLines, IRISH_POUNDS_NOTE, type FareComparisonCard, type QuoteCardFareComparison } from "./fare-comparison-card";
 
 export const QUOTE_CARD_WIDTH = 1200;
 export const QUOTE_CARD_HEIGHT = 628;
@@ -244,7 +244,11 @@ function layoutComparisonCard(facts: QuoteCardFacts, card: FareComparisonCard): 
   push("meter-label", card.label.replace(/, both journeys$/, ""), 40, QUOTE_CARD_MIN_TEXT, other.x + inset, top + 52, 600, NAVY, "left", other.width - 2 * inset);
   push("meter-range", card.range, 92, 56, other.x + inset, top + 136, 800, NAVY, "left", other.width - 2 * inset);
 
-  const under = [card.basis, ...card.notes.map((note) => note.replace(/\.$/, ""))];
+  // The picture has room for one metered figure. With both, it is the Northern Ireland one, as before, and
+  // the caption gives both (#1427). The Irish one alone gives its pounds beside the rate;
+  // the day of the exchange rate is in the caption.
+  const notes = card.notes.filter((note) => !note.startsWith(IRISH_POUNDS_NOTE)).map((note) => note.replace(/\.$/, ""));
+  const under = [card.approx ? `${card.approx.replace(/^a/, "A")} · ${card.basis}` : card.basis, ...notes];
   if (under.length > 3) return null;
   const start = under.length === 3 ? 348 : 366;
   under.forEach((text, index) => push(`under-${index}`, text, 36, QUOTE_CARD_MIN_TEXT, PAD, start + index * 41, index ? 600 : 800, index ? MUTED : WHITE, "left", QUOTE_CARD_WIDTH - 2 * PAD));
@@ -437,10 +441,10 @@ function comparisonMessageBody(input: QuoteCardMessageInput, extra: QuoteCardFar
   const benefits = [...listed, ...(driver >= 0 ? [] : [`✓ Driver’s ${extra.driverDetails}`]), ...extra.points.map((point) => `✓ ${point}`)];
   const pickup = (input.journey.pickupAddress ?? "").trim() || facts.from;
   const dropoff = (input.journey.dropoffAddress ?? "").trim() || facts.to;
-  const build = (from: string, to: string, closing: boolean) =>
+  const build = (from: string, to: string, closing: boolean, comparison = extra.comparison) =>
     [
       [starred(`${facts.fareLabel} ${facts.returnJourney ? "fixed return fare" : "fixed fare"}`), extra.legs].filter(Boolean).join("\n"),
-      extra.comparison ? fareComparisonLines(extra.comparison, starred).join("\n") : "",
+      comparison ? fareComparisonLines(comparison, starred).join("\n") : "",
       [
         `From: ${from}`,
         `To: ${to}`,
@@ -453,8 +457,17 @@ function comparisonMessageBody(input: QuoteCardMessageInput, extra: QuoteCardFar
       extra.note,
       closing ? "Need to change anything? Simply reply to this message." : "",
     ].filter(Boolean).join("\n\n");
+  const fits = (body: string) => body.length <= QUOTE_CARD_BODY_MAX;
+  if (extra.comparison?.also) {
+    // Both figures (#1427), when they fit with the addresses whole. When they don't, the message is the one the
+    // Northern Ireland figure has always had: the Irish one never shortens it or adds a second message.
+    const both = [build(pickup, dropoff, true), build(pickup, dropoff, false)].find(fits);
+    if (both) return both;
+    const { also: _left, ...first } = extra.comparison;
+    return comparisonMessageBody(input, { ...extra, comparison: first }, now);
+  }
   return [build(pickup, dropoff, true), build(pickup, dropoff, false), build(trimmedAddress(pickup, 2), trimmedAddress(dropoff, 2), false), build(facts.from, facts.to, false)]
-    .find((body) => body.length <= QUOTE_CARD_BODY_MAX) ?? null;
+    .find(fits) ?? null;
 }
 
 function trimmedAddress(address: string | null | undefined, segments: number): string {
