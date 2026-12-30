@@ -28,18 +28,19 @@ await mkdir(shots, { recursive: true });
 const FARES = { BFS: { toAirportGbp: 111, fromAirportGbp: 122 }, DUB: { toAirportGbp: 333, fromAirportGbp: 344 }, BHD: { toAirportGbp: 155, fromAirportGbp: 166 } };
 const STRIP = '[data-starting-prices]';
 
-async function open(browser, size, { fares = FARES, reducedMotion = 'no-preference' } = {}) {
+async function open(browser, size, { fares = FARES, reducedMotion = 'no-preference', clock = false } = {}) {
   const phone = size[0] < 1200;
   const context = await browser.newContext({ viewport: { width: size[0], height: size[1] }, isMobile: phone, hasTouch: phone, reducedMotion });
   await skipCookieConsent(context);
   await routeWithSchedulePricing(context, base);
-  const answer = { fares };
-  await context.route('**/pricing/starting-fares', (route) => route.fulfill({
+  const answer = { fares, asked: 0 };
+  await context.route('**/pricing/starting-fares', (route) => (answer.asked += 1) && route.fulfill({
     // The Worker's own headers.
     status: answer.fares ? 200 : 503, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' },
     body: JSON.stringify(answer.fares ? { ok: true, fares: answer.fares } : { ok: false }),
   }));
   const page = await context.newPage();
+  if (clock) await page.clock.install();
   await page.addInitScript(() => {
     window.__changes = [];
     new MutationObserver((list) => {
@@ -170,17 +171,23 @@ for (const [name, engine] of Object.entries(engines)) {
       await context.close();
     }
 
-    {
-      // Eleven minutes later the prices can no longer be worked out: the old ones go.
-      const { context, page, answer } = await open(browser, [390, 844]);
+    // Old prices never stay, on a page come back to and on one simply left open, whether or not there are new ones.
+    for (const how of ['come back to', 'left open']) for (const next of [null, { ...FARES, DUB: { toAirportGbp: 399, fromAirportGbp: 398 } }]) {
+      const at = `${name}, ${how}, ${next ? 'new prices' : 'no answer'}`;
+      const { context, page, answer } = await open(browser, [390, 844], { clock: true });
       await page.waitForSelector(STRIP, { state: 'attached' });
-      answer.fares = null;
-      await page.evaluate(() => {
-        const now = Date.now;
-        Date.now = () => now() + 11 * 60 * 1000;
-        document.dispatchEvent(new Event('visibilitychange'));
-      });
-      await page.waitForSelector(STRIP, { state: 'detached', timeout: 8000 });
+      assert.equal(answer.asked, 1, `${at}: one request to begin with, shared with the preload`);
+      answer.fares = next;
+      if (how === 'left open') await page.clock.fastForward(10 * 60 * 1000 + 1000);
+      else {
+        await page.evaluate(() => Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }));
+        await page.clock.fastForward(11 * 60 * 1000);
+        assert.equal(answer.asked, 1, `${at}: a page in the background asks for nothing`);
+        await page.evaluate(() => { delete document.hidden; document.dispatchEvent(new Event('visibilitychange')); });
+      }
+      if (next) await page.waitForFunction(() => /£399/.test(document.querySelector('[data-starting-prices] ul')?.textContent ?? ''), null, { timeout: 8000 });
+      else await page.waitForSelector(STRIP, { state: 'detached', timeout: 8000 });
+      assert.equal(answer.asked, 2, `${at}: asked once more, no oftener`);
       await context.close();
     }
     console.log(`OK  ${name}: starting prices over the photograph`);

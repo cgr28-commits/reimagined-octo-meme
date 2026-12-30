@@ -93,26 +93,38 @@ export default function HeroStartingPrices() {
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) setPlaying(false);
     let stop = new AbortController();
     let askedAt = 0;
+    let due = 0;
     const ask = () => {
       const again = askedAt > 0;
       askedAt = Date.now();
       stop.abort();
       const mine = (stop = new AbortController());
       const limit = window.setTimeout(() => mine.abort(), ANSWER_WITHIN_MS);
+      window.clearTimeout(due);
+      // A page left open on screen asks again when its prices are old.
+      due = window.setTimeout(freshen, OLD_AFTER_MS);
       void fetchStartingFares(mine.signal, again).then((found) => {
         window.clearTimeout(limit);
         // No answer means no prices, also when there were some before. A newer request answers for itself.
         if (stop === mine) setFares(found);
       });
     };
-    ask();
-    // A page left open and come back to asks again, so it never goes on showing an old price.
-    const back = () => {
-      if (!document.hidden && Date.now() - askedAt > OLD_AFTER_MS) ask();
+    const freshen = () => {
+      if (!document.hidden && Date.now() - askedAt >= OLD_AFTER_MS) ask();
     };
+    // A page come back to: old prices go at once, and the photograph stands alone until there are new ones.
+    const back = () => {
+      if (document.hidden || Date.now() - askedAt < OLD_AFTER_MS) return;
+      setFares(null);
+      ask();
+    };
+    ask();
     document.addEventListener("visibilitychange", back);
+    window.addEventListener("pageshow", back);
     return () => {
       document.removeEventListener("visibilitychange", back);
+      window.removeEventListener("pageshow", back);
+      window.clearTimeout(due);
       const mine = stop;
       stop = new AbortController();
       mine.abort();
