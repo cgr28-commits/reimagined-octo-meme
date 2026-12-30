@@ -55,6 +55,7 @@ on:
       - 'scripts/lib/house-prompt.mjs'
       - 'scripts/check-white-quote-pages.ts'
       - 'scripts/check-white-quote-pages-browser.mjs'
+      - 'scripts/check-white-quote-results-browser.mjs'
       - '.github/workflows/homepage-booking-review.yml'
 permissions:
   contents: read
@@ -265,11 +266,14 @@ jobs:
           status=0
           for engine in chromium webkit; do
             PLAYWRIGHT_BROWSER="$engine" node --import tsx scripts/check-white-quote-pages-browser.mjs || status=1
+            PLAYWRIGHT_BROWSER="$engine" node --import tsx scripts/check-white-quote-results-browser.mjs || status=1
           done
           exit "$status"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: white-quote-pages
-          path: test-results/white-quote-pages/
+          path: |
+            test-results/white-quote-pages/
+            test-results/white-quote-results/
           if-no-files-found: warn
