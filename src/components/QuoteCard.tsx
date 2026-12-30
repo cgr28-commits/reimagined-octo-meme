@@ -3550,6 +3550,16 @@ function QuoteCard({
     ? serverFareParts
     : null;
 
+  // Festive comparison (#1405): re-render when its signed fare runs out, so a page left open never keeps showing it.
+  const fareComparisonUntil = currentServerFareParts?.fareComparison?.validUntil ?? null;
+  const [, setFareComparisonClock] = useState(0);
+  useEffect(() => {
+    const left = Date.parse(fareComparisonUntil ?? "") - Date.now();
+    if (!(left > 0)) return;
+    const timer = window.setTimeout(() => setFareComparisonClock((n) => n + 1), Math.min(left + 50, 2_000_000_000));
+    return () => window.clearTimeout(timer);
+  }, [fareComparisonUntil]);
+
   // Smart Journey (Stage 2c): an optional fare offered beside the normal quote. Asked for only
   // with the signed receipt of the quote shown; the normal quote stays selected unless chosen.
   const smartJourneyReceipt = !returnJourney ? currentServerFareParts?.quoteReceipt ?? null : null;

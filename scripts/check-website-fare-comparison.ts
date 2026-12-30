@@ -94,8 +94,8 @@ async function main() {
       assert.doesNotMatch(JSON.stringify(c), /cheaper|save|saving|lower than/i);
       assert.deepEqual(parseWebsiteFareComparison(JSON.parse(JSON.stringify(c))), c, "the page reads back exactly what was sent");
       const signed = await verifyQuoteReceipt(reply.quoteReceipt!, SECRET, Date.now());
-      assert.ok(signed, "beside a fare the server signed");
-      assert.ok(Date.parse(c.validUntil) > Date.now() && Date.parse(c.validUntil) <= Date.now() + 3 * 3600_000 + 5_000);
+      assert.ok(signed.ok, "beside a fare the server signed");
+      assert.equal(Date.parse(c.validUntil), signed.claims.exp * 1000, "it ends exactly when the signed fare does");
     }
   });
 

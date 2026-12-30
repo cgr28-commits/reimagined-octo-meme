@@ -19,7 +19,6 @@ import { RETURN_JOURNEY_DISCOUNT_RATE } from "../shared/return-journey-discount"
 import type { WebsiteFareComparison } from "../shared/website-fare-comparison";
 import { composeWebsiteFareBreakdown } from "../shared/website-fare-breakdown";
 import { quickQuoteFareParts, readFareExplanationSettings } from "./fare-explanation";
-import { QUOTE_RECEIPT_TTL_SECONDS } from "./quote-receipt";
 
 export type WebsiteQuoteFacts = {
   pricing: OwnerPricingSettings;
@@ -52,6 +51,8 @@ export type WebsiteQuoteFacts = {
     dropoffAirportCode?: string | null;
   };
   cities: { pickup: CityEnd | null; dropoff: CityEnd | null };
+  /** `exp` of the receipt signed with this same quote, in seconds. The comparison ends with it, never later. */
+  receiptExp: number;
 };
 
 export async function websiteFareComparison(
@@ -103,7 +104,7 @@ export async function websiteFareComparison(
       preserveFixedFarePence: keepsPence,
     }).finalAmountPayableGbp;
 
-    const validUntil = new Date(now.getTime() + QUOTE_RECEIPT_TTL_SECONDS * 1000).toISOString();
+    const validUntil = new Date(facts.receiptExp * 1000).toISOString();
     const quotation: ExplainableQuotation = {
       journey: {
         ...journey,

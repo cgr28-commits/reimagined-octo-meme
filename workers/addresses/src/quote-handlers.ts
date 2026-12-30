@@ -37,7 +37,7 @@ import { resolveJourneyAirportFees } from "../shared/airport-fixed-costs";
 import type { RoutePointSource } from "../shared/route-metrics-resolver";
 import { cityOfResolvedPoint, type CityEnd } from "../shared/belfast-dublin-ends";
 import { websiteFareComparison, type WebsiteQuoteFacts } from "./website-fare-comparison";
-import { signQuoteReceipt, LEGACY_QUOTE_RECEIPT_FORMAT, QUOTE_RECEIPT_FORMAT } from "./quote-receipt";
+import { signQuoteReceipt, verifyQuoteReceipt, LEGACY_QUOTE_RECEIPT_FORMAT, QUOTE_RECEIPT_FORMAT } from "./quote-receipt";
 import { isProfitabilityProtectionActive } from "../../../src/lib/owner-profitability-settings";
 import {
   isDublinAirportCode,
@@ -1115,7 +1115,10 @@ export async function handleQuoteCalculateRequest(
     typeof quoteBody.quoteReceipt === "string" && routeMetricsSource === "worker" && !emptyRun?.applied &&
     (quoteBody.ownerAvailability as { blocked?: boolean } | undefined)?.blocked !== true
   ) {
-    const comparison = await websiteFareComparison(env?.TRACKING_STORE, {
+    // The fare's own expiry, read back from the receipt just signed.
+    const signed = await verifyQuoteReceipt(quoteBody.quoteReceipt, env?.QUOTE_RECEIPT_SECRET?.trim() ?? "", Date.now());
+    const comparison = signed.ok && await websiteFareComparison(env?.TRACKING_STORE, {
+      receiptExp: signed.claims.exp,
       pricing: pricingForRoute,
       quote: quoteBody as WebsiteQuoteFacts["quote"],
       journey: {

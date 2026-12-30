@@ -78,7 +78,7 @@ function look() {
   return { count: boxes.length, faults, amounts: text('amount'), labels: text('label'), basis: text('basis')[0], notes: text('note'), top: outer.top, card, sideBySide: amounts.length === 2 && Math.abs(amounts[0].getBoundingClientRect().top - amounts[1].getBoundingClientRect().top) < 30, buttons: box.querySelectorAll('button, a').length };
 }
 
-async function open(browser, env, { width, url = '/', date, time = '12:00', back = null, scale = 1 }) {
+async function open(browser, env, { width, url = '/', date, time = '12:00', back = null, scale = 1, endsIn = null }) {
   const context = await browser.newContext({ viewport: { width, height: width < 768 ? 844 : width < 1200 ? 1180 : 900 }, deviceScaleFactor: width < 768 ? 2 : 1, isMobile: width < 768, hasTouch: width < 1200, reducedMotion: 'reduce', locale: 'en-GB', timezoneId: 'Europe/London', serviceWorkers: 'block' });
   await skipCookieConsent(context);
   const writes = [], errors = [], replies = [];
@@ -98,6 +98,8 @@ async function open(browser, env, { width, url = '/', date, time = '12:00', back
     if (target.pathname === '/quote/calculate') {
       const response = await handleQuoteCalculateRequest(new Request('https://internal.invalid/quote/calculate', { method: 'POST', body: request.postData() }), null, env);
       const body = await response.json();
+      // A short life for the comparison, so its end can be watched on an idle page. (new Date(): the harness moves Date.now.)
+      if (endsIn && body.fareComparison) body.fareComparison.validUntil = new Date(new Date().getTime() + endsIn).toISOString();
       replies.push(body);
       return json(body, response.status);
     }
@@ -206,6 +208,15 @@ try {
       assert.ok(off.replies.length && off.replies.every((reply) => !('fareComparison' in reply)));
       await shot(off.page, `switch-off-${width}`);
       await off.done();
+    });
+    await check(`${width}px: an idle page drops the box when the fare it goes with runs out`, async () => {
+      const quote = await open(browser, on, { width, date: NEW_YEARS_DAY, endsIn: 12_000 });
+      assert.equal((await quote.page.evaluate(look)).count, 1);
+      const price = await quote.price();
+      // No tap, scroll or focus from here on.
+      await quote.page.locator('[data-fare-comparison]').waitFor({ state: 'detached', timeout: 20_000 });
+      assert.equal(await quote.price(), price, 'the price itself is untouched');
+      await quote.done();
     });
     await check(`${width}px: the Belfast to Dublin Airport page`, async () => {
       const quote = await open(browser, on, { width, url: '/transfers/belfast-to-dublin-airport/', date: nextFestive('12-25') });
