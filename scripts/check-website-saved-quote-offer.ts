@@ -661,6 +661,30 @@ async function main() {
     }
   });
 
+  await check("published before the key and the tables exist: quotes, receipts, saved quotes, payment and the booking are as they are today", async () => {
+    const bare = await offerEnv(null, { migrated: false, secret: "" }), t = trip();
+    const ready = await offerEnv(null);
+    const plain = (r: { body: Record<string, any> }) => { const { quoteReceipt, diagnostics: { stageMs: _took, routeReused: _remembered, ...diagnostics }, ...rest } = r.body; assert.equal(typeof quoteReceipt, "string"); return JSON.stringify({ ...rest, diagnostics }); };
+    const [a, b, unasked] = [await quote(bare, t), await quote(ready, t), await quote(bare, t, { includeSavedQuoteOffer: undefined })];
+    assert.equal(plain(a), plain(b));
+    assert.equal(plain(a), plain(unasked));
+    assert.equal("savedQuoteOffer" in a.body, false);
+    emails.length = checkouts.length = 0;
+    const saved = await save(bare, t, { email: mail(alex) });
+    assert.equal(saved.status, 200);
+    assert.equal("offer" in saved.body, false);
+    assert.equal(emails.filter((e) => /10% off/.test(e.subject + e.text)).length, 0);
+    assert.equal((await pay(bare, idOf(saved.body.heldPrice.bookingUrl), t, person(alex))).status, 200);
+    const id = checkouts[0]!.id;
+    paidIds.add(id);
+    const pending = await getPendingCheckout(bare.TRACKING_STORE, id);
+    const done = await finalizePaidCheckout({ env: bare as never, checkoutId: id, booking: pending!.booking, logPaidBookingCalendar: async () => ({ logged: true, events: 0, eventIds: [] }) as never });
+    assert.equal(done.ok, true, JSON.stringify(done));
+    assert.equal("promotionalOffer" in (await getPaidBookingRecord(bare.TRACKING_STORE, (done as { paymentReference: string }).paymentReference))!, false);
+    assert.equal((await save(bare, trip(), { email: mail(casey) }, { claimOffer: true, offerTotalPence: 100 })).body.code, "offer_unavailable");
+    assert.equal((await call(bare, "POST", "/owner/saved-quote-offer", { settings: ON }, { "X-Owner-Key": OWNER_KEY })).status, 503, "and it can't be switched on");
+  });
+
   await check("changing the promo code or quote receipt key does nothing to an offer, and the offer's key does nothing to theirs", async () => {
     const e = await offerEnv() as OfferEnv & Record<string, unknown>, t = trip();
     const got = await claim(e, t, { email: mail(alex) });
