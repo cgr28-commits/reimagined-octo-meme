@@ -38,8 +38,8 @@ const FIFTH_TOWNS = ["banbridge", "downpatrick", "newcastle", "armagh", "dungann
 const ALL_HUB_TOWNS = [...FIRST_TOWNS, ...SECOND_TOWNS, ...THIRD_TOWNS, ...FOURTH_TOWNS, ...FIFTH_TOWNS] as const;
 
 function assertLandingHub(hub: (typeof TOWN_HUB_PAGES)[number]) {
-  assert.equal(hub.h1, `${hub.town.name} Airport Taxi & Airport Transfers`);
-  assert.equal(hub.title, hub.h1);
+  assert.equal(hub.title, `${hub.town.name} Airport Taxi & Airport Transfers`); // Newcastle and Bangor name the county in their headings only (owner, 30 Dec 2026).
+  assert.equal(hub.h1, `${({ newcastle: "Newcastle, Co. Down", bangor: "Bangor, Co. Down" } as Record<string, string>)[hub.town.slug] ?? hub.town.name} Airport Taxi & Airport Transfers`);
   assert.match(hub.metaDescription, /Belfast International|Dublin Airport|Belfast City/);
   const words = hub.intro.trim().split(/\s+/).length;
   assert.ok(words >= 120 && words <= 200, `${hub.slug} intro words=${words}`);

@@ -22,6 +22,7 @@ import {
   TOWN_HUB_PAGES,
 } from "@/lib/location-pages";
 import { withBasePath } from "@/lib/paths";
+import { townHeadingName } from "@/lib/town-heading-names";
 import { getBreadcrumbJsonLd, getServiceAreaJsonLd } from "@/lib/structured-data";
 import { getTownDesign3Hero, getTownDesign3HeroImageUrl } from "@/lib/town-design3-heroes";
 
@@ -110,7 +111,7 @@ export default async function TownHubPage({ params }: Props) {
         {/* Quote tool first: same Design 3 hero shell as the homepage. */}
         <HeroSlideshow
           heading={page.h1}
-          headingSubject={page.town.name}
+          headingSubject={townHeadingName(page.town)}
           intro={`Door-to-door airport taxis from ${page.town.name} to Belfast International, Belfast City and Dublin Airport. Fixed price before you pay.`}
           airportQuickPicks
           {...(design3Hero

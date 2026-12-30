@@ -1,3 +1,4 @@
+import { townHeadingName } from "./town-heading-names";
 import { FLIGHT_MONITORING_SHORT } from "../../shared/cancellation-policy";
 import { ALL_AIRPORTS, SERVICE_FLAGS } from "@/lib/data";
 import { getAirportHero } from "@/lib/airport-hero";
@@ -585,7 +586,7 @@ function buildLegacyRoute(town: TownArea, airport: AirportPage): TransferRoutePa
     hubSlug: TOWN_HUB_PAGES.find((hub) => hub.town.slug === town.slug)?.slug ?? null,
     direction: "to-airport",
     title: `${town.name} to ${airport.shortName} Taxi`,
-    h1: `${town.name} to ${airport.shortName} Taxi`,
+    h1: `${townHeadingName(town)} to ${airport.shortName} Taxi`,
     metaDescription: `Pre-book a fixed-price taxi from ${town.name} to ${airport.name}, with flight monitoring and secure online booking.`,
     intro: `${town.blurb} This page is for ${town.name} ↔ ${airport.shortName} transfers — get your fixed quote with the airport already selected.`,
     journeyNotes: buildRouteNotes(town, airport),

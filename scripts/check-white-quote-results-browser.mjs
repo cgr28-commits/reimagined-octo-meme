@@ -17,6 +17,7 @@ import path from 'node:path';
 import { chromium, webkit } from 'playwright';
 import { defaultOwnerPricingSettings, toPublicOwnerPricingConfig } from '../shared/owner-pricing-config';
 import { installLineReader } from './lib/line-reader.mjs';
+import { whenLive } from './lib/house-prompt.mjs';
 import { skipCookieConsent } from './playwright-cookie-consent.mjs';
 import { setQuoteCount } from './playwright-quote-count.mjs';
 
@@ -98,6 +99,8 @@ async function walkQuote(browser, url, width, priced) {
     if (width < 1200) await page.waitForFunction(() => document.querySelector('#quote > [data-quote-presentation="homepage"]')?.getAttribute('data-d2') === 'journey');
     await page.evaluate(() => document.fonts.ready);
     await page.evaluate(installLineReader);
+    // Pressing and typing start here: once the page answers (lib/house-prompt.mjs).
+    await whenLive(page);
 
     step = 'choose a return';
     await page.locator('#quote button:visible', { hasText: /^Return/ }).first().click();
