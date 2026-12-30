@@ -621,7 +621,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
     townSlug: "bangor",
     airportCode: "BFS",
     title: "Bangor to Belfast International Airport Taxi",
-    h1: "Bangor to Belfast International Airport Taxi",
+    h1: "Bangor, Co. Down to Belfast International Airport Taxi",
     metaDescription:
       "Bangor to Belfast International Airport taxi. Fixed-price North Down transfer with flight monitoring and secure online booking.",
     intro:
@@ -672,7 +672,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
     townSlug: "bangor",
     airportCode: "BHD",
     title: "Bangor to Belfast City Airport Taxi",
-    h1: "Bangor to Belfast City Airport Taxi",
+    h1: "Bangor, Co. Down to Belfast City Airport Taxi",
     metaDescription:
       "Bangor to Belfast City Airport taxi. Fixed-price A2 private transfer with flight monitoring and online booking.",
     intro:
@@ -723,7 +723,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
     townSlug: "bangor",
     airportCode: "DUB",
     title: "Bangor to Dublin Airport Taxi",
-    h1: "Bangor to Dublin Airport Taxi",
+    h1: "Bangor, Co. Down to Dublin Airport Taxi",
     metaDescription:
       "Bangor to Dublin Airport taxi. Fixed-price North Down to Dublin transfer with flight monitoring, included tolls and online booking.",
     intro:

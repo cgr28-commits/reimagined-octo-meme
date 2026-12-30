@@ -66,6 +66,8 @@ const PLACE_NAMES = [
   "Belfast City Airport",
   "Belfast International",
   "Republic of Ireland",
+  "Newcastle, Co. Down",
+  "Bangor, Co. Down",
   "Northern Ireland",
   "Dublin Airport",
   "City of Derry",
@@ -73,7 +75,7 @@ const PLACE_NAMES = [
   "Dublin City",
   "M1 tolls",
 ] as const;
-const PLACE_NAME = new RegExp(`(?<=^|\\s)(?:${PLACE_NAMES.join("|")})[.,;:!?]*(?=\\s|$)`, "g");
+const PLACE_NAME = new RegExp(`(?<=^|\\s)(?:${PLACE_NAMES.join("|").replaceAll(".", "\\.")})[.,;:!?]*(?=\\s|$)`, "g");
 
 /** The place names in a page's own introduction, in reading order, each with its comma or full stop. */
 export function placeNameGroups(text: string): string[] {
@@ -109,6 +111,14 @@ export function headingNameTail(subject: string): { word: string; on: "all" | "p
  */
 export function headingOpensWithLongName(text: string, subject: string): boolean {
   return text.startsWith(subject) && headingNameTail(subject)?.on === "all" && text.slice(subject.length).trim().split(/\s+/).length > 1;
+}
+
+/**
+ * "Bangor, Co. Down". Opening a heading, such a name has a line to itself: "Bangor, Co. Down Airport" on one line
+ * would read as the name of an airport.
+ */
+export function namesCounty(name: string): boolean {
+  return /, Co\. [A-Z]/.test(name);
 }
 
 /**

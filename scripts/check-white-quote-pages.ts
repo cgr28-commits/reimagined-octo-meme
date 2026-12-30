@@ -16,7 +16,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { headingNameGroups, headingNameTail, headingOpensWithLongName, joinKeepParts, placeNameGroups, splitKeepGroups } from "../src/lib/keep-together";
+import { headingNameGroups, headingNameTail, headingOpensWithLongName, joinKeepParts, namesCounty, placeNameGroups, splitKeepGroups } from "../src/lib/keep-together";
 
 const root = path.join(__dirname, "..");
 const read = (file: string) => fs.readFileSync(path.join(root, file), "utf8");
@@ -119,6 +119,8 @@ console.log("\n=== 3. Place names ===");
   for (const short of ["Belfast City Airport", "Dublin Airport", "Armagh", "Northern Ireland"]) assert.equal(headingNameTail(short), null, `${short} stays green on one line`);
   assert.ok(headingOpensWithLongName("Belfast International Airport Taxi & Transfers", "Belfast International Airport"), "the airport's own page keeps the whole name on a line");
   assert.ok(!headingOpensWithLongName("Belfast International Airport Taxi", "Belfast International Airport"), "a route page never leaves Taxi alone");
+  assert.deepEqual(headingNameGroups("Newcastle, Co. Down to Dublin Airport Taxi"), ["Newcastle, Co. Down", "Dublin Airport"], "the county stays with its town");
+  assert.ok(namesCounty("Bangor, Co. Down") && !namesCounty("Bangor"), "a town with its county opens a heading on its own line");
   assert.deepEqual(placeNameGroups("Northern Irelanders and Belfast Cityside"), [], "whole words only");
   console.log("OK  marking place names never changes a word");
 }

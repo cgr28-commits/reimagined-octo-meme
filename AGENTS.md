@@ -104,6 +104,13 @@ dashboard switch "Always include Belfast airport access charges": if the owner t
 again and these passages need his review. The wider freeze and the 7 January review stay in place for every other
 proposal.
 
+**Newcastle and Bangor headings (owner, 30 Dec 2026):** a limited exception so customers do not take these towns for
+Newcastle in England or Bangor in Wales. The two town pages and their seven airport route pages say "Newcastle, Co. Down" or
+"Bangor, Co. Down" in the H1 (`src/lib/town-heading-names.ts`), and the Bangor town page's title gains "Co Down", as
+Newcastle's already has. Nothing else: no route page title, meta description, URL, canonical, link, breadcrumb, structured
+data or body text changes. Exact before/after wording and the live date are recorded in the pull request, so the change can
+be measured in Search Console. The wider freeze and the 7 January review stay in place for every other proposal.
+
 **Belfast ⇄ Dublin route pages (owner, 26 Dec 2026):** a limited exception for one release on the four Belfast ⇄ Dublin
 pages (`/transfers/belfast-to-dublin-airport/`, `/transfers/dublin-airport-to-belfast/`, `/transfers/belfast-to-dublin-city/`,
 `/transfers/dublin-to-belfast/`). Asked whether to lift the freeze for this one release and build the fixes as a draft pull
