@@ -28,6 +28,7 @@ import {
   SessionStoreUnavailableError,
   type SessionDb,
 } from "../workers/addresses/src/driver-portal-session";
+import { getDriverVehicleProfile, saveDriverVehicleProfile } from "../workers/addresses/src/driver-vehicle-store";
 import {
   handleDriverPortalExchangeRequest,
   handleDriverPortalSignOutRequest,
@@ -265,6 +266,11 @@ async function main() {
     const b = (await exchangeDriverPortalLink(store, link, opts()))!;
     const other = await createDriverPortalLink(store, { profileKey: "Other-Driver", driverName: "Other" });
     const c = (await exchangeDriverPortalLink(store, other, opts({ remember: true })))!;
+    for (const [profileKey, displayName] of [["test-driver", "Test Driver"], ["other-driver", "Other Driver"]]) {
+      await saveDriverVehicleProfile(store, { profileKey, displayName, email: `${profileKey}@example.test`, make: "Test", model: "Saloon", colour: "Grey", registration: "TST 123", updatedAt: clock.toISOString() } as never);
+    }
+    const profileBefore = JSON.stringify(await getDriverVehicleProfile(store, "test-driver"));
+    const kvBefore = new Map(kv);
     const env = { TRACKING_STORE: store, DRIVER_DB: db, OWNER_ACCESS_KEY: "owner-test-key", DRIVER_ACCESS_KEY: "driver-test-key" };
     const call = (headers: Record<string, string>, body: unknown) =>
       handleOwnerRevokeDriverAppSessionsRequest(
@@ -276,9 +282,16 @@ async function main() {
     assert.equal((await call({ "X-Driver-Key": "driver-test-key" }, { profileKey: "test-driver" })).status, 401, "driver key isn't owner");
     assert.equal((await call({ "X-Driver-Session": c.sessionToken }, { profileKey: "test-driver" })).status, 401, "a driver session isn't owner");
     assert.equal((await call({ "X-Owner-Key": "owner-test-key" }, {})).status, 400);
+    assert.equal((await call({ "X-Owner-Key": "owner-test-key" }, { profileKey: "no-such-driver" })).status, 404, "only a saved profile");
+    assert.equal((await call({ "X-Driver-Key": "driver-test-key" }, { profileKey: "no-such-driver" })).status, 401, "no profile probing without owner");
+    assert.ok(await readDriverPortalSession(store, a.sessionToken, opts()), "nothing ended by the refused calls");
     const ok = await call({ "X-Owner-Key": "owner-test-key" }, { profileKey: "Test-Driver" });
     assert.equal(ok.status, 200);
-    assert.ok(((await ok.json()) as { revoked: number }).revoked >= 2);
+    const okBody = (await ok.json()) as { revoked: number; displayName: string };
+    assert.ok(okBody.revoked >= 2);
+    assert.equal(okBody.displayName, "Test Driver");
+    assert.equal(JSON.stringify(await getDriverVehicleProfile(store, "test-driver")), profileBefore, "profile untouched");
+    for (const [k, v] of kvBefore) assert.equal(kv.get(k), v, `KV record ${k.split(":")[0]} untouched (jobs, links, profiles)`);
     assert.equal(await readDriverPortalSession(store, a.sessionToken, opts()), null);
     assert.equal(await readDriverPortalSession(store, b.sessionToken, opts()), null);
     assert.ok(await readDriverPortalSession(store, c.sessionToken, opts()), "other drivers untouched");
@@ -338,6 +351,14 @@ async function main() {
     const portal = readFileSync("src/app/driver-portal/DriverPortalClient.tsx", "utf8");
     assert.match(portal, /Remember me on this iPhone/);
     assert.match(portal, /const \[remember, setRemember\] = useState\(false\)/, "Driver Portal off by default");
+    // The owner control lives only in the owner dashboard; driver pages never import or show it.
+    const ownerScreen = readFileSync("src/components/owner-mobile/OwnerDriversScreen.tsx", "utf8");
+    assert.match(ownerScreen, /function MyJobsPhones/);
+    assert.match(ownerScreen, /data-revoke-confirm/, "explicit confirm step");
+    for (const driverFile of ["src/app/driver/DriverPageClient.tsx", "src/app/driver-portal/DriverPortalClient.tsx"]) {
+      const src = readFileSync(driverFile, "utf8");
+      assert.doesNotMatch(src, /revokeDriverAppSessions|revoke-profile|OwnerDriversScreen/, `${driverFile} has no owner revoke control`);
+    }
     const routes = readFileSync("workers/addresses/src/index.ts", "utf8");
     assert.match(routes, /\/driver\/portal\/sign-out/);
   }

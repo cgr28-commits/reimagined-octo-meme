@@ -1020,7 +1020,7 @@ export async function saveOwnerAccountProfile(
 
 export async function fetchDriverVehicleProfiles(
   accessKey: string,
-): Promise<Array<{ profileKey: string; displayName: string; complete?: boolean }>> {
+): Promise<Array<{ profileKey: string; displayName: string; complete?: boolean; saved?: boolean }>> {
   if (isDemoOwnerKey(accessKey)) {
     return getDemoOwnerVehicleProfiles();
   }
@@ -1039,9 +1039,27 @@ export async function fetchDriverVehicleProfiles(
 
   const payload = await parseJsonResponse<{
     ok: true;
-    profiles: Array<{ profileKey: string; displayName: string; complete?: boolean }>;
+    profiles: Array<{ profileKey: string; displayName: string; complete?: boolean; saved?: boolean }>;
   }>(response);
   return payload.profiles;
+}
+
+/**
+ * Owner only: signs out every phone that is signed in to My Jobs (the Driver App) for one saved
+ * driver profile, remembered or not. Only sessions end: jobs, profile and role are untouched.
+ */
+export async function revokeDriverAppSessions(
+  ownerKey: string,
+  profileKey: string,
+): Promise<{ revoked: number; displayName: string }> {
+  const response = await fetch(`${WORKER_BASE}/driver/portal/revoke-profile`, {
+    method: "POST",
+    headers: { Accept: "application/json", "Content-Type": "application/json", "X-Owner-Key": ownerKey.trim() },
+    body: JSON.stringify({ profileKey }),
+    cache: "no-store",
+  });
+  const payload = await parseJsonResponse<{ ok: true; revoked: number; displayName: string }>(response);
+  return { revoked: payload.revoked, displayName: payload.displayName };
 }
 
 export async function fetchDriverVehicle(

@@ -1,5 +1,6 @@
 import { corsHeaders } from "../shared/google-places";
 import { ownerAuthorized, type DriverAuthEnv } from "./driver-auth";
+import { getDriverVehicleProfile } from "./driver-vehicle-store";
 import {
   clearDriverPortalSessionCookie,
   exchangeDriverPortalLink,
@@ -120,7 +121,7 @@ export async function handleOwnerRevokeDriverAppSessionsRequest(
   if (!ownerAuthorized(request, env)) {
     return jsonResponse({ error: "Unauthorized" }, 401, origin);
   }
-  if (!env.DRIVER_DB) {
+  if (!env.DRIVER_DB || !env.TRACKING_STORE) {
     return jsonResponse({ error: "Driver sessions are not configured" }, 503, origin);
   }
   let body: { profileKey?: unknown } = {};
@@ -134,8 +135,14 @@ export async function handleOwnerRevokeDriverAppSessionsRequest(
     return jsonResponse({ error: "profileKey is required" }, 400, origin);
   }
   try {
-    const { revoked } = await revokeDriverAppSessionsForProfile(env.DRIVER_DB as SessionDb, profileKey);
-    return jsonResponse({ ok: true, revoked }, 200, origin);
+    // Only a saved driver profile can be chosen: an unknown or mistyped key is refused, not silently "0 ended".
+    const profile = await getDriverVehicleProfile(env.TRACKING_STORE, profileKey);
+    if (!profile) {
+      return jsonResponse({ error: "That driver profile wasn't found." }, 404, origin);
+    }
+    // Only sessions are ended: the driver's jobs, role and profile are not touched.
+    const { revoked } = await revokeDriverAppSessionsForProfile(env.DRIVER_DB as SessionDb, profile.profileKey);
+    return jsonResponse({ ok: true, revoked, profileKey: profile.profileKey, displayName: profile.displayName }, 200, origin);
   } catch {
     return jsonResponse({ ok: false, error: "Could not reach driver sessions. Please try again." }, 503, origin);
   }

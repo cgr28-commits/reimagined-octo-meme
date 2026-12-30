@@ -12,7 +12,11 @@
  *   - session database down: sign-in refused with a retry message and nothing stored; sign-out says
  *     "couldn't confirm", and "Try again" confirms once the database is back (server session really ended)
  *   - Driver Portal: sign-in link needs a tap, unticked by default, ticked keeps the session, sign-out confirmed
+ *   - owner control: choose a saved driver, explicit confirm, clear result; that driver's phone is signed
+ *     out on the server, another driver's isn't, and nothing else changes
  *   - privacy: no session token in any request URL, cookie or console message; links never stored
+ * Pages are styled with the site's own Tailwind build when it compiles here (screenshots at phone and
+ * desktop widths in test-results/driver-remember-<engine>/).
  *
  * Run: npx tsx scripts/check-driver-remember-browser.ts
  * Safari engine: DRIVER_REMEMBER_BROWSER=webkit npx tsx scripts/check-driver-remember-browser.ts
@@ -27,7 +31,13 @@ import { createRequire } from "node:module";
 import { DatabaseSync } from "node:sqlite";
 import type { AddressInfo } from "node:net";
 import { handleDriverAccountsRequest } from "../workers/addresses/src/driver-accounts";
-import { handleDriverPortalExchangeRequest, handleDriverPortalSignOutRequest } from "../workers/addresses/src/driver-portal-handlers";
+import {
+  handleDriverPortalExchangeRequest,
+  handleDriverPortalSignOutRequest,
+  handleOwnerRevokeDriverAppSessionsRequest,
+} from "../workers/addresses/src/driver-portal-handlers";
+import { handleDriverVehicleProfilesRequest } from "../workers/addresses/src/driver-vehicle-handlers";
+import { saveDriverVehicleProfile } from "../workers/addresses/src/driver-vehicle-store";
 import { createDriverPortalLink, readDriverPortalSession, type SessionDb } from "../workers/addresses/src/driver-portal-session";
 
 const root = process.cwd();
@@ -117,7 +127,7 @@ const deps = {
   now: () => new Date(),
   randomToken: (p: string) => `${p}fictional${++n}x${Math.random().toString(36).slice(2)}`,
 };
-const portalEnv = { TRACKING_STORE: kv, DRIVER_DB: db };
+const portalEnv = { TRACKING_STORE: kv, DRIVER_DB: db, OWNER_ACCESS_KEY: "fictional-owner", DRIVER_ACCESS_KEY: "fictional-company-driver-key" };
 const accountsEnv = { DRIVER_DB: db };
 
 // ---- Pages -----------------------------------------------------------------------------------------
@@ -139,11 +149,11 @@ const server = createServer(async (req, res) => {
   try {
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
     const p = url.pathname;
-    if (p === "/driver/" || p === "/driver-portal/") {
-      const entry = p === "/driver/" ? "app" : "portal";
+    if (p === "/driver/" || p === "/driver-portal/" || p === "/owner-preview/") {
+      const entry = p === "/driver/" ? "app" : p === "/owner-preview/" ? "owner" : "portal";
       res.writeHead(200, { "content-type": "text/html" });
       return res.end(
-        `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/static/${entry}.css"></head><body style="margin:0;background:#0B1F3A"><div id="root"></div><script type="module" src="/static/${entry}.js"></script></body></html>`,
+        `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/static/site.css"><link rel="stylesheet" href="/static/${entry}.css"></head><body style="margin:0;${entry === "app" ? "background:#0B1F3A" : ""}"><div id="root"></div><script type="module" src="/static/${entry}.js"></script></body></html>`,
       );
     }
     if (p.startsWith("/static/")) {
@@ -161,6 +171,8 @@ const server = createServer(async (req, res) => {
     const request = new Request(`http://127.0.0.1${req.url}`, { method: req.method, headers, body });
     if (p === "/driver/portal/exchange") return send(res, await handleDriverPortalExchangeRequest(request, portalEnv, null));
     if (p === "/driver/portal/sign-out") return send(res, await handleDriverPortalSignOutRequest(request, portalEnv, null));
+    if (p === "/driver/portal/revoke-profile") return send(res, await handleOwnerRevokeDriverAppSessionsRequest(request, portalEnv, null));
+    if (p === "/driver/vehicle/profiles") return send(res, await handleDriverVehicleProfilesRequest(request, portalEnv as never, null));
     if (p.startsWith("/driver/")) {
       // Jobs, status etc. are outside this check: an empty answer keeps the signed-in page quiet.
       res.writeHead(200, { "content-type": "application/json" });
@@ -184,7 +196,22 @@ async function main() {
   const entries: Record<string, string> = {
     app: `import { createRoot } from "react-dom/client";\nimport DriverPageClient from "@/app/driver/DriverPageClient";\ncreateRoot(document.getElementById("root")!).render(<DriverPageClient />);\n`,
     portal: `import { createRoot } from "react-dom/client";\nimport DriverPortalClient from "@/app/driver-portal/DriverPortalClient";\ncreateRoot(document.getElementById("root")!).render(<DriverPortalClient />);\n`,
+    owner: `import { createRoot } from "react-dom/client";\nimport styles from "@/components/owner-mobile/OwnerMobile.module.css";\nimport OwnerDriversScreen from "@/components/owner-mobile/OwnerDriversScreen";\ncreateRoot(document.getElementById("root")!).render(<div className={styles.app}><OwnerDriversScreen ownerKey="fictional-owner" onBack={() => {}} onToast={() => {}} /></div>);\n`,
   };
+  // The site's own Tailwind build, so screenshots look like the real pages (best effort: behaviour is
+  // checked either way).
+  let styled = false;
+  try {
+    const postcss = require("postcss") as typeof import("postcss");
+    const tailwind = require("@tailwindcss/postcss") as (opts?: Record<string, unknown>) => import("postcss").AcceptedPlugin;
+    const cssFile = join(root, "src/app/globals.css");
+    const out = await postcss([tailwind({ base: root })]).process(readFileSync(cssFile, "utf8"), { from: cssFile });
+    writeFileSync(join(outDir, "site.css"), out.css);
+    styled = true;
+  } catch (error) {
+    writeFileSync(join(outDir, "site.css"), "");
+    console.log(`note: site CSS not compiled here (${error instanceof Error ? error.message.split("\n")[0] : "unknown"}); pages are unstyled`);
+  }
   for (const [name, code] of Object.entries(entries)) writeFileSync(join(outDir, `${name}.tsx`), code);
   await esbuild!.build({
     entryPoints: Object.keys(entries).map((name) => join(outDir, `${name}.tsx`)),
@@ -333,7 +360,59 @@ async function main() {
     }
     console.log(`OK  [${ENGINE}] Driver Portal: tap to sign in, unticked by default, sign-out confirmed`);
 
-    // 5. Privacy across all of the above.
+    // 5. Owner control: choose a saved driver, confirm, clear result; only that driver's phones end.
+    {
+      for (const [profileKey, displayName] of [["fictional-driver", "Fictional Driver"], ["second-driver", "Second Driver"]]) {
+        await saveDriverVehicleProfile(kv, { profileKey, displayName, email: `${profileKey}@example.test`, make: "Test", model: "Saloon", colour: "Grey", registration: "TST 123", updatedAt: new Date().toISOString() } as never);
+      }
+      const { exchangeDriverPortalLink } = await import("../workers/addresses/src/driver-portal-session");
+      const lost = (await exchangeDriverPortalLink(kv, await createDriverPortalLink(kv, { profileKey: "fictional-driver", driverName: "Fictional" }), { db: db as unknown as SessionDb, remember: true }))!;
+      const other = (await exchangeDriverPortalLink(kv, await createDriverPortalLink(kv, { profileKey: "second-driver", driverName: "Second" }), { db: db as unknown as SessionDb, remember: true }))!;
+      const kvBefore = JSON.stringify([...kvMap.entries()].filter(([k]) => !k.includes("portal")).sort());
+      for (const width of [390, 1280]) {
+        const { context, page } = await newPage();
+        await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+        await page.goto(`${base}/owner-preview/`);
+        await page.locator("[data-my-jobs-phones]").click();
+        await page.locator('[data-revoke-profile="fictional-driver"]').waitFor({ timeout: 15000 });
+        assert.equal(await page.locator('[data-revoke-profile="driver"]').count(), 0, "roster names without a saved profile aren't offered");
+        assert.equal(await page.locator('[data-revoke-profile="owner"]').count(), 0, "the owner isn't offered");
+        await page.screenshot({ path: join(shotsDir, `5-owner-phones-${width}.png`), fullPage: true });
+        await page.locator('[data-revoke-profile="fictional-driver"]').click();
+        await page.locator("[data-revoke-confirm]").waitFor();
+        assert.ok(await serverSession(lost.sessionToken), "nothing ends before the confirm");
+        await page.screenshot({ path: join(shotsDir, `6-owner-confirm-${width}.png`), fullPage: true });
+        if (width === 390) {
+          await page.getByRole("button", { name: "Cancel" }).click();
+          await page.locator('[data-revoke-profile="fictional-driver"]').waitFor();
+          assert.ok(await serverSession(lost.sessionToken), "Cancel changes nothing");
+        } else {
+          await page.locator("[data-revoke-go]").click();
+          await page.locator("[data-revoke-result]").waitFor({ timeout: 15000 });
+          assert.match((await page.locator("[data-revoke-result]").textContent()) ?? "", /Signed out \d+ phone sessions? for Fictional Driver\. Their jobs are unchanged\./);
+          await page.screenshot({ path: join(shotsDir, `7-owner-result-${width}.png`), fullPage: true });
+        }
+        await context.close();
+      }
+      assert.equal(await serverSession(lost.sessionToken), null, "that driver's remembered phone is signed out");
+      assert.ok(await serverSession(other.sessionToken), "another driver's phone is untouched");
+      assert.equal(JSON.stringify([...kvMap.entries()].filter(([k]) => !k.includes("portal")).sort()), kvBefore, "jobs, profiles and links unchanged");
+    }
+    console.log(`OK  [${ENGINE}] owner control: choose driver, confirm (Cancel changes nothing), clear result, only that driver signed out`);
+
+    // 6. Phone and desktop screenshots of the driver sign-in screens.
+    for (const width of [390, 1280]) {
+      const { context, page } = await newPage();
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      const link = await createDriverPortalLink(kv, { profileKey: "fictional-driver", driverName: "Fictional" });
+      await page.goto(`${base}/driver/?access=${encodeURIComponent(link)}`);
+      await page.getByRole("checkbox", { name: /Remember me on this iPhone/ }).waitFor({ timeout: 30000 });
+      await page.getByRole("heading", { name: "Open My Jobs" }).scrollIntoViewIfNeeded();
+      await page.screenshot({ path: join(shotsDir, `8-app-sign-in-${width}.png`) });
+      await context.close();
+    }
+
+    // 7. Privacy across all of the above.
     {
       const afterLoad = requestUrls.filter((u) => !u.includes("/driver/?access=") && !u.includes("/driver-portal/#"));
       assert.ok(!afterLoad.some((u) => /dps_|dacc_|dpl_|dsig_/.test(u)), "no token in any request URL");
@@ -349,7 +428,7 @@ async function main() {
     server.close();
     rmSync(outDir, { recursive: true, force: true });
   }
-  console.log(`\ncheck-driver-remember-browser (${ENGINE}): all checks passed. Screenshots: ${shotsDir}`);
+  console.log(`\ncheck-driver-remember-browser (${ENGINE}): all checks passed${styled ? "" : " (unstyled)"}. Screenshots: ${shotsDir}`);
 }
 
 main().catch((error) => {
