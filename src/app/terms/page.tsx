@@ -5,6 +5,8 @@ import Header from "@/components/Header";
 import { BUSINESS_LEGAL } from "@/lib/business-legal";
 import { SITE } from "@/lib/data";
 import { TERMS_LAST_UPDATED, TERMS_SECTIONS } from "@/lib/terms";
+import { PROPOSED_TERMS_SECTIONS, showFlightDisruptionProposal } from "@/lib/flight-disruption-proposal";
+import { PROPOSED_FLIGHT_POLICY_VERSION, PROPOSED_EFFECTIVE_DATE, PROPOSAL_NOTICE } from "../../../shared/flight-disruption-proposal";
 
 export const metadata: Metadata = {
   title: `Terms & Conditions | ${SITE.name}`,
@@ -43,7 +45,12 @@ export default function TermsPage() {
               Terms &amp; Conditions
             </h1>
             <p className="mt-3 text-lg text-white/70">{SITE.name}</p>
-            <p className="mt-1 text-sm text-white/40">Last updated: {TERMS_LAST_UPDATED}</p>
+            <p className="mt-1 text-sm text-white/40">Last updated: {showFlightDisruptionProposal ? PROPOSED_FLIGHT_POLICY_VERSION : TERMS_LAST_UPDATED}</p>
+            {showFlightDisruptionProposal && <div role="note" className="mt-4 rounded-xl border border-amber-300/35 bg-amber-500/10 p-4 text-sm leading-relaxed text-white/85">
+              <p className="font-semibold">Legal review draft — not in force</p>
+              <p className="mt-2">Proposed effective date: {PROPOSED_EFFECTIVE_DATE}.</p>
+              <p className="mt-2">{PROPOSAL_NOTICE}</p>
+            </div>}
             <div className="mt-6 rounded-2xl border border-white/10 bg-white/[0.03] p-5 text-sm leading-relaxed text-white/65">
               <p className="font-semibold text-white">{BUSINESS_LEGAL.tradingName}</p>
               <p className="mt-2">{BUSINESS_LEGAL.operatorNote}</p>
@@ -66,7 +73,7 @@ export default function TermsPage() {
           </header>
 
           <div className="mt-12 space-y-10">
-            {TERMS_SECTIONS.map((section, index) => (
+            {(showFlightDisruptionProposal ? PROPOSED_TERMS_SECTIONS : TERMS_SECTIONS).map((section, index) => (
               <section
                 key={section.title}
                 id={"id" in section ? section.id : undefined}

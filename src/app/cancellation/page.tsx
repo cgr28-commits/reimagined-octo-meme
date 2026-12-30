@@ -5,6 +5,8 @@ import Header from "@/components/Header";
 import { BUSINESS_LEGAL } from "@/lib/business-legal";
 import { SITE } from "@/lib/data";
 import { CANCELLATION_POLICY_VERSION } from "../../../shared/refund-ops";
+import { PROPOSED_CANCELLATION_SECTIONS, showFlightDisruptionProposal } from "@/lib/flight-disruption-proposal";
+import { PROPOSED_FLIGHT_POLICY_VERSION, PROPOSED_EFFECTIVE_DATE, PROPOSAL_NOTICE, PROPOSED_FLIGHT_CHECKOUT_NOTICE } from "../../../shared/flight-disruption-proposal";
 import {
   CANCELLATION_POLICY_PAGE_INTRO,
   CANCELLATION_POLICY_SECTIONS,
@@ -47,10 +49,15 @@ export default function CancellationPolicyPage() {
               {CHECKOUT_CANCELLATION_HEADING}
             </h1>
             <p className="mt-3 text-lg text-white/70">{SITE.name}</p>
-            <p className="mt-1 text-sm text-white/40">Last updated: {CANCELLATION_POLICY_VERSION}</p>
+            <p className="mt-1 text-sm text-white/40">Last updated: {showFlightDisruptionProposal ? PROPOSED_FLIGHT_POLICY_VERSION : CANCELLATION_POLICY_VERSION}</p>
+            {showFlightDisruptionProposal && <div role="note" className="mt-4 rounded-xl border border-amber-300/35 bg-amber-500/10 p-4 text-sm leading-relaxed text-white/85">
+              <p className="font-semibold">Legal review draft — not in force</p>
+              <p className="mt-2">Proposed effective date: {PROPOSED_EFFECTIVE_DATE}.</p>
+              <p className="mt-2">{PROPOSAL_NOTICE}</p>
+            </div>}
             <div className="mt-6 rounded-2xl border border-amber-300/35 bg-amber-500/10 p-5 text-sm leading-relaxed text-white/85">
               <p className="font-semibold text-white">{CHECKOUT_CANCELLATION_HEADING}</p>
-              <p className="mt-2">{CHECKOUT_CANCELLATION_SUMMARY}</p>
+              <p className="mt-2">{showFlightDisruptionProposal ? PROPOSED_FLIGHT_CHECKOUT_NOTICE : CHECKOUT_CANCELLATION_SUMMARY}</p>
               <p className="mt-3 text-white/70">{CANCELLATION_POLICY_PAGE_INTRO}</p>
             </div>
             <p className="mt-4 text-sm leading-relaxed text-white/55">
@@ -67,7 +74,7 @@ export default function CancellationPolicyPage() {
           </header>
 
           <div className="mt-12 space-y-10">
-            {CANCELLATION_POLICY_SECTIONS.map((section) => (
+            {(showFlightDisruptionProposal ? PROPOSED_CANCELLATION_SECTIONS : CANCELLATION_POLICY_SECTIONS).map((section) => (
               <section
                 key={section.title}
                 className="rounded-2xl border border-white/10 bg-white/[0.03] p-6 sm:p-8"
