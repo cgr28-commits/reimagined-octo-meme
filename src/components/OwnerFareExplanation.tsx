@@ -262,7 +262,7 @@ export function OwnerFareExplanation({ ownerKey }: { ownerKey: string }) {
       <div className="space-y-2 rounded-lg border border-white/20 p-3">
         <p className="text-sm font-bold text-white">Belfast ⇄ Dublin: Irish meter illustration</p>
         <p className="text-xs text-white/65">
-          The same journeys at Republic of Ireland meter rates, in euro and smaller than the Northern Ireland figure, labelled as not a real cross-border fare. “If lower” (recommended) shows it only when your whole fare is below the lowest figure, converted to pounds. It is separate from the Northern Ireland illustration above: either, both or neither can be on. On WhatsApp, a longer quotation (most returns) has room for one of the two, and keeps the Northern Ireland one.
+          The same journeys at Republic of Ireland meter rates, in euro and smaller than the Northern Ireland figure, labelled as not a real cross-border fare. “If lower” (recommended) shows it only when your whole fare is below the lowest figure, converted to pounds. It is separate from the Northern Ireland illustration above: either, both or neither can be on. On WhatsApp, the longest quotations (such as Dublin Airport returns) have room for one of the two, and keep the Northern Ireland one.
         </p>
         <div role="radiogroup" aria-label="Irish meter illustration" className="flex gap-2">
           {([["off", "Off"], ["omit", "If lower"], ["show", "Always"]] as const).map(([mode, label]) => {

@@ -60,8 +60,8 @@ for it. A rate more than seven days old, or not believable, is not used. The ECB
 ## WhatsApp's 1,024 characters
 
 With both illustrations on, the limits of the two are said once under them, and the picture shows the Northern Ireland
-figure. If both don't fit with the addresses whole (most returns), the message is the one sent today, with the Northern Ireland
-figure only. It is never shortened and never becomes two messages because of the Irish figure.
+figure. If that doesn't fit with the addresses whole, both are given in fewer words. If that doesn't fit either (the longest, such as
+Dublin Airport returns), the message is the one sent today, with the Northern Ireland figure only. It is never shortened and never becomes two messages because of the Irish figure.
 
 ## Checks
 

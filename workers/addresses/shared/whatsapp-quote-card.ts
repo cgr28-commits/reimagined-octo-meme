@@ -21,7 +21,7 @@ import {
   type QuoteCardWeight,
 } from "./quote-card-render";
 import { quoteBenefitsForQuotedJourney, type QuotedJourneyFacts } from "./quote-benefits";
-import { fareComparisonLines, type FareComparisonCard, type QuoteCardFareComparison } from "./fare-comparison-card";
+import { fareComparisonLines, shortFareComparisonLines, type FareComparisonCard, type QuoteCardFareComparison } from "./fare-comparison-card";
 
 export const QUOTE_CARD_WIDTH = 1200;
 export const QUOTE_CARD_HEIGHT = 628;
@@ -439,10 +439,10 @@ function comparisonMessageBody(input: QuoteCardMessageInput, extra: QuoteCardFar
   const benefits = [...listed, ...(driver >= 0 ? [] : [`✓ Driver’s ${extra.driverDetails}`]), ...extra.points.map((point) => `✓ ${point}`)];
   const pickup = (input.journey.pickupAddress ?? "").trim() || facts.from;
   const dropoff = (input.journey.dropoffAddress ?? "").trim() || facts.to;
-  const build = (from: string, to: string, closing: boolean, comparison = extra.comparison) =>
+  const build = (from: string, to: string, closing: boolean, comparison = extra.comparison ? fareComparisonLines(extra.comparison, starred) : null) =>
     [
       [starred(`${facts.fareLabel} ${facts.returnJourney ? "fixed return fare" : "fixed fare"}`), extra.legs].filter(Boolean).join("\n"),
-      comparison ? fareComparisonLines(comparison, starred).join("\n") : "",
+      comparison ? comparison.join("\n") : "",
       [
         `From: ${from}`,
         `To: ${to}`,
@@ -457,11 +457,12 @@ function comparisonMessageBody(input: QuoteCardMessageInput, extra: QuoteCardFar
     ].filter(Boolean).join("\n\n");
   const fits = (body: string) => body.length <= QUOTE_CARD_BODY_MAX;
   if (extra.comparison?.also) {
-    // Both figures (#1427), when they fit with the addresses whole. When they don't, the message is the one the
+    // Both figures (#1427), in full or in fewer words, when they fit with the addresses whole. When they don't, the message is the one the
     // Northern Ireland figure has always had: the Irish one never shortens it or adds a second message.
-    const both = [build(pickup, dropoff, true), build(pickup, dropoff, false)].find(fits);
+    const { also, ...first } = extra.comparison;
+    const short = shortFareComparisonLines({ ...first, also }, starred);
+    const both = [build(pickup, dropoff, true), build(pickup, dropoff, false), ...(short ? [build(pickup, dropoff, false, short)] : [])].find(fits);
     if (both) return both;
-    const { also: _left, ...first } = extra.comparison;
     return comparisonMessageBody(input, { ...extra, comparison: first }, now);
   }
   return [build(pickup, dropoff, true), build(pickup, dropoff, false), build(trimmedAddress(pickup, 2), trimmedAddress(dropoff, 2), false), build(facts.from, facts.to, false)]

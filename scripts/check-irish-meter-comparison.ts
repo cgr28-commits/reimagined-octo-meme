@@ -319,6 +319,13 @@ async function main() {
     const [today, withIrish] = [await alike("off"), await alike("show")];
     assert.equal(withIrish.length, today.length, "never one message more");
     if (!/Irish/.test(withIrish[0]!)) assert.deepEqual(withIrish, today);
+    // A shorter return has room for both in fewer words, with every amount, rate and limit.
+    const brief = await channelEnv({ whatsapp: "on", dublin: "show", irish: "show" } as never, { liveHolidays: true });
+    await brief.TRACKING_STORE.put(EUR_GBP_RATE_KEY, JSON.stringify(RATE));
+    const short = await firstQuotation(brief, alex.whatsappId, { ...back, dropoffAddress: DUBLIN_CITY });
+    assert.equal(short.length, 1);
+    assert.match(short[0]!.body, /\n\nIllustrative metered fares, both journeys, 0–30 min waiting each way:\n\*NI £\d+–£\d+\* · [^\n]+\nIrish €\d+–€\d+ · [^\n]+\nWhole route, not a cross-border fare\. Excludes tolls and airport charges, and Irish booking and passenger fees\.\n\nFrom: /);
+    assert.ok(short[0]!.body.length <= 1024 && short[0]!.body.includes(DUBLIN_CITY) && !short[0]!.body.includes("shortened"));
     // An ordinary date: nothing with the quotation, and both figures if the customer says it is dear.
     const plain = await channelEnv({ whatsapp: "on", dublin: "show", irish: "show" } as never, { liveHolidays: true });
     await plain.TRACKING_STORE.put(EUR_GBP_RATE_KEY, JSON.stringify(RATE));

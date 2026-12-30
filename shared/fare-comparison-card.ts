@@ -61,3 +61,20 @@ export function fareComparisonLines(card: FareComparisonCard, bold: (text: strin
   const more = [...card.notes, ...card.also.notes].filter((note) => !/not a cross-border fare\.$|^Excludes /.test(note));
   return [...figureLines(card, bold), "", `${card.also.label}: ${card.also.range}`, card.also.basis, "", [BOTH_ILLUSTRATIONS_NOTE, ...more].join(" ")];
 }
+
+/**
+ * Both figures in fewer words, for a WhatsApp quotation that has no room for the lines above (most returns).
+ * Every amount, rate, the waiting and the limits are still there; what the two share is said once.
+ */
+export function shortFareComparisonLines(card: FareComparisonCard & { also: FareComparisonCard }, bold: (text: string) => string): string[] | null {
+  const parts = (one: FareComparisonCard) => /^(.+) · (.+ waiting(?: each way)?)$/.exec(one.basis);
+  const [ni, irish] = [parts(card), parts(card.also)];
+  if (!ni || !irish || ni[2] !== irish[2]) return null;
+  const more = [...card.notes, ...card.also.notes].filter((note) => !/not a cross-border fare\.$|^Excludes /.test(note));
+  return [
+    `Illustrative metered fares${/, both journeys$/.test(card.label) ? ", both journeys" : ""}, ${ni[2]}:`,
+    `${bold(`NI ${card.range}`)} · ${ni[1]}`,
+    `Irish ${card.also.range} · ${irish[1]}`,
+    ["Whole route, not a cross-border fare. Excludes tolls and airport charges, and Irish booking and passenger fees.", ...more].join(" "),
+  ];
+}
