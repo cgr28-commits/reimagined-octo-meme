@@ -103,6 +103,8 @@ export type WhatsAppQuoteCardResult = {
   renderMs?: number;
   uploadMs?: number;
   pictureBytes?: number;
+  /** The text carries the festive fare comparison (#1416), so no second message is needed for it. */
+  fareComparison?: boolean;
 };
 
 /** A refusal WhatsApp actually answered with. A network failure has no "HTTP" in front of it. */
@@ -126,19 +128,21 @@ export async function sendWhatsAppQuoteCard(
      * personal picture is above it; the picture, button and fallbacks are unchanged. Omitted: the
      * quotation's own wording.
      */
-    messageText?: (withPicture: boolean) => { body: string; footer: string; button: string };
+    messageText?: (withPicture: boolean) => { body: string; footer: string; button: string; fareComparison?: true };
   },
   fetchImpl: typeof fetch = fetch,
 ): Promise<WhatsAppQuoteCardResult> {
   const words = (withPicture: boolean) =>
     input.messageText ? input.messageText(withPicture) : buildQuoteCardMessageText(input, withPicture ? { withPicture: true } : {});
   const text = words(false);
-  const result: WhatsAppQuoteCardResult = { sent: false, header: "none", safeToFallBack: true, body: text.body };
+  const result: WhatsAppQuoteCardResult = { sent: false, header: "none", safeToFallBack: true, body: text.body, ...(text.fareComparison ? { fareComparison: true } : {}) };
 
   let header: { mediaId: string } | { staticBannerUrl: string } | null = null;
   if (input.picture !== false) try {
     const started = Date.now();
-    const png = await renderQuoteCardPng(buildQuoteCardFacts(input.journey, input.amountLabel, input.now));
+    // The picture shows the comparison only when the text carries it too.
+    const comparison = text.fareComparison ? input.fareComparison?.comparison ?? null : null;
+    const png = await renderQuoteCardPng({ ...buildQuoteCardFacts(input.journey, input.amountLabel, input.now), ...(comparison ? { comparison } : {}) });
     result.renderMs = Date.now() - started;
     result.pictureBytes = png.length;
     const uploadStarted = Date.now();

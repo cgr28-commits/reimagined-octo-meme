@@ -7,6 +7,7 @@
  */
 import { renderBrandedEmail, type RenderedBrandedEmail } from "./branded-email-template";
 import { BUSINESS_WEBSITE } from "./business-email";
+import type { FareComparisonEmailBox } from "./fare-comparison-card";
 import { firstNameFromCustomerName, formatSavedQuoteExpiryLabel, SAVED_QUOTE_ADD_SCHEDULE_COPY, type SavedQuoteRecord } from "./saved-quote";
 import { journeyScheduleLabel, offerCta, offerPrice, quoteDetails, savedQuoteOffer } from "./saved-quote-emails";
 
@@ -19,7 +20,7 @@ export function buildSavedQuoteInitialBrandedEmail(
     businessName?: string;
     now?: Date;
     /** The festive-date fare explanation (shared/fare-explanation.ts), under the Book now button. Omitted: the email is as before. */
-    fareExplanation?: { title: string; paragraphs: string[] } | null;
+    fareExplanation?: FareComparisonEmailBox | null;
   },
 ): RenderedBrandedEmail {
   const businessName = options?.businessName ?? "My Airport Taxi NI";
@@ -79,7 +80,7 @@ export function buildSavedQuoteInitialBrandedEmail(
     },
     note: `Your journey has not yet been booked. ${terms} ${ctaIntro}`,
     button: { label: cta.label, url: cta.url },
-    ...(offer.kind === "held" && options?.fareExplanation ? { sectionsAfterButton: [options.fareExplanation] } : {}),
+    ...(offer.kind === "held" && options?.fareExplanation ? { fareComparison: options.fareExplanation } : {}),
     ...(offer.kind === "held" ? { secondaryLink: { label: "View or change your quote (a changed journey is priced again)", url: offer.savedUrl } } : {}),
     showPaymentBadges: true,
   });

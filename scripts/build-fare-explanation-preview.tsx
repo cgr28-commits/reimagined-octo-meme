@@ -72,7 +72,7 @@ async function examples(): Promise<{ list: Example[]; email: string }> {
     await objection({ whatsapp: "on", whenAbove: "omit" }, alex.whatsappId, oneWay(alex.address, weekday, "09:30")));
 
   const festive = async (phone: string, draft: Parameters<typeof firstQuotation>[2]) => chat([{ from: "us", messages: await firstQuotation(await envFor({ whatsapp: "on" }), phone, draft) }]);
-  add("4-new-years-day-quotation", "First quotation for New Year's Day", "The usual quotation, unchanged, then one short note with its own Book now button. The Christmas and New Year meter rate applies, and the fare is not above it, so the figure is shown.",
+  add("4-new-years-day-quotation", "First quotation for New Year's Day", "One message (#1416): the price, the metered fare, the journey and what's included, with one Book now button. In WhatsApp the drawn picture carries both prices too.",
     await festive(taylor.whatsappId, oneWay(taylor.address, nextFestive("01-01"), "11:00")));
   add("5-christmas-eve-morning-quotation", "First quotation for Christmas Eve, 10am, a short journey", "The ordinary meter rate still applies in the morning and the fare is above it, so nothing is said about a meter.",
     await festive(alex.whatsappId, oneWay(alex.address, nextFestive("12-24"), "10:00")));

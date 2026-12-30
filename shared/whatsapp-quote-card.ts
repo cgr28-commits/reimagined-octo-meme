@@ -14,12 +14,14 @@ import {
   QuoteCardCanvas,
   ellipsizeQuoteCardText,
   measureQuoteCardText,
+  roundedRectContour,
   quoteCardColor,
   type QuoteCardColor,
   type QuoteCardContour,
   type QuoteCardWeight,
 } from "./quote-card-render";
 import { quoteBenefitsForQuotedJourney, type QuotedJourneyFacts } from "./quote-benefits";
+import { fareComparisonLines, type FareComparisonCard, type QuoteCardFareComparison } from "./fare-comparison-card";
 
 export const QUOTE_CARD_WIDTH = 1200;
 export const QUOTE_CARD_HEIGHT = 628;
@@ -32,6 +34,11 @@ const WHITE = quoteCardColor("#FFFFFF");
 const MUTED = quoteCardColor("#C9D4E2");
 /** A lighter navy hairline so the picture keeps an edge inside WhatsApp's dark-mode bubble. */
 const EDGE = quoteCardColor("#274B78");
+
+/** The two price tiles, as on the website and in the email. */
+const OUR_TILE = quoteCardColor("#EFF9F1");
+const METER_TILE = quoteCardColor("#F8FAFC");
+const DEEP_GREEN = quoteCardColor("#16703A");
 
 const PAD = 56;
 const BAND_TOP = 458;
@@ -68,6 +75,8 @@ export type QuoteCardFacts = {
   fareSizes?: { max: number; min: number };
   /** Booking picture cards only: further muted lines under the party (a flight, a driver). */
   extraLines?: string[];
+  /** Festive dates only (#1416): the metered fare beside the fixed one. Omitted: the picture is as before. */
+  comparison?: FareComparisonCard | null;
 };
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -179,7 +188,8 @@ export type QuoteCardTextItem = {
   maxWidth: number;
 };
 export type QuoteCardArrow = { x: number; y: number; length: number; size: number; double: boolean };
-export type QuoteCardLayout = { texts: QuoteCardTextItem[]; arrows: QuoteCardArrow[] };
+export type QuoteCardTile = { x: number; y: number; width: number; height: number; color: QuoteCardColor };
+export type QuoteCardLayout = { texts: QuoteCardTextItem[]; arrows: QuoteCardArrow[]; tiles?: QuoteCardTile[] };
 
 /** Largest size from `max` down to `min` at which the text fits; at `min` it is cut with an ellipsis. */
 function fit(text: string, weight: QuoteCardWeight, max: number, min: number, maxWidth: number, letterSpacing = 0): { text: string; size: number; width: number } {
@@ -191,8 +201,62 @@ function fit(text: string, weight: QuoteCardWeight, max: number, min: number, ma
   return { text: cut, size: min, width: measureQuoteCardText(cut, weight, min, letterSpacing) };
 }
 
+type PushText = (role: string, fitted: { text: string; size: number; width: number }, x: number, baseline: number, weight: QuoteCardWeight, color: QuoteCardColor, align: "left" | "right", maxWidth: number, letterSpacing?: number) => void;
+
+const COMPARISON_LOGO_WIDTH = 380;
+
+/**
+ * The picture with the comparison (#1416): the date and time beside the logo, the two prices as tiles, and
+ * under them the tariff, the waiting and what the figure is not. Same size and route band as the ordinary
+ * picture, because that shape is known to show whole in WhatsApp. Null when any of those words would have to
+ * be cut or drawn too small: the ordinary picture is then used, and the caption carries the comparison.
+ */
+function layoutComparisonCard(facts: QuoteCardFacts, card: FareComparisonCard): QuoteCardLayout | null {
+  const texts: QuoteCardTextItem[] = [];
+  const arrows: QuoteCardArrow[] = [];
+  const tiles: QuoteCardTile[] = [];
+  const right = QUOTE_CARD_WIDTH - PAD;
+  let whole = true;
+  const push = (role: string, text: string, max: number, min: number, x: number, baseline: number, weight: QuoteCardWeight, color: QuoteCardColor, align: "left" | "right", maxWidth: number) => {
+    const fitted = fit(text, weight, max, min, maxWidth);
+    if (fitted.text !== text || fitted.width > maxWidth) whole = false;
+    texts.push({ role, text: fitted.text, x, baseline, weight, size: fitted.size, color, align, letterSpacing: 0, width: fitted.width, maxWidth });
+  };
+
+  const whenMax = QUOTE_CARD_WIDTH - 2 * PAD - COMPARISON_LOGO_WIDTH - 40;
+  const [first, second] = facts.legs;
+  if (!first) return null; // a festive comparison always has a date
+  const when = second
+    ? [`Out ${first.dateLabel} ${first.timeLabel ?? ""}`.trim(), `Back ${second.dateLabel} ${second.timeLabel ?? ""}`.trim()]
+    : [first.dateLabel, quoteCardTimeLine(first) ?? ""];
+  push("when-0", when[0]!, 40, QUOTE_CARD_MIN_TEXT, right, 68, 600, WHITE, "right", whenMax);
+  if (when[1]) push("when-1", when[1], 40, QUOTE_CARD_MIN_TEXT, right, 116, 600, WHITE, "right", whenMax);
+
+  const top = 140;
+  const height = 162;
+  const inset = 28;
+  const gap = 20;
+  const left = { x: PAD, width: 392 };
+  const other = { x: PAD + left.width + gap, width: QUOTE_CARD_WIDTH - 2 * PAD - left.width - gap };
+  tiles.push({ x: left.x, y: top, width: left.width, height, color: OUR_TILE }, { x: other.x, y: top, width: other.width, height, color: METER_TILE });
+  push("fixed-label", facts.returnJourney ? "Fixed return fare" : "Your fixed fare", 40, QUOTE_CARD_MIN_TEXT, left.x + inset, top + 52, 600, NAVY, "left", left.width - 2 * inset);
+  push("fare", facts.fareLabel, 92, 56, left.x + inset, top + 136, 800, DEEP_GREEN, "left", left.width - 2 * inset);
+  push("meter-label", card.label.replace(/, both journeys$/, ""), 40, QUOTE_CARD_MIN_TEXT, other.x + inset, top + 52, 600, NAVY, "left", other.width - 2 * inset);
+  push("meter-range", card.range, 92, 56, other.x + inset, top + 136, 800, NAVY, "left", other.width - 2 * inset);
+
+  const under = [card.basis, ...card.notes.map((note) => note.replace(/\.$/, ""))];
+  if (under.length > 3) return null;
+  const start = under.length === 3 ? 348 : 366;
+  under.forEach((text, index) => push(`under-${index}`, text, 36, QUOTE_CARD_MIN_TEXT, PAD, start + index * 41, index ? 600 : 800, index ? MUTED : WHITE, "left", QUOTE_CARD_WIDTH - 2 * PAD));
+
+  layoutRouteBand(facts, texts, arrows);
+  return whole ? { texts, arrows, tiles } : null;
+}
+
 /** Where everything goes. Pure, so the fit of long names and big fares can be checked without drawing. */
 export function layoutQuoteCard(facts: QuoteCardFacts): QuoteCardLayout {
+  const compared = facts.comparison ? layoutComparisonCard(facts, facts.comparison) : null;
+  if (compared) return compared;
   const texts: QuoteCardTextItem[] = [];
   const arrows: QuoteCardArrow[] = [];
   const right = QUOTE_CARD_WIDTH - PAD;
@@ -241,7 +305,14 @@ export function layoutQuoteCard(facts: QuoteCardFacts): QuoteCardLayout {
     top += height;
   }
 
-  // Bottom band: the route, as large as it will go.
+  layoutRouteBand(facts, texts, arrows);
+  return { texts, arrows };
+}
+
+/** Bottom band: the route, as large as it will go. */
+function layoutRouteBand(facts: QuoteCardFacts, texts: QuoteCardTextItem[], arrows: QuoteCardArrow[]): void {
+  const push: PushText = (role, fitted, x, baseline, weight, color, align, maxWidth, letterSpacing = 0) =>
+    texts.push({ role, text: fitted.text, x, baseline, weight, size: fitted.size, color, align, letterSpacing, width: fitted.width, maxWidth });
   const bandMax = QUOTE_CARD_WIDTH - 2 * PAD;
   const arrowLength = (size: number) => Math.round(size * 1.05);
   const gap = (size: number) => Math.round(size * 0.42);
@@ -268,7 +339,6 @@ export function layoutQuoteCard(facts: QuoteCardFacts): QuoteCardLayout {
     arrows.push({ x: PAD, y: second - size * 0.36, length: arrowLength(size), size, double: facts.returnJourney });
     push("route-to", toLine, PAD + arrowLength(size) + gap(size), second, 800, NAVY, "left", toMax);
   }
-  return { texts, arrows };
 }
 
 function arrowContours(arrow: QuoteCardArrow): QuoteCardContour[] {
@@ -291,14 +361,15 @@ export function drawQuoteCard(facts: QuoteCardFacts): QuoteCardCanvas {
   canvas.fillRect(QUOTE_CARD_WIDTH - 4, 0, 4, BAND_TOP, EDGE);
   canvas.fillRect(0, BAND_TOP, QUOTE_CARD_WIDTH, QUOTE_CARD_HEIGHT - BAND_TOP, EMERALD);
 
-  const logoWidth = 470;
+  const layout = layoutQuoteCard(facts);
+  const logoWidth = layout.tiles ? COMPARISON_LOGO_WIDTH : 470;
   const scale = logoWidth / QUOTE_CARD_LOGO.width;
   for (const shape of QUOTE_CARD_LOGO.shapes) {
     const contours = shape.contours.map((contour) => contour.map((value, index) => (index % 2 === 0 ? PAD + value * scale : 40 + value * scale)));
     canvas.fill(contours, quoteCardColor(shape.fill), { evenOdd: true });
   }
 
-  const layout = layoutQuoteCard(facts);
+  for (const tile of layout.tiles ?? []) canvas.fill([roundedRectContour(tile.x, tile.y, tile.width, tile.height, 22)], tile.color);
   for (const item of layout.texts) {
     canvas.text(item.text, item.x, item.baseline, { weight: item.weight, size: item.size, color: item.color, align: item.align, letterSpacing: item.letterSpacing });
   }
@@ -328,7 +399,59 @@ export type QuoteCardMessageInput = {
   linkHours: number;
   /** Sentences today's quotation already sends in special cases: short notice, request only. */
   notes?: string[];
+  /** Festive dates only (#1416): the comparison, carried by this one message instead of a second one. */
+  fareComparison?: QuoteCardFareComparison | null;
 };
+
+/** "Thu 31 Dec 14:30", UK time: when the stored quotation ends. */
+export function quoteCardValidUntil(expiresAt: string | null | undefined): string | null {
+  const at = new Date(expiresAt ?? "");
+  if (!expiresAt || Number.isNaN(at.getTime())) return null;
+  const date = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London", year: "numeric", month: "2-digit", day: "2-digit" }).format(at);
+  const time = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(at);
+  return `${quoteCardDateLabel(date)} ${time}`;
+}
+
+/** The line under a Book now message: the stored expiry when it is known, or how long the link lasts. */
+export function quoteCardFooter(expiresAt: string | null | undefined, hours: number | null | undefined): string {
+  const until = quoteCardValidUntil(expiresAt);
+  const valid = until ? ` Valid until ${until}.` : hours != null && hours >= 1 ? ` Link valid for ${hours} hour${hours === 1 ? "" : "s"}.` : "";
+  return `Tap Book now to pay securely.${valid}`;
+}
+
+const starred = (text: string) => `*${text}*`;
+
+/**
+ * The quotation with the comparison in it: price first, then the metered fare, the journey and what's
+ * included, all as real text whether or not the picture shows it too. Null when it cannot fit whole.
+ */
+function comparisonMessageBody(input: QuoteCardMessageInput, extra: QuoteCardFareComparison, now: Date): string | null {
+  const facts = buildQuoteCardFacts(input.journey, input.amountLabel, now);
+  // "Pre-booked driver" and when their details come are one line.
+  const listed = quoteCardBenefitLines(quoteBenefitsForQuotedJourney(input.journey, now));
+  const driver = listed.indexOf("✓ Pre-booked driver");
+  if (driver >= 0) listed[driver] = `✓ Pre-booked driver – ${extra.driverDetails}`;
+  const benefits = [...listed, ...(driver >= 0 ? [] : [`✓ Driver’s ${extra.driverDetails}`]), ...extra.points.map((point) => `✓ ${point}`)];
+  const build = (pickup: string, dropoff: string, closing: boolean) =>
+    [
+      [starred(`${facts.fareLabel} ${facts.returnJourney ? "fixed return fare" : "fixed fare"}`), extra.legs].filter(Boolean).join("\n"),
+      extra.comparison ? fareComparisonLines(extra.comparison, starred).join("\n") : "",
+      [
+        `From: ${pickup}`,
+        `To: ${dropoff}`,
+        ...facts.legs.map((leg) => `${leg.heading ? `${leg.heading}: ` : ""}${[leg.dateLabel, quoteCardTimeLine(leg)].filter(Boolean).join(" · ")}`),
+        [facts.partyLabel, facts.vehicleLabel].filter(Boolean).join(" · "),
+      ].filter(Boolean).join("\n"),
+      ["*What's included*", ...benefits].join("\n"),
+      ...(input.notes ?? []).map((note) => note.trim()),
+      extra.note,
+      closing ? "Need to change anything? Simply reply to this message." : "",
+    ].filter(Boolean).join("\n\n");
+  const pickup = (input.journey.pickupAddress ?? "").trim() || facts.from;
+  const dropoff = (input.journey.dropoffAddress ?? "").trim() || facts.to;
+  return [build(pickup, dropoff, true), build(pickup, dropoff, false), build(trimmedAddress(pickup, 2), trimmedAddress(dropoff, 2), false), build(facts.from, facts.to, false)]
+    .find((body) => body.length <= QUOTE_CARD_BODY_MAX) ?? null;
+}
 
 function trimmedAddress(address: string | null | undefined, segments: number): string {
   const parts = (address ?? "").split(",").map((part) => part.trim()).filter(Boolean);
@@ -373,8 +496,12 @@ export function quoteCardBenefitLines(benefits: ReturnType<typeof quoteBenefitsF
  * are already in the picture, so the text keeps only the exact addresses and what's included (owner,
  * 20 Dec 2026: no duplication). Without the picture (banner fallback) the text carries everything.
  */
-export function buildQuoteCardMessageText(input: QuoteCardMessageInput, options: { withPicture?: boolean } = {}): { body: string; footer: string; button: string } {
+export function buildQuoteCardMessageText(input: QuoteCardMessageInput, options: { withPicture?: boolean } = {}): { body: string; footer: string; button: string; fareComparison?: true } {
   const now = input.now ?? new Date();
+  const compared = input.fareComparison ? comparisonMessageBody(input, input.fareComparison, now) : null;
+  if (compared) {
+    return { body: compared, footer: quoteCardFooter(input.fareComparison!.expiresAt, input.linkHours).slice(0, QUOTE_CARD_FOOTER_MAX), button: QUOTE_CARD_BUTTON_LABEL, fareComparison: true };
+  }
   const facts = buildQuoteCardFacts(input.journey, input.amountLabel, now);
   const benefits = quoteCardBenefitLines(quoteBenefitsForQuotedJourney(input.journey, now));
   const compact = options.withPicture === true;

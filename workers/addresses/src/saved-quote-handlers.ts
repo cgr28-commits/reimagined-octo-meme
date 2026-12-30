@@ -41,7 +41,8 @@ import {
   type QuickQuoteRecord,
 } from "../shared/quick-quote";
 import { createPricedQuickQuote } from "./quick-quote-handlers";
-import { buildFareExplanationEmailSection, explainQuickQuote, isFestiveQuotation } from "../shared/fare-explanation";
+import { buildFareExplanationEmailBox, explainQuickQuote, isFestiveQuotation } from "../shared/fare-explanation";
+import type { FareComparisonEmailBox } from "../shared/fare-comparison-card";
 import { fareExplanationFigures } from "../shared/fare-explanation-settings";
 import { readFareExplanationSettings } from "./fare-explanation";
 import { fareExplanationEligibility } from "./fare-explanation-eligibility";
@@ -652,7 +653,7 @@ export async function savedQuoteFareExplanation(
   env: SavedQuoteEnv,
   record: SavedQuoteRecord,
   now: Date,
-): Promise<{ title: string; paragraphs: string[] } | null> {
+): Promise<FareComparisonEmailBox | null> {
   try {
     const held = activeSavedQuoteHeldPrice(record, now);
     if (!held) return null;
@@ -672,7 +673,7 @@ export async function savedQuoteFareExplanation(
     const eligible = await fareExplanationEligibility(env, env.TRACKING_STORE!, quote, now);
     if (!eligible.ok) return null;
     const clarity = explainQuickQuote(quote, "festive_quotation", { basis: eligible.basis, ...fareExplanationFigures(settings), now });
-    return clarity ? buildFareExplanationEmailSection(clarity) : null;
+    return clarity ? buildFareExplanationEmailBox(clarity) : null;
   } catch (err) {
     console.warn("[saved-quote] fare explanation left out", err instanceof Error ? err.message : err);
     return null;

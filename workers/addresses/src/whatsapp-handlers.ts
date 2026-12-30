@@ -23,13 +23,14 @@
 import { sendWhatsAppQuoteCard, whatsAppQuoteCardEnabledFor } from "../shared/whatsapp-quote-card-send";
 import {
   buildFestiveQuotationNote,
+  buildQuoteCardFareComparison,
   buildPriceObjectionText,
   explainQuickQuote,
   isFestiveQuotation,
 } from "../shared/fare-explanation";
 import { fareExplanationAllowedOnWhatsApp, fareExplanationFigures, type FareExplanationFigures } from "../shared/fare-explanation-settings";
 import { readFareExplanationSettings } from "./fare-explanation";
-import { QUOTE_CARD_BUTTON_LABEL, buildQuoteCardInteractive, type QuoteCardMessageInput } from "../shared/whatsapp-quote-card";
+import { QUOTE_CARD_BUTTON_LABEL, buildQuoteCardInteractive, quoteCardFooter, quoteCardValidUntil, type QuoteCardMessageInput } from "../shared/whatsapp-quote-card";
 import { recordWhatsAppOptOutMessage } from "./tap-wifi-invite";
 import { recordCentreStatus, whatsAppAutomaticMessagesHeld } from "./whatsapp-centre-store";
 import { handleReviewWhatsAppReply, recordReviewWhatsAppStatus } from "./review-sequence";
@@ -1366,6 +1367,7 @@ async function handleInboundMessage(
             }),
             bookingUrl: offer.bookingUrl,
             linkHours: offer.linkHours,
+            expiresAt: offer.record.expiresAt,
           };
           conversation.fareExplainedFor = offer.quoteId;
         }
@@ -1542,7 +1544,10 @@ async function handleInboundMessage(
               body: buildFestiveQuotationNote(clarity),
               bookingUrl: priced.bookingUrl,
               linkHours: whatsAppQuoteLinkHours(conversation.draft),
+              expiresAt: priced.record.expiresAt,
             };
+            // #1416: the picture quotation carries the comparison itself, so there is no second message.
+            if (quoteCard) quoteCard.fareComparison = buildQuoteCardFareComparison(clarity, priced.record.expiresAt);
             conversation.fareExplainedFor = priced.record.id;
           }
         }
@@ -1618,13 +1623,14 @@ async function handleInboundMessage(
         from: "assistant",
         text: `${card.body}\n[${card.header === "picture" ? "Quotation picture" : "Banner"} | Button: Book now]`,
       });
-      await sendFestiveNote(true);
+      if (!card.fareComparison) await sendFestiveNote(true);
       return;
     }
     if (!card.safeToFallBack) {
       // No answer from WhatsApp: it may have arrived, so nothing else is sent.
       await appendWhatsAppChat(store, phone, { from: "assistant", text: card.body, failed: true });
-      await sendFestiveNote(false);
+      // The comparison was in that message, so it may have arrived with it: never sent again on its own.
+      if (!card.fareComparison) await sendFestiveNote(false);
       return;
     }
   }
@@ -1634,7 +1640,7 @@ async function handleInboundMessage(
 }
 
 /** A message whose action is booking the quotation. Without a link it is plain text. */
-type BookNowMessage = { body: string; bookingUrl?: string; linkHours?: number };
+type BookNowMessage = { body: string; bookingUrl?: string; linkHours?: number; /** When the stored quotation ends. */ expiresAt?: string | null };
 
 /** How to explain the fare to this customer, or null while the owner's WhatsApp switch does not cover them. */
 async function fareExplanationFor(env: WhatsAppEnv, store: KVNamespace, phone: string): Promise<FareExplanationFigures | null> {
@@ -1694,7 +1700,7 @@ async function explainQuotedFare(
   if (!clarity) return undefined;
   conversation.fareExplainedFor = id;
   const hoursLeft = record.expiresAt ? Math.floor((Date.parse(record.expiresAt) - Date.now()) / 3_600_000) : undefined;
-  return { body: buildPriceObjectionText(clarity), bookingUrl: conversation.lastQuoteUrl, linkHours: hoursLeft };
+  return { body: buildPriceObjectionText(clarity), bookingUrl: conversation.lastQuoteUrl, linkHours: hoursLeft, expiresAt: record.expiresAt };
 }
 
 /**
@@ -1712,14 +1718,15 @@ async function sendBookNowMessage(
   message: BookNowMessage,
 ): Promise<"accepted" | "unclear" | "refused"> {
   const hours = message.linkHours;
-  const valid = hours != null && hours >= 1 ? `${hours} hour${hours === 1 ? "" : "s"}` : null;
-  const link = message.bookingUrl ? `\n\nBook here${valid ? ` (link valid for ${valid})` : ""}:\n${message.bookingUrl}` : "";
+  const until = quoteCardValidUntil(message.expiresAt);
+  const valid = until ? `valid until ${until}` : hours != null && hours >= 1 ? `link valid for ${hours} hour${hours === 1 ? "" : "s"}` : null;
+  const link = message.bookingUrl ? `\n\nBook here${valid ? ` (${valid})` : ""}:\n${message.bookingUrl}` : "";
   const forms: Array<{ payload: Record<string, unknown>; record: string }> = [];
   if (message.bookingUrl && whatsAppQuoteCardEnabledFor(env, phone)) {
     forms.push({
       payload: buildQuoteCardInteractive({
         body: message.body,
-        footer: valid ? `Tap Book now to pay securely. Link valid for ${valid}.` : "Tap Book now to pay securely.",
+        footer: quoteCardFooter(message.expiresAt, hours),
         button: QUOTE_CARD_BUTTON_LABEL,
         url: message.bookingUrl,
       }),
