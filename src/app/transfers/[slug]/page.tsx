@@ -1,4 +1,7 @@
 import type { Metadata } from "next";
+// White page and navy quote card, as on the home page (#1391). Every rule starts from <main data-white-quote>.
+import "../../home-white-canvas.css";
+import "../../white-quote-pages.css";
 import { getLandingIdentity } from "@/lib/landing-identity";
 import Link from "@/components/PageLink";
 import { notFound, permanentRedirect } from "next/navigation";
@@ -16,13 +19,12 @@ import { LandingPageQuoteCta } from "@/components/LandingPageQuoteCta";
 import { LANDING_WHY_BOOK } from "@/lib/landing-why-book";
 import { firstSentence, LANDING_PAGE_MAIN_WITH_QUOTE_HERO_CLASS } from "@/lib/landing-page-layout";
 import { SITE } from "@/lib/data";
-import { HOMEPAGE_PHONE_HERO_PRELOAD } from "@/lib/homepage-hero-preload";
+import { AIRPORTS_FRAMED_PHOTO_PRELOAD } from "@/lib/homepage-hero-preload";
 import { DUBLIN_JOURNEY_LINKS } from "@/lib/dublin-journey-links";
 import {
   getTownHubByTownSlug,
   getTransferRoutePage,
   getTransferStaticSlugs,
-  isTwoWayTransferRoute,
   TOWN_HUB_PAGES,
   TRANSFER_ROUTE_PAGES,
 } from "@/lib/location-pages";
@@ -214,14 +216,14 @@ export default async function TransferRoutePage({ params }: Props) {
         <link
           rel="preload"
           as="image"
-          href={withBasePath(HOMEPAGE_PHONE_HERO_PRELOAD.href)}
-          type={HOMEPAGE_PHONE_HERO_PRELOAD.type}
-          media={HOMEPAGE_PHONE_HERO_PRELOAD.media}
+          href={withBasePath(AIRPORTS_FRAMED_PHOTO_PRELOAD.href)}
+          type={AIRPORTS_FRAMED_PHOTO_PRELOAD.type}
+          media={AIRPORTS_FRAMED_PHOTO_PRELOAD.media}
           fetchPriority="high"
         />
       ) : null}
       <Header />
-      <main className={LANDING_PAGE_MAIN_WITH_QUOTE_HERO_CLASS}>
+      <main className={LANDING_PAGE_MAIN_WITH_QUOTE_HERO_CLASS} data-white-quote="">
         {/* Quote tool first: the same quote hero as the homepage, with this route's heading. */}
         <HeroSlideshow
           heading={
@@ -231,10 +233,10 @@ export default async function TransferRoutePage({ params }: Props) {
                 fromAirportText={`${page.airport.name} to ${page.town.name} Taxi`}
                 highlight={identity?.headingHighlight?.toAirport ?? (page.h1.includes(page.airport.name) ? page.airport.name : page.airport.shortName)}
                 fromAirportHighlight={identity?.headingHighlight?.fromAirport ?? page.town.name}
-                twoWay={isTwoWayTransferRoute(page)}
+                twoWay
               />
             ) : (
-              <FromAirportText text={page.h1} highlight={identity?.headingHighlight?.fromAirport ?? page.town.name} />
+              <FromAirportText text={page.h1} highlight={identity?.headingHighlight?.fromAirport ?? page.town.name} twoWay />
             )
           }
           intro={quoteFirstLede ?? firstSentence(page.intro)}

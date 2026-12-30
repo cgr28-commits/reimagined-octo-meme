@@ -1,4 +1,7 @@
 import type { Metadata } from "next";
+// White page and navy quote card, as on the home page (#1391). Every rule starts from <main data-white-quote>.
+import "../home-white-canvas.css";
+import "../white-quote-pages.css";
 import Link from "next/link";
 import Footer from "@/components/Footer";
 import Header from "@/components/Header";
@@ -7,7 +10,7 @@ import HeroSlideshow from "@/components/HeroSlideshow";
 import DriverUpdatesShowcase from "@/components/DriverUpdatesShowcase";
 import { LANDING_PAGE_MAIN_WITH_QUOTE_HERO_CLASS } from "@/lib/landing-page-layout";
 import { HOMEPAGE_DESKTOP_HERO } from "@/lib/homepage-desktop-hero";
-import { HOMEPAGE_PHONE_HERO_PRELOAD } from "@/lib/homepage-hero-preload";
+import { AIRPORTS_FRAMED_PHOTO_PRELOAD } from "@/lib/homepage-hero-preload";
 import { withBasePath } from "@/lib/paths";
 import { AIRPORT_PAGES } from "@/lib/location-pages";
 import { getBreadcrumbJsonLd } from "@/lib/structured-data";
@@ -34,13 +37,13 @@ export default function AirportsIndexPage() {
       <link
         rel="preload"
         as="image"
-        href={withBasePath(HOMEPAGE_PHONE_HERO_PRELOAD.href)}
-        type={HOMEPAGE_PHONE_HERO_PRELOAD.type}
-        media={HOMEPAGE_PHONE_HERO_PRELOAD.media}
+        href={withBasePath(AIRPORTS_FRAMED_PHOTO_PRELOAD.href)}
+        type={AIRPORTS_FRAMED_PHOTO_PRELOAD.type}
+        media={AIRPORTS_FRAMED_PHOTO_PRELOAD.media}
         fetchPriority="high"
       />
       <Header />
-      <main className={LANDING_PAGE_MAIN_WITH_QUOTE_HERO_CLASS}>
+      <main className={LANDING_PAGE_MAIN_WITH_QUOTE_HERO_CLASS} data-white-quote="">
         {/* Quote tool first: the same quote hero as the homepage, with this page's heading. */}
         <HeroSlideshow
           heading="Airport transfers"

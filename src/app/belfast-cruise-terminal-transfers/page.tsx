@@ -1,4 +1,7 @@
 import type { Metadata } from "next";
+// White page and navy quote card, as on the home page (#1391). Every rule starts from <main data-white-quote>.
+import "../home-white-canvas.css";
+import "../white-quote-pages.css";
 import Link from "next/link";
 import Footer from "@/components/Footer";
 import Header from "@/components/Header";
@@ -66,7 +69,7 @@ export default function BelfastCruiseTerminalTransfersPage() {
         dangerouslySetInnerHTML={{ __html: JSON.stringify(faqLd) }}
       />
       <Header />
-      <main className={LANDING_PAGE_MAIN_WITH_QUOTE_HERO_CLASS}>
+      <main className={LANDING_PAGE_MAIN_WITH_QUOTE_HERO_CLASS} data-white-quote="">
         {/* Quote tool first: the same quote hero as the homepage, with this page's heading.
             Nothing is pre-filled — customers pick the cruise terminal or their own address. */}
         <HeroSlideshow

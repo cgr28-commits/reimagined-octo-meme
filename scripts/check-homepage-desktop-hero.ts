@@ -149,11 +149,11 @@ for (const { name } of PICTURES) {
   const hubHero = /<HeroSlideshow\b[^>]*\/>/.exec(hub)?.[0] ?? "";
   check(hubHero.includes("desktopRoomy") && hubHero.includes("heroBackground={HOMEPAGE_DESKTOP_HERO}") && hubHero.includes("heroBackgroundFrom={1200}"), "airport hub must show the shared phone/tablet photo and desktop-only responsive picture");
   check(hubHero.includes('heading="Airport transfers"') && hubHero.includes("airportQuickPicks"), "airport hub must keep its own heading and airport quick-picks");
-  check(hub.includes("HOMEPAGE_PHONE_HERO_PRELOAD.href") && hub.includes("HOMEPAGE_PHONE_HERO_PRELOAD.media"), "airport hub must preload the same phone image only on phones");
+  check(hub.includes("AIRPORTS_FRAMED_PHOTO_PRELOAD.href") && hub.includes("AIRPORTS_FRAMED_PHOTO_PRELOAD.media"), "airport hub must preload its framed phone picture only on phones");
   check(!hub.includes("THREE_AIRPORTS_HERO") && !hub.includes(homeName), "airport hub shows the three-airport picture: that is the home page's until the owner says otherwise");
   // The white home page (#1386) frames the smallest copy on phones and tablets: its stylesheet and its phone
   // preload name that one file, and section 5 holds them to it.
-  const others = walk(join(root, "src")).filter((file) => file !== "src/app/page.tsx" && file !== "src/app/airports/page.tsx" && file !== "src/lib/homepage-desktop-hero.ts" && file !== "src/lib/landing-identity.ts" && !WHITE_HOME_PAGE_FILES.includes(file));
+  const others = walk(join(root, "src")).filter((file) => file !== "src/app/page.tsx" && file !== "src/app/airports/page.tsx" && file !== "src/lib/homepage-desktop-hero.ts" && file !== "src/lib/landing-identity.ts" && file !== "src/app/white-quote-pages.css" && !WHITE_HOME_PAGE_FILES.includes(file));
   // Two uses in landing-identity.ts, one in each of those two pages' entries.
   const identity = code("src/lib/landing-identity.ts");
   check(identity.split("heroBackground: HOMEPAGE_DESKTOP_HERO").length === 3 && !identity.includes(baseName), "landing-identity.ts must give the two-airport picture to exactly two pages, by its shared name");
@@ -185,8 +185,13 @@ for (const { name } of PICTURES) {
 // 5. On desktop, only from the page's <picture>. Separate from the older phone and tablet picture.
 {
   for (const file of walk(join(root, "src")).filter((f) => f.endsWith(".css"))) {
-    // No stylesheet draws the two-airport picture at all: its pages get it from their <picture>.
-    check(!read(file).includes(baseName), `${file} draws the two-airport picture: it comes only from a page's <picture>`);
+    // On desktop the two-airport picture comes from its pages' <picture>. On phones and tablets those same pages
+    // frame its smallest copy (white quote pages, #1391), and no other stylesheet draws it.
+    const twoAirport = [...read(file).replace(/\/\*[\s\S]*?\*\//g, "").matchAll(new RegExp(`${baseName}[^"]*`, "g"))].map((match) => match[0]);
+    if (file === "src/app/white-quote-pages.css") {
+      check(twoAirport.length === 4 && twoAirport.every((name) => name.startsWith(`${baseName}-960.`)), `${file} must draw only the 960 copy of the two-airport picture (found ${twoAirport.join(", ")})`);
+      check(/\[data-page-photo="picture"\] \.homepage-hero-layout::before \{[^}]*desktop-belfast-dublin-airports-dusk-960/.test(read(file).replace(/\/\*[\s\S]*?\*\//g, "")), `${file} must draw it only for the pages whose own photograph it is`);
+    } else check(twoAirport.length === 0, `${file} draws the two-airport picture: only white-quote-pages.css may, for the pages that own it`);
     if (!WHITE_HOME_PAGE_FILES.includes(file)) check(!read(file).includes(homeName), `${file} draws the three-airport picture: only the white home page's stylesheet may, below the desktop layout`);
   }
   // The white home page's two files: the smallest copy of the home page's picture only, and never at desktop widths.

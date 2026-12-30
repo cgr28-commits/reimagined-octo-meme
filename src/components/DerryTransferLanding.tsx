@@ -1,4 +1,7 @@
 import Link from "next/link";
+// White page and navy quote card, as on the home page (#1391). Every rule starts from <main data-white-quote>.
+import "../app/home-white-canvas.css";
+import "../app/white-quote-pages.css";
 import Header from "@/components/Header";
 import Footer from "@/components/Footer";
 import LandingBreadcrumbs from "@/components/LandingBreadcrumbs";
@@ -26,7 +29,7 @@ export default function DerryTransferLanding() {
       {schemas.map((schema, index) => <script key={index} type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(schema) }} />)}
       <Header />
       <style>{`@media (max-width: 767px) { body:has(.derry-transfer-page) [data-sticky-quote-bar] { display: none; } }`}</style>
-      <main className={`${LANDING_PAGE_MAIN_WITH_QUOTE_HERO_CLASS} derry-transfer-page`}>
+      <main className={`${LANDING_PAGE_MAIN_WITH_QUOTE_HERO_CLASS} derry-transfer-page`} data-white-quote="">
         {/* Quote tool first: the same quote hero as the homepage, with this page's heading. */}
         {/* Google Ads "Derry to Belfast" landings open with ?from=derry: same page, heading the other way round. */}
         <HeroSlideshow

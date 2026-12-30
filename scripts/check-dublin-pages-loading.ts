@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { getLandingIdentity } from "../src/lib/landing-identity";
 import { isLightLoadingPath } from "../src/lib/light-loading-pages";
 import { HOMEPAGE_DESKTOP_HERO } from "../src/lib/homepage-desktop-hero";
-import { HOMEPAGE_PHONE_HERO_PRELOAD } from "../src/lib/homepage-hero-preload";
+import { AIRPORTS_FRAMED_PHOTO_PRELOAD } from "../src/lib/homepage-hero-preload";
 
 const root = join(__dirname, "..");
 const read = (path: string) => readFileSync(join(root, path), "utf8");
@@ -54,7 +54,7 @@ for (const slug of SLUGS) {
   assert.ok(sources.length > 0 && sources.every((tag) => tag.includes('media="(min-width: 1200px)"')), `${slug}: hero photo on desktops only`);
   const preloads = (html.match(/<link\b[^>]*rel="preload"[^>]*>/g) ?? []).filter((tag) => tag.includes("/images/hero/"));
   assert.equal(preloads.length, 1, `${slug}: one hero preload`);
-  assert.ok(preloads[0].includes(HOMEPAGE_PHONE_HERO_PRELOAD.href) && preloads[0].includes(HOMEPAGE_PHONE_HERO_PRELOAD.media));
+  assert.ok(preloads[0].includes(AIRPORTS_FRAMED_PHOTO_PRELOAD.href) && preloads[0].includes(AIRPORTS_FRAMED_PHOTO_PRELOAD.media));
   console.log(`OK  built page checked: ${slug}`);
 }
 console.log("Dublin pages loading checks passed.");

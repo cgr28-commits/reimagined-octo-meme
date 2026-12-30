@@ -45,7 +45,9 @@ function dateParts(date: string): { day: string; month: string; weekday: string;
     day: fmt({ day: "numeric" }),
     month: fmt({ month: "short" }),
     weekday: fmt({ weekday: "short" }),
-    full: fmt({ weekday: "long", day: "numeric", month: "long", year: "numeric" }),
+    // Put together here: browsers disagree on the comma ("Friday 5 February 2027" in Safari), and a date that differs
+    // from the built page makes Safari draw the page again as it opens.
+    full: `${fmt({ weekday: "long" })}, ${fmt({ day: "numeric", month: "long", year: "numeric" })}`,
   };
 }
 
