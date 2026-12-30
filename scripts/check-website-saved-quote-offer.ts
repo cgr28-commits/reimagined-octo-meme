@@ -507,10 +507,11 @@ async function main() {
   await check("another spelling, another time, another day: one offer for a journey, and one for a customer in 24 hours", async () => {
     const claims = (e: OfferEnv, id: string, more: object) => claimPromotionalOffer(e.DRIVER_DB, { id, source: "website", channel: "email", journeyKey: id, placeKey: null, contactHash: id, pickupDate: "2027-02-10", amounts: promotionalOfferAmounts(200, 191)!, expiresAt: new Date(Date.now() + 30 * MINUTE).toISOString(), ...more }, new Date());
     const at = { lat: 54.17012, lng: -6.33988 }, near = { lat: 54.17021, lng: -6.33979 };
-    const place = (label: string, p: { lat?: number; lng?: number }, date = "2027-02-10") => promotionalOfferPlaceKey({ pickup: { label, ...p }, dropoff: { label: DUB }, date }, "s");
+    const place = (label: string, p: { lat?: number; lng?: number }, date = "2027-02-10", time = "12:00") => promotionalOfferPlaceKey({ pickup: { label, ...p }, dropoff: { label: DUB }, date, time }, "s");
     const key = await place(taylor.address, at);
     assert.equal(await place("Example Close, Newry", near), key, "no postcode, same place");
     assert.notEqual(await place(taylor.address, at, "2027-02-11"), key);
+    assert.notEqual(await place(taylor.address, at, "2027-02-10", "12:30"), key);
     assert.equal(await place("Example Close, Newry", {}), null);
     const e = await offerEnv();
     assert.equal(await claims(e, "a", { placeKey: key }), "claimed");
@@ -521,6 +522,18 @@ async function main() {
     assert.equal(await claims(e, "d", { contactHash: "a" }), "contact_busy", "never two for one day");
     assert.equal(await claims(e, "f", { contactHash: "a", pickupDate: "2027-02-20" }), "claimed");
     clock.shift = was;
+  });
+
+  await check("two guests of one hotel, or two neighbours, are two customers; one customer changing the time or vehicle is not", async () => {
+    const e = await offerEnv(), t = trip();
+    assert.equal((await claim(e, t, { email: mail(alex) })).status, 200);
+    assert.equal((await claim(e, { ...t, time: "15:30" }, { email: mail(casey) })).status, 200, "another guest, another time");
+    assert.equal((await claim(e, { ...t, time: "16:00" }, { mobile: taylor.mobile })).status, 200, "and one who asks by WhatsApp");
+    for (const [again, to] of [[{ ...t, time: "17:00" }, { email: mail(alex) }], [{ ...t, time: "18:00", vehicle: "Estate" }, { email: mail(casey) }], [{ ...t, time: "19:00" }, { mobile: taylor.mobile }], [{ ...t, vehicle: "Estate" }, { mobile: alex.mobile }]] as const) {
+      const r = await claim(e, again, to);
+      assert.equal(r.body.code, "offer_used", JSON.stringify([again.time, to]));
+    }
+    assert.equal(rows(e).filter((r) => r.status !== "withdrawn").length, 3);
   });
 
   await check("WhatsApp only with its own approved message: until then email only, and the utility message never carries a discount", async () => {

@@ -124,18 +124,19 @@ function endKey(label: string): string {
   return (code ?? label).toLowerCase().replace(/[^a-z0-9]+/g, "");
 }
 /**
- * The same journey, whichever channel asked and however the address was written: both ends and the
- * day. Not the time, vehicle or passengers, so changing one of those never earns a second offer.
+ * The same journey, whichever channel asked and however the address was written: both ends, the day and
+ * the time. Not the vehicle or passengers. The time is in it so that two guests of one hotel, or two
+ * neighbours, are not taken for one customer; the same customer has one offer for a day at any time.
  */
-export function promotionalOfferJourneyKey(input: { pickup: string; dropoff: string; date: string }, secret: string): Promise<string> {
-  return sha256Hex(`offer-journey:${secret}:${endKey(input.pickup)}>${endKey(input.dropoff)}@${input.date.trim()}`);
+export function promotionalOfferJourneyKey(input: { pickup: string; dropoff: string; date: string; time: string }, secret: string): Promise<string> {
+  return sha256Hex(`offer-journey:${secret}:${endKey(input.pickup)}>${endKey(input.dropoff)}@${input.date.trim()} ${input.time.trim()}`);
 }
 type Position = { label: string; lat?: number | null; lng?: number | null };
 /** The same journey by position (to about 100 metres), for an address written without its postcode. Null when an end has none. */
-export async function promotionalOfferPlaceKey(input: { pickup: Position; dropoff: Position; date: string }, secret: string): Promise<string | null> {
+export async function promotionalOfferPlaceKey(input: { pickup: Position; dropoff: Position; date: string; time: string }, secret: string): Promise<string | null> {
   const at = (end: Position) => matchServedAirportCode(end.label) ?? (typeof end.lat === "number" && typeof end.lng === "number" ? `${end.lat.toFixed(3)},${end.lng.toFixed(3)}` : null);
   const from = at(input.pickup), to = at(input.dropoff);
-  return from && to ? sha256Hex(`offer-place:${secret}:${from}>${to}@${input.date.trim()}`) : null;
+  return from && to ? sha256Hex(`offer-place:${secret}:${from}>${to}@${input.date.trim()} ${input.time.trim()}`) : null;
 }
 export async function promotionalOfferContactHash(channel: "email" | "whatsapp", contact: string, secret: string): Promise<string> {
   const value = channel === "email" ? canonicalPromoEmail(contact) : whatsAppRecipient(contact);
@@ -238,11 +239,11 @@ export async function issueWebsiteOffer(
       db,
       {
         id: claimId, source: "website", channel: input.channel, contactHash, amounts, expiresAt,
-        journeyKey: await promotionalOfferJourneyKey({ pickup: full.journey.pickupAddress, dropoff: full.journey.dropoffAddress, date: full.journey.outboundDate }, secret),
+        journeyKey: await promotionalOfferJourneyKey({ pickup: full.journey.pickupAddress, dropoff: full.journey.dropoffAddress, date: full.journey.outboundDate, time: full.journey.outboundTime }, secret),
         placeKey: await promotionalOfferPlaceKey({
           pickup: { label: full.journey.pickupAddress, lat: journey.pickupLat, lng: journey.pickupLng },
           dropoff: { label: full.journey.dropoffAddress, lat: journey.dropoffLat, lng: journey.dropoffLng },
-          date: full.journey.outboundDate,
+          date: full.journey.outboundDate, time: full.journey.outboundTime,
         }, secret),
         pickupDate: full.journey.outboundDate.trim(),
       },
