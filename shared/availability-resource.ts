@@ -10,15 +10,15 @@ import { isPublicMinibusVehicle } from "./owner-pricing-config";
 
 export type AvailabilityResource = "owner" | "minibus" | "executive";
 
-export const MINIBUS_NOTICE_HEADING = "7-Seater availability confirmation required";
+export const MINIBUS_NOTICE_HEADING = "8-Seater availability confirmation required";
 
 export const MINIBUS_NOTICE_BODY =
-  "Bookings inside this period need confirmation before payment. We will email you a secure payment link if the 7-Seater is available. No payment is taken until then.";
+  "Bookings inside this period need confirmation before payment. We will email you a secure payment link if the 8-Seater is available. No payment is taken until then.";
 
-export const MINIBUS_NOTICE_CTA = "Request 7-Seater Availability";
+export const MINIBUS_NOTICE_CTA = "Request 8-Seater Availability";
 
 export const MINIBUS_RESOURCE_UNAVAILABLE_MESSAGE =
-  "The 7-Seater is not available at that time.";
+  "The 8-Seater is not available at that time.";
 
 export const EXECUTIVE_RESOURCE_UNAVAILABLE_MESSAGE =
   "Business Class is not available at that time.";

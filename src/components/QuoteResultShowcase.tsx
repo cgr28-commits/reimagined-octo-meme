@@ -8,7 +8,7 @@ import {
   MINIBUS_VEHICLE,
   vehicleShortLabel,
 } from "@/lib/vehicle-selection";
-import { EXECUTIVE_CUSTOMER_CAPACITY } from "../../shared/vehicle-display";
+import { EXECUTIVE_CUSTOMER_CAPACITY, MINIBUS_CUSTOMER_DESCRIPTION } from "../../shared/vehicle-display";
 import { VehicleQuoteArt, type VehicleArtId } from "@/components/vehicle-quote-art";
 import { warmVehicleQuoteArt } from "@/lib/vehicle-art-sources";
 import { QuoteLuggageIcon as QuoteSuitcaseIcon } from "@/components/quote-vehicle-line-icons";
@@ -185,7 +185,7 @@ const QuoteResultShowcase = forwardRef<HTMLDivElement, QuoteResultShowcaseProps>
     !isExecutive &&
     !isMinibus &&
     (vehicleType === ESTATE_VEHICLE || String(vehicleType).toLowerCase().includes("estate"));
-  const vehicleLabel = isEstate ? "Estate" : vehicleShortLabel(vehicleType);
+  const vehicleLabel = vehicleShortLabel(vehicleType);
   const art: VehicleArtId = isMinibus
     ? "minibus"
     : isEstate
@@ -200,8 +200,8 @@ const QuoteResultShowcase = forwardRef<HTMLDivElement, QuoteResultShowcaseProps>
       : isExecutive
         ? BUSINESS_CLASS_IMAGE
         : SALOON_IMAGE;
-  const capacityLine = isMinibus ? "Up to 7 passengers" : isExecutive ? EXECUTIVE_CUSTOMER_CAPACITY : "1–4 passengers";
-  const detailLine = isMinibus ? "Up to 7 passengers" : isExecutive
+  const capacityLine = isMinibus ? MINIBUS_CUSTOMER_DESCRIPTION : isExecutive ? EXECUTIVE_CUSTOMER_CAPACITY : "1–4 passengers";
+  const detailLine = isMinibus ? MINIBUS_CUSTOMER_DESCRIPTION : isExecutive
     ? `${EXECUTIVE_CUSTOMER_CAPACITY} · 2 suitcases`
     : isEstate
       ? <>Up to 4 passengers · 4 large suitcases + <span className="whitespace-nowrap">2 small bags</span></>
@@ -247,7 +247,7 @@ const QuoteResultShowcase = forwardRef<HTMLDivElement, QuoteResultShowcaseProps>
             src={vehicleImage}
             alt={
               isMinibus
-                ? "7 Seater Minibus airport transfer vehicle"
+                ? "8-Seater Minibus airport transfer vehicle"
                 : isEstate
                   ? "Estate airport transfer vehicle"
                   : isExecutive

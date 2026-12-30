@@ -209,14 +209,14 @@ console.log("=== The four vehicles follow the booking engine's own diaries ===")
   );
   assert.deepEqual(
     OWNER_AVAILABILITY_VEHICLES.map((vehicle) => `${vehicle.label}:${availabilityResourceForVehicle(vehicle.vehicleType)}`),
-    ["Saloon:owner", "Estate:owner", "7-Seater:minibus", "Business Class:executive"],
+    ["Saloon:owner", "Estate:owner", "8-Seater:minibus", "Business Class:executive"],
   );
   const nothingSet = status({});
   assert.deepEqual(
     nothingSet.vehicles.map((vehicle) => `${vehicle.key}:${vehicle.resource}`),
     ["saloon:owner", "estate:owner", "minibus:minibus", "executive:executive"],
   );
-  console.log("OK  Saloon and Estate on the owner's diary; 7-Seater and Business Class on their own");
+  console.log("OK  Saloon and Estate on the owner's diary; 8-Seater and Business Class on their own");
 }
 
 /* ------------------------------------------------------------------ 2. green */
@@ -245,7 +245,7 @@ console.log("\n=== A block on one vehicle is that vehicle's alone ===");
   assert.equal(overview.overall, "partial");
   assert.equal(overview.headline, OWNER_AVAILABILITY_PARTIAL_HEADLINE);
   assert.equal(overview.headline, "PARTIALLY AVAILABLE");
-  assert.equal(said(overview), "7-Seater unavailable until midnight tonight. Saloon, Estate and Business Class available.");
+  assert.equal(said(overview), "8-Seater unavailable until midnight tonight. Saloon, Estate and Business Class available.");
   assert.equal(
     rows(overview),
     "saloon=Available | estate=Available | minibus=Unavailable until midnight tonight | executive=Available",
@@ -261,14 +261,14 @@ console.log("\n=== A block on one vehicle is that vehicle's alone ===");
   assert.equal(
     resolveCurrentAvailabilityStatus({ rules: [], legacyPeriods: [sevenSeaterDay], now: NOW }).headline,
     "UNAVAILABLE UNTIL TOMORROW 00:00",
-    "the single status says 'unavailable' for a 7-Seater block when it is given one: the page no longer gives it one",
+    "the single status says 'unavailable' for a 8-Seater block when it is given one: the page no longer gives it one",
   );
-  console.log("OK  7-Seater day block: amber, 7-Seater named, Saloon, Estate and Business Class available");
+  console.log("OK  8-Seater day block: amber, 8-Seater named, Saloon, Estate and Business Class available");
 
   const executiveBlock = period("executive-block", `${TODAY}T09:00`, `${TODAY}T20:00`, { resource: "executive" });
   const executive = status({ periods: [executiveBlock] });
   assert.equal(executive.overall, "partial");
-  assert.equal(said(executive), "Business Class unavailable until 20:00. Saloon, Estate and 7-Seater available.");
+  assert.equal(said(executive), "Business Class unavailable until 20:00. Saloon, Estate and 8-Seater available.");
   assert.equal(
     rows(executive),
     "saloon=Available | estate=Available | minibus=Available | executive=Unavailable until 20:00",
@@ -278,8 +278,8 @@ console.log("\n=== A block on one vehicle is that vehicle's alone ===");
 
   const ownClosed = period("own-diary", `${TODAY}T09:00`, `${TODAY}T18:00`);
   const own = status({ periods: [ownClosed] });
-  assert.equal(own.overall, "partial", "the 7-Seater and Business Class are still open, so it is not red");
-  assert.equal(said(own), "Saloon and Estate unavailable until 18:00. 7-Seater and Business Class available.");
+  assert.equal(own.overall, "partial", "the 8-Seater and Business Class are still open, so it is not red");
+  assert.equal(said(own), "Saloon and Estate unavailable until 18:00. 8-Seater and Business Class available.");
   assert.equal(
     rows(own),
     "saloon=Unavailable until 18:00 | estate=Unavailable until 18:00 | minibus=Available | executive=Available",
@@ -295,7 +295,7 @@ console.log("\n=== A block on one vehicle is that vehicle's alone ===");
   );
   assert.ok(everyWednesday);
   const weekly = status({ rules: [everyWednesday] });
-  assert.equal(said(weekly), "Saloon and Estate unavailable until 17:00. 7-Seater and Business Class available.");
+  assert.equal(said(weekly), "Saloon and Estate unavailable until 17:00. 8-Seater and Business Class available.");
   assert.equal(status({ rules: [everyWednesday] }, at(TOMORROW, "10:48")).overall, "available", "Thursday is not a Wednesday");
   assert.equal(status({ rules: [everyWednesday] }, at(TODAY, "17:00")).overall, "available");
   console.log("OK  a weekly rule closes Saloon and Estate on its day only");
@@ -303,7 +303,7 @@ console.log("\n=== A block on one vehicle is that vehicle's alone ===");
   const both = status({ periods: [sevenSeaterDay, executiveBlock] });
   assert.equal(
     said(both),
-    "7-Seater unavailable until midnight tonight. Business Class unavailable until 20:00. Saloon and Estate available.",
+    "8-Seater unavailable until midnight tonight. Business Class unavailable until 20:00. Saloon and Estate available.",
   );
   console.log("OK  two single-vehicle blocks: each named with its own time");
 }
@@ -317,7 +317,7 @@ console.log("\n=== Quick blocks close his own diary (Saloon and Estate) ===");
     assert.ok(rule);
     const overview = status({ rules: [rule] });
     assert.equal(overview.overall, "partial");
-    assert.equal(said(overview), `Saloon and Estate unavailable until ${until}. 7-Seater and Business Class available.`);
+    assert.equal(said(overview), `Saloon and Estate unavailable until ${until}. 8-Seater and Business Class available.`);
     assert.equal(
       rows(overview),
       `saloon=Unavailable until ${until} | estate=Unavailable until ${until} | minibus=Available | executive=Available`,
@@ -356,14 +356,14 @@ console.log("\n=== Quick blocks close his own diary (Saloon and Estate) ===");
   assert.equal(during.overall, "partial", "Business Class is still open");
   assert.equal(
     said(during),
-    "Saloon, Estate and 7-Seater unavailable until midnight tonight. Business Class available.",
+    "Saloon, Estate and 8-Seater unavailable until midnight tonight. Business Class available.",
   );
   const lifted = status({ rules: clearActiveQuickBlocks([rest], NOW), periods: [sevenSeaterDay] });
   assert.equal(lifted.overall, "partial");
-  assert.equal(said(lifted), "7-Seater unavailable until midnight tonight. Saloon, Estate and Business Class available.");
-  assert.equal(lifted.ownerDiaryState, "available", "'Available now' did its job; what remains is the 7-Seater's own block");
+  assert.equal(said(lifted), "8-Seater unavailable until midnight tonight. Saloon, Estate and Business Class available.");
+  assert.equal(lifted.ownerDiaryState, "available", "'Available now' did its job; what remains is the 8-Seater's own block");
   assert.equal(lifted.vehicleOnlyRestriction, true);
-  console.log("OK  lifting his own block leaves the 7-Seater block shown as the 7-Seater's");
+  console.log("OK  lifting his own block leaves the 8-Seater block shown as the 8-Seater's");
 }
 
 /* ------------------------------------------------------------------ 5. request only */
@@ -373,7 +373,7 @@ console.log("\n=== Request only is shown for the vehicle it applies to ===");
   const requestRule = ownerRule("request-rule", `${TODAY}T09:00`, `${TODAY}T15:00`, "request_only");
   const byRule = status({ rules: [requestRule] });
   assert.equal(byRule.overall, "partial");
-  assert.equal(said(byRule), "Saloon and Estate request only until 15:00. 7-Seater and Business Class available.");
+  assert.equal(said(byRule), "Saloon and Estate request only until 15:00. 8-Seater and Business Class available.");
   assert.equal(
     rows(byRule),
     "saloon=Request only until 15:00 | estate=Request only until 15:00 | minibus=Available | executive=Available",
@@ -394,9 +394,9 @@ console.log("\n=== Request only is shown for the vehicle it applies to ===");
   const sevenSeaterRequest = period("seven-request", `${TODAY}T08:00`, `${TOMORROW}T08:00`, { mode: "request_only", resource: "minibus" });
   const seven = status({ periods: [sevenSeaterRequest] });
   assert.equal(seven.overall, "partial");
-  assert.equal(said(seven), "7-Seater request only until tomorrow 08:00. Saloon, Estate and Business Class available.");
+  assert.equal(said(seven), "8-Seater request only until tomorrow 08:00. Saloon, Estate and Business Class available.");
   assert.equal(row(seven, "minibus").state, "request_only");
-  console.log("OK  7-Seater request only");
+  console.log("OK  8-Seater request only");
 
   // Business Class has no request path through a block: the Worker refuses it in either kind of period.
   const executiveRequest = period("executive-request", `${TODAY}T08:00`, `${TODAY}T16:00`, { mode: "request_only", resource: "executive" });
@@ -410,7 +410,7 @@ console.log("\n=== Request only is shown for the vehicle it applies to ===");
   assert.equal(everywhere.overall, "partial");
   assert.equal(
     said(everywhere),
-    "Saloon and Estate request only until 15:00. 7-Seater request only until tomorrow 08:00. Business Class available.",
+    "Saloon and Estate request only until 15:00. 8-Seater request only until tomorrow 08:00. Business Class available.",
   );
   console.log("OK  request only is amber: not green, not red");
 }
@@ -447,7 +447,7 @@ console.log("\n=== Overlapping blocks ===");
   assert.equal(two.overall, "partial");
   assert.equal(
     said(two),
-    "Saloon and Estate unavailable until 18:00. 7-Seater unavailable until midnight tonight. Business Class available.",
+    "Saloon and Estate unavailable until 18:00. 8-Seater unavailable until midnight tonight. Business Class available.",
   );
   console.log("OK  blocks on different vehicles keep their own times");
 
@@ -465,7 +465,7 @@ console.log("\n=== Overlapping blocks ===");
   assert.equal(afterSix.overall, "partial");
   assert.equal(
     said(afterSix),
-    "7-Seater unavailable until midnight tonight. Business Class unavailable until 20:00. Saloon and Estate available.",
+    "8-Seater unavailable until midnight tonight. Business Class unavailable until 20:00. Saloon and Estate available.",
   );
   console.log("OK  red only when all four are blocked, until the first comes back");
 
@@ -484,7 +484,7 @@ console.log("\n=== Overlapping blocks ===");
   assert.equal(almost.overall, "partial");
   assert.equal(
     said(almost),
-    "Saloon and Estate unavailable until 18:00. 7-Seater request only until midnight tonight. Business Class unavailable until 20:00.",
+    "Saloon and Estate unavailable until 18:00. 8-Seater request only until midnight tonight. Business Class unavailable until 20:00.",
   );
   console.log("OK  a vehicle customers can still request keeps the status amber");
 }
@@ -554,7 +554,7 @@ console.log("\n=== Midnight ===");
   assert.equal(row(before, "minibus").statusText, "Unavailable until Fri 12 Feb 00:00");
   const after = status({ rules: [own], periods: [sevenTwoDays, executiveTwoDays] }, at(TOMORROW, "00:00"));
   assert.equal(after.overall, "partial");
-  assert.equal(said(after), "7-Seater and Business Class unavailable until midnight tonight. Saloon and Estate available.");
+  assert.equal(said(after), "8-Seater and Business Class unavailable until midnight tonight. Saloon and Estate available.");
   console.log("OK  red becomes amber at midnight, and 'Fri 12 Feb' becomes 'tomorrow'");
 }
 
@@ -620,32 +620,32 @@ console.log("\n=== On request and Not offered online ===");
 
   const clear = view(both, {});
   assert.equal(clear.overall, "available", "being sold on request is not a restriction");
-  assert.equal(said(clear), "All vehicles available. 7-Seater and Business Class on request.");
+  assert.equal(said(clear), "All vehicles available. 8-Seater and Business Class on request.");
   const sevenBlocked = view(both, { periods: [seven] });
-  assert.equal(said(sevenBlocked), "7-Seater unavailable until midnight tonight. Saloon and Estate available. Business Class available on request.");
+  assert.equal(said(sevenBlocked), "8-Seater unavailable until midnight tonight. Saloon and Estate available. Business Class available on request.");
   const ownBlocked = view(both, { rules: [own] });
   assert.equal(ownBlocked.overall, "partial", "a quick block or rule still closes Saloon and Estate only");
-  assert.equal(said(ownBlocked), "Saloon and Estate unavailable until 18:00. 7-Seater and Business Class available on request.");
+  assert.equal(said(ownBlocked), "Saloon and Estate unavailable until 18:00. 8-Seater and Business Class available on request.");
   assert.equal(said(view(sold({ on: true, request: false }, { on: true, request: false, miles: 50 }), { rules: [own] })),
-    "Saloon and Estate unavailable until 18:00. 7-Seater available. Business Class available, on request under 50 miles.");
+    "Saloon and Estate unavailable until 18:00. 8-Seater available. Business Class available, on request under 50 miles.");
   assert.equal(said(view(sold({ on: true, request: false }, { on: true, request: false, miles: 0 }), {})), "All vehicles available. Customers can book normally.");
 
   const noSeven = sold({ on: false, request: true }, { on: true, request: true, miles: 50 });
   const noSevenBlocked = view(noSeven, { periods: [seven] });
   assert.equal(noSevenBlocked.overall, "available", "a block on a vehicle nobody can pick changes nothing for customers");
   assert.equal(noSevenBlocked.vehicleOnlyRestriction, false);
-  assert.equal(said(noSevenBlocked), "All vehicles you offer online are available. Business Class on request. 7-Seater not offered online.");
+  assert.equal(said(noSevenBlocked), "All vehicles you offer online are available. Business Class on request. 8-Seater not offered online.");
   const neither = sold({ on: false, request: false }, { on: false, request: false, miles: 50 });
   const red = view(neither, { rules: [own] });
   assert.equal(red.overall, "unavailable", "red when every vehicle offered is blocked");
   assert.equal(red.headline, "UNAVAILABLE UNTIL 18:00");
-  assert.equal(said(red), "Customers cannot book any vehicle until 18:00. 7-Seater and Business Class not offered online.");
+  assert.equal(said(red), "Customers cannot book any vehicle until 18:00. 8-Seater and Business Class not offered online.");
   const notOfferedEndsFirst = view(noSeven, { rules: [own], periods: [period("early", `${TODAY}T00:00`, `${TODAY}T12:00`, { resource: "minibus" }), business] });
   assert.equal(notOfferedEndsFirst.headline, "UNAVAILABLE UNTIL 18:00", "a vehicle not offered never sets the time");
 
   const html = renderToStaticMarkup(React.createElement(OwnerVehicleAvailabilityRows, { overview: noSevenBlocked }));
   const text = html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
-  assert.equal(text, "Saloon Available Estate Available 7-Seater Not offered online Business Class On request Available");
+  assert.equal(text, "Saloon Available Estate Available 8-Seater Not offered online Business Class On request Available");
   assert.match(html, /data-vehicle="minibus" data-vehicle-state="not_offered"/);
 
   // The labels never change a vehicle's own status or time.
@@ -678,10 +678,10 @@ console.log("\n=== Nothing is claimed until it is loaded ===");
   const ownClosed = outage([closed], []);
   assert.equal(ownClosed.overall, "unconfirmed", "not PARTIALLY AVAILABLE");
   assert.equal(ownClosed.headline, "ONLINE STATUS NOT CONFIRMED");
-  assert.equal(said(ownClosed), `Saloon and Estate unavailable until 18:00. 7-Seater and Business Class not blocked. ${NOTE}`);
+  assert.equal(said(ownClosed), `Saloon and Estate unavailable until 18:00. 8-Seater and Business Class not blocked. ${NOTE}`);
   const allOpen = outage([], []);
   assert.equal(allOpen.overall, "unconfirmed", "not AVAILABLE NOW");
-  assert.equal(said(allOpen), `Saloon, Estate, 7-Seater and Business Class not blocked. ${NOTE}`);
+  assert.equal(said(allOpen), `Saloon, Estate, 8-Seater and Business Class not blocked. ${NOTE}`);
   for (const view of [ownClosed, allOpen]) {
     assert.doesNotMatch(`${view.headline} ${said(view)} ${view.vehicles.map((v) => v.statusText).join(" ")}`, /\bavailable\b|book normally/i);
   }
@@ -887,7 +887,7 @@ async function requestsDuringABlock() {
     { name: "saved blocks leaving gaps of 1, 4 and 7 minutes", asked: at(D, "01:00"), rules: [block(`${D}T01:00`, `${D}T12:00`)], periods: saved(["06:00", "07:41"], ["07:42", "08:13"], ["08:17", "10:02"], ["10:09", "12:00"]), expect: ["07:41-07:42", "08:13-08:17", "10:02-10:09"] },
     { name: "a saved block that ends one minute before the notice does", asked: at(D, "13:43"), rules: [block(`${D}T13:43`, `${D}T20:00`)], periods: saved(["14:00", "15:42"]), expect: ["15:42-15:43"] },
     { name: "saved request-only periods change nothing", asked: at(D, "13:43"), rules: [block(`${D}T13:43`, `${D}T20:00`)], periods: [period("ask", `${D}T15:00`, `${D}T15:20`, { mode: "request_only" })], expect: ["14:43-15:43"] },
-    { name: "a 7-Seater block changes nothing", asked: at(D, "13:43"), rules: [block(`${D}T13:43`, `${D}T20:00`)], periods: [period("seven", `${D}T00:00`, `${N}T00:00`, { resource: "minibus" })], expect: ["14:43-15:43"] },
+    { name: "a 8-Seater block changes nothing", asked: at(D, "13:43"), rules: [block(`${D}T13:43`, `${D}T20:00`)], periods: [period("seven", `${D}T00:00`, `${N}T00:00`, { resource: "minibus" })], expect: ["14:43-15:43"] },
     { name: "the clocks go forward", asked: at("2027-03-27", "23:40"), rules: [block("2027-03-27T23:00", "2027-03-28T09:17")], notice: 12 },
     { name: "the clocks go back", asked: at("2027-10-31", "00:10"), rules: [block("2027-10-30T23:00", "2027-10-31T09:17")], notice: 4 },
     { name: "request only, not a block", asked: at(D, "13:43"), rules: [ownerRule("ask", `${D}T13:00`, `${D}T20:00`, "request_only")], expect: [] },
@@ -1021,7 +1021,7 @@ async function agreementWithTheWebsite() {
   const window = [`${DAY}T09:00`, `${DAY}T13:00`] as const;
   const scenarios: Array<{ name: string; rules: SmartAvailabilityRule[]; periods: UnavailablePeriod[]; times: Array<[string, string]> }> = [
     {
-      name: "7-Seater blocked for the day",
+      name: "8-Seater blocked for the day",
       rules: [],
       periods: [period("s1", `${DAY}T00:00`, `${NEXT}T00:00`, { resource: "minibus" })],
       times: [[PREVIOUS, "18:00"], [DAY, "00:00"], [DAY, "11:00"], [DAY, "23:59"], [NEXT, "00:00"], [NEXT, "06:00"]],
@@ -1030,7 +1030,7 @@ async function agreementWithTheWebsite() {
     { name: "his own diary blocked by a rule", rules: [ownerRule("s3", ...window)], periods: [], times: [] },
     { name: "his own diary request only by a rule", rules: [ownerRule("s4", ...window, "request_only")], periods: [], times: [] },
     { name: "his own diary request only by a period", rules: [], periods: [period("s5", ...window, { mode: "request_only" })], times: [] },
-    { name: "7-Seater request only", rules: [], periods: [period("s6", ...window, { mode: "request_only", resource: "minibus" })], times: [] },
+    { name: "8-Seater request only", rules: [], periods: [period("s6", ...window, { mode: "request_only", resource: "minibus" })], times: [] },
     { name: "Business Class inside a request-only period", rules: [], periods: [period("s7", ...window, { mode: "request_only", resource: "executive" })], times: [] },
     { name: "his own diary blocked by a period", rules: [], periods: [period("s8", ...window)], times: [] },
     {
@@ -1046,7 +1046,7 @@ async function agreementWithTheWebsite() {
       times: [],
     },
     {
-      name: "a hard block inside a request-only window, with the 7-Seater blocked all day",
+      name: "a hard block inside a request-only window, with the 8-Seater blocked all day",
       rules: [ownerRule("s10-window", `${DAY}T08:00`, `${DAY}T14:00`, "request_only"), ownerRule("s10-hard", ...window)],
       periods: [period("s10-seven", `${DAY}T00:00`, `${NEXT}T00:00`, { resource: "minibus" })],
       times: [[DAY, "03:00"], [DAY, "08:00"], [DAY, "09:00"], [DAY, "11:00"], [DAY, "13:00"], [DAY, "13:30"], [DAY, "14:00"], [DAY, "20:00"]],
@@ -1093,7 +1093,7 @@ function thePage() {
     assert.equal((html.match(/<li /g) ?? []).length, 4, "four rows");
     assert.match(html, /aria-label="Availability by vehicle"/);
     const order = ["saloon", "estate", "minibus", "executive"].map((key) => html.indexOf(`data-vehicle="${key}"`));
-    assert.ok(order.every((index, i) => index >= 0 && (i === 0 || index > order[i - 1]!)), "Saloon, Estate, 7-Seater, Business Class, in that order");
+    assert.ok(order.every((index, i) => index >= 0 && (i === 0 || index > order[i - 1]!)), "Saloon, Estate, 8-Seater, Business Class, in that order");
     assert.match(html, /data-vehicle="saloon" data-vehicle-state="request_only"/);
     assert.match(html, /data-vehicle="estate" data-vehicle-state="request_only"/);
     assert.match(html, /data-vehicle="minibus" data-vehicle-state="unavailable"/);
@@ -1101,7 +1101,7 @@ function thePage() {
     const text = html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
     assert.equal(
       text,
-      "Saloon Request only until 15:00 Estate Request only until 15:00 7-Seater Unavailable until midnight tonight Business Class Available",
+      "Saloon Request only until 15:00 Estate Request only until 15:00 8-Seater Unavailable until midnight tonight Business Class Available",
     );
     console.log("OK  four rows, in order, each with its own status");
     const words = (node: OwnerAvailabilityOverview) => renderToStaticMarkup(React.createElement(OwnerAvailabilitySummary, { overview: node })).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
@@ -1112,12 +1112,12 @@ function thePage() {
     const lead = { noticeHours: 2, leadHours: 1 };
     assert.equal(
       drawn([day], [noon], lead),
-      "🟠 PARTIALLY AVAILABLE Saloon Instant bookings blocked until midnight tonight Estate Instant bookings blocked until midnight tonight 7-Seater Not offered online Business Class On request under 50 miles Available " +
+      "🟠 PARTIALLY AVAILABLE Saloon Instant bookings blocked until midnight tonight Estate Instant bookings blocked until midnight tonight 8-Seater Not offered online Business Class On request under 50 miles Available " +
         "🟡 Exceptions requiring your approval Saloon and Estate pickups 11:48–12:00 — Journey must finish by 12:00. 12:30–12:48 — Approval required.",
     );
     // Hidden entirely when there are none, and nothing above the rows repeats them.
     for (const text of [drawn([day], [noon], null), drawn([], [], lead), drawn([], [noon], lead)]) assert.doesNotMatch(text, /Exceptions|approval|Instant bookings/i);
-    assert.equal(drawn([], [], lead), "🟢 AVAILABLE NOW Saloon Available Estate Available 7-Seater Not offered online Business Class On request under 50 miles Available");
+    assert.equal(drawn([], [], lead), "🟢 AVAILABLE NOW Saloon Available Estate Available 8-Seater Not offered online Business Class On request under 50 miles Available");
     assert.match(words(resolveOwnerAvailabilityView({ rules: null, periods: null, selling: null, settled: true, now: NOW })), /^⚪ STATUS NOT LOADED Your availability could not be loaded/);
     console.log("OK  the exceptions section: shown with its lines, or not there at all");
   }

@@ -101,7 +101,7 @@ function sampleBooking(overrides: Partial<PaidBookingDetails> = {}): PaidBooking
     passengers: 7,
     suitcases: 5,
     suitcasesExact: false,
-    vehicle: "7 Seater Minibus",
+    vehicle: "8-Seater Minibus",
     ...overrides,
   };
 }
@@ -157,10 +157,11 @@ async function main() {
     assert.equal(isValidPublicSuitcaseCount(5, false), false);
   });
 
-  check("3. Minibus ON: passenger selector = 1–7", () => {
-    assert.deepEqual(publicPassengerOptions(true), [1, 2, 3, 4, 5, 6, 7]);
-    assert.equal(publicMaxPassengers(true), 7);
-    assert.equal(isValidPublicPassengerCount(7, true), true);
+  check("3. Minibus ON: passenger selector = 1–8", () => {
+    assert.deepEqual(publicPassengerOptions(true), [1, 2, 3, 4, 5, 6, 7, 8]);
+    assert.equal(publicMaxPassengers(true), 8);
+    assert.equal(isValidPublicPassengerCount(8, true), true);
+    assert.equal(isValidPublicPassengerCount(9, true), false);
   });
 
   check("4. Minibus ON: luggage selector = 0, 1, 2, 3, 4, 5+", () => {
@@ -190,7 +191,7 @@ async function main() {
     assert.equal(rejected7.ok, false);
   });
 
-  check("6. Selecting 5+ requires 7 Seater Minibus", () => {
+  check("6. Selecting 5+ requires 8-Seater Minibus", () => {
     assert.equal(selectVehicleForParty(1, 5), MINIBUS_VEHICLE);
     assert.equal(selectVehicleForParty(4, 5), MINIBUS_VEHICLE);
     assert.equal(selectVehicleForParty(7, 5), MINIBUS_VEHICLE);
@@ -234,7 +235,7 @@ async function main() {
     assert.equal(needsLuggageCapacityConfirmation(6, 5, { suitcasesExact: false }), false);
   });
 
-  check("8. 4 passengers + 5+ bags books a 7 Seater without confirmation", () => {
+  check("8. 4 passengers + 5+ bags books a 8-Seater without confirmation", () => {
     assert.equal(needsLuggageCapacityConfirmation(4, 5, { suitcasesExact: false }), false);
     const quoted = calculateAuthoritativeWebsiteQuote(
       quoteInput({ passengers: 4, suitcases: 5, pricing: onPricing }),
@@ -479,7 +480,7 @@ async function main() {
     );
   });
 
-  await checkAsync("Inside the 7 Seater notice window, 5+ bags still requests confirmation for notice only", async () => {
+  await checkAsync("Inside the 8-Seater notice window, 5+ bags still requests confirmation for notice only", async () => {
     const store = memoryKv({ "booking:settings": { unavailablePeriods: [] } });
     const now = pickupOffsetNow("2026-06-15", "14:00", 12);
     const booking = sampleBooking({

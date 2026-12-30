@@ -156,10 +156,10 @@ async function main() {
     const text = FAQS.map((f) => `${f.question} ${f.answer}`).join("\n");
     assert.match(text, /How many passengers can I book for\?/i);
     assert.match(text, /up to 4 passengers/i);
-    assert.match(text, /7 Seater Minibus/i);
+    assert.match(text, /8-Seater Minibus/i);
     assert.equal(/5–7 passengers|tailored minibus quote/i.test(text), false);
     assert.match(text, /more than 24 hours/i);
-    assert.equal(/5\+|5 or more|5–8|up to 8|larger groups can still|8 passengers|8\+/i.test(text), false);
+    assert.equal(/5\+|5 or more|5–8|up to 7|larger groups can still|8\+/i.test(text), false);
   });
 
   await check("Terms cover airports, long-distance, out-of-area, GBP, tolls, 24h cancel", () => {
@@ -198,7 +198,7 @@ async function main() {
     assert.equal(/5–8 passengers|larger groups can still/i.test(text), false);
   });
 
-  await check("Terms luggage clause does not imply 8-passenger bookings", () => {
+  await check("Terms luggage clause: eight only in the minibus, when offered", () => {
     const luggage = TERMS_SECTIONS.find((section) => section.title === "Luggage") as {
       content?: readonly string[];
       list?: readonly string[];
@@ -207,7 +207,7 @@ async function main() {
     assert.ok(luggage);
     const text = [...(luggage.content ?? []), ...(luggage.list ?? []), luggage.footer ?? ""].join(" ");
     assert.match(text, /Luggage capacity depends on passenger numbers/i);
-    assert.doesNotMatch(text, /8 passengers|8 large suitcases|5–8|up to 8|partner minibus|5–7/i);
+    assert.doesNotMatch(text.replace("8-Seater Minibus is booked for up to 8 when it is offered", ""), /8 passengers|8 large suitcases|5–8|up to 8|partner minibus|5–7/i);
     assert.match(text, /up to 4 passengers/i);
   });
 

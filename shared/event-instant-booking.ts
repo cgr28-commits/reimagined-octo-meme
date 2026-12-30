@@ -117,7 +117,7 @@ export type InstantBookingDetails = {
 export function sevenSeaterFullMessage(date: string): string {
   const [, m, d] = date.split("-").map(Number);
   const month = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"][(m ?? 1) - 1];
-  return `7-Seater: No availability left for ${d} ${month}`;
+  return `8-Seater: No availability left for ${d} ${month}`;
 }
 
 export type TakenInterval = { startMs: number; endMs: number };

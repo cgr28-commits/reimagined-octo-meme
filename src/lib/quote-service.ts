@@ -15,6 +15,7 @@ import {
 import type { VehicleType } from "./data";
 import {
   INSTANT_QUOTE_MAX_PASSENGERS,
+  MINIBUS_MAX_PASSENGERS,
   OWNER_QUICK_QUOTE_MAX_PASSENGERS,
   OWNER_QUICK_QUOTE_MAX_SUITCASES,
   publicPassengerLimitMessage,
@@ -60,7 +61,7 @@ export type QuoteServiceInput = {
   /**
    * Override passenger ceiling (default = instant quote band of 4).
    * Owner/Driver Quick Quote Minibus may pass up to
-   * OWNER_QUICK_QUOTE_MAX_PASSENGERS (7). Public Live Quote must keep the default.
+   * OWNER_QUICK_QUOTE_MAX_PASSENGERS (8). Public Live Quote must keep the default.
    */
   maxPassengers?: number;
   /**
@@ -185,8 +186,8 @@ export function calculateAuthoritativeWebsiteQuote(
     };
   }
 
-  // Public default is 4. Public 7 Seater ON raises the ceiling to 7.
-  // Owner Quick Quote may raise the ceiling up to 7 even when public Minibus is OFF.
+  // Public default is 4. Public 7 Seater ON raises the ceiling to 8.
+  // Owner Quick Quote may raise the ceiling up to 8 even when public Minibus is OFF.
   const publicMinibusEnabled = input.pricing?.minibus.publicEnabled === true;
   const publicExecutiveEnabled = input.pricing
     ? ownerPricingEngineOptions(input.pricing).publicExecutiveEnabled !== false
@@ -294,11 +295,11 @@ export function calculateAuthoritativeWebsiteQuote(
       message: PUBLIC_MINIBUS_UNAVAILABLE_MESSAGE,
     };
   }
-  if (isPublicMinibusVehicle(vehicleType) && passengers > 7) {
+  if (isPublicMinibusVehicle(vehicleType) && passengers > MINIBUS_MAX_PASSENGERS) {
     return {
       ok: false,
       reason: "passenger_limit",
-      message: "We can only quote for up to 7 passengers in a 7 Seater Minibus.",
+      message: "We can only quote for up to 8 passengers in an 8-Seater Minibus.",
     };
   }
   const schedule = {

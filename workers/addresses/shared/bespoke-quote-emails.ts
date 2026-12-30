@@ -163,7 +163,7 @@ export function buildBespokeRequestAcknowledgementEmail(record: BespokeQuoteReco
   const subject = `We've received your ${kind} request — ${record.reference}`;
   const lines = journeyLines(record);
   const groupNote = record.journey.groupVehicleRequested
-    ? "Group and 7-seater vehicles are subject to vehicle and driver availability."
+    ? "Group and 8-seater vehicles are subject to vehicle and driver availability."
     : "";
   const text = [
     `Hi ${firstName(record.customer.name)},`,
@@ -249,7 +249,7 @@ export function buildBespokeQuotationEmail(record: BespokeQuoteRecord, quoteUrl:
     "",
     `This quotation is valid until ${expires}.`,
     "Your booking is only confirmed once payment has been completed and we have confirmed it.",
-    ...(record.journey.groupVehicleRequested ? ["Group and 7-seater vehicles remain subject to availability until confirmed."] : []),
+    ...(record.journey.groupVehicleRequested ? ["Group and 8-seater vehicles remain subject to availability until confirmed."] : []),
     "",
     ...linesText(lines),
     "",

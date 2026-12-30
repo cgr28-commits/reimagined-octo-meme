@@ -93,7 +93,7 @@ async function main() {
       const text = buildQuoteCardMessageText(input);
       assert.deepEqual(buildQuoteCardMessageText(input, { withPicture: true }), text, "the picture is never the only place a figure is given");
       assert.equal(text.fareComparison, true);
-      for (const words of [`*£283 fixed ${journey === back ? "return " : ""}fare*`, `${comparison.label}:\n*£360–£377*\n${comparison.basis}\n${comparison.notes.join(" ")}`, `From: ${CITY_HALL}\nTo: ${DUB}`, "Fri 1 Jan · Collection 12:00", "2 passengers · 2 suitcases · Saloon"]) assert.ok(text.body.includes(words), words);
+      for (const words of [`*£283 fixed ${journey === back ? "return " : ""}fare*`, `${comparison.label}:\n*£360–£377*\n${comparison.basis}\n${comparison.notes.join(" ")}`, `From: ${CITY_HALL}\nTo: ${DUB}`, "Fri 1 Jan · Collection 12:00", "2 passengers · 2 suitcases · Standard Saloon (Sedan)"]) assert.ok(text.body.includes(words), words);
       if (journey === back) assert.ok(text.body.includes("*£283 fixed return fare*\nOutbound £140; return £143.\n") && text.body.includes("Back: Mon 4 Jan · Flight lands 14:00"));
       assert.equal(text.footer, "Tap Book now to pay securely. Valid until Thu 31 Dec 14:30.");
       assert.equal(text.button, "Book now");

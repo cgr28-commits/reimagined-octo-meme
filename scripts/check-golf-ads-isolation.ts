@@ -102,7 +102,10 @@ const PROTECTED: Array<[string, string]> = [
   // box under the selected vehicle. The card asks the quote service for it, keeps it with the fare it came with and
   // shows it only beside that exact total. Display only, off by default; no price, tracking, attribution, conversion,
   // payment, Save My Quote or golf change; scripts/check-website-fare-comparison.ts and its browser check assert it.
-  ["src/components/QuoteCard.tsx", "e4cea859a54934e6b3ac7c2b819af7524e440e0bcd0a61bed677e085b30488bb"],
+  // Owner, 30 Dec 2026 (#1395; draft, merging needs his separate approval): vehicle names, the 8-passenger minibus limit
+  // (eight is always a request) and "From" prices on request-only cards. No fare, tracking, attribution, conversion,
+  // payment or golf change; scripts/check-vehicle-names-8-seater.ts asserts it.
+  ["src/components/QuoteCard.tsx", "c515b1074a39ea636bc0cbe56d9dc2a97702766d50323f420ca7473a3fe6f8f2"],
   // Email migration stage 3 (owner order, 8 Dec 2026: branded paid confirmations): one routing hook
   // around the existing customer confirmation send, plus two imports. No tracking, pricing,
   // payment or Ads code changed; scripts/check-paid-confirmation.ts asserts the hook.
@@ -112,8 +115,11 @@ const PROTECTED: Array<[string, string]> = [
   // reservations are enforced. No Ads, golf or tracking code changed; check-smart-journey-stage2c asserts it.
   ["workers/addresses/src/finalize-paid-checkout.ts", "70cf5e82dd62b806dc21f4e0fa43726c42cc675b571e8baa733aeafcf9934f40"],
   ["workers/addresses/src/payment-provider.ts", "077b5d8e0e49edaf7a285a919349047c426320420af37ecbeebbcc7cab605a47"],
-  ["src/components/BespokeRequestForm.tsx", "aecd88dd0d9053a736ec0030e61770ec914a39b27906556cab9e45bc8c764005"],
-  ["src/lib/bespoke-public.ts", "fd40228e060246fd530520733af262e76d470c0268e43e27d3ff0917b186194b"],
+  // Owner, 30 Dec 2026 (#1395; draft, merging needs his separate approval): vehicle names, the 8-passenger minibus limit
+  // (eight is always a request) and "From" prices on request-only cards. No fare, tracking, attribution, conversion,
+  // payment or golf change; scripts/check-vehicle-names-8-seater.ts asserts it.
+  ["src/components/BespokeRequestForm.tsx", "a97145ab01079bf27dd3537287d7181dba42c52923b8e1b6a892f679370b701b"],
+  ["src/lib/bespoke-public.ts", "fa155eca678960162304bc80c5447bc13ff7f3c2e9524595b319e01e8856d923"],
   // Owner-approved 7 Dec 2026 (Concerts & Events rename): one fallback label only.
   // Events project, 8 Dec 2026 (separate driver jobs per journey): two added lines only, an
   // import and one <OwnerEventJourneys /> element. Display-only; that component renders nothing
@@ -153,7 +159,10 @@ const PROTECTED: Array<[string, string]> = [
   ["shared/open-website-payment-fares.ts", "5462889a6c52db7056a977f9324b1a7dbbca824bba3dc5768024921ab9250004"],
   // Owner request 19 Dec 2026 (same switch): adds terminalAccess.alwaysIncluded (stored only when on, so saved
   // settings are unchanged while off) and its change-history row. No other pricing value or rule changed.
-  ["shared/owner-pricing-config.ts", "52a4c895995215207c5209d1d9eb9053ab062aeaa9226eda89121a15ead25618"],
+  // Owner, 30 Dec 2026 (#1395; draft, merging needs his separate approval): vehicle names, the 8-passenger minibus limit
+  // (eight is always a request) and "From" prices on request-only cards. No fare, tracking, attribution, conversion,
+  // payment or golf change; scripts/check-vehicle-names-8-seater.ts asserts it.
+  ["shared/owner-pricing-config.ts", "e615aa1567cd2cc0758dbcba943129e94609bdad1a4424f6dc6593b12f4dcd2d"],
   ["shared/postcode-pricing.ts", "80722a0448d1560d33fcf9187254d8e70f2a045119fe1bc5531fc48bdfae593e"],
   // Owner request 20 Dec 2026 (pricing investigation, go-live needs Colin's approval): a 0% special-date rule
   // (his "City Hall normal price" rule for 22 Dec) is no longer skipped, so it can lift the Christmas rate.

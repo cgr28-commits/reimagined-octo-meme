@@ -397,7 +397,7 @@ export default async function TransferRoutePage({ params }: Props) {
             <h2 className="text-lg font-bold text-white">Vehicles, luggage and airport access</h2>
             <p className="mt-4 text-sm leading-relaxed text-white/65">
               Saloon and Estate carry up to 4 passengers; Business Class carries up to 3 passengers. For larger groups,
-              choose a 7 Seater Minibus when available. Enter your travel date and time, all passengers and suitcases
+              choose an 8-Seater Minibus when available. Enter your travel date and time, all passengers and suitcases
               before choosing your vehicle; the quote shows the options and fixed fare.
             </p>
             <p className="mt-4 text-sm leading-relaxed text-white/65">
@@ -412,8 +412,8 @@ export default async function TransferRoutePage({ params }: Props) {
                   point. It is one string, so the other airports' pages render exactly as before. */}
               {`Airport pickups include up to 60 minutes complimentary waiting. Business Class airport pickups include Meet & Greet with a name board and luggage assistance. ${
                 page.airport.code === "DUB"
-                  ? "At Dublin Airport, Saloon, Estate and 7 Seater passengers are met by their driver in Arrivals at Terminal 1 or Terminal 2."
-                  : "Saloon, Estate and 7 Seater pickups use the agreed airport pickup point."
+                  ? "At Dublin Airport, Saloon, Estate and 8-Seater passengers are met by their driver in Arrivals at Terminal 1 or Terminal 2."
+                  : "Saloon, Estate and 8-Seater pickups use the agreed airport pickup point."
               }`}
             </p>
             {isFromAirport ? (

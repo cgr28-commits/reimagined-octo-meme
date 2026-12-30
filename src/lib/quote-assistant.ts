@@ -237,7 +237,7 @@ function knowledgeChunks(): Array<{ title: string; body: string }> {
     {
       title: "How booking works",
       body:
-        "Standard process: (1) Get Your Fixed Quote on the website or in this chat for your fixed journey price. (2) When an instant fare is shown, you can pay online by card to confirm. Otherwise Request to book / enquire with your date, time, and contact details — we confirm the job and email a secure payment link; booking is confirmed after payment. Online quotes show Saloon, Estate or similar larger vehicle, Business Class, and 7 Seater Minibus when enabled and available; the form recommends a suitable vehicle from your passengers and luggage. Airport access required for the journey is included in the fixed price. My Airport Taxi NI provides private airport transfers for up to 4 passengers, or up to 7 when a 7 Seater is offered.",
+        "Standard process: (1) Get Your Fixed Quote on the website or in this chat for your fixed journey price. (2) When an instant fare is shown, you can pay online by card to confirm. Otherwise Request to book / enquire with your date, time, and contact details — we confirm the job and email a secure payment link; booking is confirmed after payment. Online quotes show Saloon, Estate or similar larger vehicle, Business Class, and 8-Seater Minibus when enabled and available; the form recommends a suitable vehicle from your passengers and luggage. Airport access required for the journey is included in the fixed price. My Airport Taxi NI provides private airport transfers for up to 4 passengers, or up to 8 when an 8-Seater is offered.",
     },
     {
       title: "Quote tool flow",
@@ -263,7 +263,7 @@ function knowledgeChunks(): Array<{ title: string; body: string }> {
     {
       title: "Passenger capacity",
       body:
-        "My Airport Taxi NI provides private airport transfers. Online quotes offer Saloon and Estate or similar larger vehicle for 1–4 passengers, and Business Class for 1–3 passengers, and a 7 Seater Minibus when it is offered and the party fits. All enabled vehicle categories stay visible. A vehicle that cannot take the passengers and luggage is shown but cannot be selected. Enter your passengers and luggage for a suitable recommendation.",
+        "My Airport Taxi NI provides private airport transfers. Online quotes offer Saloon and Estate or similar larger vehicle for 1–4 passengers, and Business Class for 1–3 passengers, and an 8-Seater Minibus when it is offered and the party fits. All enabled vehicle categories stay visible. A vehicle that cannot take the passengers and luggage is shown but cannot be selected. Enter your passengers and luggage for a suitable recommendation.",
     },
     {
       title: "Operator and business details",

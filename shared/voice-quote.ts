@@ -247,7 +247,7 @@ export function voiceVehicleSentence(vehicleLabel: string | undefined, suitcases
       ? `With ${suitcases} suitcases that's for an Estate car, which takes 4 large suitcases and 2 small bags.`
       : "That's for an Estate car, which takes 4 large suitcases and 2 small bags.";
   }
-  if (/minibus|7.?seat/i.test(label)) return "That's for our 7-seater.";
+  if (/minibus|[78].?seat/i.test(label)) return "That's for our 8-seater minibus.";
   return "That's for a Saloon car, which takes 2 standard 23kg suitcases and 2 small bags.";
 }
 

@@ -46,7 +46,7 @@ assert.equal(isVehicleEnquiryOnly(EXECUTIVE), false);
 assert.equal(isInstantPayVehicle(EXECUTIVE), true);
 assert.equal(canonicalVehicleType("Executive Saloon (1–4 passengers)"), EXECUTIVE);
 assert.equal(vehicleShortLabel(EXECUTIVE), EXECUTIVE_CUSTOMER_NAME);
-assert.equal(EXECUTIVE_CUSTOMER_NAME, "Business Class");
+assert.equal(EXECUTIVE_CUSTOMER_NAME, "Business Class (Executive Sedan)");
 assert.doesNotMatch(EXECUTIVE_CUSTOMER_NAME, /Mercedes|Lexus|Audi|C-Class/i);
 assert.equal(EXECUTIVE_CUSTOMER_DESCRIPTION, "Premium executive vehicle");
 assert.equal(canonicalVehicleType("estate car"), "Estate Car (1–4 passengers)");

@@ -5,7 +5,7 @@
  *   passengers 1–4, large bags 0–4.
  *
  * When the server-authoritative “Offer 7 Seater Minibus Online” setting is ON:
- *   passengers 1–7, large bags 0–4 plus a single 5+ option (five or more).
+ *   passengers 1–8, large bags 0–4 plus a single 5+ option (five or more).
  *
  * MAX_PASSENGERS / MAX_SUITCASES stay at 4 so fail-closed paths never expand.
  * Owner/Driver Quick Quote may still price partner Minibus work up to
@@ -13,16 +13,23 @@
  */
 
 export const MIN_PASSENGERS = 1;
-/** Safe public default. Raised to 7 only when public Minibus is explicitly ON. */
+/** Safe public default. Raised to 8 only when public Minibus is explicitly ON. */
 export const MAX_PASSENGERS = 4;
 export const BUSINESS_CLASS_MAX_PASSENGERS = 3;
+/** 8-Seater Minibus: eight passengers, not counting the driver (owner, 29 Dec 2026, #1395). */
+export const MINIBUS_MAX_PASSENGERS = 8;
+/**
+ * The most the website may ever price instantly in the minibus. Eight is always a request, whatever the
+ * dashboard's quote mode, because the vehicle's seats are confirmed by hand.
+ */
+export const MINIBUS_INSTANT_MAX_PASSENGERS = 7;
 /** Instant fixed-quote path (public). Same as MAX_PASSENGERS. */
 export const INSTANT_QUOTE_MAX_PASSENGERS = MAX_PASSENGERS;
 /**
  * Owner/Driver Quick Quote Minibus ceiling, and the public ceiling when
  * Offer 7 Seater Minibus Online is ON.
  */
-export const OWNER_QUICK_QUOTE_MAX_PASSENGERS = 7;
+export const OWNER_QUICK_QUOTE_MAX_PASSENGERS = MINIBUS_MAX_PASSENGERS;
 
 export const MIN_SUITCASES = 0;
 /** Safe public default. Raised to the 5+ token only when public Minibus is ON. */
@@ -41,7 +48,7 @@ export const PASSENGER_LIMIT_ERROR =
 export const SUITCASE_LIMIT_ERROR =
   "We can only quote for up to 4 standard suitcases (23kg). Please select 0–4.";
 export const PUBLIC_MINIBUS_PASSENGER_LIMIT_ERROR =
-  "We can only quote for up to 7 passengers.";
+  "We can only quote for up to 8 passengers.";
 export const PUBLIC_MINIBUS_SUITCASE_LIMIT_ERROR =
   "Please select 0–4 or 5+ standard suitcases (23kg).";
 
@@ -50,7 +57,7 @@ export function isValidPassengerCount(value: unknown): value is number {
   return Number.isInteger(n) && n >= MIN_PASSENGERS && n <= MAX_PASSENGERS;
 }
 
-/** Absolute vehicle capacity (1–7). Public availability is enforced separately. */
+/** Absolute vehicle capacity (1–8). Public availability is enforced separately. */
 export function isValidCapacityPassengerCount(value: unknown): value is number {
   const n = typeof value === "number" ? value : Number(value);
   return Number.isInteger(n) && n >= MIN_PASSENGERS && n <= OWNER_QUICK_QUOTE_MAX_PASSENGERS;
@@ -94,7 +101,7 @@ export function publicSuitcaseLimitMessage(publicMinibusEnabled: boolean): strin
 
 export function publicPassengerCapacityCopy(publicMinibusEnabled: boolean): string {
   return publicMinibusEnabled === true
-    ? "Private airport transfers for up to 7 passengers."
+    ? "Private airport transfers for up to 8 passengers."
     : "Private airport transfer for 1–4 passengers.";
 }
 

@@ -94,6 +94,8 @@ import {
 import {
   ESTATE_VEHICLE,
   EXECUTIVE_VEHICLE,
+  MINIBUS_VEHICLE,
+  SALOON_VEHICLE,
   formatPassengerChoice,
   formatSuitcaseChoice,
   canonicalVehicleType,
@@ -107,6 +109,7 @@ import {
   vehicleShortLabel,
 } from "@/lib/vehicle-selection";
 import {
+  MINIBUS_MAX_PASSENGERS,
   publicPassengerLimitMessage,
   publicPassengerOptions,
   publicSuitcaseLimitMessage,
@@ -115,6 +118,7 @@ import {
 import {
   PUBLIC_MINIBUS_UNAVAILABLE_MESSAGE,
   nightWeekendSurchargeLabel,
+  ownerPricingEngineOptions,
   nightWeekendSurchargeExplanation,
   quoteNeedsScheduleUpFront,
   publicVehicleRequiresPersonalQuote,
@@ -122,6 +126,8 @@ import {
   publicMaxSuitcases,
   type PublicOwnerPricingConfig,
 } from "../../shared/owner-pricing-config";
+import { requestStartingPrices } from "../../shared/request-starting-prices";
+import { calculateUniversalJourneyFareGbp } from "../../shared/universal-distance-pricing";
 import { defaultOwnerPricingSettings, toPublicOwnerPricingConfig } from "../../shared/owner-pricing-config";
 import { fetchPublicPricingConfig } from "@/lib/owner-pricing-api";
 import { isBrowserPricingPreview, previewMinibusQueryEnabled, previewMinibusRequestQuoteEnabled, previewScheduleUpFrontOverride } from "@/lib/pricing-preview-store";
@@ -571,7 +577,7 @@ function clampPublicSuitcases(value: unknown, fallback = 0): number {
 
 function readStoredPassengerCount(value: unknown): number | null {
   const n = typeof value === "number" ? value : Number(value);
-  if (!Number.isInteger(n) || n < 1 || n > 7) return null;
+  if (!Number.isInteger(n) || n < 1 || n > MINIBUS_MAX_PASSENGERS) return null;
   return n;
 }
 
@@ -1583,7 +1589,7 @@ function QuoteCard({
     measuredRoute && measuredRoute.key === currentRouteKey ? measuredRoute.km * 0.621371 : null;
   /** Public personal-quote rule for a vehicle on this route (includes the Business Class distance rule). */
   const vehicleNeedsPersonalQuote = (vehicleType: string) =>
-    publicVehicleRequiresPersonalQuote(vehicleType, publicPricing, false, quoteRouteMiles);
+    publicVehicleRequiresPersonalQuote(vehicleType, publicPricing, false, quoteRouteMiles, passengers);
   const isVehiclePersonalQuote = vehicleNeedsPersonalQuote(quoteVehicle) && !appliedPersonalQuote;
   /**
    * Drop-off picked as a whole street / area (no house number or building name).
@@ -9620,7 +9626,7 @@ function QuoteCard({
     const vehicleFare = pence(paymentAmount - access - fixed + returnSaving + offerSaving + specialSaving + promoSaving);
     if (!(vehicleFare > 0)) return null;
     const total = pence(paymentAmount + upgrades.reduce((sum, upgrade) => sum + upgrade.feeGbp, 0));
-    const vehicleName = quoteVehicle === ESTATE_VEHICLE ? "Estate" : vehicleShortLabel(quoteVehicle);
+    const vehicleName = vehicleShortLabel(quoteVehicle);
     const rows: Array<[string, string]> = [
       [fare.returnJourney ? `${vehicleName} fare, both journeys` : `${vehicleName} fare`, formatQuote(vehicleFare)],
       ...(specialSaving > 0 ? [["Special price saving", `−${formatQuote(specialSaving)}`] as [string, string]] : []),
@@ -9794,7 +9800,7 @@ function QuoteCard({
     const chosen = desktopMeetGreetUpgrades().filter((upgrade) => upgrade.selected);
     if (!chosen.length || paymentAmount == null) return null;
     const total = Math.round((paymentAmount + chosen.reduce((sum, upgrade) => sum + upgrade.feeGbp, 0)) * 100) / 100;
-    const vehicleName = quoteVehicle === ESTATE_VEHICLE ? "Estate" : vehicleShortLabel(quoteVehicle);
+    const vehicleName = vehicleShortLabel(quoteVehicle);
     return (
       <div className="hidden" data-results-upgrade-lines aria-live="polite">
         <p>
@@ -10047,6 +10053,20 @@ function QuoteCard({
     ) : null;
   }
 
+  /** "From" prices for the request-only vehicles. Never the fare for this journey, and never charged. */
+  function requestStartingPriceLabels(): Partial<Record<string, string>> {
+    const miles = quoteRouteMiles ?? (routeMetrics ? routeMetrics.distanceKm * 0.621371 : null);
+    if (!publicPricingLoaded || miles == null || isEnquiryOnly) return {};
+    const saloonByDistance = calculateUniversalJourneyFareGbp(miles, SALOON_VEHICLE, ownerPricingEngineOptions(publicPricing)).saloonGbp;
+    // The Saloon price on screen can be higher than its distance fare (surcharges, airport minimums).
+    const saloonShown = returnJourney ? 0 : Number(String(desktopVehiclePriceLabels()[SALOON_VEHICLE] ?? "").replace(/[^\d.]/g, "")) || 0;
+    const prices = requestStartingPrices(publicPricing, Math.max(saloonByDistance, saloonShown));
+    return {
+      ...(prices.executive == null ? {} : { [EXECUTIVE_VEHICLE]: `£${prices.executive}` }),
+      ...(prices.minibus == null ? {} : { [MINIBUS_VEHICLE]: `£${prices.minibus}` }),
+    };
+  }
+
   function renderQuoteVehicleChoice() {
     if (passengers == null || suitcases == null) {
       return null;
@@ -10073,8 +10093,8 @@ function QuoteCard({
         hideUnsuitable={presentation === "homepage"}
         heading={design2Home ? "Choose your vehicle" : undefined}
         desktopPrices={desktopVehiclePriceLabels()}
-        // Owner decision (14 Nov 2026): the request-only 7 Seater shows no "From £…" price.
-        desktopRequestPrices={{}}
+        // Starting prices on the request-only vehicles (owner, 30 Dec 2026, #1395; replaces 14 Nov 2026).
+        desktopRequestPrices={requestStartingPriceLabels()}
         desktopTopNotice={<>{desktopWide ? renderPositioningBlock() : null}<EventDemandNotice addresses={[pickupAddress, dropoffAddress]} dropoff={dropoffAddress} dates={[tripDate, returnJourney ? returnDate : undefined]} tripDate={tripDate} tripTime={tripTime} fareGbp={pricedFare?.totalGbp ?? null} /></>}
         // Phones and tablets (below 1200px, homepage): the holiday notice directly under the selected
         // vehicle card and its price. Only the selected card renders it, so it shows once. Desktop keeps
@@ -11416,7 +11436,8 @@ function QuoteCard({
                           >
                             <div data-d2-sticky-summary>
                               <span data-d2-sticky-label>
-                                {vehicleShortLabel(quoteVehicle)} · {returnJourney ? "return" : "one way"}
+                                {/* No room for the bracketed name here; the card above carries it in full. */}
+                                {vehicleShortLabel(quoteVehicle).replace(/ \(.*$/, "")} · {returnJourney ? "return" : "one way"}
                               </span>
                               <span data-d2-sticky-price>
                                 {isVehiclePersonalQuote
@@ -11935,7 +11956,7 @@ function QuoteCard({
           ) : publicMinibusEnabled && partySelectionReady ? null : (
             <p className="quote-secondary text-xs leading-relaxed">
               Up to 4 passengers. Saloon or Estate is chosen automatically from your party size and
-              luggage — cars for up to 4 passengers or a 7 Seater Minibus when available.
+              luggage — cars for up to 4 passengers or an 8-Seater Minibus when available.
             </p>
           )}
         </div>

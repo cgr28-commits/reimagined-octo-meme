@@ -67,7 +67,7 @@ function mapVehicle(label: string | undefined): string {
   const raw = String(label ?? "");
   if (/business|executive/i.test(raw)) return "Executive Saloon (1–4 passengers)";
   if (/estate/i.test(raw)) return "Estate Car (1–4 passengers)";
-  if (/minibus|7.?seat/i.test(raw)) return "Minibus (5–7 passengers)";
+  if (/minibus|[78].?seat/i.test(raw)) return "Minibus (5–7 passengers)";
   return "Standard Saloon (1–4 passengers)";
 }
 

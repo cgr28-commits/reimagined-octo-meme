@@ -637,7 +637,7 @@ export const GARTH_BROOKS_TEMPLATE: Record<string, unknown> = {
     {
       question: "What about larger groups?",
       answer:
-        "Our cars carry up to 4 passengers. For 5 or more people you can request a 7-seater. It is subject to availability, and we confirm the vehicle in your quotation before you pay.",
+        "Our cars carry up to 4 passengers. For 5 or more people you can request an 8-seater. It is subject to availability, and we confirm the vehicle in your quotation before you pay.",
     },
   ],
   ownWordsConfirmed: false,

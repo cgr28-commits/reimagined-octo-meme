@@ -159,7 +159,7 @@ async function main() {
         `From: ${BFS}`,
         `To: ${HOME}`,
         "Tue 12 Jan · Flight lands 14:35",
-        "2 passengers · 2 suitcases · Saloon",
+        "2 passengers · 2 suitcases · Standard Saloon (Sedan)",
         "",
         "*What's included*",
         "✓ Fixed fare – no extra charge for traffic",
@@ -219,10 +219,10 @@ async function main() {
 
   await check("the vehicle shown is the one the fare was priced for; none is named when it is unknown", () => {
     const vehicle = (journey: QuoteCardJourney) => buildQuoteCardFacts(journey, "£54", NOW).vehicleLabel;
-    assert.equal(vehicle({ ...collection, vehicleChoice: "Saloon", vehicleType: "Minibus" }), "7 Seater");
-    assert.equal(vehicle({ ...collection, vehicleChoice: "Saloon", vehicleType: "Estate" }), "Estate");
-    assert.equal(vehicle({ ...collection, vehicleChoice: "Saloon", vehicleType: "Business Class" }), "Business Class");
-    assert.equal(vehicle({ ...collection, vehicleChoice: "Minibus", vehicleType: undefined }), "7 Seater");
+    assert.equal(vehicle({ ...collection, vehicleChoice: "Saloon", vehicleType: "Minibus" }), "8-Seater Minibus (Passenger Van)");
+    assert.equal(vehicle({ ...collection, vehicleChoice: "Saloon", vehicleType: "Estate" }), "Large Luggage Car (Estate)");
+    assert.equal(vehicle({ ...collection, vehicleChoice: "Saloon", vehicleType: "Business Class" }), "Business Class (Executive Sedan)");
+    assert.equal(vehicle({ ...collection, vehicleChoice: "Minibus", vehicleType: undefined }), "8-Seater Minibus (Passenger Van)");
     assert.equal(vehicle({ ...collection, vehicleChoice: null, vehicleType: undefined }), "");
     const unknown: QuoteCardJourney = { ...collection, vehicleChoice: null, vehicleType: undefined };
     assert.ok(!layoutQuoteCard(buildQuoteCardFacts(unknown, "£54", NOW)).texts.some((item) => item.role === "vehicle"));

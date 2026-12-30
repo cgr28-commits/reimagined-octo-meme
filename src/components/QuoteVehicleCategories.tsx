@@ -18,6 +18,7 @@ import {
   suitableVehicleTypesForParty,
 } from "@/lib/vehicle-selection";
 import {
+  ESTATE_CUSTOMER_NAME,
   EXECUTIVE_CUSTOMER_DESCRIPTION,
   EXECUTIVE_CUSTOMER_NAME,
   MINIBUS_CUSTOMER_DESCRIPTION,
@@ -70,7 +71,7 @@ const CATEGORIES = [
   {
     id: "estate" as const,
     vehicle: ESTATE_VEHICLE,
-    title: "Estate",
+    title: ESTATE_CUSTOMER_NAME,
     capacity: "1–4 passengers",
     luggage: ESTATE_LUGGAGE_CAPACITY,
     luggageIcon: "suitcase" as const,
@@ -148,7 +149,7 @@ export default function QuoteVehicleCategories({
   /** Visible list heading (mobile Design 2 uses "Choose your vehicle"). */
   heading?: string;
   desktopPrices?: Partial<Record<string, string>>;
-  /** Desktop only: indicative "From" price for a request-only vehicle (e.g. "£83"). */
+  /** Starting price for a request-only vehicle (e.g. "£75"), at every size. See shared/request-starting-prices.ts. */
   desktopRequestPrices?: Partial<Record<string, string>>;
   /** A notice above "Book with confidence" (e.g. big-event demand). */
   desktopTopNotice?: ReactNode;
@@ -302,7 +303,8 @@ export default function QuoteVehicleCategories({
                   />
                   <span data-vehicle-option-copy className="min-w-0">
                     <span data-vehicle-name className="block text-[0.95rem] font-bold leading-tight text-navy tracking-[-0.02em]">
-                      {option.title}
+                      {option.title.replace(/ \(.*$/, "")}{" "}
+                      <span className="whitespace-nowrap">{option.title.replace(/^.*? (?=\()/, "")}</span>
                     </span>
                     {fits && requestQuoteVehicles.includes(option.vehicle) ? (
                       <span className="mt-0.5 block text-[0.78rem] font-bold text-navy" data-vehicle-on-request>On request · Request quote</span>
@@ -417,6 +419,11 @@ export default function QuoteVehicleCategories({
           );
         })}
       </div>
+      {fittingOptions.some((option) => requestQuoteVehicles.includes(option.vehicle) && desktopRequestPrices[option.vehicle]) ? (
+        <p data-vehicle-from-note style={{ order: 99 }} className="px-1 text-[0.8rem] font-medium leading-snug text-navy">
+          “From” prices are starting prices, not the fare for this journey. We confirm your fare and availability before you pay.
+        </p>
+      ) : null}
     </div>
   );
 }
