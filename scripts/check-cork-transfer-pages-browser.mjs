@@ -24,7 +24,7 @@ try {
       });
       await page.goto(`http://127.0.0.1:3000/transfers/${direction}/`, { waitUntil: "networkidle" });
       assert.equal(await page.locator("h1").count(), 1);
-      assert.equal(await page.locator("h1").innerText(), CORK_TRANSFER_PAGES[direction].title);
+      assert.equal(await page.locator("h1").textContent(), CORK_TRANSFER_PAGES[direction].title);
       assert.ok((await page.title()).includes(CORK_TRANSFER_PAGES[direction].title));
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
       const images = await page.locator("[data-landing-hero] img").evaluateAll(images => images.map(img => ({ loaded: img.complete && img.naturalWidth > 0, alt: img.alt })));
@@ -71,7 +71,7 @@ try {
       const link = page.locator(`a[href="/transfers/${opposite}/"]`).first();
       await link.click();
       await page.waitForURL(`**/transfers/${opposite}/`);
-      assert.equal(await page.locator("h1").innerText(), CORK_TRANSFER_PAGES[opposite].title);
+      assert.equal(await page.locator("h1").textContent(), CORK_TRANSFER_PAGES[opposite].title);
       assert.equal(errors.length, 0, errors.join("\n"));
       assert.equal(writes, 0);
       console.log(`PASS ${width}px ${direction}: hero, layout, quote navigation below header, new Select form, FAQs, reciprocal link, no overflow/errors/live writes`);

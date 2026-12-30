@@ -1,4 +1,7 @@
 import type { Metadata } from "next";
+// White page and navy quote card, as on the home page (#1391). Every rule starts from <main data-white-quote>.
+import "../home-white-canvas.css";
+import "../white-quote-pages.css";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import Footer from "@/components/Footer";
@@ -88,7 +91,7 @@ export default async function BelfastEventsHubPage() {
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(serviceLd) }} />
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(faqLd) }} />
       <Header />
-      <main className={FORMS ? LANDING_PAGE_MAIN_CLASS : LANDING_PAGE_MAIN_WITH_QUOTE_HERO_CLASS} data-belfast-events-hub>
+      <main className={FORMS ? LANDING_PAGE_MAIN_CLASS : LANDING_PAGE_MAIN_WITH_QUOTE_HERO_CLASS} data-belfast-events-hub data-white-quote={FORMS ? undefined : ""}>
         {FORMS ? (
           <div className="mx-auto max-w-6xl px-4 pt-6 sm:px-6 lg:px-8">
             <section data-events-request-hero className="overflow-hidden rounded-3xl px-6 py-10 sm:px-12 sm:py-14" style={{ background: "linear-gradient(135deg,#071C38 0%,#0C2A52 100%)", color: "#FFFFFF" }}>

@@ -7,8 +7,8 @@
  *
  * 1. The phone hero photo is preloaded, with the same file, type and breakpoint as its stylesheet. The home
  *    page's photo is the framed picture of the three airports (white home page, #1386, 29 Dec 2026), drawn by
- *    src/app/home-white-canvas.css; the airport hub still shows the corner picture, drawn by
- *    src/app/mobile-home-mockup.css. Each page preloads the file its own stylesheet draws, and only that one.
+ *    src/app/home-white-canvas.css; the airport hub's is the Belfast and Dublin airports picture in the same kind
+ *    of frame (white quote pages, #1391), drawn by src/app/white-quote-pages.css. Each page preloads the file its own stylesheet draws, and only that one.
  * 2. The quote result vehicle photos are not in any page's HTML: they are fetched in the browser once
  *    the customer touches a quote form or the page has finished loading. The homepage's 7-seater photo,
  *    far below the first screen, loads as it comes near.
@@ -23,7 +23,7 @@
  */
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
-import { HOMEPAGE_FRAMED_PHOTO_PRELOAD, HOMEPAGE_PHONE_HERO_PRELOAD } from "../src/lib/homepage-hero-preload";
+import { AIRPORTS_FRAMED_PHOTO_PRELOAD, HOMEPAGE_FRAMED_PHOTO_PRELOAD } from "../src/lib/homepage-hero-preload";
 import { vehicleQuoteArtSources, warmVehicleQuoteArt, type VehicleArtId } from "../src/lib/vehicle-art-sources";
 
 const root = join(__dirname, "..");
@@ -66,19 +66,21 @@ const code = (path: string) => read(path).replace(/\/\*[\s\S]*?\*\//g, "").repla
   const preloadLink = (path: string) => /<link\b[^>]*rel="preload"[^>]*>/.exec(code(path).replace(/\s+/g, " "))?.[0] ?? "";
   const names = (link: string, constant: string) => link.includes('as="image"') && link.includes(`${constant}.href`) && link.includes(`${constant}.type`) && link.includes(`${constant}.media`);
 
-  // The corner picture (airport hub): mobile-home-mockup.css and HOMEPAGE_PHONE_HERO_PRELOAD.
-  const css = read("src/app/mobile-home-mockup.css");
-  const hero = /section\.homepage-hero\[data-desktop-roomy\][^{]*::before\s*\{[^}]*image-set\(\s*url\("([^"]+)"\)\s*type\("([^"]+)"\)/.exec(css);
-  check(hero, "mobile-home-mockup.css: the phone hero ::before photo (image-set) was not found");
+  // The airport hub's framed picture: white-quote-pages.css and AIRPORTS_FRAMED_PHOTO_PRELOAD.
+  const pagesCss = read("src/app/white-quote-pages.css");
+  const hero = /\[data-page-photo="picture"\] \.homepage-hero-layout::before\s*\{[^}]*image-set\(\s*url\("([^"]+)"\)\s*type\("([^"]+)"\)/.exec(pagesCss);
+  check(hero, "white-quote-pages.css: the airports photograph (image-set on .homepage-hero-layout::before) was not found");
   if (hero) {
-    check(hero[1] === HOMEPAGE_PHONE_HERO_PRELOAD.href, `the airport hub preloads ${HOMEPAGE_PHONE_HERO_PRELOAD.href} but the stylesheet's first choice is ${hero[1]}`);
-    check(hero[2] === HOMEPAGE_PHONE_HERO_PRELOAD.type, `the preload type is ${HOMEPAGE_PHONE_HERO_PRELOAD.type} but the stylesheet says ${hero[2]}`);
+    check(hero[1] === AIRPORTS_FRAMED_PHOTO_PRELOAD.href, `the airport hub preloads ${AIRPORTS_FRAMED_PHOTO_PRELOAD.href} but the stylesheet's first choice is ${hero[1]}`);
+    check(hero[2] === AIRPORTS_FRAMED_PHOTO_PRELOAD.type, `the preload type is ${AIRPORTS_FRAMED_PHOTO_PRELOAD.type} but the stylesheet says ${hero[2]}`);
   }
-  check(firstBlock(css)?.breakpoint === HOMEPAGE_PHONE_HERO_PRELOAD.media, `the preload media is ${HOMEPAGE_PHONE_HERO_PRELOAD.media} but the stylesheet's breakpoint is ${firstBlock(css)?.breakpoint}`);
-  check(existsSync(join(root, "public", HOMEPAGE_PHONE_HERO_PRELOAD.href)), `public${HOMEPAGE_PHONE_HERO_PRELOAD.href} does not exist`);
-  const hubLink = preloadLink("src/app/airports/page.tsx");
-  check(names(hubLink, "HOMEPAGE_PHONE_HERO_PRELOAD"), "src/app/airports/page.tsx no longer preloads the corner picture it shows on phones, with its type and media");
-  check(hubLink.includes('fetchPriority="high"'), "the airport hub's phone hero preload has lost fetchPriority=\"high\"");
+  check(AIRPORTS_FRAMED_PHOTO_PRELOAD.media === "(max-width: 767.98px)", `the preload media is ${AIRPORTS_FRAMED_PHOTO_PRELOAD.media}, not the phone breakpoint`);
+  check(existsSync(join(root, "public", AIRPORTS_FRAMED_PHOTO_PRELOAD.href)), `public${AIRPORTS_FRAMED_PHOTO_PRELOAD.href} does not exist`);
+  for (const page of ["src/app/airports/page.tsx", "src/app/transfers/[slug]/page.tsx"]) {
+    const link = preloadLink(page);
+    check(names(link, "AIRPORTS_FRAMED_PHOTO_PRELOAD"), `${page} no longer preloads the photograph it shows on phones, with its type and media`);
+    check(link.includes('fetchPriority="high"'), `${page}: the phone hero preload has lost fetchPriority="high"`);
+  }
 
   // The framed picture (home page): home-white-canvas.css and HOMEPAGE_FRAMED_PHOTO_PRELOAD.
   const white = firstBlock(read("src/app/home-white-canvas.css"));
@@ -94,8 +96,8 @@ const code = (path: string) => read(path).replace(/\/\*[\s\S]*?\*\//g, "").repla
   check(names(homeLink, "HOMEPAGE_FRAMED_PHOTO_PRELOAD"), "src/app/page.tsx no longer preloads the phone photograph it shows, with its type and media");
   check(homeLink.includes('fetchPriority="high"'), "the phone hero preload has lost fetchPriority=\"high\"");
   // One photograph only: the home page must not also preload, or draw, the corner picture it no longer shows.
-  check(!code("src/app/page.tsx").includes("HOMEPAGE_PHONE_HERO_PRELOAD"), "src/app/page.tsx preloads the corner picture as well: the white home page does not show it, so a phone would download two photographs");
-  check(/main\[data-home-white\] > \.homepage-hero:not\(:has\(\[data-quote-results\], \[data-checkout-aside\]\)\)::before,[^{]*::after\s*\{\s*content: none !important;/.test(read("src/app/home-white-canvas.css")), "home-white-canvas.css no longer switches off the corner picture (::before) on the home page: a phone would download it as well as the framed one");
+  check(!code("src/app/page.tsx").includes("AIRPORTS_FRAMED_PHOTO_PRELOAD"), "src/app/page.tsx preloads the other pages' picture as well: the home page does not show it, so a phone would download two photographs");
+  check(/main\[data-white-quote\] > \.homepage-hero:not\(:has\(\[data-quote-results\], \[data-checkout-aside\]\)\)::before,[^{]*::after\s*\{\s*content: none !important;/.test(read("src/app/home-white-canvas.css")), "home-white-canvas.css no longer switches off the corner picture (::before) on the home page: a phone would download it as well as the framed one");
 }
 
 // 2. Vehicle photos: never preloaded from the HTML.
@@ -232,7 +234,7 @@ if (existsSync(built)) {
   const preloads = links.filter((l) => /rel="preload"/.test(l));
   const heroPreload = preloads.find((l) => l.includes(`href="${HOMEPAGE_FRAMED_PHOTO_PRELOAD.href}"`));
   check(heroPreload && heroPreload.includes(`media="${HOMEPAGE_FRAMED_PHOTO_PRELOAD.media}"`) && /fetchpriority="high"/i.test(heroPreload), "built homepage: the phone hero preload (with media and high priority) is missing");
-  check(!preloads.some((l) => l.includes(`href="${HOMEPAGE_PHONE_HERO_PRELOAD.href}"`)), "built homepage: the corner picture is preloaded as well as the framed one");
+  check(preloads.filter((l) => l.includes("/images/hero/")).length === 1, "built homepage: more than one hero picture is preloaded");
   check(!preloads.some((l) => /\/images\/vehicles\//.test(l)), "built homepage: a vehicle photo is preloaded from the HTML");
   const eagerVehicle = (html.match(/<img\b[^>]*\/images\/vehicles\/[^>]*>/g) ?? []).filter((img) => !/loading="lazy"/.test(img));
   check(eagerVehicle.length === 0, `built homepage: ${eagerVehicle.length} vehicle photo(s) download with the page instead of on approach`);

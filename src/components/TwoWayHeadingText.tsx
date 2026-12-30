@@ -1,4 +1,5 @@
 import HubHeadingText from "./HubHeadingText";
+import { headingNameGroups } from "@/lib/keep-together";
 
 /**
  * A two-way route's heading with a white ⇄ shown in place of the word "to" (owner, 28 Dec 2026, issue #1378).
@@ -12,7 +13,9 @@ export default function TwoWayHeadingText({ text, subject }: { text: string; sub
   const [, from, separator, rest] = match;
   // The arrow stays on the line of the word before it, so it never starts a line. That wrapper is a <bdi>, not a
   // <span>: older phone and tablet rules turn a <span> inside a heading navy, which cannot be read on the navy hero.
-  const lastSpace = from.lastIndexOf(" ") + 1;
+  // A place name that fits a line ("Dublin Airport") goes with the arrow as a whole.
+  const name = headingNameGroups(from).at(-1);
+  const lastSpace = name && from.endsWith(name) ? from.length - name.length : from.lastIndexOf(" ") + 1;
   return (
     <>
       {from.slice(0, lastSpace)}
