@@ -169,6 +169,7 @@ const says = (env: OfferEnv, phone: string, text: string) => customerSays(env, p
 const DAY = standardFareTestDate(20, "09:30");
 const NEXT_DAY = standardFareTestDate(27, "09:30");
 const toBfs = (address: string, date = DAY, time = "09:30") => ({ pickupAddress: address, dropoffAddress: BFS, airportCode: "BFS" as const, fromAirport: false, outboundDate: date, outboundTime: time });
+const BHD = "George Best Belfast City Airport, Airport Rd, Belfast BT3 9JH";
 const NEWRY = toBfs(taylor.address);
 const TOO_DEAR = "that's too expensive";
 const YEAR = new Date().getUTCFullYear() + 1;
@@ -207,7 +208,7 @@ async function pay(env: OfferEnv, record: QuickQuoteRecord, person = taylor) {
         booking: {
           customerName: person.name, customerEmail: person.email, mobileNumber: person.mobile, pickupLabel: j.pickupAddress, dropoffLabel: j.dropoffAddress, tripLabel: "Airport transfer",
           tripDate: j.outboundDate, tripTime: j.outboundTime, returnDate: "", returnTime: "", returnJourney: false, passengers: j.passengers, suitcases: j.suitcases, vehicle: j.vehicleType,
-          isAirportTrip: true, isFromAirport: false, airportCode: "BFS", flightNumber: "", returnFlightNumber: "", termsAcceptedAt: new Date().toISOString(),
+          isAirportTrip: true, isFromAirport: false, airportCode: j.airportCode, flightNumber: "", returnFlightNumber: "", termsAcceptedAt: new Date().toISOString(),
         },
       }),
     }),
@@ -233,8 +234,21 @@ async function onWebsite(env: OfferEnv, from: string, email: string, date = DAY,
   assert.ok(shown, "the website shows its offer for this journey");
   return call("/saved-quotes", {
     channel: "email", customerName: "", customerEmail: email.replace("@", `+${++mailTags}@`), claimOffer: true, offerTotalPence: shown.totalPence, pricing: { totalAmount: 1 },
-    journey: { pickupLabel: from, dropoffLabel: to, airportCode: "BFS", isAirportTrip: true, isFromAirport: false, tripDate: date, tripTime: time, returnJourney: false, passengers: 2, suitcases: 2, vehicle: "Standard Saloon (1–4 passengers)", tripLabel: "Airport transfer" },
+    journey: { pickupLabel: from, dropoffLabel: to, airportCode: to === BHD ? "BHD" : "BFS", isAirportTrip: true, isFromAirport: false, tripDate: date, tripTime: time, returnJourney: false, passengers: 2, suitcases: 2, vehicle: "Standard Saloon (1–4 passengers)", tripLabel: "Airport transfer" },
   });
+}
+
+const CENTRE = "14 Example Street, Belfast BT1 1AA";
+const toBhd = (time = "09:30", date = DAY) => ({ ...toBfs(CENTRE, date, time), dropoffAddress: BHD, airportCode: "BHD" as const });
+/** The owner's own city centre ↔ Belfast City Airport price (#1426), off or on, with a Belfast City minimum fare. */
+async function cityEnv(on: boolean, minimum = 0, settings?: Partial<PriceOfferSettings>) {
+  const env = await offerEnv(settings);
+  await setCityPrice(env, on, minimum);
+  return env;
+}
+async function setCityPrice(env: OfferEnv, on: boolean, minimum = 0) {
+  const pricing = JSON.parse(JSON.stringify(await getOwnerPricingSettings(env.TRACKING_STORE)));
+  await saveOwnerPricingSettings(env.TRACKING_STORE, { ...pricing, bhdMinimumSaloonFareGbp: minimum, cityCentreFare: { enabled: on, saloonFareGbp: 29, nightExtraGbp: 9 } });
 }
 
 async function main() {
@@ -491,6 +505,72 @@ async function main() {
     // One number is one customer, however it is written.
     const secret = "test-only-pepper";
     assert.equal(await promotionalOfferContactHash("whatsapp", `+${taylor.whatsappId}`, secret), await promotionalOfferContactHash("whatsapp", taylor.mobile, secret));
+  });
+
+  await check("the owner's city centre ↔ Belfast City price (#1426), off or on: the same price on both channels and at payment, minimums kept", async () => {
+    // Off, or on in the daytime: the fare is at his minimum already, so neither channel offers anything. £29 stays £29.
+    for (const [on, time, minimum, full] of [[false, "09:30", 0, 33], [true, "09:30", 0, 29], [true, "09:30", 29, 29], [false, "02:30", 0, 36], [true, "02:30", 34, 38]] as const) {
+      const env = await cityEnv(on, minimum), name = `${on} ${time} ${minimum}`;
+      const { reply, original } = await quoteAndObject(env, taylor.whatsappId, toBhd(time));
+      assert.equal(original.quotedAmount, full, name);
+      assert.doesNotMatch(reply[0]!.body, /% off|flexibility/, name);
+      assert.deepEqual(await pass(env, 4 * MINUTE), [], name);
+      await assert.rejects(onWebsite(env, CENTRE, casey.email, DAY, time, BHD), /the website shows its offer/, name);
+      assert.equal(rows(env).length, 0, name);
+      assert.equal((await pay(env, original)).status, 200, name);
+      assert.equal([...checkouts.values()].at(-1)!.amount, full, name);
+    }
+
+    // On, at night: £38 is £34 of fare and £4 of airport charge. Only the fare is reduced, and it stays above his £30.
+    const night = await cityEnv(true);
+    const { original, offered } = await sentOffer(night, taylor.whatsappId, toBhd("02:30"));
+    assert.deepEqual([original.quotedAmount, offered.quotedAmount], [38, 34.6]);
+    assert.equal((await onWebsite(night, CENTRE, casey.email, DAY, "03:00", BHD)).body.code, "offer_used");
+    assert.equal(rows(night).length, 1);
+    // He switches his price off afterwards: a price already sent is the price that is paid.
+    await setCityPrice(night, false);
+    offset += 29 * MINUTE;
+    assert.equal((await pay(night, offered)).status, 200);
+    assert.equal([...checkouts.values()].at(-1)!.amount, 34.6);
+
+    // The website first, for the same money, and then nothing on WhatsApp.
+    const web = await cityEnv(true);
+    const claimed = await onWebsite(web, CENTRE, casey.email, DAY, "02:30", BHD);
+    assert.equal(claimed.status, 200);
+    assert.deepEqual([rows(web)[0]!.original_pence, rows(web)[0]!.saving_pence, rows(web)[0]!.total_pence], [3800, 340, 3460]);
+    const after = await quoteAndObject(web, taylor.whatsappId, toBhd("04:00"));
+    assert.doesNotMatch(after.reply[0]!.body, /% off|flexibility/);
+    assert.equal(rows(web).length, 1);
+
+    // Past its deadline: refused, and the full price is still there.
+    const late = await cityEnv(true);
+    const expired = await sentOffer(late, taylor.whatsappId, toBhd("02:30"));
+    offset += 30 * MINUTE;
+    assert.notEqual((await pay(late, expired.offered)).status, 200);
+    assert.equal((await pay(late, expired.original)).status, 200);
+    assert.equal([...checkouts.values()].at(-1)!.amount, 38);
+
+    // His price switched on or off while the fare is being checked: the quoted price has moved, so no offer goes.
+    for (const on of [true, false]) {
+      const env = await cityEnv(on);
+      await quoteAndObject(env, taylor.whatsappId, toBhd("02:30"));
+      await setCityPrice(env, !on);
+      const told = await pass(env, 3 * MINUTE);
+      assert.ok(told.every((m) => !NEW_OFFER.test(m.body)), String(on));
+      assert.equal(rows(env).length, 0);
+    }
+
+    // Both New Year dates, on: only the vehicle fare is reduced, and never below his minimum.
+    for (const date of [`${YEAR}-12-31`, `${YEAR + 1}-01-01`]) {
+      const env = await cityEnv(true);
+      const eve = await sentOffer(env, taylor.whatsappId, toBhd("02:30", date));
+      const row = rows(env)[0]!;
+      assert.equal(row.original_pence, pence(eve.original.quotedAmount), date);
+      assert.equal(row.saving_pence, Math.round((Number(row.original_pence) - 400) * 0.1), date);
+      assert.ok(Number(row.total_pence) - 400 >= 3000, date);
+      assert.equal((await pay(env, eve.offered)).status, 200, date);
+      assert.equal(pence([...checkouts.values()].at(-1)!.amount), row.total_pence, date);
+    }
   });
 
   await check("no table, no key or no answer from it: no offer, no promise, and never the 5% one", async () => {
