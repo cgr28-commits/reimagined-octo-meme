@@ -19,6 +19,7 @@ import {
   resolveTripRouteMetricsForAddresses,
   resolveTripRouteMetricsOutcome,
   type RouteResolveOutcome,
+  type RoutePointSource,
   type TripRouteMetricsLike,
 } from "../shared/route-metrics-resolver";
 import { estimateTripRouteMetrics, fetchRoadTripRouteMetrics } from "../../../src/lib/trip-route";
@@ -136,6 +137,14 @@ function buildPlaceIdResolver(env: WorkerRouteMetricsEnv) {
   };
 }
 
+/** The two ends a route was measured between, and how the server came by each position. */
+export type ResolvedRouteEnds = {
+  pickup: { lat: number; lng: number };
+  dropoff: { lat: number; lng: number };
+  pickupSource: RoutePointSource | null;
+  dropoffSource: RoutePointSource | null;
+};
+
 /**
  * Quote / saved-quote path: may use known client coords when present.
  * Prefer place IDs when supplied.
@@ -153,6 +162,12 @@ export async function resolveWorkerTripRouteMetrics(options: {
   getAddressApiKey?: string;
   /** Default true for backwards-compatible quote handlers. */
   trustClientCoordinates?: boolean;
+  /**
+   * Told the two positions the route was measured between and how each was found, when the route was
+   * measured the usual way. Changes nothing about the lookup or the route. A position may be one the
+   * caller passed in, or that of a place id the caller supplied: `source` says which.
+   */
+  onResolvedEnds?: (ends: ResolvedRouteEnds) => void;
 }): Promise<TripRouteMetricsLike | null> {
   const apiKey = options.googlePlacesApiKey?.trim() ?? "";
   const geocode = async (address: string) => {
@@ -180,7 +195,17 @@ export async function resolveWorkerTripRouteMetrics(options: {
     fetchRouteMetrics: roadRouteMetrics,
   });
 
-  if (outcome.ok) return outcome.metrics;
+  if (outcome.ok) {
+    if (options.onResolvedEnds && outcome.pickup && outcome.dropoff) {
+      options.onResolvedEnds({
+        pickup: outcome.pickup,
+        dropoff: outcome.dropoff,
+        pickupSource: outcome.pickupSource ?? null,
+        dropoffSource: outcome.dropoffSource ?? null,
+      });
+    }
+    return outcome.metrics;
+  }
 
   // Legacy callers that only pass addresses (no place IDs) keep the old path
   // when the outcome-aware resolve failed solely because coords were absent —

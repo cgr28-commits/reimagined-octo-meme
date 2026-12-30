@@ -28,6 +28,12 @@ export const DUBLIN_CITY = "1 Example Street, Dublin 2, Ireland";
 export const CITY_HALL = "Belfast City Hall, Donegall Square N, Belfast BT1 5GS";
 
 const PLACES = [
+  // Public landmarks for check-belfast-dublin-ends.ts: places a customer names without a town or a postcode.
+  { key: "belfast zoo", lat: 54.658, lng: -5.9423 }, // about 7 km north of Belfast City Hall
+  { key: "grand opera house", lat: 54.595, lng: -5.9349 }, // central Belfast
+  { key: "trinity college", lat: 53.3438, lng: -6.2546 }, // central Dublin
+  { key: "swords castle", lat: 53.4597, lng: -6.2181 }, // about 13 km north of central Dublin
+  { key: "dublin mountains", lat: 53.24, lng: -6.29 }, // about 12 km south of central Dublin
   { key: "belfast international", lat: 54.6575, lng: -6.2158 },
   { key: "city airport", lat: 54.6181, lng: -5.8725 },
   { key: "dublin airport", lat: 53.4264, lng: -6.2499 },
@@ -36,9 +42,20 @@ const PLACES = [
   { key: "lisburn", lat: 54.5162, lng: -6.058 },
   { key: "bangor", lat: 54.6536, lng: -5.6689 },
   { key: "antrim", lat: 54.7173, lng: -6.2055 },
+  // After the towns, so "Lisburn Civic Centre" is still found by its town: on its own the name says no town.
+  { key: "civic centre", lat: 54.5097, lng: -6.0374 }, // in Lisburn
   { key: "belfast", lat: 54.5964, lng: -5.9302 },
 ];
 const locate = (text: string) => PLACES.find((p) => text.toLowerCase().includes(p.key)) ?? PLACES[PLACES.length - 1]!;
+
+/**
+ * Made-up place ids the stand-in map knows, for check-belfast-dublin-ends.ts. Every other id is
+ * answered as before (no position, so the address text is looked up instead).
+ */
+export const TEST_PLACE_IDS: Record<string, { lat: number; lng: number }> = {
+  "test-place-belfast-centre": { lat: 54.5964, lng: -5.9301 },
+  "test-place-dublin-centre": { lat: 53.3472, lng: -6.2592 },
+};
 
 function roadKm(a: { lat: number; lng: number }, b: { lat: number; lng: number }): number {
   const rad = Math.PI / 180;
@@ -80,6 +97,11 @@ export function installOutsideStandIns(): void {
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input instanceof Request ? input.url : input);
     const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+    const placeId = /places\.googleapis\.com\/v1\/places\/([^/?:]+)$/.exec(url.split("?")[0]!)?.[1];
+    if (placeId && TEST_PLACE_IDS[decodeURIComponent(placeId)]) {
+      const at = TEST_PLACE_IDS[decodeURIComponent(placeId)]!;
+      return json({ id: placeId, location: { latitude: at.lat, longitude: at.lng } });
+    }
     if (url.includes("places.googleapis.com")) {
       const body = JSON.parse(String(init?.body ?? "{}")) as { textQuery?: string; input?: string };
       const text = body.textQuery ?? body.input ?? "";

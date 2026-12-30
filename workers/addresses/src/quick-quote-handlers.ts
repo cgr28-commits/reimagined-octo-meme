@@ -76,6 +76,7 @@ import { emptyRunPreviewForced, recheckEmptyRunPrice } from "./empty-run-handler
 import { RETURN_JOURNEY_DISCOUNT_RATE } from "../shared/return-journey-discount";
 import { buildFestiveQuotationNote, explainQuickQuote, isFestiveQuotation } from "../shared/fare-explanation";
 import { fareExplanationFigures, fareExplanationInUse } from "../shared/fare-explanation-settings";
+import type { CityEnd } from "../shared/belfast-dublin-ends";
 import { quickQuoteFareParts, readFareExplanationSettings } from "./fare-explanation";
 import { fareExplanationEligibility } from "./fare-explanation-eligibility";
 import { withQuoteInternals } from "./quote-handlers";
@@ -372,6 +373,8 @@ async function priceQuickQuoteBody(
   const keepFareParts = pricingSource !== "owner-manual" && fareExplanationInUse(await readFareExplanationSettings(env.TRACKING_STORE));
   let engineQuote: Extract<MainQuoteResult, { ok: true }> | null = null;
   let travelInFare = false;
+  /** The city the server resolved each end to, for the Belfast and Dublin illustration. Never a position. */
+  let resolvedCities: { pickup: CityEnd | null; dropoff: CityEnd | null } = { pickup: null, dropoff: null };
   // Live owner settings (website pricing, and the Belfast airport access switch for every quote).
   const ownerPricing = await loadOwnerPricingOrDefault(env);
   const terminalAccessAlwaysIncluded = isTerminalAccessAlwaysIncluded(ownerPricing.terminalAccess);
@@ -412,7 +415,9 @@ async function priceQuickQuoteBody(
           ? { vehicleChoice: "Minibus" }
           : { vehicleType: resolveVehicle(journey.vehicleChoice, journey.passengers, journey.suitcases) }),
       }),
-      keepFareParts ? withQuoteInternals(env, { onTravelInFare: (inFare) => { travelInFare = inFare; } }) : env,
+      keepFareParts
+        ? withQuoteInternals(env, { onTravelInFare: (inFare) => { travelInFare = inFare; }, onResolvedCities: (ends) => { resolvedCities = ends; } })
+        : env,
       meta.request ? { forwardAuthFrom: meta.request } : {},
     );
     if (keepFareParts && quote.ok) engineQuote = quote;
@@ -529,6 +534,8 @@ async function priceQuickQuoteBody(
           returnDiscountRate: ownerPricingEngineOptions(ownerPricing).returnDiscountRate ?? RETURN_JOURNEY_DISCOUNT_RATE,
           wholePoundTotal: wholePoundLikeQuoteTool,
           travelInFare,
+          pickupCity: resolvedCities.pickup,
+          dropoffCity: resolvedCities.dropoff,
         })
       : null;
 
