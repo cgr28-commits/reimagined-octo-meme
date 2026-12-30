@@ -4,7 +4,7 @@ import { getAirportHero } from "@/lib/airport-hero";
 import { getDestinationHero } from "@/lib/destination-hero";
 import { TOWN_HUB_CONTENT } from "@/lib/town-hubs-content";
 import { TRANSFER_ROUTE_CONTENT } from "@/lib/transfer-routes-content";
-import type { TownHubContent } from "@/lib/town-transfer-types";
+import type { RouteComparison, TownHubContent } from "@/lib/town-transfer-types";
 
 export type AirportPage = {
   slug: string;
@@ -51,6 +51,7 @@ export type TransferRoutePage = {
   fromAirport?: string;
   whyBookIntro?: string;
   localAreasText?: string;
+  comparison?: RouteComparison;
   faqs?: Array<{ question: string; answer: string }>;
   journeyNotes: string[];
 };
@@ -94,7 +95,7 @@ const AIRPORT_PAGES_ALL: AirportPage[] = [
     localTips: [
       "For departures, allow extra time for the M2 and A57 in peak morning traffic when you choose your pickup time.",
       "For an airport collection, follow the meeting point confirmed for your booking. Read your driver’s instructions before leaving the terminal; do not assume a different car park or the airport taxi rank is your collection point.",
-      "Spacious private transfers are ideal for family holidays with multiple standard suitcases (23kg) from BFS.",
+      "Travelling from BFS with several standard suitcases (23kg)? Enter them all in the quote to see suitable vehicles.",
       "For an airport collection, use “Swap pickup and drop-off” to put the airport in Pickup location, then enter your destination in Drop-off location and choose the matching address suggestion. Add your travel date, flight arrival time, passengers and suitcases, then choose “Get My Fixed Price”. Add your flight number when completing the booking.",
     ],
     fromPriceLabel: "Get your fixed price based on your journey.",
@@ -132,12 +133,12 @@ const AIRPORT_PAGES_ALL: AirportPage[] = [
       {
         question: "Is the airport drop-off or pick-up charge included?",
         answer:
-          "Yes. Your fixed quote includes the applicable Express Drop-Off or Express Pick-Up charge at Belfast International. Where there is an area with no airport charge, the quote lets you choose that instead and the Express charge is removed from your total.",
+          "Yes. Your fixed quote includes the applicable Express Drop-Off or Express Pick-Up charge at Belfast International.",
       },
       {
         question: "Where will my driver meet me at Belfast International Airport?",
         answer:
-          "There is no airport pickup charge when your driver meets you at the Long Stay car park. If you would rather be collected right beside the terminal, choose the Express Pick-Up option in the quote and the airport's charge is included in your fixed price. Your booking confirmation gives the exact collection point and your driver contacts you on the day. Business Class pickups include Meet & Greet with a name board in arrivals. Please follow the instructions for your booking rather than heading to the public taxi rank.",
+          "Your driver meets you at the Express Pick-Up area beside the terminal, and the airport's charge for it is included in your fixed price. Your booking confirmation gives the exact collection point and your driver contacts you on the day. Business Class pickups include Meet & Greet with a name board in arrivals. Please follow the instructions for your booking rather than heading to the public taxi rank.",
       },
       {
         question: "Is Belfast International the same as Belfast Airport?",
@@ -152,7 +153,7 @@ const AIRPORT_PAGES_ALL: AirportPage[] = [
       {
         question: "Can you take a family or group with lots of luggage?",
         answer:
-          "Yes. Choose an Estate for extra suitcases or a 7 Seater Minibus when available for larger groups. Enter everyone travelling and every suitcase in the quote so we send the right vehicle.",
+          "Yes, subject to availability. An Estate has additional luggage space compared with a standard Saloon, and a 7 Seater Minibus suits larger groups when available. Enter everyone travelling and every suitcase in the quote to see suitable vehicles, and contact us before booking to confirm oversized luggage.",
       },
       {
         question: "Do you cover early-morning flights from Belfast International?",
@@ -241,7 +242,7 @@ const AIRPORT_PAGES_ALL: AirportPage[] = [
       {
         question: "Is the Express Drop-Off or Pick-Up charge included?",
         answer:
-          "Yes. Your fixed quote includes the applicable Express Drop-Off or Express Pick-Up charge at George Best Belfast City Airport. Where the airport offers a designated free drop-off or pick-up area, the quote lets you choose that instead and the Express charge is removed from your total.",
+          "Yes. Your fixed quote includes the applicable Express Drop-Off or Express Pick-Up charge at George Best Belfast City Airport.",
       },
       {
         question: "Where will my driver meet me at Belfast City Airport?",
@@ -424,7 +425,7 @@ function buildRouteNotes(town: TownArea, airport: AirportPage): string[] {
   if (airport.code === "BFS") {
     return [
       `${town.name} to Belfast International: choose a pickup time that allows for the airport approach roads and your check-in window.`,
-      `Private transfers from ${town.name} suit family holidays with multiple suitcases.`,
+      `Travelling from ${town.name} with several suitcases? Enter them all in the quote to see suitable vehicles.`,
       "Share your flight number for arrivals so waiting time starts from the actual landing.",
     ];
   }
@@ -617,6 +618,7 @@ export function getTransferRoutePages(): TransferRoutePage[] {
       fromAirport: content.fromAirport,
       whyBookIntro: content.whyBookIntro,
       localAreasText: content.localAreasText,
+      comparison: content.comparison,
       faqs: content.faqs,
       journeyNotes: [
         content.journeyInfo,
@@ -695,6 +697,16 @@ export function getTownHubByAreaName(name: string): TownHubPage | undefined {
 export function getTransferRoutePage(slug: string): TransferRoutePage | undefined {
   return TRANSFER_ROUTE_PAGES.find(
     (page) => page.slug === slug || page.legacySlugs?.includes(slug),
+  );
+}
+
+/**
+ * True when one page serves the route in both directions: a town-to-airport page, which turns its heading and quote
+ * round with ?from=airport. A route whose opposite direction has its own page (Belfast and Dublin Airport) is not.
+ */
+export function isTwoWayTransferRoute(page: Pick<TransferRoutePage, "town" | "airport" | "direction">): boolean {
+  return page.direction === "to-airport" && !TRANSFER_ROUTE_PAGES.some(
+    (other) => other.direction === "from-airport" && other.town.slug === page.town.slug && other.airport.code === page.airport.code,
   );
 }
 

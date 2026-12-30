@@ -73,7 +73,7 @@ export const isSingleDriverDate = (date: string | null | undefined) => SINGLE_DR
  */
 export function withSingleDriverJobs<T extends { tripDate?: string | null; vehicle?: string | null; resource?: string | null }>(jobs: T[], requestedDate: string | null | undefined): T[] {
   if (!isSingleDriverDate(requestedDate)) return jobs;
-  return jobs.map((j) => (j.resource === "executive" || /executive|business class/i.test(String(j.vehicle ?? "")) ? { ...j, resource: "owner", vehicle: "Saloon" } : j));
+  return jobs.map((j) => (j.resource === "executive" || /executive|business class/i.test(String(j.vehicle ?? "")) ? { ...j, resource: "owner", vehicle: "Saloon", otherCar: true } : j));
 }
 
 export const INSTANT_VEHICLES = ["saloon", "estate"] as const;

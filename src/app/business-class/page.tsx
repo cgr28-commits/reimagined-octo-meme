@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { Cormorant_Garamond } from "next/font/google";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import "./business-class.css";
@@ -31,6 +32,18 @@ import {
 import { getBreadcrumbJsonLd, getFaqPageJsonLd, getServiceAreaJsonLd } from "@/lib/structured-data";
 
 const OG_IMAGE = "/images/business-class/business-class-airport-arrival-twilight-1280.jpg";
+
+// Italic Cormorant, for this page's gold italic display lines. It is the only page that sets Cormorant
+// in italic, so the face is loaded (and preloaded) here and no longer on every page of the site through
+// the root layout (23 Dec 2026). It joins the same "Cormorant Garamond" family as the upright faces, so
+// `italic` on font-display text picks it up exactly as before: no styling change.
+const cormorantItalic = Cormorant_Garamond({
+  subsets: ["latin"],
+  weight: ["500", "600", "700"],
+  style: ["italic"],
+  variable: "--font-cormorant-italic",
+  display: "swap",
+});
 
 export function generateMetadata(): Metadata {
   if (!BUSINESS_CLASS_PAGE_PUBLIC_ENABLED) return { title: "Page not found", robots: { index: false, follow: false } };
@@ -150,7 +163,7 @@ export default function BusinessClassPage() {
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(serviceLd) }} />
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(faqLd) }} />
       <Header />
-      <main className="bc-page overflow-x-clip bc-bg-midnight" data-business-class-page data-desktop-split-page="business-class">
+      <main className={`bc-page overflow-x-clip bc-bg-midnight ${cormorantItalic.variable}`} data-business-class-page data-desktop-split-page="business-class">
         {/* ---------------- Hero ---------------- */}
         <section className="bc-hero relative isolate flex min-h-[100svh] items-end overflow-hidden" aria-labelledby="bc-hero-title">
           <div className="bc-hero__media absolute inset-0 -z-10">

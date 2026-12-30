@@ -251,6 +251,7 @@
     "check:changed": "node scripts/run-checks.mjs --changed origin/main",
     "check:all": "node scripts/run-checks.mjs --all",
     "check:smart-journey-self-check": "tsx scripts/check-smart-journey-self-check.ts",
+    "check:next-collection-time": "tsx scripts/check-next-collection-time.ts",
     "check:smart-journey-self-check-paid": "tsx scripts/check-smart-journey-self-check-paid.ts",
     "check:site-watch": "npx tsx scripts/check-site-watch.ts",
     "check:journey-durations": "npx tsx scripts/check-journey-durations.ts",

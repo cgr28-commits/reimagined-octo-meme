@@ -4,6 +4,7 @@ import Header from "@/components/Header";
 import LandingBreadcrumbs from "@/components/LandingBreadcrumbs";
 import { LandingPageQuoteCta } from "@/components/LandingPageQuoteCta";
 import HeroSlideshow from "@/components/HeroSlideshow";
+import DriverUpdatesShowcase from "@/components/DriverUpdatesShowcase";
 import VitoVehiclePlaceholder from "@/components/VitoVehiclePlaceholder";
 import { SITE } from "@/lib/data";
 import { firstSentence, LANDING_PAGE_MAIN_WITH_QUOTE_HERO_CLASS } from "@/lib/landing-page-layout";
@@ -54,7 +55,11 @@ export default function VitoGroupLanding({ page }: { page: VitoPageContent }) {
           intro={firstSentence(page.intro)}
           benefits={page.airportCode || page.slug.includes("airport") ? undefined : "city"}
           journey={{ airportCode: page.airportCode, direction: page.direction, preferMinibus: true }}
+          // Airport pages only: the party and group pages are not airport quote tools.
+          airportQuickPicks={Boolean(page.airportCode) || page.slug.includes("airport")}
         />
+        {/* Homepage "Book. Stay informed. Relax." showcase, once per page, directly under the quote tool (owner, 23 Dec 2026). */}
+        <DriverUpdatesShowcase />
         <div className="mx-auto max-w-3xl px-4 sm:px-6 lg:px-8">
           <LandingBreadcrumbs
             items={[

@@ -89,6 +89,8 @@ export type WhatsAppConversation = {
   lastQuoteAmountLabel?: string;
   /** The one-time 5% "book now" offer was made for this journey (only after "too expensive"). */
   discountOffered?: boolean;
+  /** Quick Quote the fare explanation already went with (#1390): it is sent once for a quotation, never repeated. */
+  fareExplainedFor?: string;
   /** The last price was two one-way quotes (the return group needs a different vehicle). */
   splitQuote?: boolean;
   /** Google matches shown for an address the customer typed, awaiting their tap. */
@@ -1055,7 +1057,7 @@ export function validateWhatsAppDraft(
   if (largest > WHATSAPP_MAX_PASSENGERS) {
     return {
       message:
-        `For groups of more than ${WHATSAPP_MAX_PASSENGERS} we'll arrange the right vehicles for you. ` +
+        `For groups of more than ${WHATSAPP_MAX_PASSENGERS} we'll check which vehicles are available for you. ` +
         `A member of our team will reply here with a price shortly.`,
       handoff: true,
     };
@@ -1436,7 +1438,7 @@ export function buildWhatsAppTeamHandoffReply(teamNumber: string, draft: WhatsAp
     : "Hi, I'd like some help with a booking please.";
   const link = `https://wa.me/${digits}?text=${encodeURIComponent(prefill)}`;
   const intro = largeGroup
-    ? `For groups of more than ${WHATSAPP_MAX_PASSENGERS} we'll arrange the right vehicles for you.`
+    ? `For groups of more than ${WHATSAPP_MAX_PASSENGERS} we'll check which vehicles are available for you.`
     : "No problem! 👍";
   return `${intro}\n\nTap here to chat with our team directly:\n${link}`;
 }

@@ -1,4 +1,4 @@
-import { resolveWorkerBaseUrl } from "@/lib/worker-api";
+import { ownerPanelHeaders, ownerPanelUrl } from "@/lib/owner-panel-fetch";
 import { parseSaveOurDetailsSettings, type BusinessContactFacts, type SaveOurDetailsSettings } from "../../shared/save-our-details";
 
 export type SaveOurDetailsHistoryRow = {
@@ -25,12 +25,13 @@ export type SaveOurDetailsReport = {
   ownerTest: { ready: boolean; phone: string };
 };
 
-const PATH = "/owner/whatsapp-centre/save-details";
+const ROUTE = "save-details";
 
-async function call(ownerKey: string, path: string, init: { method: "GET" | "POST"; body?: unknown }) {
-  const response = await fetch(resolveWorkerBaseUrl() + path, {
+/** `step` is the part after save-details, if any: "test" or "resend". The address is joined by ownerPanelUrl. */
+async function call(ownerKey: string, step: string | null, init: { method: "GET" | "POST"; body?: unknown }) {
+  const response = await fetch(step ? ownerPanelUrl(ROUTE, step) : ownerPanelUrl(ROUTE), {
     method: init.method,
-    headers: { Accept: "application/json", "Content-Type": "application/json", "X-Owner-Key": ownerKey.trim() },
+    headers: ownerPanelHeaders(ownerKey),
     cache: "no-store",
     ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
   });
@@ -40,7 +41,7 @@ async function call(ownerKey: string, path: string, init: { method: "GET" | "POS
 }
 
 export async function fetchSaveOurDetails(ownerKey: string): Promise<SaveOurDetailsReport> {
-  const { ok, payload } = await call(ownerKey, PATH, { method: "GET" });
+  const { ok, payload } = await call(ownerKey, null, { method: "GET" });
   const settings = parseSaveOurDetailsSettings(payload?.settings);
   if (!ok || !settings) throw new Error(String(payload?.error ?? "Could not load Save our details."));
   return {
@@ -58,7 +59,7 @@ export async function fetchSaveOurDetails(ownerKey: string): Promise<SaveOurDeta
 }
 
 export async function saveSaveOurDetails(ownerKey: string, settings: SaveOurDetailsSettings): Promise<SaveOurDetailsSettings> {
-  const { ok, payload } = await call(ownerKey, PATH, { method: "POST", body: { settings } });
+  const { ok, payload } = await call(ownerKey, null, { method: "POST", body: { settings } });
   const saved = parseSaveOurDetailsSettings(payload?.settings);
   if (!ok || !saved) throw new Error(String(payload?.error ?? "Could not save."));
   return saved;
@@ -66,13 +67,13 @@ export async function saveSaveOurDetails(ownerKey: string, settings: SaveOurDeta
 
 /** Always to the verified owner mobile set on the server; no number is sent from the page. */
 export async function sendSaveOurDetailsTest(ownerKey: string): Promise<string> {
-  const { ok, payload } = await call(ownerKey, `${PATH}/test`, { method: "POST", body: {} });
+  const { ok, payload } = await call(ownerKey, "test", { method: "POST", body: {} });
   if (!ok) throw new Error(String(payload?.error ?? "Test not sent."));
   return String(payload?.message ?? "Test sent");
 }
 
 export async function resendSaveOurDetails(ownerKey: string, id: string): Promise<string> {
-  const { ok, payload } = await call(ownerKey, `${PATH}/resend`, { method: "POST", body: { id } });
+  const { ok, payload } = await call(ownerKey, "resend", { method: "POST", body: { id } });
   if (!ok) throw new Error(String(payload?.error ?? "Not resent."));
   return String(payload?.message ?? "Resent");
 }

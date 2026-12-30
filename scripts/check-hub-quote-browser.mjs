@@ -5,6 +5,7 @@ import fs from 'node:fs/promises';
 import { chromium, webkit } from 'playwright';
 import { defaultOwnerPricingSettings, toPublicOwnerPricingConfig } from '../shared/owner-pricing-config';
 import { skipCookieConsent } from './playwright-cookie-consent.mjs';
+import { gotoWhenQuiet } from './playwright-open-when-quiet.mjs';
 const base = process.env.TEST_BASE_URL || 'http://localhost:3000';
 const engine = process.env.PLAYWRIGHT_BROWSER || 'chromium';
 const output = `test-results/homepage-booking/${engine}`;
@@ -48,7 +49,7 @@ try {
     for (const item of cases) {
       // No previewMinibus flag: it deliberately bypasses authoritative quotes
       // on localhost and would not exercise the customer's real booking flow.
-      await page.goto(`${base}${item.path}`);
+      await gotoWhenQuiet(page, `${base}${item.path}`);
       await page.locator('#quote-section-passengers').waitFor();
       assert.equal(await page.locator('[data-quote-presentation="homepage"]').count(),1);
       await checkQuoteCountDefaults(page);
@@ -57,7 +58,7 @@ try {
       const cta = page.locator('a[data-landing-quote-cta]').first();
       assert.equal(await cta.getAttribute('href'),'#quote');
       if(await cta.isVisible()) await cta.click();
-      else await page.goto(base+item.path+'#quote');
+      else await gotoWhenQuiet(page, base+item.path+'#quote');
       await page.waitForTimeout(1100);
       assert.equal(new URL(page.url()).hash,'#quote');
       await page.locator('#quote-section-passengers').scrollIntoViewIfNeeded();

@@ -16,7 +16,10 @@ const css = read("src/app/globals.css");
 
 console.log("=== 1. Rotating boxes are off, on every page ===");
 {
-  assert.match(home, /<HeroSlideshow homepageQuickPicks desktopRoomy \/>/);
+  // The same line also carries the home page's own photograph (the three-airport picture since the white home
+  // page preview, #1386, 29 Dec 2026; the two-airport one of 25 Dec 2026 before that), which
+  // scripts/check-homepage-desktop-hero.ts guards. Still pinned exactly: nothing else rides on it.
+  assert.match(home, /<HeroSlideshow homepageQuickPicks desktopRoomy heroBackground=\{THREE_AIRPORTS_HERO\} \/>/);
   assert.doesNotMatch(home, /showRotatingCards/, "the homepage no longer asks for the rotating boxes");
   assert.match(hero, /showRotatingCards = false/, "off unless a page asks");
   const identity = read("src/lib/landing-identity.ts");

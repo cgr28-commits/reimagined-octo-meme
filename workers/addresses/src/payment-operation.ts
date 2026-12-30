@@ -21,11 +21,12 @@ export async function runPaymentOperation<T>(input: {
   const call=async(action:string,body:unknown)=>{
     const response=await stub.fetch(`https://payment-operation/${action}`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
     if(!response.ok) throw new Error("Payment coordination unavailable");
-    return response.json() as Promise<{state?:string;digest?:string;result?:T;released?:boolean}>;
+    return response.json() as Promise<{state?:string;digest?:string;generation?:string;result?:T;released?:boolean}>;
   };
   let claim=await call("operation-begin",{token,digest});
   if(claim.state === "complete" && input.closedUnpaid && await input.closedUnpaid(claim.result as T)) {
-    await call("operation-release",{token,digest:claim.digest});
+    // A delayed observer must never release a newer same-digest checkout.
+    await call("operation-release",{token,digest:claim.digest,inspectedGeneration:claim.generation});
     claim=await call("operation-begin",{token,digest});
   }
   if(claim.state === "complete") {

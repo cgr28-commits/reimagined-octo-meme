@@ -41,6 +41,8 @@ export type CustomerSmartAvailabilityQuoteSignal = {
   blocked: boolean;
   customerMessage: string | null;
   alternativeTimes?: CustomerPublicAlternativeTime[];
+  positioningBlocked?: boolean;
+  blockedLeg?: "outbound" | "return";
 };
 
 export type QuickQuoteCalculateResult =
@@ -61,6 +63,9 @@ export type QuickQuoteCalculateResult =
       airportFixedCostsGbp?: number;
       outboundOneWayBeforeAccessGbp?: number;
       returnOneWayBeforeAccessGbp?: number;
+      /** Fixed costs inside each journey's fare above (tolls, parking), never discounted. For the two journey amounts of a return (#1390). */
+      outboundFixedGbp?: number;
+      returnFixedGbp?: number;
       /** Opaque Worker receipt. Present only while profitability protection is active. */
       quoteReceipt?: string;
       preserveBfsMinimumPence?: boolean;
@@ -270,6 +275,12 @@ async function calculateServerQuoteOnce(
       : {}),
     ...(typeof payload.returnOneWayBeforeAccessGbp === "number"
       ? { returnOneWayBeforeAccessGbp: Number(payload.returnOneWayBeforeAccessGbp) }
+      : {}),
+    ...(typeof payload.outboundFixedGbp === "number" && Number.isFinite(payload.outboundFixedGbp) && payload.outboundFixedGbp >= 0
+      ? { outboundFixedGbp: Number(payload.outboundFixedGbp) }
+      : {}),
+    ...(typeof payload.returnFixedGbp === "number" && Number.isFinite(payload.returnFixedGbp) && payload.returnFixedGbp >= 0
+      ? { returnFixedGbp: Number(payload.returnFixedGbp) }
       : {}),
     ...(typeof payload.quoteReceipt === "string" &&
     payload.quoteReceipt.startsWith("v4-optional-terminal-access.") &&

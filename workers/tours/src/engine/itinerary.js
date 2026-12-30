@@ -19,6 +19,8 @@ export const RULES = Object.freeze({
   leaveTerminalMinutes: 30, // earliest start after the guest can leave the terminal
   returnBufferMinutes: MANDATORY.returnBufferMinutes,
   contingencyMinutes: DEFAULT_TRAFFIC_CONTINGENCY_MINUTES,
+  arrivalAfterLandingMinutes: 45, // provisional: bags and walking out before a tour starts at an airport
+  departureCheckInMinutes: 120, // provisional: at the airport this long before a flight, plus the traffic margin
 });
 
 const issue = (code, severity, message, extra = {}) => ({ code, severity, message, ...extra });
@@ -44,7 +46,7 @@ export function priceBand(customerMinutes, cruiseScope) {
 
 /**
  * Build the day. input: { stopIds, date, startTime|startMinutes, pickupZoneId, dropoffZoneId?, guests, cruise?: {allAboard, canLeaveTerminal, confirmed},
- * availableMinutes?, contingencyMinutes?, anchor?, visitMinutes?: {id: minutes} }
+ * separateFinish? (a different address, even in the same area), flights?: {arrival?: {time}, departure?: {time}} (used only at an airport end), availableMinutes?, contingencyMinutes?, anchor?, visitMinutes?: {id: minutes} }
  * Returns { ok, status, customer, driver, issues, cruise, price, estimator }. `driver` is OWNER ONLY: use publicView() before sending to a customer.
  */
 export function buildSchedule(input) {
@@ -145,9 +147,39 @@ export function buildSchedule(input) {
     if (pickup.kind !== "harbour" || dropoff.kind !== "harbour") issues.push(issue("cruise-pickup", "warn", "Cruise days start and finish at Belfast Harbour. We confirm any other arrangement in your quote.", { review: true }));
   }
 
+  // Airport starts and finishes: times are checked, and the owner always confirms the arrangements by hand.
+  let airport = null;
+  if (pickup.kind === "airport" || dropoff.kind === "airport") {
+    airport = { landing: null, earliestStart: null, departure: null, latestArrival: null, slackMinutes: null };
+    issues.push(issue("airport-review", "info", "We check your airport timings and confirm where to meet in your personal quote.", { review: true }));
+    const landing = pickup.kind === "airport" ? parseHM(input.flights?.arrival?.time) : null;
+    if (landing !== null) {
+      const earliest = landing + RULES.arrivalAfterLandingMinutes;
+      airport.landing = toHM(landing);
+      airport.earliestStart = toHM(earliest);
+      if (start < landing) issues.push(issue("flight-lands-later", "block", `Your flight lands at ${toHM(landing)}, after your start time. Start from about ${toHM(earliest)}.`));
+      else if (start < earliest) issues.push(issue("flight-tight-start", "warn", `Your flight lands at ${toHM(landing)}. Allow until about ${toHM(earliest)} to collect bags and meet your driver.`, { review: true }));
+    }
+    const departure = dropoff.kind === "airport" && !input.cruise ? parseHM(input.flights?.departure?.time) : null;
+    if (departure !== null) {
+      const latest = departure - RULES.departureCheckInMinutes - contingency;
+      airport.departure = toHM(departure);
+      airport.latestArrival = latest < 0 ? null : toHM(latest);
+      airport.slackMinutes = latest - end;
+      if (end > latest) issues.push(issue("flight-departure", "block", latest < start
+        ? `Your flight leaves at ${toHM(departure)}, which is too early for a tour starting at ${toHM(start)}.`
+        : `This plan reaches the airport at ${toHM(end)}. For a ${toHM(departure)} flight we plan to have you there by ${toHM(latest)} (2 hours before, plus ${contingency} minutes for traffic). Remove a stop or start earlier.`));
+    }
+  }
+  if (pickup.id !== dropoff.id || input.separateFinish === true) {
+    // A cruise guest must finish back at the ship: no other finish can protect the all-aboard time.
+    if (input.cruise && dropoff.kind !== "harbour") issues.push(issue("cruise-return", "block", "A cruise day must finish back at Belfast Harbour in time for your ship."));
+    else issues.push(issue("different-finish", "info", "Your day finishes somewhere different from where it starts. We confirm the price for this route in your quote.", { review: true }));
+  }
+
   const band = priceBand(customerMinutes, input.cruise ? cruiseScopeFor(stopIds) : null);
   const blocked = issues.some((i) => i.severity === "block");
-  const slack = cruise ? cruise.slackMinutes : Number.isFinite(input.availableMinutes) ? input.availableMinutes - customerMinutes - contingency : null;
+  const slack = cruise ? cruise.slackMinutes : airport && airport.slackMinutes !== null ? airport.slackMinutes : Number.isFinite(input.availableMinutes) ? input.availableMinutes - customerMinutes - contingency : null;
   const tight = slack !== null && slack < 30;
   const status = blocked ? "blocked" : issues.some((i) => i.severity === "warn") || tight ? "tight" : "fits";
   return {
@@ -157,6 +189,7 @@ export function buildSchedule(input) {
     driver,
     issues,
     cruise,
+    airport,
     price: band ? { provisional: true, pence: band.pence, band: band.band, note: "Provisional staging price. Your final price is confirmed in a private quote." } : { provisional: true, pence: null, band: null, note: "We confirm the price for a day this long in your private quote." },
     reviewRequired: issues.some((i) => i.review === true),
     estimator: ESTIMATOR.id,

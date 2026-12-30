@@ -53,7 +53,7 @@ function PhoneFrame({ children, label }: { children: React.ReactNode; label: str
  * 07700 900xxx is an Ofcom drama number, never a real phone. Compact: the closing lines after the
  * WhatsApp link are left out, as on the on-the-way example.
  */
-function DriverAssignedPhone() {
+function DriverAssignedPhone({ executiveExample = false }: { executiveExample?: boolean }) {
   const row = "flex justify-between gap-2 border-b border-[#e3e9ee] py-[3px] last:border-b-0";
   return (
     <PhoneFrame label="Example of the driver assigned email from My Airport Taxi NI">
@@ -95,7 +95,7 @@ function DriverAssignedPhone() {
               <p className="text-[8.5px] font-bold uppercase tracking-[0.1em] text-[#5f7082]">Your driver</p>
               <p className={row}><span className="text-[#5f7082]">Driver</span><strong className="text-navy">Alex</strong></p>
               <p className={row}><span className="text-[#5f7082]">Driver mobile</span><strong className="text-navy">07700 900123</strong></p>
-              <p className={row}><span className="text-[#5f7082]">Vehicle</span><strong className="text-navy">Blue Skoda Superb</strong></p>
+              <p className={row}><span className="text-[#5f7082]">Vehicle</span><strong className="text-navy">{executiveExample ? "Executive vehicle" : "Blue Skoda Superb"}</strong></p>
               <p className={row}><span className="text-[#5f7082]">Registration</span><strong className="text-navy">AB12 ***</strong></p>
             </div>
             <p className={`mt-2 text-[11px] font-bold underline ${GREEN_TEXT}`}>WhatsApp {BRAND_WHATSAPP_HANDLE}</p>
@@ -246,13 +246,15 @@ const FEATURES = [
   { icon: "bell", title: "Know when your driver is ready to collect you", text: "Less uncertainty at pickup." },
 ] as const;
 
-const EXAMPLES = [
-  { phone: <DriverAssignedPhone />, caption: "Driver assigned email", note: "Example email · Dummy details" },
-  { phone: <EmailPhone />, caption: "Driver on the way email", note: "Example email" },
-  { phone: <WhatsAppPhone />, caption: "Optional live location via WhatsApp", note: "When your driver shares it · Illustrative example" },
-];
+function examples(executiveExample: boolean) {
+  return [
+    { phone: <DriverAssignedPhone executiveExample={executiveExample} />, caption: "Driver assigned email", note: "Example email · Dummy details" },
+    { phone: <EmailPhone />, caption: "Driver on the way email", note: "Example email" },
+    { phone: <WhatsAppPhone />, caption: "Optional live location via WhatsApp", note: "When your driver shares it · Illustrative example" },
+  ];
+}
 
-export default function DriverUpdatesShowcase() {
+export default function DriverUpdatesShowcase({ executiveExample = false }: { executiveExample?: boolean }) {
   return (
     <div
       id="driver-updates"
@@ -285,7 +287,7 @@ export default function DriverUpdatesShowcase() {
               data-showcase-phones
               className="-mx-4 flex snap-x snap-mandatory items-start gap-4 overflow-x-auto px-[9%] pb-2 [scrollbar-width:none] sm:-mx-8 lg:contents [&::-webkit-scrollbar]:hidden"
             >
-              {EXAMPLES.map((example, index) => (
+              {examples(executiveExample).map((example, index) => (
                 <figure
                   key={example.caption}
                   className="flex w-[82%] max-w-[290px] shrink-0 snap-center flex-col items-center lg:w-auto lg:max-w-none"

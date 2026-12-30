@@ -165,6 +165,17 @@ export type ShortNoticeBookingRecord = {
    * charged). Approve → charged and confirmed; decline / expiry → released.
    */
   cardHold?: ShortNoticeCardHold;
+  /** New ordinary short-notice requests cannot be approved or paid without the original full card hold. */
+  cardHoldRequired?: boolean;
+  /** Immutable strict-request revision selected by the per-request decision coordinator. */
+  cardHoldRevision?: string;
+  /** Strict provider setup started; an unknown POST outcome cannot free its slot/promo. */
+  cardHoldSetupUncertain?: boolean;
+  cardHoldSetupStartedAt?: string;
+  /** Exact unpaid terminal hold reservation/promo cleanup verified; cron retries until set. */
+  cardHoldCleanupAt?: string;
+  /** Exact replaced original hold and unpaid slots cleaned while alternative offer is open. */
+  cardHoldAlternativeCleanupAt?: string;
   /**
    * True while the customer has been sent to the card-hold page but has not
    * authorised yet. The request is hidden from the Owner Dashboard, cannot be

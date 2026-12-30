@@ -48,6 +48,8 @@ export type SmartJourneyCustomerOffer = {
   pickupTime: string;
   requestedTime: string;
   timeChanged: boolean;
+  /** Follows on from another job nearby, rather than a drive already going this way (22 Dec 2026). */
+  onward?: boolean;
   airportCollection: boolean;
   expiresAt: string;
 };

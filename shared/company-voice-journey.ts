@@ -15,6 +15,7 @@ import {
 } from "./express-drop-off";
 import { MEET_GREET_DESCRIPTION } from "./meet-greet";
 import { matchServedAirportCode } from "./served-airports";
+import { belfastCollectionOption } from "./terminal-access-config";
 import { formatUkTime } from "./uk-time";
 
 export const COMPANY_VOICE_BUSINESS_NAME = "My Airport Taxi NI";
@@ -45,6 +46,12 @@ export type CompanyVoiceJourneyBooking = {
   expressDropOffAirport?: string | null;
   expressDropOffFee?: number | null;
   dublinArrivalTerminal?: DublinArrivalTerminal | string | null;
+  /**
+   * The owner's switch "Always include Belfast airport access charges" as it stands when the
+   * message is built. On: a Belfast pickup booked with the free option is collected from the paid
+   * pickup area (belfastCollectionOption). Left out: the stored option stands.
+   */
+  terminalAccessAlwaysIncluded?: boolean | null;
 };
 
 /** Safe first-name greeting token — never empty. */
@@ -85,6 +92,19 @@ export function resolveCompanyVoiceAirportAccessOption(
   });
 }
 
+/**
+ * The pickup option a message should be built with, for a builder that takes the option but not the
+ * owner's switch (the "driver has arrived" email). It is the option as given, except that a Belfast
+ * pickup stored with the free option reads as Terminal Access while the switch is on
+ * (belfastCollectionOption). Switch off or left out: the option as given, untouched.
+ */
+export function companyVoiceCollectionAccessOption(
+  booking: CompanyVoiceJourneyBooking,
+): CompanyVoiceAirportAccessOption | null | undefined {
+  const stored = resolveCompanyVoiceAirportAccessOption(booking);
+  return belfastCollectionOption(stored, booking.terminalAccessAlwaysIncluded) !== stored ? "express" : booking.airportAccessOption;
+}
+
 export function isCompanyVoiceAirportPickup(
   booking: CompanyVoiceJourneyBooking,
 ): boolean {
@@ -109,7 +129,8 @@ export function buildAirportPickupInstruction(
   if (access === "meet-greet") return AIRPORT_PICKUP_COPY.meetGreet;
 
   if (airportCode === "BFS" || airportCode === "BHD") {
-    if (access === "free") return AIRPORT_PICKUP_COPY.bfsBhdFree;
+    // Owner, 25 Dec 2026: no collection from Long Stay while Belfast access is in every fare.
+    if (belfastCollectionOption(access, booking.terminalAccessAlwaysIncluded) === "free") return AIRPORT_PICKUP_COPY.bfsBhdFree;
     return AIRPORT_PICKUP_COPY.express;
   }
 

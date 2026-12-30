@@ -60,6 +60,7 @@ import {
 import {
   customerSmartAvailabilityPreviewRequested,
   enforceCustomerSmartAvailabilityGate,
+  findVerifiedLaterPickup,
   recordQuoteShadowSafely,
 } from "./smart-ops-handlers";
 import { toPublicCustomerSmartAvailability } from "../shared/customer-smart-availability";
@@ -280,6 +281,12 @@ export type QuoteCalculateInternals = {
   comparison?: boolean;
   /** Told whether the drive-to-pickup charge was measured. Never the base, the miles or an address. */
   onDriveToPickup?: (status: { reason: PositioningChargeResult["reason"]; corridorFareUsed: boolean }) => void;
+  /**
+   * Told whether the drive-to-pickup charge is actually inside the final fare (#1390): yes or no, never
+   * the amount, the miles or an address. "No" for the Derry corridor and fixed postcode fares, a minimum
+   * fare it did not change, profitability protection and Smart Journey prices. Changes no fare.
+   */
+  onTravelInFare?: (inFare: boolean) => void;
 };
 const quoteInternals = new WeakMap<object, QuoteCalculateInternals>();
 export function withQuoteInternals<T extends object>(env: T, internals: QuoteCalculateInternals): T {
@@ -876,6 +883,12 @@ export async function handleQuoteCalculateRequest(
     });
   }
 
+  if (result.ok && internals?.onTravelInFare) {
+    const chargeable = appliedPositioningChargeGbp > 0 && !profitabilityApplied && !emptyRun?.applied && quoteInput;
+    const withoutTravel = chargeable ? calculateAuthoritativeWebsiteQuote({ ...quoteInput!, positioningChargeGbp: 0 }) : null;
+    internals.onTravelInFare(Boolean(withoutTravel?.ok && withoutTravel.amount < result.amount));
+  }
+
   const miles = Math.round(drivingMilesFromKm(routeMetrics.distanceKm) * 10) / 10;
   const diagnostics = {
     pickupAddress,
@@ -1094,7 +1107,7 @@ export async function handleQuoteAvailabilityRequest(
   env?: {
     TRACKING_STORE?: KVNamespace;
     CUSTOMER_SMART_AVAILABILITY_PREVIEW_ENFORCE?: string;
-  },
+  } & import("./booking-reservations-wiring").ReservationsEnv,
 ): Promise<Response> {
   if (request.method === "OPTIONS") {
     return new Response(null, { status: 204, headers: corsHeaders(origin) });
@@ -1110,12 +1123,7 @@ export async function handleQuoteAvailabilityRequest(
     return json({ error: "Invalid JSON" }, 400, origin);
   }
 
-  const availabilityGate = await enforceCustomerSmartAvailabilityGate({
-    store: env?.TRACKING_STORE,
-    origin,
-    previewRequested: customerSmartAvailabilityPreviewRequested(request),
-    previewWorkerEnforce: env?.CUSTOMER_SMART_AVAILABILITY_PREVIEW_ENFORCE === "1",
-    booking: {
+  const booking = {
       pickupLabel: String(body.pickupLabel ?? body.pickupAddress ?? ""),
       dropoffLabel: String(body.dropoffLabel ?? body.dropoffAddress ?? ""),
       tripDate: String(body.tripDate ?? body.outboundDate ?? ""),
@@ -1138,7 +1146,16 @@ export async function handleQuoteAvailabilityRequest(
       dropoffLat: typeof body.dropoffLat === "number" ? body.dropoffLat : null,
       dropoffLng: typeof body.dropoffLng === "number" ? body.dropoffLng : null,
       isRefundTest: body.isRefundTest === true,
-    },
+    };
+  if (body.findVerifiedNextTime === true) {
+    const next = await findVerifiedLaterPickup({ store: env?.TRACKING_STORE, env, booking,
+      leg: body.nextTimeLeg === "return" ? "return" : "outbound" });
+    return json({ ok: true, next }, 200, origin);
+  }
+  const availabilityGate = await enforceCustomerSmartAvailabilityGate({
+    store: env?.TRACKING_STORE, positioningEnv: env, nextTimeFrom: env, origin,
+    previewRequested: customerSmartAvailabilityPreviewRequested(request),
+    previewWorkerEnforce: env?.CUSTOMER_SMART_AVAILABILITY_PREVIEW_ENFORCE === "1", booking,
   });
 
   const settings = env?.TRACKING_STORE

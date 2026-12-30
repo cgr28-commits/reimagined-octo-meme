@@ -141,6 +141,7 @@ async function paid(from = P.glengormley, to = P.moira, time = "12:00", ownJob =
   const s = await setup();
   const env = { ...s.env, SMART_JOURNEY_EXPECTED_MODE: "enforce", SMART_JOURNEY_EXPECTED_OFFERS: "1" };
   if (ownJob) {
+    // The same-airport gap (23 Dec 2026) is 15 minutes, so the customer is met from 18:45: landing 18:20 keeps that a small move.
     // His own job to the airport, 17:45 to 18:30; the landing customer is met when it is over.
     const headers = { "Content-Type": "application/json", "X-Owner-Key": "bookable-owner" };
     const r = await handleOwnerSmartJourney(new Request("https://w.invalid/owner/smart-journey/journeys", { method: "POST", headers, body: JSON.stringify({ kind: "external_booking", externalSource: "ots", label: "Fictional job", date: DAY, time: "17:45", endTime: "18:30", from: P.moira, to: P.bfs }) }), env as never, { routes: roads, now: () => NOW } as never);
@@ -210,10 +211,10 @@ async function main() {
     ok("protection off, or fares not allowed on the server → still reported");
   }
   {
-    const w = await paid(P.bfs, P.glengormley, "18:10", true);
+    const w = await paid(P.bfs, P.glengormley, "18:20", true);
     const sj = w.record.smartJourney as { collectionTime?: string };
-    assert.equal(w.record.tripTime, "18:10", "the landing time stays the booked time");
-    assert.ok(sj.collectionTime && sj.collectionTime > "18:10", `met later: ${sj.collectionTime}`);
+    assert.equal(w.record.tripTime, "18:20", "the landing time stays the booked time");
+    assert.ok(sj.collectionTime && sj.collectionTime >= "18:45", `met at least 15 minutes after his job ends at that airport: ${sj.collectionTime}`);
     assert.deepEqual((await w.check()).issues, [], "no false alert, for the customer or his own job");
     const i = await w.inputs();
     assert.ok(i.ledger.some((e) => String(e.idempotencyKey).startsWith("manual:") && e.stage === "confirmed"), "his own job is in the ledger");
@@ -225,7 +226,7 @@ async function main() {
     assert.ok(spare >= 0 && spare < 90, `spare ${spare}`);
     assert.equal(cut(spare).ok, true, "exactly the ride");
     assert.deepEqual(types(cut(spare + 1)), ["stale_time"], "a minute less than the ride");
-    ok(`an airport collection met at ${sj.collectionTime} after landing 18:10, following his own job: all normal; a reservation a minute too short is reported`);
+    ok(`an airport collection met at ${sj.collectionTime} after landing 18:20, following his own job: all normal; a reservation a minute too short is reported`);
   }
   console.log(`\n${passed} checks passed`);
 }

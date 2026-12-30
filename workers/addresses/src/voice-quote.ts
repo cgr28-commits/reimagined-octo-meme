@@ -18,9 +18,14 @@ import {
 } from "../shared/voice-greeting";
 import { whatsAppDraftToQuoteBody, whatsAppQuoteLinkHours, WHATSAPP_SHORT_NOTICE_LINK_HOURS } from "../shared/whatsapp-quote-bot";
 import { resolveGooglePlaceDetails } from "../shared/google-places";
+import { btDistrict, isVoiceOutOfAreaJourney, VOICE_OUT_OF_AREA_SAY } from "../shared/voice-service-area";
 import { servedAirportFromPlaceId } from "../shared/served-airports";
 import { parseHouseNumberPlaceId, withCallerHouseNumber } from "../shared/voice-address-guards";
 import { createPricedQuickQuote } from "./quick-quote-handlers";
+import { buildFestiveQuotationSpoken, buildPriceObjectionSpoken, explainQuickQuote, isFestiveQuotation } from "../shared/fare-explanation";
+import { fareExplanationFigures } from "../shared/fare-explanation-settings";
+import { readFareExplanationSettings } from "./fare-explanation";
+import { fareExplanationEligibility } from "./fare-explanation-eligibility";
 import { consumeQuickQuoteCreateQuota } from "./quick-quote-store";
 import { checkWhatsAppAvailability, sendWhatsAppQuoteFormTo, type WhatsAppEnv } from "./whatsapp-handlers";
 import { sendQuoteLinkWhatsApp, tripWhen, type WhatsAppTemplateEnv } from "./whatsapp-templates";
@@ -50,6 +55,12 @@ function smsText(memo: VoiceQuoteMemo, bookingUrl: string): string {
 }
 const MEMO_TTL_SECONDS = 3 * 60 * 60;
 const memoKey = (id: string) => `voice:quote:${id}`;
+
+/** "BT74" from a formatted address, or null (Google sometimes leaves postalCode empty). */
+function btPostcodeIn(address: string | undefined): string | null {
+  const district = btDistrict(String(address ?? ""));
+  return district == null ? null : `BT${district}`;
+}
 
 function placeName(label: string | undefined): string {
   return String(label ?? "").split(",")[0]!.trim();
@@ -83,7 +94,7 @@ async function resolveVoicePlaceLabel(
   env: Env,
   placeId: string,
   suggestionName?: string,
-): Promise<{ label: string; formattedAddress: string; placeId: string; placeName: string | null } | null> {
+): Promise<{ label: string; formattedAddress: string; placeId: string; placeName: string | null; postalCode?: string | null } | null> {
   const id = placeId.trim();
   if (!id) return null;
   // Caller's own house number on a nearby place in the same street + postcode (owner, 14 Dec 2026):
@@ -117,6 +128,7 @@ async function resolveVoicePlaceLabel(
     formattedAddress: details.formattedAddress,
     placeId: details.placeId,
     placeName: details.placeName,
+    postalCode: details.postalCode ?? null,
   };
 }
 
@@ -141,11 +153,15 @@ export async function handleVoiceQuote(request: Request, env: Env): Promise<Resp
   let dropoffText = String(input.dropoff ?? "").trim();
   let resolvedPickupPlaceId = pickupPlaceId;
   let resolvedDropoffPlaceId = dropoffPlaceId;
+  // Postcodes Google gave for the confirmed places, for the out-of-area check below.
+  let pickupPostalCode: string | null = null;
+  let dropoffPostalCode: string | null = null;
   if (pickupPlaceId) {
     const resolved = await resolveVoicePlaceLabel(env, pickupPlaceId, pickupText || undefined);
     if (resolved) {
       pickupText = resolved.label;
       resolvedPickupPlaceId = resolved.placeId;
+      pickupPostalCode = resolved.postalCode ?? btPostcodeIn(resolved.formattedAddress);
     }
   }
   if (dropoffPlaceId) {
@@ -153,6 +169,7 @@ export async function handleVoiceQuote(request: Request, env: Env): Promise<Resp
     if (resolved) {
       dropoffText = resolved.label;
       resolvedDropoffPlaceId = resolved.placeId;
+      dropoffPostalCode = resolved.postalCode ?? btPostcodeIn(resolved.formattedAddress);
     }
   }
 
@@ -171,6 +188,24 @@ export async function handleVoiceQuote(request: Request, env: Env): Promise<Resp
     });
   }
   const draft = checked.draft;
+
+  // Owner decision (27 Dec 2026, phone only): no price when the home / hotel end is in Fermanagh,
+  // Tyrone or the Derry / Mid-Ulster west. The drive out from our base isn't in the fare, so the
+  // owner prices these himself: Olivia takes the details and the after-call alert asks him to ring back.
+  if (
+    isVoiceOutOfAreaJourney({
+      pickupAddress: draft.pickupAddress ?? "",
+      dropoffAddress: draft.dropoffAddress ?? "",
+      airportCode: draft.airportCode,
+      fromAirport: draft.fromAirport,
+      pickupPostalCode,
+      dropoffPostalCode,
+    })
+  ) {
+    console.log(JSON.stringify({ event: "voice_quote_out_of_area" }));
+    // quoteOutcome is for fonio's After Call quote_outcome field: the call's own record of the answer.
+    return reply({ ok: false, outOfArea: true, quoteOutcome: "out_of_area", takeDetailsForCallback: true, say: VOICE_OUT_OF_AREA_SAY });
+  }
 
   if ((await consumeQuickQuoteCreateQuota(store, "voice:fonio", VOICE_QUOTES_PER_HOUR)) === "limited") {
     return reply({
@@ -214,6 +249,13 @@ export async function handleVoiceQuote(request: Request, env: Env): Promise<Resp
     bookingUrl: priced.bookingUrl,
   };
   await store.put(memoKey(priced.record.id), JSON.stringify(memo), { expirationTtl: MEMO_TTL_SECONDS });
+  // Fare explanation (#1390; off unless the owner switched it on). Off: the reply is exactly as before.
+  const settings = await readFareExplanationSettings(store);
+  // A journey the owner confirms first (or that could not be checked) keeps today's answer.
+  const eligible = settings.phone === "on" && !requestOnly ? await fareExplanationEligibility(env, store, priced.record) : null;
+  const explaining = eligible?.ok ? { basis: eligible.basis, ...fareExplanationFigures(settings) } : null;
+  const objection = explaining ? explainQuickQuote(priced.record, "price_objection", explaining) : null;
+  const festive = explaining && isFestiveQuotation(priced.record.journey) ? explainQuickQuote(priced.record, "festive_quotation", explaining) : null;
   return reply({
     ok: true,
     quoteId: priced.record.id,
@@ -225,7 +267,16 @@ export async function handleVoiceQuote(request: Request, env: Env): Promise<Resp
     bookingLink: priced.bookingUrl,
     smsText: smsText(memo, priced.bookingUrl),
     vehicle: priced.record.journey.vehicleType ?? null,
-    say: voiceQuoteSay({ amount, draft, vehicle: priced.record.journey.vehicleType, requestOnly, shortNotice }),
+    say: voiceQuoteSay({
+      amount,
+      draft,
+      vehicle: priced.record.journey.vehicleType,
+      requestOnly,
+      shortNotice,
+      ...(festive ? { explanation: buildFestiveQuotationSpoken(festive) } : {}),
+    }),
+    // Spoken only if the caller says the price is too high (review copy of the prompt, not pasted into fonio).
+    ...(objection ? { priceObjectionSay: buildPriceObjectionSpoken(objection) } : {}),
   });
 }
 

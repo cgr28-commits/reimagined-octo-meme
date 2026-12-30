@@ -3,7 +3,7 @@
 import { PRIVATE_TRANSFER_NOTE, PRIVATE_TRANSFER_PRICE_LABEL } from "@/lib/private-transfer-copy";
 import { DRIVER_UPDATES_CONFIDENCE_LINE } from "@/components/DriverUpdatesBenefits";
 import type { ReactNode } from "react";
-import { LockKeyhole, ShieldCheck, Star, MessageCircle, PlaneLanding, PlaneTakeoff, UserCheck, Route, Clock } from "lucide-react";
+import { LockKeyhole, ShieldCheck, Star, MessageCircle, PlaneLanding, PlaneTakeoff, UserCheck, Route, Clock, Wifi } from "lucide-react";
 import type { ConfidenceInclusionLine } from "../../shared/quote-confidence-inclusions";
 import { useGoogleReviewSummary } from "@/lib/google-review-summary";
 import { withBasePath } from "@/lib/paths";
@@ -47,7 +47,7 @@ const MINIBUS_IMAGE = withBasePath("/images/vehicles/quote-minibus.webp");
 /** Desktop (1200px+) only: one plain line under each vehicle. Hidden below 1200px. */
 const DESKTOP_DESCRIPTIONS: Record<string, string> = {
   saloon: "Comfortable for most airport trips",
-  estate: "More boot space for extra luggage, golf bags or buggies",
+  estate: "Additional luggage space compared with a standard Saloon. Please contact us to confirm suitability for golf bags or oversized luggage.",
   executive: "Send a request and we’ll confirm a price by email",
   minibus: "For families and groups travelling together",
 };
@@ -223,11 +223,19 @@ export default function QuoteVehicleCategories({
           <span>Secure online booking</span>
         </li>
         {confidenceInclusions.map((line) => (
-          <li key={line.text} data-vehicle-confidence-inclusion={line.icon}>
+          <li key={line.text} data-vehicle-confidence-inclusion={line.icon} className="min-w-0 max-w-full !whitespace-normal">
             <InclusionIcon icon={line.icon} />
             <span>{line.text}</span>
           </li>
         ))}
+        <li data-vehicle-confidence-driver-contact className="min-w-0 max-w-full !whitespace-normal">
+          <UserCheck size={18} strokeWidth={2.2} aria-hidden="true" />
+          <span>Driver contact details provided, normally 24 hours before pickup.</span>
+        </li>
+        <li data-vehicle-confidence-vehicle-amenities className="min-w-0 max-w-full !whitespace-normal">
+          <Wifi size={18} strokeWidth={2.2} aria-hidden="true" />
+          <span>Complimentary Wi-Fi and phone charging in selected vehicles.</span>
+        </li>
         <li data-vehicle-confidence-driver-updates>
           <MessageCircle size={18} strokeWidth={2.2} aria-hidden="true" />
           <span>{DRIVER_UPDATES_CONFIDENCE_LINE}</span>

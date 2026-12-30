@@ -14,6 +14,8 @@ import {
   expressAvoidedChargeMessage,
   type ExpressAirportService,
 } from "../../shared/express-drop-off";
+import type { ReturnLegBreakdown } from "../../shared/return-leg-breakdown";
+import { ReturnJourneyAmounts } from "./QuoteClarity";
 
 export function buildOpenWebsiteFareBreakdown(input: {
   journeyFareBeforeAirportAccessGbp: number;
@@ -166,8 +168,15 @@ export function PromotionalPriceBreakdown({
   className = "",
   alwaysShow = false,
   extraLines = [],
+  returnJourneyLegs = null,
 }: {
   breakdown: WebsiteFareBreakdown;
+  /**
+   * The outbound and return amounts of a return (issue #1390). Shown under "Amount payable" only
+   * when the two add up to that amount to the penny; with any other total on screen (an extra
+   * line such as Meet & Greet, a different breakdown) nothing is shown.
+   */
+  returnJourneyLegs?: ReturnLegBreakdown | null;
   /** Charges added on top of the transfer fare (e.g. Dublin Meet & Greet); included in Amount payable. */
   extraLines?: ReadonlyArray<{ label: string; gbp: number }>;
   /**
@@ -201,6 +210,10 @@ export function PromotionalPriceBreakdown({
   const showSurchargeLine = hasSurcharge;
   const extrasGbp = extraLines.reduce((sum, line) => sum + (Number.isFinite(line.gbp) ? line.gbp : 0), 0);
   const finalPayableGbp = breakdown.finalAmountPayableGbp + extrasGbp;
+  const showReturnJourneyAmounts =
+    returnJourneyLegs?.ok === true &&
+    breakdown.returnJourney &&
+    returnJourneyLegs.totalPence === Math.round(finalPayableGbp * 100);
   if (
     !alwaysShow &&
     !hasPromo &&
@@ -322,7 +335,12 @@ export function PromotionalPriceBreakdown({
         {extraLines.map((line) => (
           <div key={line.label} className="flex justify-between gap-3" data-breakdown-extra-line>
             <dt>{line.label}</dt>
-            <dd className="shrink-0 tabular-nums text-white/80">+{formatGbpFare(line.gbp)}</dd>
+            {/* A negative line is a saving (Smart Journey fare): shown as −£X, like the other savings. */}
+            {line.gbp < 0 ? (
+              <dd className="shrink-0 tabular-nums text-emerald/90">−{formatGbpFare(-line.gbp)}</dd>
+            ) : (
+              <dd className="shrink-0 tabular-nums text-white/80">+{formatGbpFare(line.gbp)}</dd>
+            )}
           </div>
         ))}
         <div data-breakdown-amount-payable className="flex justify-between gap-3 border-t border-white/10 pt-1 font-semibold text-white">
@@ -332,6 +350,7 @@ export function PromotionalPriceBreakdown({
           </dd>
         </div>
       </dl>
+      {showReturnJourneyAmounts ? <ReturnJourneyAmounts legs={returnJourneyLegs} /> : null}
       {hasSurcharge ? (
         <p className="text-[11px] leading-snug quote-secondary">
           {breakdown.nightWeekendSurchargeExplanation}

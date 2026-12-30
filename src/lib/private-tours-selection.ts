@@ -29,6 +29,18 @@ const subscribe = (cb: () => void) => {
   return () => { listeners.delete(cb); window.removeEventListener("storage", onStorage); };
 };
 
+/**
+ * The planner's day settings (date, places, times), so moving between the tours pages does not lose them. This tab only
+ * (sessionStorage), and never contact details, notes, a ship name, flight numbers or access needs.
+ */
+const DRAFT_KEY = "pt-planner-v1";
+export function readDraft<T>(): Partial<T> {
+  try { const v = JSON.parse(window.sessionStorage.getItem(DRAFT_KEY) || "{}"); return v && typeof v === "object" && !Array.isArray(v) ? v : {}; } catch { return {}; }
+}
+export function writeDraft(value: object) {
+  try { window.sessionStorage.setItem(DRAFT_KEY, JSON.stringify(value)); } catch { /* storage unavailable */ }
+}
+
 export const SELECTION_MAX = MAX;
 export const getSelection = () => read();
 export const setSelection = (ids: string[]) => write(Array.from(new Set(ids)));

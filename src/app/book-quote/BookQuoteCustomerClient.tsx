@@ -12,7 +12,7 @@ import { noteReviewNotice, reviewNoticeFields } from "@/lib/review-link-api";
 import { CustomerSmartAvailabilityBlocked } from "@/components/CustomerSmartAvailabilityBlocked";
 import { OwnerNoAvailabilityBlocked } from "@/components/OwnerNoAvailabilityBlocked";
 import { isCustomerSmartAvailabilityBlockMessage } from "@/lib/customer-smart-availability-client";
-import { useCustomerSmartAvailabilityPreflight } from "@/lib/use-customer-smart-availability-preflight";
+import { NO_BLOCK_DETAIL, useCustomerSmartAvailabilityPreflight, type AvailabilityBlockDetail } from "@/lib/use-customer-smart-availability-preflight";
 import type { CustomerPublicAlternativeTime } from "../../../shared/customer-smart-availability";
 import {
   buildPaymentRedirectUrl,
@@ -81,6 +81,7 @@ function BookQuoteInner() {
   const [id, setId] = useState(() => searchParams.get("id")?.trim() ?? "");
   const [quote, setQuote] = useState<QuickQuotePublicSummary | null>(null);
   const [error, setError] = useState("");
+  const [blockDetail, setBlockDetail] = useState<AvailabilityBlockDetail>(NO_BLOCK_DETAIL);
   const [availabilityAlternatives, setAvailabilityAlternatives] = useState<
     CustomerPublicAlternativeTime[]
   >([]);
@@ -224,12 +225,18 @@ function BookQuoteInner() {
   }, [scheduleDiffers, scheduleReady, repricing, repriceForSchedule]);
 
   const handleAvailabilityBlocked = useCallback(
-    (message: string, alternativeTimes: CustomerPublicAlternativeTime[]) => {
+    (message: string, alternativeTimes: CustomerPublicAlternativeTime[], detail: AvailabilityBlockDetail) => {
       setError(message);
       setAvailabilityAlternatives(alternativeTimes);
+      setBlockDetail(detail);
     },
     [],
   );
+  const handleAvailabilityFree = useCallback((shownMessage: string) => {
+    setError((prev) => (isCustomerSmartAvailabilityBlockMessage(prev) || (shownMessage && prev === shownMessage) ? "" : prev));
+    setAvailabilityAlternatives([]);
+    setBlockDetail(NO_BLOCK_DETAIL);
+  }, []);
 
   useCustomerSmartAvailabilityPreflight(
     journey
@@ -247,10 +254,11 @@ function BookQuoteInner() {
         }
       : null,
     handleAvailabilityBlocked,
+    handleAvailabilityFree,
   );
 
   function focusBookQuoteTime() {
-    document.getElementById("book-quote-time")?.focus();
+    document.getElementById(blockDetail.blockedLeg === "return" ? "book-quote-return-time" : "book-quote-time")?.focus();
   }
 
   function applyAvailabilityAlternative(option: CustomerPublicAlternativeTime) {
@@ -713,6 +721,7 @@ function BookQuoteInner() {
             <div className="min-w-0">
               <label className="mb-1 block text-xs text-white/45">Return date</label>
               <input
+                id="book-quote-return-date"
                 type="date"
                 value={returnDate}
                 onChange={(e) => setReturnDate(e.target.value)}
@@ -722,6 +731,7 @@ function BookQuoteInner() {
             <div className="min-w-0">
               <label className="mb-1 block text-xs text-white/45">Return time</label>
               <input
+                id="book-quote-return-time"
                 type="time"
                 value={returnTime}
                 onChange={(e) => setReturnTime(e.target.value)}
@@ -743,10 +753,15 @@ function BookQuoteInner() {
         <div id="customer-smart-availability-blocked">
           <CustomerSmartAvailabilityBlocked
             message={error}
-            requestedTripTime={tripTime}
+            requestedTripTime={blockDetail.blockedLeg === "return" ? returnTime : tripTime}
+            nextAvailableTime={blockDetail.nextAvailableTime}
+            nextTimeIsLanding={Boolean(blockDetail.blockedLeg === "return" ? journey && journey.airportCode && !journey.fromAirport : journey?.fromAirport)}
+            blockedLeg={blockDetail.blockedLeg}
+            dayFull={blockDetail.dayFull}
             alternativeTimes={availabilityAlternatives}
             onSelectAlternative={applyAvailabilityAlternative}
             onChooseAnotherTime={focusBookQuoteTime}
+            onChooseAnotherDate={() => document.getElementById(blockDetail.blockedLeg === "return" ? "book-quote-return-date" : "book-quote-date")?.focus()}
           />
         </div>
       ) : null}

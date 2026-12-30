@@ -1,10 +1,11 @@
-import Link from "next/link";
+import Link from "@/components/PageLink";
 import Logo from "./Logo";
 import CookieSettingsLink from "./CookieSettingsLink";
 import FooterContact from "./FooterContact";
 import { SERVICE_FLAGS, SITE, SITE_PUBLIC_SEO_BLURB } from "@/lib/data";
 import { PUBLIC_NAV_LINKS as NAV_LINKS } from "@/lib/public-nav";
 import { AIRPORT_PAGES, airportTaxiAnchor, TOWN_HUB_PAGES } from "@/lib/location-pages";
+import { DUBLIN_FOOTER_LINKS } from "@/lib/dublin-journey-links";
 import { TOURS } from "@/lib/tours";
 
 export default function Footer() {
@@ -189,6 +190,28 @@ export default function Footer() {
             </ul>
           </div>
         ) : null}
+
+        {/* The four Belfast ⇄ Dublin pages, one link each, on every page. */}
+        <div
+          data-footer-dublin-routes
+          className={SERVICE_FLAGS.addressToAddress ? "mt-8" : "mt-12 border-t border-white/10 pt-8"}
+        >
+          <h3 className="text-xs font-semibold uppercase tracking-[0.14em] text-white/75">
+            Belfast ⇄ Dublin transfers
+          </h3>
+          <ul className="mt-4 flex flex-wrap gap-x-5 gap-y-2">
+            {DUBLIN_FOOTER_LINKS.map((link) => (
+              <li key={link.href}>
+                <Link
+                  href={link.href}
+                  className="text-sm text-white/50 transition-colors hover:text-emerald"
+                >
+                  {link.label}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </div>
 
         <div className="mt-12 flex flex-col items-center justify-between gap-4 border-t border-white/10 pt-8 sm:flex-row">
           <p className="text-xs text-white/70">

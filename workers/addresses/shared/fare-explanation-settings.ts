@@ -1,0 +1,73 @@
+/**
+ * The owner's switches for the fare explanation (issue #1390). Light on purpose: the owner page and
+ * the channels read it without the meter and wording modules. Everything is off by default.
+ */
+export const FARE_EXPLANATION_SETTINGS_KEY = "fare-explanation:settings";
+
+export type FareExplanationChannel = "whatsapp" | "email" | "phone";
+/** "owner" (WhatsApp only): sent solely to the owner's verified mobile, so he can try it before customers do. */
+export type FareExplanationMode = "off" | "owner" | "on";
+
+export type FareExplanationSettings = {
+  whatsapp: FareExplanationMode;
+  email: "off" | "on";
+  phone: "off" | "on";
+  /**
+   * What to do with the meter figure when our fixed fare is above it. "omit" (the
+   * default; owner, 29 Dec 2026, 21:29) leaves the figure out in that case only: the fixed price and
+   * the four points still go, and nothing is said about a meter. "show" gives it whichever is higher.
+   */
+  whenAbove: "show" | "omit";
+  /**
+   * The Belfast and Dublin illustration, on its own (owner, 29 Dec 2026, 22:16): it changes nothing
+   * for journeys inside Northern Ireland, and `whenAbove` changes nothing for Dublin. "off": no
+   * figure. "omit" (the default): left out when our fixed fare is above it. "show": given either way.
+   * A channel still has to be on for anything to be said.
+   */
+  dublin: "off" | "omit" | "show";
+  updatedAt: string | null;
+};
+
+export const FARE_EXPLANATION_OFF: FareExplanationSettings = { whatsapp: "off", email: "off", phone: "off", whenAbove: "omit", dublin: "omit", updatedAt: null };
+
+/** Anything unreadable is off. */
+export function parseFareExplanationSettings(raw: unknown): FareExplanationSettings {
+  if (!raw || typeof raw !== "object") return { ...FARE_EXPLANATION_OFF };
+  const value = raw as Record<string, unknown>;
+  const onOff = (mode: unknown): "off" | "on" => (mode === "on" ? "on" : "off");
+  return {
+    whatsapp: value.whatsapp === "owner" ? "owner" : onOff(value.whatsapp),
+    email: onOff(value.email),
+    phone: onOff(value.phone),
+    whenAbove: value.whenAbove === "show" ? "show" : "omit",
+    dublin: value.dublin === "show" || value.dublin === "off" ? value.dublin : "omit",
+    updatedAt: typeof value.updatedAt === "string" ? value.updatedAt : null,
+  };
+}
+
+/** The owner's two choices about the meter figure, as every channel passes them on. */
+export type FareExplanationFigures = Pick<FareExplanationSettings, "whenAbove" | "dublin">;
+export const fareExplanationFigures = ({ whenAbove, dublin }: FareExplanationSettings): FareExplanationFigures => ({ whenAbove, dublin });
+
+/** Some channel is on, so quotations keep the calculator's figures for each journey. */
+export function fareExplanationInUse(settings: FareExplanationSettings): boolean {
+  return settings.whatsapp !== "off" || settings.email !== "off" || settings.phone !== "off";
+}
+
+function canonicalPhone(value: string | null | undefined): string {
+  return String(value ?? "")
+    .replace(/[^\d]/g, "")
+    .replace(/^00/, "")
+    .replace(/^0(?=7)/, "44");
+}
+
+export function fareExplanationAllowedOnWhatsApp(
+  settings: FareExplanationSettings,
+  phone: string,
+  ownerPhone: string | null | undefined,
+): boolean {
+  if (settings.whatsapp === "on") return true;
+  if (settings.whatsapp !== "owner") return false;
+  const owner = canonicalPhone(ownerPhone);
+  return /^[1-9]\d{9,14}$/.test(owner) && canonicalPhone(phone) === owner;
+}

@@ -7,7 +7,10 @@ on:
       - 'src/lib/create-payment.ts'
       - 'src/lib/payment-attempt-guard.ts'
       - 'workers/addresses/src/index.ts'
+      - 'workers/addresses/src/availability-known.ts'
+      - 'src/app/personal-quote/**'
       - 'scripts/check-checkout-loading*'
+      - 'scripts/check-payment-availability*'
       - 'scripts/check-quote-required-fields.ts'
       - '.github/workflows/checkout-loading-review.yml'
 permissions:
@@ -24,7 +27,7 @@ jobs:
       run:
         shell: bash ${{ github.workspace }}/scripts/ci/test-shell.sh {0}
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
-    timeout-minutes: 20
+    timeout-minutes: 30
     env:
       NEXT_PUBLIC_BOOKINGS_API_URL: https://mock.invalid/bookings
       NEXT_PUBLIC_ADDRESSES_API_URL: https://mock.invalid/addresses
@@ -60,13 +63,22 @@ jobs:
         with:
           path: ~/.cache/ms-playwright
           key: ${{ runner.os }}-ms-playwright-${{ github.workflow }}-${{ hashFiles('package-lock.json') }}
-      - run: npx playwright install --with-deps chromium
+      - run: npx playwright install --with-deps chromium webkit
       - name: Mocked desktop and mobile checkout
         run: |
           python3 -m http.server 3000 --directory out > /tmp/checkout-server.log 2>&1 &
           node --import tsx scripts/check-checkout-loading-browser.mjs
+      - name: Availability could not be checked — both journeys and every detail are kept, and Pay works again
+        run: |
+          status=0
+          for engine in chromium webkit; do
+            PLAYWRIGHT_BROWSER=$engine node --import tsx scripts/check-payment-availability-browser.mjs || status=1
+          done
+          exit "$status"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: checkout-loading-screenshots
-          path: test-results/checkout-loading/
+          path: |
+            test-results/checkout-loading/
+            test-results/payment-availability/

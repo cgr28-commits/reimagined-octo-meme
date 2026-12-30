@@ -6,6 +6,7 @@
  * conversion from code requests to bookings, search + filter, on/off and terms, deactivate a
  * code, CSV exports (codes; customers with valid marketing permission only).
  */
+import { CHRISTMAS_WELCOME } from "@/lib/seasonal";
 import { useCallback, useEffect, useState } from "react";
 import { resolveWorkerBaseUrl } from "@/lib/worker-api";
 import OwnerPromoCustomerSend from "@/components/OwnerPromoCustomerSend";
@@ -268,7 +269,7 @@ export default function OwnerPromoCodesPanel({ ownerKey }: { ownerKey: string })
           </button>
         </div>
         {error ? <p className="mt-3 text-sm text-red-300" role="alert">{error}</p> : null}
-        {data?.settings.welcomeVideoMode && (
+        {CHRISTMAS_WELCOME.enabled && data?.settings.welcomeVideoMode && (
           <div className="my-4 rounded-xl border border-white/15 p-3">
             <label className="block text-sm font-semibold text-white" htmlFor="welcome-video-mode">Christmas welcome video</label>
             <p className="mt-1 text-sm text-white/70">Shows once per visitor on desktop, mobile and tablet during the Christmas campaign.</p>

@@ -146,7 +146,7 @@ export const CHRISTMAS_BELFAST_DUBLIN_PAGE = {
     {
       question: "Is there room for our Christmas shopping on the way home?",
       answer:
-        "Yes. Tell us how many passengers are travelling and roughly how much luggage or shopping you expect when you book. An Estate gives extra boot space, and a 7-Seater Minibus suits a group with plenty of bags when available. Your driver collects you from the shopping street, centre or hotel you choose and drops everything at your door.",
+        "Please tell us how many passengers are travelling and roughly how much luggage or shopping you expect so we can confirm suitable transport arrangements before booking. An Estate has additional luggage space compared with a standard Saloon, and a 7-Seater Minibus suits larger groups when available. Your driver collects you from the shopping street, centre or hotel you choose and takes you back to your door.",
     },
     {
       question: "Can you take a group to a work Christmas dinner in Dublin or Belfast?",

@@ -4,15 +4,32 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import Footer from "@/components/Footer";
 import Header from "@/components/Header";
-import SectionHeading from "@/components/SectionHeading";
 import TourBookingForm from "@/components/TourBookingForm";
+import ToursMessage from "@/components/private-tours/ToursMessage";
 import { SERVICE_FLAGS, SITE } from "@/lib/data";
 import { TOUR_BENEFITS } from "@/lib/tours";
+import "./tours-hub.css";
 import { getBreadcrumbJsonLd, getFaqPageJsonLd, getTourItemListJsonLd } from "@/lib/structured-data";
 
 const TITLE = "Private Tours from Belfast | Giant's Causeway from £395";
 const DESCRIPTION =
   "Private day tours from Belfast with your own driver: Giant's Causeway, Game of Thrones, Antrim Coast and Belfast city. From £195 per car, up to 4 people.";
+
+const INCLUDED = [
+  "Private tours for up to 4 passengers",
+  "Belfast hotel collection, Dublin by request",
+  "Flexible itineraries",
+  "Return transport included",
+  "Exclusive vehicle for your group",
+] as const;
+
+type HubTour = { id: string; slug: string; name: string; kicker: string; tagline: string; photo: string; cruise: boolean };
+/** "FULL DAY · CAUSEWAY COAST" -> "Full day". Cruise days are planned around the ship instead. */
+const durationOf = (t: HubTour) => {
+  if (t.cruise) return "Port day";
+  const d = t.kicker.split("·")[0].trim().toLowerCase();
+  return d.charAt(0).toUpperCase() + d.slice(1);
+};
 
 const HUB_FAQS = [
   {
@@ -98,131 +115,121 @@ export default function ToursPage() {
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbLd) }} />
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(faqLd) }} />
       <Header />
-      <main className="overflow-x-clip min-h-screen bg-navy pb-16 pt-36 md:pt-28">
-        <div className="relative overflow-hidden">
-          <div className="absolute inset-0 bg-gradient-to-b from-navy-light/40 via-navy to-navy" />
-          <div className="relative mx-auto max-w-7xl px-4 pb-20 sm:px-6 lg:px-8">
-            <Link
-              href="/"
-              className="inline-flex items-center gap-2 text-sm text-white/50 transition-colors hover:text-emerald"
-            >
-              <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
-              </svg>
-              Back to home
+      <main className="th" id="tours-main">
+        <section className="th-hero bg-navy">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img className="absolute" src={tourPhoto("giants-causeway")} alt="" fetchPriority="high" />
+          <div className="th-wrap">
+            <Link href="/" className="th-back">
+              <span aria-hidden="true">←</span> Back to home
             </Link>
-
-            <div className="mt-8 max-w-3xl">
-              <p className="flex items-center gap-3 text-sm font-semibold uppercase tracking-[0.2em] text-emerald">
-                <span className="h-px w-8 bg-emerald" aria-hidden="true" />
-                Private Tours
-              </p>
-              <h1 className="mt-4 text-4xl font-bold leading-tight text-white sm:text-5xl">
-                Private Northern Ireland Tours from Dublin &amp; Belfast
-              </h1>
-              <p className="mt-6 text-lg leading-relaxed text-white/80">
-                Discover Northern Ireland at your own pace with a private driver and a personalised itinerary.
-              </p>
-              <p className="mt-4 leading-relaxed text-white/70">
-                Whether you&rsquo;re staying in Dublin or Belfast, arriving on a cruise ship or visiting Northern Ireland on holiday, enjoy comfortable, door-to-door travel without the crowds or restrictions of a coach tour.
-              </p>
-              <ul className="mt-6 space-y-2 text-white/80">
-                {[
-                  "Private tours for up to 4 passengers",
-                  "Dublin and Belfast hotel collection",
-                  "Flexible itineraries",
-                  "Return transport included",
-                  "Exclusive vehicle for your group",
-                ].map((item) => (
-                  <li key={item} className="flex items-start gap-3">
-                    <svg className="mt-1 h-4 w-4 shrink-0 text-emerald" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M5 13l4 4L19 7" />
-                    </svg>
-                    {item}
-                  </li>
-                ))}
-              </ul>
-              <Link
-                href="/private-tours/plan/"
-                className="mt-8 inline-flex min-h-12 items-center justify-center rounded-full bg-emerald px-8 text-base font-bold text-navy transition-colors hover:bg-emerald-light"
-              >
-                Get Your Private Tour Quote
-              </Link>
+            <p className="th-eyebrow">Private Tours</p>
+            <h1 id="th-title">Private Northern Ireland Tours from Dublin &amp; Belfast</h1>
+            <p className="th-lead">
+              Discover Northern Ireland at your own pace with a private driver and a personalised itinerary.
+            </p>
+            <div className="th-actions">
+              <a href="#tours" className="th-btn th-btn-main">Choose your tour</a>
+              <Link href="/private-tours/plan/" className="th-btn th-btn-alt">Build your own tour</Link>
             </div>
+            <ul className="th-facts">
+              <li><b>From £195</b> half day</li>
+              <li><b>From £395</b> full day</li>
+              <li><b>Per car</b> up to 4 people</li>
+            </ul>
+          </div>
+        </section>
 
-            <div className="mt-14 grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
-              {PRIVATE_TOURS.map((tour: { id: string; slug: string; name: string; kicker: string; tagline: string; photo: string }) => (
-                <Link
-                  key={tour.id}
-                  href={`/private-tours/${tour.slug}/`}
-                  className="group overflow-hidden rounded-2xl border border-white/10 bg-white/[0.03] transition-colors hover:border-emerald/60"
-                >
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={tourPhoto(tour.photo)} alt="" loading="lazy" className="aspect-[3/2] w-full object-cover" />
-                  <div className="p-5">
-                    <p className="text-xs font-semibold uppercase tracking-widest text-emerald">{tour.kicker}</p>
-                    <h2 className="mt-2 text-xl font-bold text-white">{tour.name}</h2>
-                    <p className="mt-2 text-sm leading-relaxed text-white/70">{tour.tagline}</p>
-                    <p className="mt-4 text-sm font-semibold text-white">
-                      {guidePrice(tour.id).label}
-                      <span className="ml-2 font-normal text-emerald group-hover:underline">View tour &rarr;</span>
-                    </p>
-                  </div>
+        <section id="tours" className="th-tours"><div className="th-wrap th-section">
+          <h2>Choose your tour</h2>
+          <p className="th-sub">Prices are for the private car, not per person. Change any stop to suit you.</p>
+          <div className="th-grid">
+            {(PRIVATE_TOURS as readonly HubTour[]).map((tour) => {
+              const priced = guidePrice(tour.id).label.startsWith("from");
+              return (
+                <Link key={tour.id} href={`/private-tours/${tour.slug}/`} className="th-card">
+                  <span className="th-photo">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={tourPhoto(tour.photo)} alt="" loading="lazy" />
+                    <span className="th-tag">{durationOf(tour)}</span>
+                  </span>
+                  <span className="th-body">
+                    <h3>{tour.name}</h3>
+                    <span className="th-text">{tour.tagline}</span>
+                    <span className="th-foot">
+                      <span className={priced ? "th-price" : "th-price th-price-text"}>
+                        {guidePrice(tour.id).label}
+                        {priced ? <small>per car, up to 4 people</small> : null}
+                      </span>
+                      <span className="th-view">View tour <span aria-hidden="true">→</span></span>
+                    </span>
+                  </span>
                 </Link>
-              ))}
-            </div>
+              );
+            })}
           </div>
-        </div>
+        </div></section>
 
-        <section className="relative py-20 sm:py-28">
-          <div className="absolute inset-0 bg-gradient-to-b from-navy via-navy-light/20 to-navy" />
-          <div className="relative mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-            <SectionHeading
-              eyebrow="Why book with us"
-              title="Day Trips, Your Way"
-              description="The same professional chauffeur service you expect from our airport transfers — applied to private hire trips across Northern Ireland."
-            />
-
-            <div className="mt-14 grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
-              {TOUR_BENEFITS.map((benefit) => (
-                <article
-                  key={benefit.title}
-                  className="rounded-2xl border border-white/10 bg-white/[0.03] p-6"
-                >
-                  <h3 className="text-lg font-bold text-white">{benefit.title}</h3>
-                  <p className="mt-3 text-sm leading-relaxed text-white/70">{benefit.description}</p>
-                </article>
-              ))}
+        <section className="th-band">
+          <div className="th-wrap th-section th-own">
+            <div>
+              <h2>Build your own tour</h2>
+              <p>
+                Pick the places you want to see, choose where you start and finish, and send it to us for a personal
+                quote. Nothing is charged when you ask.
+              </p>
+              <Link href="/private-tours/plan/" className="th-btn th-btn-dark">Get Your Private Tour Quote</Link>
+              <p className="th-dublin">
+                <b>Staying in Dublin?</b> We collect there by request only. <a href="#message">Send us a message</a> with your
+                hotel and date, and we&rsquo;ll tell you whether we can collect you and the price before you book.
+              </p>
             </div>
-          </div>
-        </section>
-
-        <section className="relative pb-16">
-          <div className="mx-auto max-w-3xl px-4 sm:px-6 lg:px-8">
-            <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-6 sm:p-8">
-              <h2 className="text-lg font-bold text-white">Private day tours from Belfast — questions</h2>
-              <dl className="mt-6 space-y-5">
-                {HUB_FAQS.map((faq) => (
-                  <div key={faq.question}>
-                    <dt className="text-sm font-semibold text-white">{faq.question}</dt>
-                    <dd className="mt-2 text-sm leading-relaxed text-white/65">{faq.answer}</dd>
-                  </div>
-                ))}
-              </dl>
-            </div>
+            <dl>
+              <div><dt>From your hotel or home</dt><dd>Picked up at the door in Belfast and brought back at the end of the day.</dd></div>
+              <div><dt>Straight from your flight</dt><dd>Land at Belfast International or Belfast City, take your tour and finish at your hotel, or finish at the airport for your flight home.</dd></div>
+              <div><dt>From your cruise ship</dt><dd>Planned around your all-aboard time, starting and finishing at Belfast Harbour.</dd></div>
+            </dl>
           </div>
         </section>
 
-        <section className="relative pb-8">
-          <div className="mx-auto max-w-3xl px-4 sm:px-6 lg:px-8">
+        <section><div className="th-wrap th-section">
+          <p className="th-eyebrow th-eyebrow-dark">Why book with us</p>
+          <h2>Day Trips, Your Way</h2>
+          <p className="th-intro">
+            Whether you&rsquo;re staying in Dublin or Belfast, arriving on a cruise ship or visiting Northern Ireland on holiday, enjoy comfortable, door-to-door travel without the crowds or restrictions of a coach tour.
+          </p>
+          <ul className="th-included">
+            {INCLUDED.map((item) => <li key={item}>{item}</li>)}
+          </ul>
+          <div className="th-benefits">
+            {TOUR_BENEFITS.map((benefit) => (
+              <article key={benefit.title}>
+                <h3>{benefit.title}</h3>
+                <p>{benefit.description}</p>
+              </article>
+            ))}
+          </div>
+        </div></section>
+
+        <section><div className="th-wrap th-section th-narrow">
+          <h2>Private day tours from Belfast — questions</h2>
+          <dl className="th-faq">
+            {HUB_FAQS.map((faq) => (
+              <div key={faq.question}>
+                <dt>{faq.question}</dt>
+                <dd>{faq.answer}</dd>
+              </div>
+            ))}
+          </dl>
+          <ToursMessage summary="Prefer to send us a message instead?">
             <TourBookingForm
               id="book"
               tourTitle="Private day trip in Northern Ireland"
               heading="Ready to plan your day trip?"
               centered
             />
-          </div>
-        </section>
+          </ToursMessage>
+        </div></section>
       </main>
       <Footer />
     </>

@@ -6,7 +6,6 @@ import { chromium, webkit } from 'playwright';
 import { defaultOwnerPricingSettings, toPublicOwnerPricingConfig } from '../shared/owner-pricing-config';
 import { SALOON_VEHICLE, ESTATE_VEHICLE, EXECUTIVE_VEHICLE, MINIBUS_VEHICLE } from '../src/lib/vehicle-selection';
 import { skipCookieConsent } from './playwright-cookie-consent.mjs';
-import { bookedPercentFor } from '../shared/demand-indicator';
 const base=process.env.TEST_BASE_URL || 'http://localhost:3000';
 const engine=process.env.PLAYWRIGHT_BROWSER || 'chromium';
 const output=`test-results/homepage-booking/${engine}`;
@@ -63,10 +62,9 @@ try {
   await page.getByRole('button',{name:/BOOK THIS TRANSFER.*£|Continue (?:with|to booking)/i}).waitFor();
   if(returning) await page.locator(width < 768 ? '[data-homepage-return-breakdown]' : '[data-homepage-return-breakdown-desktop]').waitFor();
   await page.waitForTimeout(1200);
-  // Demand indicator: at most one card, with no percentage or "booked" wording. Owner decision 19 Dec 2026
-  // (replacing 9 Dec and the desktop "above the vehicles" rule): on phones, tablets and desktop it sits
-  // straight under the vehicle the system picked, after "Book with confidence", before the other vehicles;
-  // it must never overlap a vehicle card. A date with no demand data shows no card.
+  // Owner decision, 27 Dec 2026 (#1354): the demand bar is hidden for every
+  // customer, even when the calendar has demand data. A neutral date/note card
+  // may remain, but its position, alignment and no-overlap rules are unchanged.
   const demand=await page.evaluate(()=>{
    const cards=[...document.querySelectorAll('[data-seasonal-booking-message]')];
    const choices=document.querySelector('[data-quote-vehicle-categories]');
@@ -81,14 +79,14 @@ try {
    const underPicked=Boolean(card&&card.height>0&&anchorRect&&anchorVehicle&&confidence&&anchor.contains(cards[0])&&card.top>=anchorVehicle.bottom-1&&card.top>=confidence.bottom-1&&!overlaps);
    return {count:cards.length,above:Boolean(card&&list&&card.height>0&&card.bottom<=list.top+1),below:Boolean(card&&card.height>0&&vehicles.length&&card.top>=lastVehicleBottom-1),underPicked,text:cards[0]?.innerText||'',sameColumn:Boolean(card&&vehicles.length&&Math.abs(card.left-(list?.width?list.left:vehicles[0].left))<=2)};
   });
-  // Phones: a date with no demand data shows no card at all (the free-cancellation line is in Book with
-  // confidence), so the card may be absent there; it must never appear twice.
-  assert.ok(demand.count<=1,`${width}px: demand indicator must appear at most once`);
-  // A date with demand data must show the card exactly once (review, 19 Dec 2026), so the check never goes quiet.
-  if(bookedPercentFor(futureDate(5))!==null) assert.equal(demand.count,1,`${width}px: demand indicator must show for a date with demand data`);
-  if(demand.count===1) assert.ok(demand.underPicked,`${width}px: the demand indicator sits under the picked vehicle, after Book with confidence, without overlapping a vehicle`);
-  if(demand.count) assert.ok(demand.sameColumn,`${width}px: demand indicator must align with the vehicle choices`);
-  if(demand.count) assert.doesNotMatch(demand.text,/\d+\s*%|percent|booked|fully|sold out/i,`${width}px: demand indicator must not show percentages or booking claims`);
+  // An empty neutral card may be omitted (free cancellation is already in
+  // Book with confidence). Whether it appears or not, demand must stay hidden.
+  assert.equal(await page.locator('[data-demand-bar], [data-demand-kind="bar"], [data-demand-level]').count(),0,`${width}px: expected demand must be hidden`);
+  assert.ok(demand.count<=1,`${width}px: neutral date/reassurance must appear at most once`);
+  assert.ok(await page.locator('[data-vehicle-selected-benefits] [data-vehicle-confidence]').isVisible(),`${width}px: Book with confidence must remain visible`);
+  if(demand.count===1) assert.ok(demand.underPicked,`${width}px: the neutral date/reassurance card sits under the picked vehicle, after Book with confidence, without overlapping a vehicle`);
+  if(demand.count) assert.ok(demand.sameColumn,`${width}px: neutral card must align with the vehicle choices`);
+  if(demand.count) assert.doesNotMatch(demand.text,/expected demand|book early to secure your preferred pickup time|\d+\s*%|percent|booked|fully|sold out/i,`${width}px: no demand, urgency, percentages or booking claims`);
   await page.locator('[data-quote-vehicle-options-heading]').scrollIntoViewIfNeeded();
   const measured=[];
   // Slow connection from the moment the quote is on screen, so every vehicle change recalculates over it.

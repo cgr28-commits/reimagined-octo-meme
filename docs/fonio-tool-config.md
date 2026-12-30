@@ -319,9 +319,14 @@ Send Website Link, Send Quote Form and Send Booking Link check who they send to 
   "quoteId": "{{quoteId}}",
   "bookingReference": "{{bookingReference}}",
   "doNotContact": "{{do_not_contact}}",
-  "receiptConfirmed": "{{receipt_confirmed}}"
+  "receiptConfirmed": "{{receipt_confirmed}}",
+  "quoteOutcome": "{{quote_outcome}}"
 }
 ```
+
+`quote_outcome` (extraction field, added 27 Dec 2026, **not live until Colin approves the fonio change**): `out_of_area` if Get Quote answered `outOfArea` on this call (its reply carries `quoteOutcome: "out_of_area"`), otherwise blank. After Call then logs the call as an out-of-area ring-back and sends no WhatsApp follow-up. A `quoteId` from a later real price on the call, an existing booking or a do-not-contact request always wins.
+
+Limits (checked in the fonio app on 27 Dec 2026): fonio's system variables are the caller's number, the agent's number, the time and the channel. **There is no call ID shared by Get Quote and After Call** (`{{conversationId}}` above is not a system variable, and the live After Call sends none). So nothing is carried between the two tools by phone number. After Call decides from this call's own fields: `quote_outcome`, then `quote_fail_reason`, then the pickup and destination as heard (a postcode decides). If none of them shows out of area, the call is counted unsuccessful and gets the normal follow-up, as before. In the daily counts, repeat After Call events are merged by `conversationId` when one is sent. Without one, rows are merged only when they have the same last 4 digits, the same enquiry and the same outcome within 2 minutes.
 
 Extraction fields (14 Dec 2026): `do_not_contact` — yes if the caller said not to send them anything, or that they don't use WhatsApp (then no WhatsApp follow-up); `receipt_confirmed` — yes if the caller confirmed on the call that the link or form arrived, no if they said it hadn't, otherwise not_asked. Follow-ups go to UK (07) and Irish (08) mobiles, one per number per 24 hours; `GET …/owner/voice-calls` also returns `followUps` with WhatsApp's real delivery status (accepted / sent / delivered / read / failed, last 4 digits only).
 

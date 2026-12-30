@@ -309,6 +309,9 @@ async function main() {
     // The website's card reports itself as displayed, once, with the token only.
     const card = readFileSync("src/components/SmartJourneyOfferCard.tsx", "utf8");
     assert.match(card, /useEffect\(\(\) => \{\s*reportSmartJourneyOfferShown\(offer\.token\);\s*\}, \[offer\.token\]\)/);
+    // The fare on the quote screen (owner decision, 22 Dec 2026) reports itself the same way.
+    const quoteOffer = readFileSync("src/components/SmartJourneyQuoteOffer.tsx", "utf8");
+    assert.match(quoteOffer, /useEffect\(\(\) => \{\s*reportSmartJourneyOfferShown\(offer\.token\);\s*\}, \[offer\.token\]\)/);
     ok("10. a report record landing after the timeout is never counted (offer not shown, marked withdrawn); 'generated' and 'displayed' are separate; displayed comes only from the customer's screen with a valid signed token");
   }
 

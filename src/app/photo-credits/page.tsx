@@ -61,6 +61,26 @@ const CREDITS: Credit[] = [
     licenceUrl: "https://creativecommons.org/licenses/by/2.0/",
     changes: "Cropped, resized, colour-graded and re-encoded.",
   },
+  {
+    subject: "The Big Fish, Belfast",
+    usedOn: "Dublin to Belfast page",
+    title: "The Big Fish - Belfast (49528473747)",
+    author: "Ajay Suresh",
+    source: "https://commons.wikimedia.org/wiki/File:The_Big_Fish_-_Belfast_(49528473747).jpg",
+    licence: "CC BY 2.0",
+    licenceUrl: "https://creativecommons.org/licenses/by/2.0/",
+    changes: "Cropped, resized and re-encoded. The heading version is reframed, with the edges of the picture extended.",
+  },
+  {
+    subject: "Newry Town Hall",
+    usedOn: "Newry pages",
+    title: "Newry Town Hall",
+    author: "Stefan Schäfer, Lich",
+    source: "https://commons.wikimedia.org/wiki/File:Newry_Town_Hall.jpg",
+    licence: "CC BY-SA 4.0",
+    licenceUrl: "https://creativecommons.org/licenses/by-sa/4.0/",
+    changes: "Cropped, resized and re-encoded. The heading version is reframed, with the edges of the picture extended. The adapted images are shared under the same licence.",
+  },
 ];
 
 export default function PhotoCreditsPage() {

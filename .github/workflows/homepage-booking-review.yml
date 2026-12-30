@@ -11,6 +11,11 @@ on:
       - 'src/app/globals.css'
       - 'src/components/HomepageQuoteFields.tsx'
       - 'src/components/QuoteCard.tsx'
+      - 'scripts/preview-website-return-legs.mjs'
+      - 'src/components/QuoteFareTrust.tsx'
+      - 'src/components/QuoteClarity.tsx'
+      - 'src/lib/website-return-legs.ts'
+      - 'shared/return-leg-breakdown.ts'
       - 'src/components/QuoteActionDialog.tsx'
       - 'src/components/SaveQuoteModal.tsx'
       - 'src/components/QuoteVehicleCategories.tsx'
@@ -28,9 +33,19 @@ on:
       - 'scripts/check-homepage-quote-height-compare.mjs'
       - 'scripts/check-return-vehicle-stability.mjs'
       - 'scripts/check-hub-quote-browser.mjs'
+      - 'scripts/check-airport-quick-picks-browser.mjs'
+      - 'scripts/check-address-early-typing-browser.mjs'
+      - 'src/components/AirportQuickPicks.tsx'
+      - 'src/lib/airport-quick-pick.ts'
       - 'scripts/check-journey-benefits-browser.mjs'
       - 'src/components/JourneyBenefits.tsx'
       - 'src/lib/journey-benefits.ts'
+      - 'src/app/page.tsx'
+      - 'src/app/home-white-canvas.css'
+      - 'src/lib/homepage-hero-preload.ts'
+      - 'src/components/KeepTogether.tsx'
+      - 'src/lib/keep-together.ts'
+      - 'scripts/check-homepage-white-canvas-browser.mjs'
       - '.github/workflows/homepage-booking-review.yml'
 permissions:
   contents: read
@@ -110,6 +125,8 @@ jobs:
             PLAYWRIGHT_BROWSER=$engine QUOTE_BASELINE_URL=http://127.0.0.1:3001 QUOTE_UPDATED_URL=http://127.0.0.1:3000 node --import tsx scripts/check-homepage-quote-height-compare.mjs || status=1
             PLAYWRIGHT_BROWSER=$engine TEST_BASE_URL=http://127.0.0.1:3000 node --import tsx scripts/check-homepage-field-layout.mjs || status=1
             PLAYWRIGHT_BROWSER=$engine TEST_BASE_URL=http://127.0.0.1:3000 node --import tsx scripts/check-homepage-booking-browser.mjs || status=1
+            # The outbound and return rows of a return quote (#1390): on screen, adding up, readable, in both engines.
+            PLAYWRIGHT_BROWSER=$engine TEST_BASE_URL=http://127.0.0.1:3000 node --import tsx scripts/preview-website-return-legs.mjs --screenshots test-results/return-journey-rows/$engine || status=1
           done
           exit "$status"
       - uses: actions/upload-artifact@v4
@@ -121,6 +138,7 @@ jobs:
             test-results/journey-benefits/
             test-results/homepage-layout-compare/
             test-results/homepage-fields/
+            test-results/return-journey-rows/
           if-no-files-found: warn
 
   browser-review:
@@ -181,7 +199,10 @@ jobs:
             node --import tsx scripts/check-homepage-booking-browser.mjs || status=1
             node --import tsx scripts/check-return-vehicle-stability.mjs || status=1
             node --import tsx scripts/check-hub-quote-browser.mjs || status=1
+            node --import tsx scripts/check-airport-quick-picks-browser.mjs || status=1
+            node --import tsx scripts/check-address-early-typing-browser.mjs || status=1
             node --import tsx scripts/check-journey-benefits-browser.mjs || status=1
+            node --import tsx scripts/check-homepage-white-canvas-browser.mjs || status=1
             node --import tsx scripts/check-email-logo-browser.mjs || status=1
             node --import tsx scripts/check-payment-confirmation-browser.mjs || status=1
           done
@@ -194,3 +215,5 @@ jobs:
             test-results/mobile-result/
             test-results/homepage-booking/
             test-results/greater-belfast-ireland/
+            test-results/address-early-typing/
+            test-results/homepage-white-canvas/

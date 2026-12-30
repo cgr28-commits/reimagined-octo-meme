@@ -355,6 +355,7 @@ async function main() {
       "../shared/smart-journey-core",
       "../shared/smart-journey-diary",
       "../shared/smart-journey-match",
+      "../shared/smart-journey-onward", // onward matching for the owner's preview: pure rules, no storage or network
       "../shared/smart-journey-pricing", // Stage 2b: owner-only pricing settings and preview
       "../shared/smart-journey-records",
       "../shared/upcoming-jobs", // test-booking filter

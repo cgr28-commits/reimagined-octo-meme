@@ -51,8 +51,11 @@ function joinNames(names: string[]): string {
 }
 
 /**
- * The notices for this booking, one per kind, naming the customer's own holiday date(s).
- * A return date counts only for a return booking. Empty for ordinary dates.
+ * The notices for this booking, naming the customer's own holiday date(s).
+ * Owner instruction 28 Dec 2026: hide the Christmas/New Year festive message and reminder
+ * everywhere on the customer website; retain St Patrick's Day wording and all fare rules.
+ * Calendar classifications remain available for the pricing regression checks.
+ * A return date counts only for a return booking. Empty for ordinary and hidden festive dates.
  */
 export function holidayPricingNotices(input: {
   outboundDate?: string | null;
@@ -60,7 +63,7 @@ export function holidayPricingNotices(input: {
   returnDate?: string | null;
 }): HolidayNotice[] {
   const legs = [holidayFor(input.outboundDate), input.returnJourney ? holidayFor(input.returnDate) : undefined]
-    .filter((h): h is { kind: HolidayNoticeKind; name: string } => Boolean(h));
+    .filter((h): h is { kind: HolidayNoticeKind; name: string } => h?.kind === "st-patricks");
   const kinds = [...new Set(legs.map(h => h.kind))];
   return kinds.map(kind => {
     const legsOfKind = legs.filter(h => h.kind === kind);

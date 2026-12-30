@@ -1,6 +1,7 @@
 "use client";
 
 import HubHeadingText from "./HubHeadingText";
+import TwoWayHeadingText from "./TwoWayHeadingText";
 import { useEffect, useState } from "react";
 
 /** True when the page was opened with ?from=<value> (default "airport"; Google Ads direction landings). */
@@ -20,6 +21,7 @@ export default function FromAirportText({
   fromValue = "airport",
   highlight,
   fromAirportHighlight,
+  twoWay = false,
 }: {
   text: string;
   fromAirportText?: string;
@@ -29,6 +31,8 @@ export default function FromAirportText({
   fromAirportHighlight?: string;
   /** The ?from= value that switches the text (default "airport"). */
   fromValue?: string;
+  /** Headings of routes this page serves in both directions: show ⇄ in place of "to". */
+  twoWay?: boolean;
 }) {
   const [swap, setSwap] = useState(false);
   useEffect(() => {
@@ -36,5 +40,6 @@ export default function FromAirportText({
   }, [fromAirportText, fromValue]);
   const shown = swap && fromAirportText ? fromAirportText : text;
   const green = swap && fromAirportText ? fromAirportHighlight : highlight;
+  if (green && twoWay) return <TwoWayHeadingText text={shown} subject={green} />;
   return green ? <HubHeadingText text={shown} subject={green} /> : <>{shown}</>;
 }

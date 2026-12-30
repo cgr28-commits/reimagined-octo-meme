@@ -1,11 +1,13 @@
 import type { Metadata, Viewport } from "next";
 import { Cormorant_Garamond, Manrope } from "next/font/google";
 import Script from "next/script";
+import { preconnect } from "react-dom";
 import "./globals.css";
 import "./seasonal-christmas.css";
 import "./mobile-home-mockup.css";
 import "./desktop-home-premium.css";
 import "./desktop-home-twocolumn.css";
+import "./hero-more-photo.css";
 import "./tablet-d3-brand.css";
 import "./mobile-quote-results-compact.css";
 import "./private-transfer-quote.css";
@@ -27,7 +29,9 @@ import {
 } from "@/lib/pricing-config";
 import { getGoogleAdsConfig } from "@/lib/google-ads";
 import { absoluteSiteUrl } from "@/lib/paths";
+import { resolveWorkerBaseUrl } from "@/lib/worker-api";
 import { getLocalBusinessJsonLd, getWebSiteJsonLd } from "@/lib/structured-data";
+import { PAGE_RECOVERY_SCRIPT } from "@/lib/page-recovery";
 import { TIP_TOKEN_STRIP_SCRIPT } from "../../shared/journey-tip";
 import { TAP_TIP_TOKEN_STRIP_SCRIPT } from "../../shared/tap-page";
 
@@ -40,8 +44,10 @@ const manrope = Manrope({
 const cormorant = Cormorant_Garamond({
   subsets: ["latin"],
   weight: ["500", "600", "700"],
-  // Italic faces are only downloaded where italic display type is used (Business Class page).
-  style: ["normal", "italic"],
+  // Upright faces only. The italic face is used on one page (Business Class), which loads its own in
+  // src/app/business-class/page.tsx. Listed here it was preloaded on every page of the site (23 Dec 2026).
+  // Any other page that sets Cormorant in italic must load the italic face the same way.
+  style: ["normal"],
   variable: "--font-cormorant",
   display: "swap",
 });
@@ -141,6 +147,17 @@ export const metadata: Metadata = {
   },
 };
 
+/** The booking API's origin when it is a separate secure host; null when it shares the site's own. */
+function bookingApiOrigin(): string | null {
+  try {
+    const api = new URL(resolveWorkerBaseUrl());
+    if (api.protocol !== "https:" || api.origin === new URL(SITE.url).origin) return null;
+    return api.origin;
+  } catch {
+    return null;
+  }
+}
+
 export default function RootLayout({
   children,
 }: Readonly<{
@@ -150,9 +167,16 @@ export default function RootLayout({
 
   const googleAdsConfig = getGoogleAdsConfig();
 
+  // Open the connection to the booking API while the page loads, so its first answers (booking notice,
+  // review count, quote settings) are not held up by connection set-up (23 Dec 2026).
+  const apiOrigin = bookingApiOrigin();
+  if (apiOrigin) preconnect(apiOrigin, { crossOrigin: "anonymous" });
+
   return (
     <html lang="en-GB" className={`${manrope.variable} ${cormorant.variable}`} suppressHydrationWarning>
 <head>
+        {/* First in <head>, so it hears about any page file that fails to load. See src/lib/page-recovery.ts. */}
+        <script id="matni-page-recovery-script" dangerouslySetInnerHTML={{ __html: PAGE_RECOVERY_SCRIPT }} />
         {/* Runs before the page is first painted, so phones never flash the previous design. */}
         <script id="matni-mobile-design" dangerouslySetInnerHTML={{ __html: `try{var k="matni-mobile-design",live=/myairporttaxini\.co\.uk$/i.test(location.hostname),q=new URLSearchParams(location.search).get("mobile");if(q==="classic"||q==="d3"||(!live&&q==="light"))localStorage.setItem(k,q);var m=localStorage.getItem(k);if(m!=="classic"&&(live||m!=="light"))m="d3";if(m!=="classic"&&window.CSS&&CSS.supports("color","color-mix(in oklab, red, red)")&&CSS.supports("selector(:has(a))")){var d=document.documentElement,mq=window.matchMedia("(max-width: 1199.98px)"),on=function(){if(mq.matches){if(!d.hasAttribute("data-mobile-light"))d.setAttribute("data-mobile-light","");if(m==="d3"&&!d.hasAttribute("data-mobile-d3"))d.setAttribute("data-mobile-d3","")}else{if(d.hasAttribute("data-mobile-light"))d.removeAttribute("data-mobile-light");if(d.hasAttribute("data-mobile-d3"))d.removeAttribute("data-mobile-d3")}};on();if(mq.addEventListener)mq.addEventListener("change",on);new MutationObserver(on).observe(d,{attributes:true,attributeFilter:["data-mobile-light","data-mobile-d3"]})}}catch(e){}` }} />
       </head>
