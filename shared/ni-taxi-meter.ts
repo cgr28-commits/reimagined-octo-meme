@@ -287,8 +287,11 @@ export type NiMeterOptions = {
    * because neither the NI tariff's application across the border nor like-for-like tolls can be
    * established (clarification on #1390, 29 Dec 2026). "illustration": apply the NI tariff to the
    * whole journey as a clearly labelled hypothetical. Only by the owner's explicit choice.
+   * "illustration_both_ways": the same, also for a journey that starts in the Republic of Ireland and
+   * ends in Northern Ireland. Used only for a verified Belfast and Dublin journey (owner, 29 Dec 2026;
+   * isBelfastDublinJourney in shared/fare-explanation.ts).
    */
-  crossBorder?: "illustration" | "omit";
+  crossBorder?: "illustration" | "illustration_both_ways" | "omit";
   /** Business Class / executive service: exempt from the meter, so there is nothing like-for-like to show. */
   executive?: boolean | null;
   /** No owner-approved price exists for this journey yet. */
@@ -399,10 +402,11 @@ export function estimateNiMeterLeg(input: NiMeterLegInput, options: NiMeterOptio
   if (options.requestOnly === true) return omit("request_only");
   if (options.executive === true) return omit("executive_service");
 
-  if (input.origin === "ROI") return omit("roi_origin");
-  if (input.origin !== "NI" || input.destination === "unknown") return omit("unknown_jurisdiction");
-  const crossBorder = input.destination === "ROI";
-  if (crossBorder && options.crossBorder !== "illustration") return omit("cross_border_omitted");
+  const bothWays = options.crossBorder === "illustration_both_ways";
+  if (input.origin === "ROI" && !(bothWays && input.destination === "NI")) return omit("roi_origin");
+  if (input.origin === "unknown" || input.destination === "unknown") return omit("unknown_jurisdiction");
+  const crossBorder = input.origin !== input.destination;
+  if (crossBorder && options.crossBorder !== "illustration" && !bothWays) return omit("cross_border_omitted");
 
   // Every figure is checked against its limit before anything is counted.
   const km = measure(input.distanceKm, NI_METER_MAX_ROUTE_MILES * KM_PER_MILE);

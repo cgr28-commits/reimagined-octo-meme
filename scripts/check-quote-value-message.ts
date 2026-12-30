@@ -8,10 +8,13 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { kmToDeciYards, niMeterFarePence } from "../shared/ni-taxi-meter";
-import { buildQuoteClarity, meterJurisdictionOf, type QuoteClarityInput } from "../shared/quote-clarity";
+import { buildQuoteClarity, meterJurisdictionOf, pickupPositioningFact, type QuoteClarityInput, type QuotePositioningRecord } from "../shared/quote-clarity";
 import {
+  COLLECTION_GUARANTEED,
   DRIVER_DETAILS_NORMAL,
   DRIVER_DETAILS_SHORT_NOTICE,
+  OUT_OF_AREA_PICKUP,
+  OUT_OF_AREA_PICKUP_STANDALONE,
   QUOTE_VALUE_BOOKING_LINE,
   renderQuoteValueEmailHtml,
   renderQuoteValueEmailText,
@@ -81,12 +84,14 @@ check("reassurance comes first, then the fixed price, then the comparison, in ev
   const result = clarity(AIRPORT_RETURN);
   assert.equal(result.message.comparison.length > 0, true);
   for (const text of all(result.message)) {
-    const reassurance = text.indexOf("Once your booking is confirmed");
+    const reassurance = text.indexOf("once your booking is confirmed your collection is guaranteed");
     const price = text.indexOf("Your fixed return fare is");
     const comparison = text.search(/For comparison/);
     assert.ok(reassurance >= 0 && price > reassurance && comparison > price, text.slice(0, 200));
   }
-  assert.match(result.message.reassurance, /^Book with confidence\. Once your booking is confirmed, your driver is arranged for your agreed pickup, day or night\./);
+  // The owner's four points, 29 Dec 2026 (19:53): 24/7 service, guaranteed collection once confirmed, driver details, fixed fare.
+  assert.equal(COLLECTION_GUARANTEED, "Our service runs 24/7, and once your booking is confirmed your collection is guaranteed, day or night.");
+  assert.ok(result.message.reassurance.startsWith(`Book with confidence. ${COLLECTION_GUARANTEED} `));
   assert.ok(result.message.reassurance.includes(DRIVER_DETAILS_NORMAL));
   assert.match(result.message.reassurance, /your agreed fare stays fixed regardless of traffic\.$/);
 });
@@ -219,8 +224,11 @@ check("the fixed fare is never called cheaper, and nothing is promised that the 
   for (const result of cases) {
     assert.ok(result.message.comparison.length > 0);
     for (const text of all(result.message)) {
-      assert.doesNotMatch(text, /cheaper|cheapest|save money|saving you|less than a (?:metered )?taxi|beat|guarantee|Wi-?Fi|charging|instant|24\/7 (?:driver|staff)|always available|discount code|% off if/i, text);
+      assert.doesNotMatch(text, /cheaper|cheapest|save money|saving you|less than a (?:metered )?taxi|beat|Wi-?Fi|charging|instant|24\/7 (?:driver|staff)|always available|discount code|% off if/i, text);
       assert.match(text, /Your fixed return fare is/);
+      // "Guaranteed" is said once, and only of a confirmed booking (owner's instruction, 29 Dec 2026).
+      assert.equal(text.match(/guarantee/gi)?.length, 1);
+      assert.match(text, /once your booking is confirmed your collection is guaranteed/);
     }
   }
   // "book online 24/7" is the approved wording; drivers are never described as 24/7.
@@ -362,12 +370,12 @@ check("a journey across the border has no meter figure; the reassurance and the 
 check("owner's example by explicit choice: an illustration with the border limit stated beside it, and no unverified toll added", () => {
   const result = clarity(DUBLIN_NEW_YEAR);
   assert.deepEqual(result.message.comparison, [
-    "For illustration only: if the Northern Ireland maximum meter tariff applied to the whole journey, based on 98 miles at Rate 4 (Christmas and New Year), the meter would show around £359–£376 " +
+    "For illustration only: Northern Ireland Class A/B maximum-meter rates over the whole route, 98 miles at Rate 4 (Christmas and New Year), come to around £359–£376 " +
       "(assumes 0–30 minutes of extra waiting; tolls and airport charges excluded, though your fixed fare includes them).",
-    "The Northern Ireland meter is not confirmed to apply across the border, so this is an illustration, not a competing fare, and actual metered fares vary.",
+    "This is not an actual cross-border or Irish metered fare: the Northern Ireland tariff does not set fares in the Republic of Ireland.",
   ]);
   assert.equal(result.message.price, "Your fixed fare is £300.");
-  assert.match(renderQuoteValueVoice(result.message), /As an illustration only, if the Northern Ireland maximum meter tariff applied to the whole journey, it would show around 359 to 376 pounds\. That is at the Christmas and New Year rate\. It allows for up to 30 minutes of extra waiting and leaves out tolls and airport charges, which our fixed fare includes\. The Northern Ireland meter is not confirmed to apply across the border, so that is not a competing fare, and real metered fares vary\.$/);
+  assert.match(renderQuoteValueVoice(result.message), /As an illustration only, Northern Ireland meter rates over the whole route would come to around 359 to 376 pounds\. That is at the Christmas and New Year rate\. It allows for up to 30 minutes of extra waiting and leaves out tolls and airport charges, which our fixed fare includes\. It isn't a real cross-border or Irish meter fare\.$/);
 });
 
 check("a festive-date journey inside Northern Ireland carries a verified comparison at Rate 4", () => {
@@ -482,9 +490,9 @@ check("a return across the border: no figure by default; by explicit choice only
   assert.equal(result.legs.outbound.amountPence + result.legs.return.amountPence, 39500);
   assert.equal(result.comparison?.complete, false);
   const text = result.message.comparison.join(" ");
-  assert.match(text, /^For illustration only, for your outbound journey \(£190\.25 in your quote\): if the Northern Ireland maximum meter tariff applied to the whole journey, based on 98 miles at Rate 1 to Rate 2, as your journey is close to a change of rate, the meter would show around £\d+–£\d+ \(/);
+  assert.match(text, /^For illustration only, for your outbound journey \(£190\.25 in your quote\): Northern Ireland Class A\/B maximum-meter rates over the whole route, 98 miles at Rate 1 to Rate 2, as your journey is close to a change of rate, come to around £\d+–£\d+ \(/);
   assert.match(text, /We give no estimate for your return journey: it starts in the Republic of Ireland, where taxis have their own separate tariff\./);
-  assert.match(text, /not confirmed to apply across the border/);
+  assert.match(text, /This is not an actual cross-border or Irish metered fare/);
   assert.doesNotMatch(text, /for both journeys|Rate 3/);
   // Without reliable journey amounts there is nothing to set one journey's estimate beside: left out.
   assert.deepEqual(clarity({ ...dublinReturn, fixedTotalGbp: 560, engine: null }).message.comparison, []);
@@ -566,7 +574,7 @@ check("WhatsApp, email and phone wording", () => {
   assert.match(festive, /\n✓ Live driver updates – on the way & arrived\n/);
 
   const html = renderQuoteValueEmailHtml(result.message, BRAND);
-  assert.match(html, /^<p [^>]*color:#071C38;font-weight:bold;[^>]*>Book with confidence<\/p>\n<p [^>]*>Once your booking is confirmed/);
+  assert.match(html, /^<p [^>]*color:#071C38;font-weight:bold;[^>]*>Book with confidence<\/p>\n<p [^>]*>Our service runs 24\/7, and once your booking is confirmed/);
   assert.doesNotMatch(html, /<script|javascript:|onerror=|<table/i);
   assert.match(renderQuoteValueEmailHtml(clarity({ ...AIRPORT_RETURN, trigger: "festive_quotation" }).message, BRAND), /<table role="presentation"/);
   assert.match(renderQuoteValueEmailHtml({ ...result.message, price: "Your fixed fare is £41 <b>&</b>." }, BRAND), /&lt;b&gt;&amp;&lt;\/b&gt;/);
@@ -576,7 +584,7 @@ check("WhatsApp, email and phone wording", () => {
 check("the spoken version: the estimate is never said without its tariff, waiting assumption, what it leaves out and its limits", () => {
   const result = clarity(AIRPORT_RETURN);
   const voice = renderQuoteValueVoice(result.message);
-  assert.match(voice, /^I understand\. Once your booking is confirmed/);
+  assert.match(voice, /^I understand\. Our service runs 24 hours a day, 7 days a week, and once your booking is confirmed your collection is guaranteed/);
   assert.match(voice, /82 pounds, including your 5 percent return discount, a saving of 4 pounds\. Outbound 39 pounds 10; return 42 pounds 90\./);
   assert.match(
     voice,
@@ -626,20 +634,120 @@ check("Northern Ireland or the Republic of Ireland: only when it can be told saf
   assert.equal(meterJurisdictionOf({ address: "12 Example Street, Lisburn BT28 1AA", countryCode: "IE" }), "unknown", "the postcode and the country disagree");
 });
 
-check("not connected to any message, email or call: only the website's journey rows use any of these modules", () => {
-  // The meter estimate and the value message are read-only modules with previews and tests only.
-  // The website price breakdown shows the two journey rows (scripts/check-website-return-legs.ts); nothing else is connected.
-  const users = [
+check("an out-of-area pickup: said only on the server's own record of the quotation, never inferred, and the estimate does not change", () => {
+  const newry = fictionalCustomer(4); // 15 Example Close, Newry BT34 1AA
+  // Fictional fares: £118 out and £120 back, 5% off the two, £3 airport charge each way: £232.10, quoted as £232.
+  const base: QuoteClarityInput = {
+    ...AIRPORT_RETURN,
+    journey: { ...AIRPORT_RETURN.journey, pickupAddress: newry.address },
+    fixedTotalGbp: 232,
+    engine: { outboundOneWayBeforeAccessGbp: 118, returnOneWayBeforeAccessGbp: 120, outboundFixedGbp: 0, returnFixedGbp: 0 },
+    route: { distanceKm: 84, durationMinutes: 66 },
+  };
+  const record: QuotePositioningRecord = { chargeInFare: true, measuredTo: "pickup", fareBasis: "engine" };
+  const without = clarity(base);
+  const withIt = clarity({ ...base, positioning: record });
+
+  // The owner's wording, word for word. Inside a value message the traffic sentence is the reassurance's.
+  assert.equal(OUT_OF_AREA_PICKUP, "Our service is based in Belfast. For pickups outside the Belfast area, your fixed quote takes into account any necessary travel to reach you.");
+  assert.equal(OUT_OF_AREA_PICKUP_STANDALONE, `${OUT_OF_AREA_PICKUP} Once your booking is confirmed, your agreed fare will not increase because of traffic.`);
+  assert.equal(withIt.message.outOfArea, OUT_OF_AREA_PICKUP);
+  assert.equal(without.message.outOfArea, "");
+
+  // Where it goes: after the price, before the estimate, in every channel.
+  const whatsapp = renderQuoteValueWhatsApp(withIt.message);
+  assert.deepEqual(
+    whatsapp.split("\n\n").map((paragraph) => paragraph.slice(0, 18)),
+    ["I understand. Book", "Your fixed return ", "Our service is bas", "For comparison, ba", "Illustration only:", "Our agreed fare co", "You can book onlin"],
+  );
+  const emailText = renderQuoteValueEmailText(withIt.message);
+  const emailHtml = renderQuoteValueEmailHtml(withIt.message, BRAND);
+  const voice = renderQuoteValueVoice(withIt.message);
+  for (const text of [whatsapp, emailText, emailHtml]) {
+    assert.ok(text.includes(OUT_OF_AREA_PICKUP));
+    assert.ok(text.indexOf("Your fixed return fare") < text.indexOf(OUT_OF_AREA_PICKUP) && text.indexOf(OUT_OF_AREA_PICKUP) < text.indexOf("For comparison"));
+    assert.equal(text.match(/traffic/g)?.length, 1, "the traffic point is made once, by the reassurance");
+  }
+  assert.match(voice, /We are based in Belfast, so for a pickup outside the Belfast area your fixed quote already allows for the travel to reach you\./);
+  assert.ok(voice.indexOf("We are based in Belfast") < voice.indexOf("For comparison"));
+  assert.doesNotMatch(voice, /\bNI\b|My Airport Taxi/);
+
+  // Nothing private: no amount for the travel, no mileage to the pickup, no base address.
+  for (const text of [whatsapp, emailText, emailHtml, voice]) {
+    assert.doesNotMatch(text, /£22\b|22 pounds|Glengormley|BT36|drive charge|positioning/i);
+  }
+  assert.doesNotMatch(OUT_OF_AREA_PICKUP_STANDALONE, /£|\d|mile/);
+
+  // The estimate is the passenger journey's alone: the record changes one paragraph and nothing else.
+  assert.deepEqual(withIt.message.comparisonFacts, without.message.comparisonFacts);
+  assert.deepEqual(withIt.message.comparison, without.message.comparison);
+  assert.deepEqual(withIt.comparison, without.comparison);
+  assert.deepEqual(withIt.legs, without.legs);
+  assert.equal(withIt.message.price, without.message.price);
+  assert.match(withIt.message.comparison.join(" "), /based on 52\.2 miles each way/, "the road distance of the passenger journey");
+  assert.equal(whatsapp.replace(`${OUT_OF_AREA_PICKUP}\n\n`, ""), renderQuoteValueWhatsApp(without.message));
+
+  // The reply stays one message: the owner's two sentences add 141 characters and a paragraph break.
+  assert.equal(OUT_OF_AREA_PICKUP.length, 141);
+  assert.ok(whatsapp.length <= 1330, `out-of-area reply is ${whatsapp.length} characters`);
+
+  // Never inferred. An address outside Belfast, a long route or a high price says nothing by itself.
+  assert.equal(pickupPositioningFact(record, true), "from_belfast");
+  assert.equal(pickupPositioningFact(record, false), "from_belfast");
+  const silent: Array<[string, QuotePositioningRecord | null | undefined, boolean]> = [
+    ["no record", undefined, true],
+    ["no record", null, true],
+    ["no charge in the fare", { ...record, chargeInFare: false }, true],
+    ["charge not known", { ...record, chargeInFare: null }, true],
+    ["charge missing", { measuredTo: "pickup", fareBasis: "engine" }, true],
+    ["an amount instead of yes or no", { ...record, chargeInFare: 22 as unknown as boolean }, true],
+    ["charge as text", { ...record, chargeInFare: "yes" as unknown as boolean }, true],
+    ["a Smart Journey fare: the driver is already on the way", { ...record, fareBasis: "smart_journey" }, true],
+    ["a special price", { ...record, fareBasis: "special_price" }, true],
+    ["an owner-typed price", { ...record, fareBasis: "owner_entered" }, true],
+    ["how the fare was set is not recorded", { ...record, fareBasis: null }, true],
+    ["how the fare was set is missing", { chargeInFare: true, measuredTo: "pickup" }, true],
+    ["which end is not recorded", { ...record, measuredTo: null }, true],
+    ["a one-way collection at the airport: the far end is the drop-off", { ...record, measuredTo: "dropoff" }, false],
+  ];
+  for (const [why, positioning, returnJourney] of silent) {
+    assert.equal(pickupPositioningFact(positioning, returnJourney), null, why);
+    const input: QuoteClarityInput = returnJourney ? { ...base, positioning } : { ...ONE_WAY, journey: { ...ONE_WAY.journey, pickupAddress: newry.address }, positioning };
+    const message = clarity(input).message;
+    assert.equal(message.outOfArea, "", why);
+    for (const text of all(message)) assert.doesNotMatch(text, /based in Belfast/, why);
+  }
+  // A return collects at both ends in turn, so its record supports the wording whichever end was measured.
+  assert.equal(pickupPositioningFact({ ...record, measuredTo: "dropoff" }, true), "from_belfast");
+  // A one-way from the out-of-area address does.
+  const oneWay = clarity({ ...ONE_WAY, journey: { ...ONE_WAY.journey, pickupAddress: newry.address }, positioning: record });
+  assert.equal(oneWay.message.outOfArea, OUT_OF_AREA_PICKUP);
+  // And a quotation that cannot be booked yet still shows nothing at all.
+  assert.equal(buildQuoteClarity({ ...base, positioning: record, status: "awaiting_owner_approval" }), null);
+  assert.equal(buildQuoteClarity({ ...base, positioning: record, status: "expired" }), null);
+});
+
+check("connected only through the switched fare explanation: no channel builds an estimate, a journey amount or the wording itself", () => {
+  // scripts/check-fare-explanation.ts runs each channel with the switches off (today's messages) and on.
+  const direct = [
     "shared/whatsapp-quote-bot.ts", "shared/whatsapp-quote-card.ts", "shared/quick-quote.ts", "shared/voice-quote.ts",
-    "shared/saved-quote-emails.ts", "shared/website-fare-breakdown.ts", "shared/booking-notifications.ts",
-    "workers/addresses/src/whatsapp-handlers.ts", "workers/addresses/src/quick-quote-handlers.ts", "workers/addresses/src/voice-quote.ts",
+    "shared/saved-quote-emails.ts", "shared/saved-quote-branded.ts", "shared/website-fare-breakdown.ts", "shared/booking-notifications.ts",
+    "workers/addresses/src/whatsapp-handlers.ts", "workers/addresses/src/quick-quote-handlers.ts",
     "workers/addresses/src/quote-handlers.ts", "workers/addresses/src/saved-quote-handlers.ts", "workers/addresses/src/index.ts",
     "src/components/QuoteCard.tsx", "src/components/QuoteFareTrust.tsx",
   ];
-  for (const file of users) {
+  for (const file of direct) {
     const source = readFileSync(file, "utf8");
-    assert.doesNotMatch(source, /quote-clarity|quote-value-message|ni-taxi-meter/, `${file} must not use the estimate or the value message yet`);
+    assert.doesNotMatch(source, /from "[^"]*(?:quote-clarity|quote-value-message|ni-taxi-meter)"/, `${file} must go through shared/fare-explanation.ts`);
     if (file !== "src/components/QuoteFareTrust.tsx") assert.doesNotMatch(source, /return-leg-breakdown/, `${file} must not work out journey amounts`);
+  }
+  // Every Worker channel that uses it reads the owner's switch first.
+  for (const file of ["whatsapp-handlers", "quick-quote-handlers", "saved-quote-handlers", "voice-quote"]) {
+    assert.match(readFileSync(`workers/addresses/src/${file}.ts`, "utf8"), /readFareExplanationSettings\(/, file);
+  }
+  // Follow-ups, reminders and the follow-up email are untouched: they never use it.
+  for (const file of ["whatsapp-follow-up", "quote-contact-followup", "voice-followup", "unfinished-payment"]) {
+    assert.doesNotMatch(readFileSync(`workers/addresses/src/${file}.ts`, "utf8"), /fare-explanation|quote-value-message|ni-taxi-meter/, file);
   }
 });
 
