@@ -303,6 +303,11 @@ export type QuoteCalculateInternals = {
    * found the end by looking up its address text itself. Never a position or an address. Changes no fare.
    */
   onResolvedCities?: (ends: { pickup: CityEnd | null; dropoff: CityEnd | null }) => void;
+  /**
+   * For the 10% offers' checks (#1398, #1407): where the server placed the two ends, and whether the owner's
+   * profit protection set this fare, which is then not one to reduce. Never stored or sent, and changes no fare.
+   */
+  onOfferFacts?: (facts: { ends: { pickup: { lat: number; lng: number } | null; dropoff: { lat: number; lng: number } | null }; profitProtected: boolean }) => void;
 };
 const quoteInternals = new WeakMap<object, QuoteCalculateInternals>();
 export function withQuoteInternals<T extends object>(env: T, internals: QuoteCalculateInternals): T {
@@ -918,6 +923,7 @@ export async function handleQuoteCalculateRequest(
     };
   };
   if (result.ok && internals?.onResolvedCities) internals.onResolvedCities(resolvedCities());
+  if (result.ok) internals?.onOfferFacts?.({ ends: { pickup: serverPickup, dropoff: serverDropoff }, profitProtected: profitabilityApplied });
 
   if (result.ok && internals?.onTravelInFare) {
     const chargeable = appliedPositioningChargeGbp > 0 && !profitabilityApplied && !emptyRun?.applied && quoteInput;

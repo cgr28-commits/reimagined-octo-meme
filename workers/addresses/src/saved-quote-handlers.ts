@@ -47,6 +47,7 @@ import { fareExplanationFigures } from "../shared/fare-explanation-settings";
 import { readFareExplanationSettings } from "./fare-explanation";
 import { fareExplanationEligibility } from "./fare-explanation-eligibility";
 import { getQuickQuote, saveQuickQuote } from "./quick-quote-store";
+import { withQuoteInternals } from "./quote-handlers";
 import { mainQuoteRequestBody, priceWithMainQuoteTool, type MainQuoteEnv } from "./main-quote-pricing";
 import {
   buildSavedQuoteFinalReminderEmail,
@@ -248,7 +249,13 @@ export async function buildAuthoritativeSavedQuotePricing(input: {
    */
   env?: MainQuoteEnv;
 }): Promise<
-  | { ok: true; pricing: SavedQuotePricingSnapshot; quote: Extract<QuoteServiceResult, { ok: true }> }
+  | {
+      ok: true;
+      pricing: SavedQuotePricingSnapshot;
+      quote: Extract<QuoteServiceResult, { ok: true }>;
+      /** Where the server itself placed the two ends, for the 10% offer. Never the browser's positions. */
+      ends: { pickup: { lat: number; lng: number } | null; dropoff: { lat: number; lng: number } | null };
+    }
   | { ok: false; message: string; reason: string }
 > {
   const journey = input.journey;
@@ -343,6 +350,7 @@ export async function buildAuthoritativeSavedQuotePricing(input: {
 
   // Single source of truth: the website's own quote tool prices the journey.
   let quote: typeof localQuote = localQuote;
+  let ends: { pickup: { lat: number; lng: number } | null; dropoff: { lat: number; lng: number } | null } = { pickup: null, dropoff: null };
   if (input.env) {
     const main = await priceWithMainQuoteTool(
       mainQuoteRequestBody({
@@ -361,7 +369,7 @@ export async function buildAuthoritativeSavedQuotePricing(input: {
         suitcases: journey.suitcases,
         vehicleType: journey.vehicle,
       }),
-      input.env,
+      withQuoteInternals(input.env, { onOfferFacts: (facts) => { ends = facts.ends; } }),
     );
     if (!main.ok) return { ok: false, message: main.message, reason: main.reason ?? "quote_unavailable" };
     const mainDiagnostics = (main.payload.diagnostics ?? {}) as { distanceKm?: number; routeMetricsSource?: string };
@@ -461,7 +469,7 @@ export async function buildAuthoritativeSavedQuotePricing(input: {
     Math.max(0, (quote.journeyFareGbp ?? quote.amount) - (quote.nightWeekendSurchargeGbp ?? 0)),
     ownerPricingEngineOptions(input.pricing).returnDiscountRate,
   ) : 0;
-  return { ok: true, pricing, quote };
+  return { ok: true, pricing, quote, ends };
 }
 
 /**
@@ -828,6 +836,7 @@ export async function handleCreateSavedQuote(
   if (claimingOffer) {
     const issued = await issueWebsiteOffer(env, {
       journey,
+      ends: priced.ends,
       totalGbp: pricing.totalAmount,
       vehicleFareGbp: Math.round((pricing.totalAmount - (pricing.airportChargesGbp ?? 0) - (priced.quote.dublinTollsGbp ?? 0)) * 100) / 100,
       heldAtMinimum: priced.quote.preserveBfsMinimumPence === true,
