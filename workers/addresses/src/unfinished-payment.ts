@@ -3,6 +3,7 @@
  * 10 minutes on, the owner gets an alert with their details and the customer gets one
  * "finish your booking" email with a link back to a fixed price. See shared/unfinished-payment.
  */
+import { bookedPromotionalOffer } from "../shared/promotional-offer";
 import { buildQuickQuoteCustomerUrl, parseQuickQuoteVehicleChoice, quickQuoteStandsAt } from "../shared/quick-quote";
 import { buildSavedQuoteCustomerUrl } from "../shared/saved-quote";
 import { buildA2aQuotePayUrl } from "./a2a-quote-handlers";
@@ -59,7 +60,7 @@ export function reusableResumeLink(
 
 export async function resumeLink(env: Env, pending: PendingCheckoutRecord): Promise<ResumeLink> {
   const origin = site(env);
-  if (pending.quickQuoteId && pending.booking.promotionalOffer) {
+  if (pending.quickQuoteId && bookedPromotionalOffer(pending.booking)) {
     // A 10% offer is never advertised after it ends (#1407): the same journey at its full price instead, if that still stands.
     const offer = env.TRACKING_STORE ? await getQuickQuote(env.TRACKING_STORE, pending.quickQuoteId) : null;
     const now = new Date();

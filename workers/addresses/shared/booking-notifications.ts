@@ -146,8 +146,6 @@ export type PaidBookingDetails = {
   promoCode?: string;
   promoCodeDiscountRate?: number;
   promoCodeSavingGbp?: number;
-  /** Booked at a 10% promotional offer price (#1407). Set by the server only. */
-  promotionalOffer?: import("./promotional-offer").BookingPromotionalOffer;
   promoEligibleVehicleFareGbp?: number;
   /** Optional per-leg fares — persisted on the paid record when both are known. */
   outboundFare?: number;

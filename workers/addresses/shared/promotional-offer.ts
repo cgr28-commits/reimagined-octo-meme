@@ -261,3 +261,13 @@ export const OFFER_IN_USE_MESSAGE =
   "This 10% offer is already being used on another payment page, or has been used. Please finish that payment, or book at the full fixed price.";
 export const OFFER_CHECK_FAILED_MESSAGE =
   "We couldn't check your 10% offer just now. Please try again in a moment.";
+
+/** The offer kept on a booking's own details, read back. Anything that isn't one the server wrote is none. */
+export function bookedPromotionalOffer(booking: object): BookingPromotionalOffer | undefined {
+  const raw = (booking as { promotionalOffer?: unknown }).promotionalOffer;
+  if (!raw || typeof raw !== "object") return undefined;
+  const { claimId, source, percent, originalFareGbp, savingGbp } = raw as Record<string, unknown>;
+  if (typeof claimId !== "string" || !claimId || claimId.length > 80 || (source !== "website" && source !== "whatsapp")) return undefined;
+  if (![percent, originalFareGbp, savingGbp].every((v) => typeof v === "number" && Number.isFinite(v) && v > 0)) return undefined;
+  return { claimId, source, percent: percent as number, originalFareGbp: originalFareGbp as number, savingGbp: savingGbp as number };
+}

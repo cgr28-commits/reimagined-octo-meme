@@ -25,6 +25,7 @@ import {
   type BookingPromotionalOffer,
   type WebsiteQuoteOffer,
 } from "../shared/promotional-offer";
+import { applyBfsMinimumFare } from "../shared/bfs-minimum-fare";
 import type { OwnerPricingSettings } from "../shared/owner-pricing-config";
 import { canonicalPromoEmail } from "../shared/promo-code";
 import { buildQuickQuoteCustomerUrl, formatQuickQuoteAmount, generateQuickQuoteId, quickQuoteStandsAt, type QuickQuoteRecord } from "../shared/quick-quote";
@@ -51,14 +52,11 @@ import { whatsAppRecipient } from "./whatsapp-templates";
 
 type OfferEnv = PromoEnv & { TRACKING_STORE?: KVNamespace; SITE_ORIGIN?: string };
 
-/** The lowest vehicle fare the owner's pricing allows for this airport (or for any journey). */
-export function offerFareFloorGbp(pricing: OwnerPricingSettings, airportCode: string | null | undefined): number {
-  const code = String(airportCode ?? "").toUpperCase();
-  return Math.max(
-    pricing.saloonFormula?.enabled ? pricing.saloonFormula.minimumFareGbp : pricing.saloon.minimumFareGbp,
-    code === "BFS" ? pricing.bfsMinimumSaloonFareGbp ?? 0 : 0,
-    code === "BHD" ? pricing.bhdMinimumSaloonFareGbp ?? 0 : 0,
-  );
+/** The highest of the owner's minimum vehicle fares for this vehicle and these airports. An Estate's includes its uplift. */
+export function offerFareFloorGbp(pricing: OwnerPricingSettings, vehicleType: string, airportCodes: readonly (string | null | undefined)[]): number {
+  const saloon = pricing.saloonFormula?.enabled ? pricing.saloonFormula.minimumFareGbp : pricing.saloon.minimumFareGbp;
+  const general = saloon + (/estate/i.test(vehicleType) ? pricing.estate.upliftGbp : 0);
+  return Math.max(general, applyBfsMinimumFare(0, vehicleType, airportCodes, pricing));
 }
 
 /** For the quote page, beside an ordinary price the server has just routed and signed. Null on any doubt. */
@@ -90,7 +88,7 @@ export async function websiteQuoteOffer(
         dropoff: { label: journey.dropoffAddress, airportCode: airports.dropoffAirportCode ?? (airports.fromAirport ? null : airports.airportCode), ...ends.dropoff },
         totalGbp: breakdown.finalAmountPayableGbp,
         vehicleFareGbp: breakdown.promoEligibleVehicleFareGbp,
-        fareFloorGbp: offerFareFloorGbp(pricing, airports.airportCode),
+        fareFloorGbp: offerFareFloorGbp(pricing, quote.vehicleType, [airports.airportCode, airports.pickupAirportCode, airports.dropoffAirportCode]),
       },
       settings,
     );
@@ -194,7 +192,7 @@ export async function issueWebsiteOffer(
         dropoff: { label: full.journey.dropoffAddress, airportCode: fromAirport ? null : full.journey.airportCode, lat: journey.dropoffLat, lng: journey.dropoffLng },
         totalGbp: input.totalGbp,
         vehicleFareGbp: input.vehicleFareGbp,
-        fareFloorGbp: offerFareFloorGbp(input.pricing, full.journey.airportCode),
+        fareFloorGbp: offerFareFloorGbp(input.pricing, String(full.journey.vehicleType ?? ""), [full.journey.airportCode, matchServedAirportCode(full.journey.pickupAddress), matchServedAirportCode(full.journey.dropoffAddress)]),
       },
       settings,
     );

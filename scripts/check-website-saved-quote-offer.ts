@@ -10,7 +10,10 @@ import assert from "node:assert/strict";
 import {
   isBelfastDublinOfferRoute, parsePromotionalOfferSettings, parseWebsiteQuoteOffer, promotionalOfferAmounts, 
   promotionalOfferExpiresAt, promotionalOfferFor, promotionalOfferScope, promotionalOfferUntilLabel, type PromotionalOfferFacts, type WebsiteQuoteOffer,
+  bookedPromotionalOffer,
 } from "../shared/promotional-offer";
+import { defaultOwnerPricingSettings } from "../shared/owner-pricing-config";
+import { offerFareFloorGbp } from "../workers/addresses/src/promotional-offer";
 import type { QuickQuoteRecord } from "../shared/quick-quote";
 import { emailStillRelevant } from "../workers/addresses/src/email-centre-wiring";
 import { finalizePaidCheckout } from "../workers/addresses/src/finalize-paid-checkout";
@@ -18,6 +21,7 @@ import worker from "../workers/addresses/src/index";
 import { getPaidBookingRecord } from "../workers/addresses/src/paid-booking-store";
 import { getPendingCheckout } from "../workers/addresses/src/pending-checkout-store";
 import { claimPromotionalOffer, holdPromotionalOffer, runPromotionalOfferRetention } from "../workers/addresses/src/promotional-offer-store";
+import { getQuickQuote } from "../workers/addresses/src/quick-quote-store";
 import { resumeLink } from "../workers/addresses/src/unfinished-payment";
 import { checkMessageStillValid } from "../workers/addresses/src/whatsapp-message-check";
 import { alex, casey, CITY_HALL, DUB, DUBLIN_CITY, morgan, robin, taylor } from "./lib/fare-explanation-harness";
@@ -127,6 +131,11 @@ async function main() {
     assert.equal(says({ vehicleFareGbp: 100 }), "ok");
     assert.equal(says({ totalGbp: 50, vehicleFareGbp: 50, fareFloorGbp: 45.01 }, 0), "below_minimum", "never under the owner's minimum fare");
     assert.equal(says({ totalGbp: 50, vehicleFareGbp: 50, fareFloorGbp: 45 }, 0), "ok");
+    const owner = { ...defaultOwnerPricingSettings(), bfsMinimumSaloonFareGbp: 45, bhdMinimumSaloonFareGbp: 50, estate: { ...defaultOwnerPricingSettings().estate, upliftGbp: 10 }, saloonFormula: { ...defaultOwnerPricingSettings().saloonFormula!, enabled: true, minimumFareGbp: 30 } };
+    const least = (vehicle: string, ...codes: (string | null)[]) => offerFareFloorGbp(owner, vehicle, codes);
+    const saloon = "Standard Saloon (1–4 passengers)", estate = "Estate Car (1–4 passengers)";
+    assert.deepEqual([least(saloon, "DUB"), least(estate, "DUB"), least(saloon, "BFS"), least(estate, "BFS"), least(estate, "BHD"), least(saloon, "BFS", "BHD")], [30, 40, 45, 55, 60, 50], "an Estate's own minimum, and the higher of two airports");
+    assert.equal(says({ vehicleType: estate, totalGbp: 60, vehicleFareGbp: 60, fareFloorGbp: least(estate, "BFS") }, 0), "below_minimum");
     assert.match(promotionalOfferScope(promotionalOfferAmounts(200, 191)!), /£191 vehicle fare\. Airport charges and tolls stay the same/);
     assert.equal(promotionalOfferScope(promotionalOfferAmounts(191, 191)!), "10% off your £191 vehicle fare.");
   });
@@ -462,6 +471,12 @@ async function main() {
     assert.equal(Math.round(checkouts[0]!.amount * 100), got.body.offer.totalPence);
   });
 
+  await check("a booking's own note of the offer is read back only when it is whole", () => {
+    const whole = { claimId: "claim-1", source: "website", percent: 10, originalFareGbp: 209, savingGbp: 20.5 };
+    assert.deepEqual(bookedPromotionalOffer({ promotionalOffer: { ...whole, extra: "x" } }), whole);
+    for (const bad of [undefined, null, "10%", {}, { ...whole, claimId: "" }, { ...whole, source: "other" }, { ...whole, savingGbp: "20" }, { ...whole, savingGbp: -1 }]) assert.equal(bookedPromotionalOffer({ promotionalOffer: bad }), undefined);
+  });
+
   await check("New Year's Eve and New Year's Day go all the way through: offered, sent, paid at the offer price", async () => {
     for (const date of ["2027-12-31", "2028-01-01"]) {
       const e = await offerEnv(), t = trip({ date });
@@ -471,6 +486,17 @@ async function main() {
       assert.equal((await pay(e, idOf(got.body.offer.bookingUrl), t, person(alex))).status, 200);
       assert.equal(Math.round(checkouts[0]!.amount * 100), got.body.offer.totalPence);
     }
+  });
+
+  await check("a browser can't write an offer onto a booking: the full-price link stays full price, with no offer noted", async () => {
+    const e = await offerEnv(), t = trip();
+    const got = await claim(e, t, { email: mail(alex) });
+    const full = (await getQuickQuote(e.TRACKING_STORE, idOf(got.body.offer.bookingUrl)))!.promotionalOffer!.fullPriceQuoteId;
+    checkouts.length = 0;
+    const forged = { claimId: rows(e)[0]!.id, source: "website", percent: 10, originalFareGbp: 209, savingGbp: 20 };
+    assert.equal((await pay(e, full, t, person(alex), { promotionalOffer: forged }, { promotionalOffer: forged })).status, 200);
+    assert.equal(Math.round(checkouts[0]!.amount * 100), got.body.offer.originalPence);
+    assert.equal("promotionalOffer" in (await getPendingCheckout(e.TRACKING_STORE, checkouts[0]!.id))!.booking, false);
   });
 
   await check("the owner's settings: his key only, in range only, and says so when the database step is missing", async () => {

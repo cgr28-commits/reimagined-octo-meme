@@ -105,6 +105,7 @@ import { routeToEmailCentre, type EmailCentreEnv } from "./email-centre";
 import { sendJourneyEmailViaCentre } from "./journey-email-centre";
 import { emailCentreDeps } from "./email-centre-wiring";
 import { readEmptyRunBookingFields } from "../shared/empty-run-record";
+import { bookedPromotionalOffer } from "../shared/promotional-offer";
 import { keepUnsuccessfulPickup, legWasUnsuccessful, type UnsuccessfulPickupMarker } from "../shared/unsuccessful-pickup";
 import { isStripePaymentIntentId } from "../shared/stripe-payments";
 import { requestRefundRefresh, startWatchingRefunds } from "./refund-status";
@@ -2455,6 +2456,7 @@ export async function savePaidBookingRecordFromConfirm(input: {
   if (!paidBookingStoreConfigured(input.env.TRACKING_STORE)) {
     return undefined;
   }
+  const bookedOffer = bookedPromotionalOffer(input.booking);
   // Journey time (16 Dec 2026): a booking saved at payment without a road time (personal quotes, events,
   // golf, owner bookings) has its route measured now, so its reservation protects the real journey. The
   // reservation step reads the saved booking. If measuring fails, the reservation uses a cautious estimate.
@@ -2687,7 +2689,7 @@ export async function savePaidBookingRecordFromConfirm(input: {
         }
       : {}),
     // Booked at a 10% promotional offer price (#1407). Set by the server at checkout.
-    ...(input.booking.promotionalOffer ? { promotionalOffer: input.booking.promotionalOffer } : {}),
+    ...(bookedOffer ? { promotionalOffer: bookedOffer } : {}),
     // Empty Run special price: kept for the owner's records (validated; absent on other bookings).
     ...readEmptyRunBookingFields(input.booking),
     // Smart Journey fare (Stage 2c): validated; absent on other bookings.
