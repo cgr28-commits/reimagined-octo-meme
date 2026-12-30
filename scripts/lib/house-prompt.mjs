@@ -32,3 +32,25 @@ export function housePrompt() {
     overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
   };
 }
+
+/**
+ * Waits until the prompt has opened and stopped growing. It is always on the page, folded shut, so waiting for its
+ * box to be "visible" is not enough: the postcode lookup may still be on its way. If it never opens, housePrompt
+ * then finds nothing drawn and the check that asked fails.
+ */
+export async function housePromptOpen(page) {
+  await page.waitForFunction(() => {
+    const help = document.getElementById('pickup-house').parentElement.querySelector('p').getBoundingClientRect();
+    const box = document.getElementById('pickup').parentElement.parentElement.getBoundingClientRect();
+    return help.height > 0 && box.bottom >= help.bottom;
+  }, null, { timeout: 10000 }).catch(() => {});
+  await page.evaluate(async () => {
+    const box = document.getElementById('pickup').parentElement.parentElement;
+    for (let frames = 0, same = 0, last = -1; same < 4 && frames < 240; frames++) {
+      await new Promise(requestAnimationFrame);
+      const { height } = box.getBoundingClientRect();
+      same = Math.abs(height - last) < 0.01 ? same + 1 : 0;
+      last = height;
+    }
+  });
+}
