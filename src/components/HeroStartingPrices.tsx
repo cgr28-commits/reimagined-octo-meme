@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { fetchStartingFares } from "@/lib/starting-fares-api";
+import { preload } from "react-dom";
+import { fetchStartingFares, startingFaresUrl } from "@/lib/starting-fares-api";
 import type { StartingFareAirport, StartingFares } from "../../shared/starting-fares";
 import styles from "./HeroStartingPrices.module.css";
 
@@ -26,6 +27,10 @@ const CARDS: ReadonlyArray<{ code: StartingFareAirport; from: string; name: stri
 const HOLD_MS = 4000;
 const CHANGE_MS = 600;
 const STEP_MS = HOLD_MS + CHANGE_MS;
+/** The first price starts to show this long after the visitor lands (owner, 30 Dec 2026: "quicker"), or as soon as prices arrive. */
+const FIRST_MS = 1000;
+/** Then the next card, and the next. Longer than one change, so no two cards change together. */
+const APART_MS = 700;
 
 function PriceCard({ card, toGbp, fromGbp, index, running }: { card: (typeof CARDS)[number]; toGbp: number | null; fromGbp: number | null; index: number; running: boolean }) {
   // 0 is the photograph. A price that could not be worked out has no view.
@@ -40,11 +45,10 @@ function PriceCard({ card, toGbp, fromGbp, index, running }: { card: (typeof CAR
     if (!running || count < 2) return;
     const next = () => setView((now) => (now + 1) % count);
     let every = 0;
-    // Each card starts a third of a step after the one before, so no two change together.
     const first = window.setTimeout(() => {
       next();
       every = window.setInterval(next, STEP_MS);
-    }, HOLD_MS + (index * STEP_MS) / CARDS.length);
+    }, Math.max(100, FIRST_MS - performance.now()) + index * APART_MS);
     return () => {
       window.clearTimeout(first);
       window.clearInterval(every);
@@ -75,6 +79,8 @@ function PriceCard({ card, toGbp, fromGbp, index, running }: { card: (typeof CAR
 }
 
 export default function HeroStartingPrices() {
+  // Asked for in the page's own HTML, so the prices are on their way before the page's scripts have loaded.
+  preload(startingFaresUrl(), { as: "fetch", crossOrigin: "anonymous" });
   const [fares, setFares] = useState<StartingFares | null>(null);
   const [playing, setPlaying] = useState(true);
   const [inView, setInView] = useState(true);
