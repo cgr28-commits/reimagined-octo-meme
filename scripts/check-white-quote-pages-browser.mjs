@@ -23,7 +23,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { chromium, webkit } from 'playwright';
 import { installLineReader } from './lib/line-reader.mjs';
-import { housePrompt } from './lib/house-prompt.mjs';
+import { housePrompt, housePromptOpen } from './lib/house-prompt.mjs';
+import { whenQuiet } from './playwright-open-when-quiet.mjs';
 import { skipCookieConsent } from './playwright-cookie-consent.mjs';
 import { routeWithSchedulePricing } from './playwright-schedule-pricing.mjs';
 
@@ -240,9 +241,9 @@ for (const [name, engine] of Object.entries(engines)) {
         // A postcode on its own: the house-number prompt stays inside its box.
         if ([390, 1536].includes(width)) {
           const again = await open(browser, url, width, height);
+          await whenQuiet(again.page);
           await again.page.locator('#pickup').fill(POSTCODE);
-          await again.page.locator('#pickup-house').waitFor({ state: 'visible' });
-          await again.page.waitForTimeout(600);
+          await housePromptOpen(again.page);
           const prompt = await again.page.evaluate(housePrompt);
           for (const [part, bottom] of Object.entries(prompt.parts)) assert.ok(bottom !== undefined && bottom <= prompt.box.bottom + 0.5, `${at}: the house-number prompt's ${part} is inside its address box (${bottom}, box ends at ${prompt.box.bottom})`);
           for (const [what, top] of Object.entries(prompt.below)) if (top !== null) assert.ok(top >= prompt.box.bottom - 0.5, `${at}: the ${what} starts under the open prompt (${top}, box ends at ${prompt.box.bottom})`);

@@ -98,6 +98,9 @@
   [data-mobile-d3] main[data-white-quote] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside]))::after {
     content: none !important;
     display: none !important;
+    /* The corner photograph is hidden, and no longer named either: Safari's engine now and then downloaded the old
+       two-airport picture for a corner it never draws (seen in about one page load in twelve). */
+    background-image: none !important;
   }
 
   /* One column. The intro's own parts take their places by order, so the same words are used:
