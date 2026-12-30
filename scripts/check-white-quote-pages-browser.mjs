@@ -37,7 +37,7 @@ const GREEN = 'rgb(21, 146, 62)';
 const CARD = 'rgb(9, 42, 70)';
 const POSTCODE = 'BT99 9ZZ';
 /** Names that fit one line of a heading on a phone; a longer one keeps all but its last word. */
-const HEADING_NAMES = ['Belfast International', 'George Best Belfast City', 'Belfast City Airport', 'City of Derry', 'Dublin Airport', 'Dublin City', 'Belfast Cruise Terminal', 'Belfast Grand Central', 'Northern Ireland'];
+const HEADING_NAMES = ['Belfast International', 'George Best Belfast City', 'Belfast City Airport', 'City of Derry', 'Dublin Airport', 'Dublin City', 'Belfast Cruise Terminal', 'Belfast Grand Central', 'Northern Ireland', 'Newcastle, Co. Down', 'Bangor, Co. Down'];
 const INTRO_NAMES = [...HEADING_NAMES, 'Belfast International Airport', 'George Best Belfast City Airport', 'Belfast Grand Central Station', 'City of Derry Airport', 'Belfast City', 'Republic of Ireland', 'M1 tolls'];
 
 const pages = [];

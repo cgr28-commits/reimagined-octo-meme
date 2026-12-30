@@ -1,5 +1,5 @@
 import { Fragment } from "react";
-import { headingNameGroups, headingNameTail, headingOpensWithLongName, splitKeepGroups } from "@/lib/keep-together";
+import { headingNameGroups, headingNameTail, headingOpensWithLongName, namesCounty, splitKeepGroups } from "@/lib/keep-together";
 
 /**
  * Marks each place name, so the white quote pages can keep it on one line (white-quote-pages.css). The words are
@@ -36,7 +36,7 @@ export default function HubHeadingText({ text, subject }: { text: string; subjec
   return (
     <>
       <Names text={text.slice(0, start)} />
-      <span data-hub-subject={headingOpensWithLongName(text, subject) ? "whole" : true}><Subject text={subject} /></span>
+      <span data-hub-subject={headingOpensWithLongName(text, subject) ? "whole" : start === 0 && namesCounty(subject) ? "line" : true}><Subject text={subject} /></span>
       <Names text={text.slice(start + subject.length)} />
     </>
   );

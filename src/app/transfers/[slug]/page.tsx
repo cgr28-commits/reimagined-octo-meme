@@ -29,6 +29,7 @@ import {
   TRANSFER_ROUTE_PAGES,
 } from "@/lib/location-pages";
 import { withBasePath } from "@/lib/paths";
+import { townHeadingName } from "@/lib/town-heading-names";
 import { getBreadcrumbJsonLd, getFaqPageJsonLd, getServiceAreaJsonLd } from "@/lib/structured-data";
 
 type Props = { params: Promise<{ slug: string }> };
@@ -230,9 +231,9 @@ export default async function TransferRoutePage({ params }: Props) {
             page.direction === "to-airport" ? (
               <FromAirportText
                 text={page.h1}
-                fromAirportText={`${page.airport.name} to ${page.town.name} Taxi`}
+                fromAirportText={`${page.airport.name} to ${townHeadingName(page.town)} Taxi`}
                 highlight={identity?.headingHighlight?.toAirport ?? (page.h1.includes(page.airport.name) ? page.airport.name : page.airport.shortName)}
-                fromAirportHighlight={identity?.headingHighlight?.fromAirport ?? page.town.name}
+                fromAirportHighlight={identity?.headingHighlight?.fromAirport ?? townHeadingName(page.town)}
                 twoWay
               />
             ) : (

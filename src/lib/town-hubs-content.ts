@@ -180,8 +180,8 @@ export const TOWN_HUB_CONTENT: TownHubContent[] = [
     addressHint: "Bangor",
     hubSlug: "bangor-airport-taxis",
     title: "Bangor Airport Taxi & Airport Transfers",
-    seoTitle: "Bangor Taxi to Belfast City & International Airport",
-    h1: "Bangor Airport Taxi & Airport Transfers",
+    seoTitle: "Bangor Co Down Taxi to Belfast City & International Airport",
+    h1: "Bangor, Co. Down Airport Taxi & Airport Transfers",
     metaDescription:
       "Pre-booked Bangor airport taxi to Belfast City, Belfast International or Dublin Airport. Fixed price, flight tracking, 60 mins free waiting.",
     intro:

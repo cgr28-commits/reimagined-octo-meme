@@ -187,7 +187,8 @@ console.log("\n=== Canonicals ===");
   for (const hub of TOWN_HUB_PAGES) {
     assert.equal(new Set(TOWN_HUB_PAGES.map((item) => item.title)).size, 30);
     assert.ok(hub.metaDescription.length > 40);
-    assert.equal(hub.h1, hub.title);
+    // Newcastle and Bangor name the county in their headings (owner, 30 Dec 2026).
+    assert.equal(["newcastle", "bangor"].includes(hub.town.slug) ? hub.h1.replace(", Co. Down", "") : hub.h1, hub.title);
   }
   const titles = landingRoutes.map((route) => route.title);
   const descriptions = landingRoutes.map((route) => route.metaDescription);
