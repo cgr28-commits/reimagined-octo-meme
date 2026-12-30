@@ -121,7 +121,7 @@ async function main() {
     }
     assert.equal(promotionalOfferAmounts(100, 120), null);
     const facts: PromotionalOfferFacts = { returnJourney: false, vehicleType: "Standard Saloon (1–4 passengers)", alreadyDiscounted: false, heldAtMinimum: false, pickupDate: "2027-02-10", excludedDates: [CHRISTMAS], pickup: { label: taylor.address }, dropoff: { label: DUB, airportCode: "DUB" }, totalGbp: 200, vehicleFareGbp: 191, fareFloorGbp: 30 };
-    const says = (more: Partial<PromotionalOfferFacts>, min = 100) => { const r = promotionalOfferFor({ ...facts, ...more }, { minimumVehicleFareGbp: min }); return r.ok ? "ok" : r.reason; };
+    const says = (more: Partial<PromotionalOfferFacts>, min = 100) => { const r = promotionalOfferFor({ ...facts, ...more }, { minimumVehicleFareGbp: min }, { general: true, belfastDublinPercent: null }); return r.ok ? "ok" : r.reason; };
     assert.equal(says({}), "ok");
     assert.equal(says({ vehicleType: "Estate" }), "ok");
     assert.equal(says({ returnJourney: true }), "return");

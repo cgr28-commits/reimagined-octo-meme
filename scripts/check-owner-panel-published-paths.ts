@@ -96,7 +96,7 @@ function standIn(): Asked[] {
   const saved: Record<string, unknown> = {
     "fare-explanation": { whatsapp: "off", email: "off", phone: "off", website: "off", whenAbove: "omit", dublin: "omit", updatedAt: null },
     "price-offer": { whatsapp: "off", quickReminder: "off", updatedAt: null },
-    "belfast-dublin-offer": { offer: "off", percent: 10, updatedAt: null },
+    "belfast-dublin-offer": { website: "off", whatsapp: "off", percent: 10, updatedAt: null },
     "picture-cards": { mode: "off", kinds: {}, updatedAt: null },
     "save-details": { enabled: false, text: "Save our details for next time." },
   };
@@ -125,7 +125,7 @@ async function askEverything(panels: Loaded) {
     offer: await panels.offer.fetchPriceOffer(KEY),
     offerSave: await panels.offer.savePriceOffer(KEY, { whatsapp: "off", quickReminder: "off" }, { whatsapp: "owner", quickReminder: "off" }),
     route: await panels.route.fetchBelfastDublinOffer(KEY),
-    routeSave: await panels.route.saveBelfastDublinOffer(KEY, { offer: "off", percent: 10 }, { offer: "on", percent: 5 }),
+    routeSave: await panels.route.saveBelfastDublinOffer(KEY, { website: "off", whatsapp: "off", percent: 10 }, { website: "on", whatsapp: "off", percent: 5 }),
     cards: await panels.cards.fetchPictureCards(KEY),
     cardsSave: await panels.cards.savePictureCards(KEY, cardsOff, { mode: "owner", kinds: {} }),
     preview: await panels.cards.fetchPictureCardPreview(KEY, "driver_arrived"),

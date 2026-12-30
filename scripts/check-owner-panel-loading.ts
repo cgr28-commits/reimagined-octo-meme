@@ -510,15 +510,15 @@ async function main() {
     save: savePriceOffer,
   });
 
-  const routeOff: BelfastDublinOfferChoices = { offer: "off", percent: 10 };
+  const routeOff: BelfastDublinOfferChoices = { website: "off", whatsapp: "off", percent: 10 };
   await panel({
     name: "Belfast and Dublin offer",
     route: "belfast-dublin-offer",
-    extra: { serverReady: true, channels: { website: null, whatsapp: null } },
+    extra: { serverReady: true, whatsappReady: true, ownerReady: true },
     off: routeOff,
-    wanted: { offer: "on", percent: 10 },
-    other: { offer: "off", percent: 4 },
-    unusable: [{}, { settings: null }, { settings: "off" }, { settings: { offer: "on" } }, { settings: { percent: 5 } }, { settings: { offer: "on", percent: 11 } }, { settings: { offer: "always", percent: 5 } }],
+    wanted: { website: "on", whatsapp: "off", percent: 10 },
+    other: { website: "off", whatsapp: "owner", percent: 4 },
+    unusable: [{}, { settings: null }, { settings: "off" }, { settings: { website: "on", whatsapp: "off" } }, { settings: { website: "on", percent: 5 } }, { settings: { ...routeOff, percent: 11 } }, { settings: { ...routeOff, whatsapp: "always" } }],
     same: sameBelfastDublinOfferChoices,
     fetch: fetchBelfastDublinOffer,
     save: saveBelfastDublinOffer,

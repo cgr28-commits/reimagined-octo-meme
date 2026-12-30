@@ -1,18 +1,17 @@
 # Belfast ⇄ Dublin offer switch (#1419)
 
-One owner setting, read by both offers: the website's (#1407) and the WhatsApp price objection's (#1398).
-Owner Dashboard → Promo Codes → **Belfast ⇄ Dublin offer**: Off or On, and 1% to 10% of the vehicle fare. Off by default.
+Owner Dashboard → Promo Codes → **Belfast ⇄ Dublin offer**: its own Website switch (Off / On), its own WhatsApp switch
+(Off / Owner only / On) and 1% to 10% of the vehicle fare. All off by default. Read by the website offer (#1407) and the
+WhatsApp price-objection offer (#1398).
 
 ## What it decides
 
-| | Belfast ⇄ Dublin switch off | On |
-| --- | --- | --- |
-| Website offer on | No offer on the route | His percentage |
-| WhatsApp offer on | Full price, no discount | Acknowledged, then his percentage after three minutes |
-| That offer's own switch off | No offer | No offer |
+**Separate both ways.** Belfast ⇄ Dublin follows only these switches. Every other journey follows only the general 10%
+offers' switches. Either can be on while the other is off, on each channel.
 
-- **The instant 5% WhatsApp offer is never made on this route**, whatever the switches say (owner's decision, 30 Dec 2026). This starts when the change is published.
+- **The instant 5% WhatsApp offer is never made on this route** (owner's decision, 30 Dec 2026: "No discount at all" while its switch is off). This starts when the change is published.
 - Every other route is as it was. Neither percentage is ever used in place of the other.
+- The website offer's length and smallest fare are still set in the 10% website offer, and apply here even while that is off.
 - Settings that are missing, damaged or can't be read are off.
 
 ## Which journeys

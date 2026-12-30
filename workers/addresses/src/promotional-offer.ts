@@ -25,6 +25,8 @@ import {
   promotionalOfferFor,
   readPromotionalOfferChoices,
   type BookingPromotionalOffer,
+  type PromotionalOfferPermission,
+  type PromotionalOfferSettings,
   type WebsiteQuoteOffer,
 } from "../shared/promotional-offer";
 import { applyBfsMinimumFare } from "../shared/bfs-minimum-fare";
@@ -74,6 +76,13 @@ export function quoteRouteKm(quote: object): number | null {
   return typeof km === "number" && Number.isFinite(km) && km > 0 ? km : null;
 }
 
+/** What the owner has on for the website: the general 10% offer, and Belfast ⇄ Dublin's own. Neither turns the other on. */
+async function websitePermission(env: OfferEnv, settings: PromotionalOfferSettings): Promise<PromotionalOfferPermission> {
+  const route = await readBelfastDublinOfferSettings(env.TRACKING_STORE);
+  return { general: settings.website === "on", belfastDublinPercent: route.website === "on" ? route.percent : null };
+}
+export const anyOffer = (permission: PromotionalOfferPermission): boolean => permission.general || permission.belfastDublinPercent !== null;
+
 /** For the quote page, beside an ordinary price the server has just routed and signed. Null on any doubt. */
 export async function websiteQuoteOffer(
   env: OfferEnv,
@@ -90,7 +99,8 @@ export async function websiteQuoteOffer(
     // The cheap reasons first: most quotes then cost no read at all.
     if (journey.returnJourney) return null;
     const settings = await readPromotionalOfferSettings(db);
-    if (settings.website !== "on") return null;
+    const permission = await websitePermission(env, settings);
+    if (!anyOffer(permission)) return null;
     const { breakdown } = standardWebsitePayable(facts);
     const offer = promotionalOfferFor(
       {
@@ -108,7 +118,7 @@ export async function websiteQuoteOffer(
         fareFloorGbp: offerFareFloorGbp(pricing, quote.vehicleType, [airports.airportCode, airports.pickupAirportCode, airports.dropoffAirportCode]),
       },
       settings,
-      await readBelfastDublinOfferSettings(env.TRACKING_STORE),
+      permission,
     );
     if (!offer.ok) return null;
     const now = facts.now ?? new Date(Date.now());
@@ -161,7 +171,7 @@ export async function websiteOfferOpen(env: OfferEnv, channel: "email" | "whatsa
   const db = offerDb(env);
   if (!db) return refuse("offer_unavailable", OFFER_UNAVAILABLE_MESSAGE, "no_database");
   try {
-    if ((await readPromotionalOfferSettings(db)).website !== "on") return refuse("offer_unavailable", OFFER_UNAVAILABLE_MESSAGE, "switched_off");
+    if (!anyOffer(await websitePermission(env, await readPromotionalOfferSettings(db)))) return refuse("offer_unavailable", OFFER_UNAVAILABLE_MESSAGE, "switched_off");
     if (channel === "whatsapp" && !(await quoteOfferWhatsAppReady(env as WhatsAppTemplateEnv))) return refuse("offer_unavailable", OFFER_NO_WHATSAPP_MESSAGE, "no_approved_message");
     return true;
   } catch (error) {
@@ -201,7 +211,8 @@ export async function issueWebsiteOffer(
   if (!db) return refuse("offer_unavailable", OFFER_UNAVAILABLE_MESSAGE, "no_database");
   try {
     const settings = await readPromotionalOfferSettings(db);
-    if (settings.website !== "on") return refuse("offer_unavailable", OFFER_UNAVAILABLE_MESSAGE, "switched_off");
+    const permission = await websitePermission(env, settings);
+    if (!anyOffer(permission)) return refuse("offer_unavailable", OFFER_UNAVAILABLE_MESSAGE, "switched_off");
     const { journey, now } = input;
     const full = input.fullPriceQuoteId ? await getQuickQuote(env.TRACKING_STORE, input.fullPriceQuoteId) : null;
     if (!full?.expiresAt) return refuse("offer_unavailable", OFFER_UNAVAILABLE_MESSAGE, "no_fixed_price");
@@ -223,7 +234,7 @@ export async function issueWebsiteOffer(
         fareFloorGbp: offerFareFloorGbp(input.pricing, String(full.journey.vehicleType ?? ""), [full.journey.airportCode, matchServedAirportCode(full.journey.pickupAddress), matchServedAirportCode(full.journey.dropoffAddress)]),
       },
       settings,
-      await readBelfastDublinOfferSettings(env.TRACKING_STORE),
+      permission,
     );
     if (!decided.ok) return refuse("offer_unavailable", OFFER_UNAVAILABLE_MESSAGE, decided.reason);
     const { amounts } = decided;

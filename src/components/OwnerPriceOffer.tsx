@@ -189,7 +189,7 @@ export function OwnerPriceOffer({ ownerKey }: { ownerKey: string }) {
         <ul className="list-disc space-y-1 pb-3 pl-4">
           <li>Your promo code exclusion dates, except New Year’s Eve and New Year’s Day, which are included</li>
           <li>Anyone who has already had an offer for that journey, here or on the website</li>
-          <li>Belfast ⇄ Dublin journeys, unless their own switch is on (Promo Codes → Belfast ⇄ Dublin offer). They never get the instant 5% offer</li>
+          <li>Belfast ⇄ Dublin journeys, which have their own switches and discount (Promo Codes → Belfast ⇄ Dublin offer)</li>
           <li>Returns, 7 Seater, Business Class, events and prices you set yourself</li>
           <li>Smart Journey prices and anything already discounted</li>
           <li>Addresses without a house number, unless it’s an airport or hotel</li>

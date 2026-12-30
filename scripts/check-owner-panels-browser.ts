@@ -186,7 +186,7 @@ async function standIn(page: Page): Promise<StandIn> {
     saved: {
       "fare-explanation": { whatsapp: "off", email: "off", phone: "off", website: "off", whenAbove: "omit", dublin: "omit", updatedAt: null },
       "price-offer": { whatsapp: "off", quickReminder: "off", updatedAt: null },
-      "belfast-dublin-offer": { offer: "off", percent: 10, updatedAt: null },
+      "belfast-dublin-offer": { website: "off", whatsapp: "off", percent: 10, updatedAt: null },
       "picture-cards": { mode: "off", kinds: {}, updatedAt: null },
       "save-details": { enabled: false, text: "Save our details for next time." },
     },
@@ -214,7 +214,7 @@ async function standIn(page: Page): Promise<StandIn> {
       ownerReady: true,
       runnerReady: true, serverReady: true,
       kinds: name === "picture-cards" ? [{ kind: "booking_confirmed", label: "Booking confirmed", urgent: false }, { kind: "driver_arrived", label: "Driver arrived", urgent: true }] : [],
-      channels: { website: "off", whatsapp: "off" },
+      whatsappReady: true,
       audit: [],
       history: [],
       totals: { sent: 0, failed: 0 },
@@ -360,14 +360,12 @@ async function main() {
       const routeMode = (name: string) => route.locator(`[data-belfast-dublin-offer-mode="${name}"]`);
       const example = async () => (await route.locator("[data-belfast-dublin-offer-example]").innerText()).replace(/\s+/g, " ");
       await until("Belfast and Dublin offer unlocks", () => unlocked(route));
-      assert.ok(await chosen(routeMode("off")));
+      assert.ok((await chosen(routeMode("website-off"))) && (await chosen(routeMode("whatsapp-off"))));
       assert.match(await example(), /£250 10% off the £230 vehicle fare −£23 Offer price £227/);
       await route.locator("[data-belfast-dublin-offer-percent]").selectOption("7");
       assert.match(await example(), /£250 7% off the £230 vehicle fare −£16\.10 Offer price £233\.90/, "the example follows the percentage");
       assert.equal(await route.locator("[data-belfast-dublin-offer-percent] option").count(), 10);
-      assert.equal(await route.locator("[data-belfast-dublin-offer-nobody]").count(), 0);
-      await routeMode("on").tap();
-      assert.equal(await route.locator("[data-belfast-dublin-offer-nobody]").count(), 1, "both offers are off, and it says so");
+      await routeMode("website-on").tap();
       await saveButton(route).tap();
       await until("the second-tap wording", async () => (await saveButton(route).innerText()).trim() === "Tap again to turn on for customers");
       assert.equal(worker.posts("belfast-dublin-offer"), 0);
@@ -380,7 +378,7 @@ async function main() {
       await page.setViewportSize({ width: 390, height: 844 });
       await saveButton(route).tap();
       await says(route, "Saved. Changed");
-      assert.deepEqual([worker.saved["belfast-dublin-offer"].offer, worker.saved["belfast-dublin-offer"].percent, worker.posts("belfast-dublin-offer")], ["on", 7, 1]);
+      assert.deepEqual([worker.saved["belfast-dublin-offer"].website, worker.saved["belfast-dublin-offer"].whatsapp, worker.saved["belfast-dublin-offer"].percent, worker.posts("belfast-dublin-offer")], ["on", "off", 7, 1]);
       ok("Belfast and Dublin offer: off by default, 1 to 10%, a live example, a second tap to turn on, nothing clipped at 320 to 1280 px");
 
       // The reply is lost after the server stored the change.

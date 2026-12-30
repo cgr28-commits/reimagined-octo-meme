@@ -13,19 +13,21 @@ import { parseBelfastDublinOfferSettings, readBelfastDublinOfferChoices, type Be
 export type { BelfastDublinOfferChoices };
 export type BelfastDublinOfferReport = {
   settings: BelfastDublinOfferSettings;
-  /** The two offers' own switches. Null: not known. */
-  channels: { website: "off" | "on" | null; whatsapp: "off" | "owner" | "on" | null };
   /** The shared offers table and its key are there. */
   serverReady: boolean;
+  /** The same, and the timer that sends the WhatsApp offer. */
+  whatsappReady: boolean;
+  /** His verified mobile is set, for "Owner only". */
+  ownerReady: boolean;
   audit: { at: string; change: string }[];
 };
 
 const ROUTE = "belfast-dublin-offer";
 
-export const belfastDublinOfferChoices = ({ offer, percent }: BelfastDublinOfferChoices): BelfastDublinOfferChoices => ({ offer, percent });
-export const sameBelfastDublinOfferChoices = (a: BelfastDublinOfferChoices, b: BelfastDublinOfferChoices): boolean => a.offer === b.offer && a.percent === b.percent;
+export const belfastDublinOfferChoices = ({ website, whatsapp, percent }: BelfastDublinOfferChoices): BelfastDublinOfferChoices => ({ website, whatsapp, percent });
+export const sameBelfastDublinOfferChoices = (a: BelfastDublinOfferChoices, b: BelfastDublinOfferChoices): boolean => a.website === b.website && a.whatsapp === b.whatsapp && a.percent === b.percent;
 
-/** The settings as the server states them, or null when its reply doesn't state both. Never guessed as "Off". */
+/** The settings as the server states them, or null when its reply doesn't state them all. Never guessed as "Off". */
 const stated = (raw: unknown): BelfastDublinOfferSettings | null => (readBelfastDublinOfferChoices(raw) ? parseBelfastDublinOfferSettings(raw) : null);
 
 export async function fetchBelfastDublinOffer(ownerKey: string): Promise<BelfastDublinOfferReport> {
@@ -33,14 +35,11 @@ export async function fetchBelfastDublinOffer(ownerKey: string): Promise<Belfast
   const settings = reply.status === 200 ? stated(reply.payload?.settings) : null;
   if (!settings) throw new Error(ownerPanelReadProblem(reply));
   const payload = reply.payload as unknown as Partial<BelfastDublinOfferReport>;
-  const website = payload.channels?.website, whatsapp = payload.channels?.whatsapp;
   return {
     settings,
-    channels: {
-      website: website === "on" || website === "off" ? website : null,
-      whatsapp: whatsapp === "on" || whatsapp === "owner" || whatsapp === "off" ? whatsapp : null,
-    },
     serverReady: payload.serverReady === true,
+    whatsappReady: payload.whatsappReady === true,
+    ownerReady: payload.ownerReady === true,
     audit: Array.isArray(payload.audit) ? payload.audit : [],
   };
 }

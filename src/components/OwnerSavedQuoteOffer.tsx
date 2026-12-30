@@ -131,7 +131,7 @@ export default function OwnerSavedQuoteOffer({ ownerKey }: { ownerKey: string })
       <ul className="list-disc space-y-1 pl-5 text-sm text-white/80">
         <li>Only one-way Saloon and Estate prices that can be booked straight away.</li>
         <li>Never on returns, Business Class, 7-seaters, events, Smart Journey or any other reduced price.</li>
-        <li>Belfast ⇄ Dublin journeys follow their own switch and discount, below.</li>
+        <li>Belfast ⇄ Dublin journeys follow only their own switches and discount, below.</li>
         <li>Not on the dates your promo codes exclude, except New Year’s Eve and New Year’s Day, which are included at your holiday prices.</li>
         <li>One offer per journey, and one per customer in 24 hours. Airport charges and tolls are never reduced, and it never goes under your minimum fares.</li>
       </ul>

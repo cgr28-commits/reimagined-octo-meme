@@ -8,7 +8,6 @@
  * booking rule: the ordinary full price stays available beside the offer.
  */
 import { BELFAST_CITY_CENTRE, cityOfResolvedPoint, DUBLIN_CITY_CENTRE } from "./belfast-dublin-ends";
-import type { BelfastDublinOfferChoices } from "./belfast-dublin-offer";
 import { haversineKm } from "./corridor-fares";
 import { isGreaterBelfastServiceAddress, isWithinGreaterBelfastGeofence } from "./ldy-service-area";
 import { isExecutiveVehicle } from "./executive-vehicle";
@@ -168,6 +167,8 @@ export function promotionalOfferDateExcluded(date: string, ranges: readonly { fr
 }
 
 export type PromotionalOfferRefusal =
+  /** The offer for ordinary journeys is switched off on this channel. */
+  | "switched_off"
   | "return"
   | "vehicle"
   | "event"
@@ -226,11 +227,16 @@ export function promotionalOfferAmounts(totalGbp: number, vehicleFareGbp: number
   return { percent, originalPence, vehicleFarePence, savingPence, totalPence: originalPence - savingPence };
 }
 
+/**
+ * What the owner has switched on, on the channel that is asking. Two separate answers: Belfast ⇄ Dublin follows only
+ * its own switch and percentage (#1419), and every other journey only the general one.
+ */
+export type PromotionalOfferPermission = { general: boolean; belfastDublinPercent: number | null };
+
 export function promotionalOfferFor(
   facts: PromotionalOfferFacts,
   settings: Pick<PromotionalOfferSettings, "minimumVehicleFareGbp">,
-  /** The owner's own choices for Belfast ⇄ Dublin (#1419). Null, off or unread: no offer there. */
-  belfastDublin: BelfastDublinOfferChoices | null,
+  permission: PromotionalOfferPermission,
 ): { ok: true; amounts: PromotionalOfferAmounts } | { ok: false; reason: PromotionalOfferRefusal } {
   if (facts.returnJourney) return { ok: false, reason: "return" };
   if (isExecutiveVehicle(facts.vehicleType) || !/saloon|estate/i.test(facts.vehicleType)) return { ok: false, reason: "vehicle" };
@@ -242,10 +248,10 @@ export function promotionalOfferFor(
   // One percentage for a journey: the route's own, or the general one. Never both, and never one in place of the other.
   let percent = PROMOTIONAL_OFFER_PERCENT;
   if (isBelfastDublinOfferRoute(facts.pickup, facts.dropoff)) {
-    if (belfastDublin?.offer !== "on") return { ok: false, reason: "belfast_dublin" };
+    if (permission.belfastDublinPercent === null) return { ok: false, reason: "belfast_dublin" };
     if (!verifiedBelfastDublinOfferRoute(facts.pickup, facts.dropoff, facts.routeKm)) return { ok: false, reason: "belfast_dublin_unverified" };
-    percent = belfastDublin.percent;
-  }
+    percent = permission.belfastDublinPercent;
+  } else if (!permission.general) return { ok: false, reason: "switched_off" };
   if (!promotionalOfferEnd(facts.pickup) || !promotionalOfferEnd(facts.dropoff)) return { ok: false, reason: "address_unclear" };
   if (facts.heldAtMinimum) return { ok: false, reason: "fixed_minimum" };
   const amounts = promotionalOfferAmounts(facts.totalGbp, facts.vehicleFareGbp, percent);

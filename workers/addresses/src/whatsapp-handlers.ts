@@ -28,7 +28,7 @@ import {
   explainQuickQuote,
   isFestiveQuotation,
 } from "../shared/fare-explanation";
-import { fareExplanationAllowedOnWhatsApp, fareExplanationFigures, ownerSwitchCovers, type FareExplanationFigures } from "../shared/fare-explanation-settings";
+import { fareExplanationAllowedOnWhatsApp, fareExplanationFigures, type FareExplanationFigures } from "../shared/fare-explanation-settings";
 import { readFareExplanationSettings } from "./fare-explanation";
 import {
   PRICE_OFFER_ACKNOWLEDGEMENT,
@@ -42,7 +42,8 @@ import {
   withCurrentPriceOffer,
 } from "../shared/price-offer";
 import { isBelfastDublinOfferRoute, offerEndKnown } from "../shared/promotional-offer";
-import { checkPriceOffer, issueWhatsAppPriceOffer, readPriceOfferSettings, settleWhatsAppPriceOffer } from "./price-offer";
+import { checkPriceOffer, issueWhatsAppPriceOffer, readPriceOfferSettings, settleWhatsAppPriceOffer, whatsAppOfferPermission } from "./price-offer";
+import { anyOffer } from "./promotional-offer";
 import { schedulePriceOffer, type PriceOfferJob } from "./price-offer-timer";
 import { QUOTE_CARD_BUTTON_LABEL, buildQuoteCardInteractive, quoteCardFooter, quoteCardValidUntil, type QuoteCardMessageInput } from "../shared/whatsapp-quote-card";
 import { recordWhatsAppOptOutMessage, whatsAppCustomerOptedOut } from "./tap-wifi-invite";
@@ -1355,10 +1356,12 @@ async function handleInboundMessage(
     }
   }
 
-  const delayedOffer = ownerSwitchCovers(priceOfferSettings.whatsapp, phone, env.OWNER_APPROVAL_WHATSAPP);
-  // Belfast ⇄ Dublin has its own offer switch (#1419). The instant 5% offer is never made on that route: off means
-  // no discount at all, whatever the other switches say (owner, 30 Dec 2026).
-  if (decision.action === "discount" && (delayedOffer || (await onBelfastDublinOfferRoute(env, store, conversation)))) {
+  // Belfast ⇄ Dublin has its own offer switches (#1419), separate from the general one both ways. The instant 5% offer is
+  // never made on that route: off means no discount at all (owner, 30 Dec 2026).
+  const permission = decision.action === "discount" ? await whatsAppOfferPermission({ ...env, TRACKING_STORE: store }, phone) : null;
+  const dublinRoute = permission !== null && (await onBelfastDublinOfferRoute(env, store, conversation));
+  const delayedOffer = permission !== null && (dublinRoute ? permission.belfastDublinPercent !== null : permission.general);
+  if (decision.action === "discount" && (delayedOffer || dublinRoute)) {
     // The 10% offer (#1398) in place of the instant 5% one: acknowledged now, sent by itself in three minutes.
     // Never offered twice in a chat, whatever happens next.
     conversation.discountOffered = true;
@@ -1888,7 +1891,7 @@ export async function sendPriceOfferNow(env: WhatsAppEnv, job: PriceOfferJob, no
   if (!conversation || !mine) return stop("chat_moved_on");
   if (now.getTime() - Date.parse(job.dueAt) > PRICE_OFFER_LATEST_MS) return stop("too_late");
   if (env.WHATSAPP_BOT_ENABLED?.trim().toLowerCase() === "false") return stop("bot_off");
-  if (!ownerSwitchCovers((await readPriceOfferSettings(store)).whatsapp, phone, env.OWNER_APPROVAL_WHATSAPP)) return stop("switched_off");
+  if (!anyOffer(await whatsAppOfferPermission(env, phone))) return stop("switched_off");
   if (await whatsAppAutomaticMessagesHeld(env as never)) return stop("emergency_stop_or_unknown");
   if (await store.get(pausedKey(phone))) return stop("owner_paused");
   if (await whatsAppCustomerOptedOut(store, phone)) return stop("opted_out");

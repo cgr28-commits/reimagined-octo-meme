@@ -1,5 +1,5 @@
 /**
- * The owner's Belfast ⇄ Dublin offer switch and percentage (issue #1419), over both offers, with fictional customers.
+ * The owner's Belfast ⇄ Dublin offer switches and percentage (issue #1419), separate from the general 10% offers, with fictional customers.
  *
  *   npm run test:safe -- scripts/check-belfast-dublin-offer.ts
  *
@@ -22,12 +22,13 @@ import type { QuickQuoteRecord } from "../shared/quick-quote";
 import { handleOwnerBelfastDublinOffer, readBelfastDublinOfferSettings, saveBelfastDublinOfferSettings } from "../workers/addresses/src/belfast-dublin-offer";
 import worker from "../workers/addresses/src/index";
 import { getOwnerPricingSettings, saveOwnerPricingSettings } from "../workers/addresses/src/owner-pricing-store";
+import { readPriceOfferSettings } from "../workers/addresses/src/price-offer";
 import { savePromoSettings } from "../workers/addresses/src/promo-store";
-import { savePromotionalOfferSettings } from "../workers/addresses/src/promotional-offer-store";
+import { readPromotionalOfferSettings, savePromotionalOfferSettings } from "../workers/addresses/src/promotional-offer-store";
 import { WhatsAppReplyRunner } from "../workers/addresses/src/whatsapp-reply-runner";
 import { isolatedShortNoticeCoordinator } from "./fixtures/payment-coordinator";
 import {
-  alex, BFS, casey, channelEnv, CITY_HALL, conversationOf, customerSays, DUB, DUBLIN_CITY, firstQuotation, installOutsideStandIns, morgan, outbox, quoteRecordFor, robin, taylor, type ChannelEnv,
+  alex, BFS, casey, channelEnv, CITY_HALL, conversationOf, customerSays, DUB, DUBLIN_CITY, firstQuotation, installOutsideStandIns, morgan, outbox, OWNER_PHONE, quoteRecordFor, robin, taylor, type ChannelEnv,
 } from "./lib/fare-explanation-harness";
 import { d1 } from "./lib/offer-harness";
 import { standardFareTestDate } from "./lib/standard-fare-date";
@@ -104,7 +105,10 @@ function runners(env: () => object) {
   };
 }
 type Env = ChannelEnv & { DRIVER_DB: ReturnType<typeof d1>; sqlite: DatabaseSync; timers: ReturnType<typeof runners> };
-/** `route`: what the owner saved for Belfast ⇄ Dublin. Undefined: never saved. */
+/** The route on both channels, or off on both. */
+const ON = (percent: number): BelfastDublinOfferChoices => ({ website: "on", whatsapp: "on", percent });
+const OFF = (percent = 10): BelfastDublinOfferChoices => ({ website: "off", whatsapp: "off", percent });
+/** `route`: what the owner saved for Belfast ⇄ Dublin. Undefined: never saved. `channels`: the general 10% offers. */
 async function envWith(route: BelfastDublinOfferChoices | undefined, channels: { website?: "off" | "on"; whatsapp?: "off" | "on" } = {}, explain: Parameters<typeof channelEnv>[0] = {}): Promise<Env> {
   offset += 61_000;
   const env = (await channelEnv(explain, { driveCharge: true, liveHolidays: true })) as Env;
@@ -177,28 +181,31 @@ const FIVE = /5% off/;
 
 async function main() {
   await check("settings: off by default and whenever unclear; only whole percentages from 1 to 10", async () => {
-    for (const raw of [null, "on", {}, { offer: "on" }, { offer: "yes", percent: 5 }, { offer: "on", percent: 0 }, { offer: "on", percent: 11 }, { offer: "on", percent: 7.5 }, { offer: "on", percent: "7" }]) assert.deepEqual(parseBelfastDublinOfferSettings(raw), BELFAST_DUBLIN_OFFER_OFF, JSON.stringify(raw));
+    const on = ON(5);
+    for (const raw of [null, "on", {}, { percent: 5 }, { ...on, website: undefined }, { ...on, whatsapp: undefined }, { ...on, website: "owner" }, { ...on, whatsapp: "yes" }, { ...on, percent: 0 }, { ...on, percent: 11 }, { ...on, percent: 7.5 }, { ...on, percent: "7" }]) assert.deepEqual(parseBelfastDublinOfferSettings(raw), BELFAST_DUBLIN_OFFER_OFF, JSON.stringify(raw));
     const broken = { get: async () => { throw new Error("down"); } } as unknown as KVNamespace;
-    assert.equal((await readBelfastDublinOfferSettings(broken)).offer, "off");
-    assert.equal((await readBelfastDublinOfferSettings(undefined)).offer, "off");
-    await assert.rejects(saveBelfastDublinOfferSettings(broken, { offer: "on", percent: 5 }), "nothing is written over settings that can't be read");
+    assert.deepEqual(await readBelfastDublinOfferSettings(broken), BELFAST_DUBLIN_OFFER_OFF);
+    assert.deepEqual(await readBelfastDublinOfferSettings(undefined), BELFAST_DUBLIN_OFFER_OFF);
+    await assert.rejects(saveBelfastDublinOfferSettings(broken, ON(5)), "nothing is written over settings that can't be read");
   });
 
-  await check("the owner's route: his key only, checked values, a record of changes, and the two offers' own switches", async () => {
+  await check("the owner's page: his key only, checked values, a record of changes, and saving it leaves the 10% offers' switches alone", async () => {
     const env = await envWith(undefined, { website: "off", whatsapp: "off" });
     const path = "/owner/whatsapp-centre/belfast-dublin-offer", key = { "X-Owner-Key": "test-owner-key" };
-    for (const [method, body] of [["GET", undefined], ["POST", { settings: { offer: "on", percent: 10 } }]] as const) assert.equal((await call(env, method, path, body)).status, 401);
-    assert.equal((await readBelfastDublinOfferSettings(env.TRACKING_STORE)).offer, "off");
+    for (const [method, body] of [["GET", undefined], ["POST", { settings: ON(10) }]] as const) assert.equal((await call(env, method, path, body)).status, 401);
+    assert.deepEqual(await readBelfastDublinOfferSettings(env.TRACKING_STORE), BELFAST_DUBLIN_OFFER_OFF);
     const first = await call(env, "GET", path, undefined, key);
-    assert.deepEqual([first.body.settings, first.body.channels, first.body.serverReady], [BELFAST_DUBLIN_OFFER_OFF, { website: "off", whatsapp: "off" }, true]);
-    for (const bad of [{}, { offer: "on" }, { offer: "on", percent: 11 }, { offer: "on", percent: 0 }, { offer: "on", percent: 2.5 }, { offer: "on", percent: "5" }, { offer: true, percent: 5 }]) assert.equal((await call(env, "POST", path, { settings: bad }, key)).status, 400, JSON.stringify(bad));
-    const saved = await call(env, "POST", path, { settings: { offer: "on", percent: 7, extra: 1 } }, key);
-    assert.deepEqual([saved.status, saved.body.settings.offer, saved.body.settings.percent, saved.body.change], [200, "on", 7, "Belfast ⇄ Dublin offer: Off → On; Discount: 10% → 7%"]);
-    assert.equal((await call(env, "POST", path, { settings: { offer: "on", percent: 7 } }, key)).body.change, "No change");
+    assert.deepEqual([first.body.settings, first.body.serverReady, first.body.whatsappReady, first.body.ownerReady], [BELFAST_DUBLIN_OFFER_OFF, true, true, true]);
+    for (const bad of [{}, { percent: 5 }, { ...ON(5), website: true }, { ...ON(5), whatsapp: "maybe" }, ON(11), ON(0), ON(2.5), { ...ON(5), percent: "5" }]) assert.equal((await call(env, "POST", path, { settings: bad }, key)).status, 400, JSON.stringify(bad));
+    const saved = await call(env, "POST", path, { settings: { website: "on", whatsapp: "owner", percent: 7, extra: 1 } }, key);
+    assert.deepEqual([saved.status, saved.body.settings.website, saved.body.settings.whatsapp, saved.body.settings.percent, saved.body.change], [200, "on", "owner", 7, "Website: Off → On; WhatsApp: Off → Owner only; Discount: 10% → 7%"]);
+    assert.equal((await call(env, "POST", path, { settings: { website: "on", whatsapp: "owner", percent: 7 } }, key)).body.change, "No change");
     assert.equal((await call(env, "GET", path, undefined, key)).body.audit.length, 1);
+    assert.equal((await readPromotionalOfferSettings(env.DRIVER_DB)).website, "off");
+    assert.equal((await readPriceOfferSettings(env.TRACKING_STORE)).whatsapp, "off");
     env.sqlite.exec("DROP TABLE promotional_offer_settings");
-    const unset = (await handleOwnerBelfastDublinOffer(new Request("https://x/"), env as never).then((r) => r.json())) as { serverReady: boolean; settings: { offer: string } };
-    assert.deepEqual([unset.serverReady, unset.settings.offer], [false, "on"]);
+    const unset = (await handleOwnerBelfastDublinOffer(new Request("https://x/"), env as never).then((r) => r.json())) as { serverReady: boolean; whatsappReady: boolean };
+    assert.deepEqual([unset.serverReady, unset.whatsappReady], [false, false]);
     assert.equal(emails.length, 0);
   });
 
@@ -229,12 +236,12 @@ async function main() {
       returnJourney: false, vehicleType: "Standard Saloon (1–4 passengers)", alreadyDiscounted: false, heldAtMinimum: false, pickupDate: "2027-03-02", excludedDates: [],
       pickup: { label: robin.address }, dropoff: { label: DUB, airportCode: "DUB" }, routeKm: 165, totalGbp: 250, vehicleFareGbp: 233.33, fareFloorGbp: 0,
     };
-    const general = { minimumVehicleFareGbp: 0 }, answer = (more: Partial<PromotionalOfferFacts>, route: BelfastDublinOfferChoices | null) => {
-      const r = promotionalOfferFor({ ...facts, ...more }, general, route);
+    const general = { minimumVehicleFareGbp: 0 }, answer = (more: Partial<PromotionalOfferFacts>, percent: number | null, ten = true) => {
+      const r = promotionalOfferFor({ ...facts, ...more }, general, { general: ten, belfastDublinPercent: percent });
       return r.ok ? r.amounts : r.reason;
     };
-    for (let percent = 1; percent <= 10; percent += 1) {
-      const a = answer({}, { offer: "on", percent });
+    for (const ten of [true, false]) for (let percent = 1; percent <= 10; percent += 1) {
+      const a = answer({}, percent, ten);
       assert.ok(typeof a === "object" && a.percent === percent);
       assert.equal(a.savingPence, Math.floor((23333 * percent) / 100));
       assert.equal(a.totalPence, 25000 - a.savingPence);
@@ -243,14 +250,15 @@ async function main() {
       assert.equal(parseWebsiteQuoteOffer({ ...page, savingPence: page.savingPence + 1, totalPence: page.totalPence - 1 }), null);
     }
     for (const percent of [0, 11, 20, 2.5, -1, Number.NaN]) assert.equal(promotionalOfferAmounts(250, 233.33, percent), null, String(percent));
-    for (const route of [null, { offer: "off", percent: 10 } as const]) assert.equal(answer({}, route), "belfast_dublin");
-    assert.equal(answer({ routeKm: null }, { offer: "on", percent: 5 }), "belfast_dublin_unverified", "and no fall back to 10%");
-    // Newry to the airport: always the general 10%, whatever this switch says.
-    for (const route of [null, { offer: "off", percent: 3 }, { offer: "on", percent: 3 }] as const) {
-      const a = answer({ pickup: { label: taylor.address }, dropoff: { label: BFS, airportCode: "BFS" }, routeKm: 75 }, route);
+    for (const ten of [true, false]) assert.equal(answer({}, null, ten), "belfast_dublin");
+    assert.equal(answer({ routeKm: null }, 5), "belfast_dublin_unverified", "and no fall back to 10%");
+    // Newry to the airport: only the general switch counts, and only 10%.
+    for (const percent of [null, 3]) {
+      const newry = { pickup: { label: taylor.address }, dropoff: { label: BFS, airportCode: "BFS" }, routeKm: 75 }, a = answer(newry, percent);
       assert.ok(typeof a === "object" && a.percent === 10);
+      assert.equal(answer(newry, percent, false), "switched_off");
     }
-    const on = { offer: "on", percent: 10 } as const;
+    const on = 10;
     assert.equal(answer({ returnJourney: true }, on), "return");
     assert.equal(answer({ vehicleType: "Executive Mercedes (Business Class)" }, on), "vehicle");
     assert.equal(answer({ alreadyDiscounted: true }, on), "discounted");
@@ -260,7 +268,7 @@ async function main() {
   });
 
   await check("website: nothing on the route while his switch is off, whatever the general offer says; other routes keep 10%", async () => {
-    for (const env of [await envWith(undefined), await envWith({ offer: "off", percent: 10 })]) {
+    for (const env of [await envWith(undefined), await envWith(OFF()), await envWith({ website: "off", whatsapp: "on", percent: 10 })]) {
       for (const t of [SOUTH, NORTH, CITY_TO_CITY, CITY_BACK, { from: alex.address, to: DUB }]) {
         assert.equal((await quote(env, t)).body.ok, true);
         assert.equal(await shown(env, t), undefined, `${t.from} > ${t.to}`);
@@ -272,17 +280,20 @@ async function main() {
     }
   });
 
-  await check("website: his percentage both ways, city and airport; the fare itself never changes; the website offer's own switch still rules", async () => {
-    const off = await envWith({ offer: "off", percent: 4 }), on = await envWith({ offer: "on", percent: 4 }), noWebsite = await envWith({ offer: "on", percent: 4 }, { website: "off" });
+  await check("website: his percentage both ways, city and airport; the fare itself never changes; whether or not other routes have an offer", async () => {
+    const off = await envWith(OFF(4)), on = await envWith(ON(4)), alone = await envWith({ ...ON(4), whatsapp: "off" }, { website: "off", whatsapp: "off" });
     for (const t of [SOUTH, NORTH, CITY_TO_CITY, CITY_BACK, { ...SOUTH, vehicle: "Estate" }, { from: alex.address, to: DUB }]) {
       const o = (await shown(on, t))!;
       assert.ok(o, `${t.from} > ${t.to}`);
       assert.deepEqual([o.percent, o.savingPence], [4, Math.floor((o.vehicleFarePence * 4) / 100)]);
       assert.ok(o.vehicleFarePence < o.originalPence, "tolls or airport charges are left out");
       assert.equal((await quote(on, t)).body.amount, (await quote(off, t)).body.amount);
-      assert.equal(await shown(noWebsite, t), undefined);
+      assert.deepEqual(await shown(alone, t), o, "the same with the general offer off");
     }
     assert.equal((await shown(on, NEWRY))!.percent, 10);
+    for (const t of [NEWRY, NEWRY_DUBLIN, { from: "10 Example Street, Swords, K67 X285", to: BFS, airport: "BFS" as const }]) assert.equal(await shown(alone, t), undefined, "and it never reaches another route");
+    const forced = await claim(alone, NEWRY, 5000);
+    assert.deepEqual([forced.status, forced.body.code], [409, "offer_unavailable"]);
     assert.equal(await shown(on, { ...SOUTH, returnDate: LATER }), undefined, "a return keeps its own 5%");
     assert.equal(await shown(on, { ...SOUTH, vehicle: "Executive" }), undefined);
     assert.equal(await shown(on, { from: CITY_HALL, to: DUB }), undefined, "no house number: the shared rule for every offer (#1398)");
@@ -292,11 +303,20 @@ async function main() {
     }
   });
 
+  await check("website to payment with the general offer off: claimed, sent and paid at his percentage", async () => {
+    const env = await envWith({ ...ON(5), whatsapp: "off" }, { website: "off", whatsapp: "off" });
+    const o = (await shown(env, NORTH))!;
+    const got = await claim(env, NORTH, o.totalPence);
+    assert.equal(got.status, 200, JSON.stringify(got.body));
+    assert.equal((await pay(env, new URL(got.body.offer.bookingUrl).searchParams.get("id")!, NORTH, alex)).status, 200);
+    assert.deepEqual([pence(pages.at(-1)!.amount), o.percent], [o.totalPence, 5]);
+  });
+
   await check("website to payment: the claimed price is what is charged, to the penny; changing or switching off the setting never touches it", async () => {
-    const env = await envWith({ offer: "on", percent: 7 });
+    const env = await envWith(ON(7));
     emails.length = pages.length = 0;
     const o = (await shown(env, SOUTH))!;
-    const stale = await envWith({ offer: "on", percent: 6 });
+    const stale = await envWith(ON(6));
     assert.equal((await claim(stale, SOUTH, o.totalPence)).body.code, "offer_price_changed", "a page showing an old percentage is told so");
     const got = await claim(env, SOUTH, o.totalPence);
     assert.equal(got.status, 200, JSON.stringify(got.body));
@@ -304,7 +324,7 @@ async function main() {
     assert.doesNotMatch(emails.map((e) => e.subject + e.text).join("\n"), /10%/);
     assert.deepEqual([rows(env)[0]!.percent, rows(env)[0]!.total_pence], [7, o.totalPence]);
     const id = new URL(got.body.offer.bookingUrl).searchParams.get("id")!;
-    await saveBelfastDublinOfferSettings(env.TRACKING_STORE, { offer: "off", percent: 1 });
+    await saveBelfastDublinOfferSettings(env.TRACKING_STORE, OFF(1));
     assert.equal(await shown(env, { ...SOUTH, date: LATER }), undefined, "no new one");
     const paid = await pay(env, id, SOUTH, alex);
     assert.equal(paid.status, 200, JSON.stringify(paid.body));
@@ -313,7 +333,7 @@ async function main() {
 
   await check("the deadline: 30 minutes, enforced at payment, and the full price still stands after it", async () => {
     for (const [wait, status] of [[29 * MINUTE + 50_000, 200], [30 * MINUTE + 1_000, 410]] as const) {
-      const env = await envWith({ offer: "on", percent: 10 });
+      const env = await envWith(ON(10));
       const got = await claim(env, SOUTH, (await shown(env, SOUTH))!.totalPence);
       assert.equal(got.status, 200, JSON.stringify(got.body));
       const left = Date.parse(got.body.offer.expiresAt) - Date.now();
@@ -325,11 +345,11 @@ async function main() {
   });
 
   await check("WhatsApp, switch off: no discount of any kind on the route, neither 10% nor the instant 5%, and nobody is told one is being checked", async () => {
-    for (const whatsapp of ["off", "on"] as const) for (const route of [undefined, { offer: "off", percent: 10 }] as const) {
+    for (const whatsapp of ["off", "on"] as const) for (const route of [undefined, { website: "on", whatsapp: "off", percent: 10 }] as const) {
       for (const t of [SOUTH, NORTH, CITY_TO_CITY, CITY_BACK, { from: alex.address, to: DUB }, { from: CITY_HALL, to: DUB }, { from: "Grand Opera House", to: DUB }, { ...SOUTH, returnDate: LATER }]) {
         const env = await envWith(route, { whatsapp });
         const { reply, later, original } = await object(env, t);
-        const name = `${whatsapp} ${route?.offer} ${t.from} > ${t.to}`;
+        const name = `${whatsapp} ${route?.whatsapp} ${t.from} > ${t.to}`;
         assert.equal(reply.length, 1, name);
         assert.notEqual(reply[0]!.body, PRICE_OFFER_ACKNOWLEDGEMENT, name);
         assert.doesNotMatch(reply[0]!.body, /% off|discount/i, name);
@@ -348,7 +368,7 @@ async function main() {
   });
 
   await check("WhatsApp: every other route keeps exactly what it has today, including streets and names that mention the other city", async () => {
-    for (const route of [undefined, { offer: "off", percent: 3 }, { offer: "on", percent: 3 }] as const) {
+    for (const route of [undefined, OFF(3), ON(3)]) {
       const five = await envWith(route, { whatsapp: "off" });
       for (const [t, phone] of [[NEWRY, taylor.whatsappId], [{ from: alex.address, to: BFS, airport: "BFS" as const }, alex.whatsappId], [NEWRY_DUBLIN, morgan.whatsappId], [{ from: "10 Example Street, Belfast Road, Newry", to: BFS, airport: "BFS" as const }, casey.whatsappId]] as const) {
         assert.match((await object(five, t, phone)).reply[0]!.body, FIVE, `${t.from} > ${t.to}`);
@@ -359,9 +379,9 @@ async function main() {
     }
   });
 
-  await check("WhatsApp, switch on: acknowledged, then his percentage after three minutes, both ways; the WhatsApp offer's own switch still rules", async () => {
-    for (const t of [SOUTH, NORTH, CITY_TO_CITY, CITY_BACK]) {
-      const env = await envWith({ offer: "on", percent: 6 });
+  await check("WhatsApp, switch on: acknowledged, then his percentage after three minutes, both ways, whether or not other routes have an offer", async () => {
+    for (const whatsapp of ["on", "off"] as const) for (const t of [SOUTH, NORTH, CITY_TO_CITY, CITY_BACK]) {
+      const env = await envWith({ ...ON(6), website: "off" }, { website: "off", whatsapp });
       const { reply, later, original } = await object(env, t);
       assert.equal(reply[0]!.body, PRICE_OFFER_ACKNOWLEDGEMENT, `${t.from} > ${t.to}`);
       assert.equal(later.length, 1);
@@ -377,14 +397,19 @@ async function main() {
       assert.deepEqual([j.pickupAddress, j.dropoffAddress, j.outboundDate, j.outboundTime], [original.journey.pickupAddress, original.journey.dropoffAddress, original.journey.outboundDate, original.journey.outboundTime], "the link opens their own journey");
       assert.equal(rows(env)[0]!.percent, 6);
     }
-    const { reply, later } = await object(await envWith({ offer: "on", percent: 6 }, { whatsapp: "off" }), SOUTH);
-    assert.doesNotMatch(reply[0]!.body, /% off/);
-    assert.deepEqual(later, []);
+    // Owner only: his own phone, and no customer.
+    const mine = `44${OWNER_PHONE.replace(/\D/g, "").slice(1)}`;
+    for (const [phone, sent] of [[mine, 1], [robin.whatsappId, 0]] as const) {
+      const { reply, later } = await object(await envWith({ website: "off", whatsapp: "owner", percent: 6 }, { whatsapp: "off" }), SOUTH, phone);
+      assert.equal(later.length, sent);
+      assert.equal(reply[0]!.body === PRICE_OFFER_ACKNOWLEDGEMENT, sent === 1);
+      assert.doesNotMatch(reply[0]!.body, /% off/);
+    }
   });
 
   await check("switched off, or the percentage changed, in the three minutes: what is saved when it is sent decides", async () => {
-    for (const [route, expected] of [[{ offer: "off", percent: 6 }, null], [{ offer: "on", percent: 3 }, 3]] as const) {
-      const env = await envWith({ offer: "on", percent: 6 });
+    for (const [general, route, expected] of [["on", OFF(6), "no"], ["on", ON(3), 3], ["off", ON(3), 3], ["off", OFF(6), "nothing"]] as const) {
+      const env = await envWith(ON(6), { whatsapp: general });
       await firstQuotation(env, robin.whatsappId, draftOf(SOUTH) as never);
       offset += 5_000;
       assert.equal((await customerSays(env, robin.whatsappId, "too expensive"))[0]!.body, PRICE_OFFER_ACKNOWLEDGEMENT);
@@ -392,23 +417,39 @@ async function main() {
       const before = outbox.length;
       offset += 4 * MINUTE;
       await env.timers.runDue();
-      const [message] = outbox.slice(before);
-      if (expected) assert.match(message!.body, /\*3% off your vehicle fare\*/);
+      const sent = outbox.slice(before).map((m) => m.body);
+      if (expected === 3) assert.match(sent.join(), /\*3% off your vehicle fare\*/);
       else {
-        assert.match(message!.body, /I can't reduce the fare for this journey/);
+        // With every WhatsApp offer off, #1398's own rule applies: nothing more is sent.
+        assert.equal(sent.length, expected === "no" ? 1 : 0);
+        if (sent[0]) assert.match(sent[0], /I can't reduce the fare for this journey/);
         assert.equal(rows(env).length, 0);
       }
     }
   });
 
+  await check("every combination: each route follows only its own switch, on each channel", async () => {
+    for (const website of ["off", "on"] as const) for (const whatsapp of ["off", "on"] as const) for (const routeWebsite of ["off", "on"] as const) for (const routeWhatsApp of ["off", "on"] as const) {
+      const make = () => envWith({ website: routeWebsite, whatsapp: routeWhatsApp, percent: 4 }, { website, whatsapp });
+      const name = `general ${website}/${whatsapp}, route ${routeWebsite}/${routeWhatsApp}`;
+      const env = await make();
+      assert.equal((await shown(env, SOUTH))?.percent, routeWebsite === "on" ? 4 : undefined, name);
+      assert.equal((await shown(env, NEWRY))?.percent, website === "on" ? 10 : undefined, name);
+      const dublin = await object(await make(), SOUTH), local = await object(await make(), NEWRY, taylor.whatsappId);
+      const words = (r: { reply: { body: string }[]; later: { body: string }[] }) => [...r.reply, ...r.later].map((m) => m.body).join("\n");
+      assert.deepEqual([...words(dublin).matchAll(/(\d+)% off\b/g)].map((m) => m[1])[0], routeWhatsApp === "on" ? "4" : undefined, name);
+      assert.deepEqual([...words(local).matchAll(/(\d+)% off\b/g)].map((m) => m[1])[0], whatsapp === "on" ? "10" : "5", name);
+    }
+  });
+
   await check("no stacking: one offer for the journey whichever channel gave it, and at most his percentage", async () => {
-    const env = await envWith({ offer: "on", percent: 8 });
+    const env = await envWith(ON(8));
     const first = await claim(env, SOUTH, (await shown(env, SOUTH))!.totalPence);
     assert.equal(first.status, 200, JSON.stringify(first.body));
     const { reply, later } = await object(env, SOUTH);
     assert.doesNotMatch([...reply, ...later].map((m) => m.body).join("\n"), /% off/);
     assert.equal(rows(env).length, 1);
-    const other = await envWith({ offer: "on", percent: 8 });
+    const other = await envWith(ON(8));
     const offered = await object(other, SOUTH);
     assert.equal(offered.later.length, 1);
     const again = await claim(other, SOUTH, (await shown(other, SOUTH))!.totalPence, casey.email);
@@ -420,7 +461,7 @@ async function main() {
   });
 
   await check("unreadable settings mean no offer on the route, and nothing changes elsewhere", async () => {
-    for (const stored of ["not json", JSON.stringify({ offer: "on", percent: 50 }), JSON.stringify({ offer: "on" })]) {
+    for (const stored of ["not json", JSON.stringify(ON(50)), JSON.stringify({ website: "on", percent: 5 }), JSON.stringify({ offer: "on", percent: 5 })]) {
       const env = await envWith(undefined);
       await env.TRACKING_STORE.put(BELFAST_DUBLIN_OFFER_SETTINGS_KEY, stored);
       assert.equal(await shown(env, SOUTH), undefined, stored);

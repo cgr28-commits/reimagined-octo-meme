@@ -1,8 +1,8 @@
 "use client";
 
 /**
- * Promo Codes → Belfast ⇄ Dublin offer (#1419, owner 30 Dec 2026): his own switch and percentage for that route,
- * read by both the website offer and the WhatsApp offer. Off by default, and turning it on takes a second tap.
+ * Promo Codes → Belfast ⇄ Dublin offer (#1419, owner 30 Dec 2026): his own switches and percentage for that route,
+ * separate from the 10% offers for other journeys. Off by default, and turning one on takes a second tap.
  * Saving never sends a message, and an offer already sent keeps its price and deadline whatever is changed here.
  */
 import { useEffect, useState } from "react";
@@ -23,6 +23,10 @@ type Draft = BelfastDublinOfferChoices;
 
 /** A made-up Belfast to Dublin Airport price: £230 for the vehicle and £20 for charges and tolls. */
 const EXAMPLE = { totalGbp: 250, vehicleGbp: 230 };
+const CHANNELS: { key: "website" | "whatsapp"; label: string; help: string; modes: { mode: "off" | "owner" | "on"; label: string }[] }[] = [
+  { key: "website", label: "On the website", help: "Beside the price: the customer asks for their quote and gets your discount, by email for now.", modes: [{ mode: "off", label: "Off" }, { mode: "on", label: "On" }] },
+  { key: "whatsapp", label: "On WhatsApp", help: "Only when a customer says it’s too expensive. They’re told the fare is being checked, and the offer follows three minutes later.", modes: [{ mode: "off", label: "Off" }, { mode: "owner", label: "Owner only" }, { mode: "on", label: "On" }] },
+];
 const PERCENTS = Array.from({ length: BELFAST_DUBLIN_OFFER_MAX_PERCENT }, (_, i) => i + 1);
 
 function when(iso: string): string {
@@ -32,7 +36,7 @@ function when(iso: string): string {
 
 export function OwnerBelfastDublinOffer({ ownerKey }: { ownerKey: string }) {
   const [report, setReport] = useState<BelfastDublinOfferReport | null>(null);
-  const [draft, setDraft] = useState<Draft>({ offer: "off", percent: BELFAST_DUBLIN_OFFER_MAX_PERCENT });
+  const [draft, setDraft] = useState<Draft>({ website: "off", whatsapp: "off", percent: BELFAST_DUBLIN_OFFER_MAX_PERCENT });
   const [confirmOn, setConfirmOn] = useState(false);
   const [busy, setBusy] = useState(false);
   /** Beside Save, once the settings have loaded. */
@@ -79,7 +83,7 @@ export function OwnerBelfastDublinOffer({ ownerKey }: { ownerKey: string }) {
 
   const example = promotionalOfferAmounts(EXAMPLE.totalGbp, EXAMPLE.vehicleGbp, draft.percent)!;
   const dirty = Boolean(report) && !sameBelfastDublinOfferChoices(report!.settings, draft);
-  const turningOn = Boolean(report) && draft.offer === "on" && report!.settings.offer !== "on";
+  const turningOn = Boolean(report) && CHANNELS.some(({ key }) => draft[key] === "on" && report!.settings[key] !== "on");
 
   async function save() {
     if (!report) return;
@@ -129,38 +133,40 @@ export function OwnerBelfastDublinOffer({ ownerKey }: { ownerKey: string }) {
     setStatus("");
     setDraft({ ...draft, ...next });
   };
-  const channel = (name: string, on: "off" | "owner" | "on" | null) =>
-    `${name}: ${on === "on" ? "on" : on === "owner" ? "owner only" : on === "off" ? "off" : "not known"}`;
-  const reachesNobody = report && report.channels.website !== "on" && report.channels.whatsapp !== "on" && report.channels.whatsapp !== "owner";
-
   return (
     <section data-belfast-dublin-offer-panel className="space-y-4 rounded-2xl border border-white/10 bg-white/5 p-4 sm:p-5">
       <div>
         <h3 className="text-base font-semibold text-white">Belfast ⇄ Dublin offer</h3>
         <p className="mt-1 text-sm text-white/75">
-          Your own switch and discount for this route, both ways, city or airport. Off means no discount offer on it at all, on the website or WhatsApp.
+          Your own discount for this route, both ways, city or airport. It’s separate from your 10% offers: turning either on or off never changes the other.
         </p>
       </div>
 
       {!report && reading ? <p role="status" data-panel-loading className="text-sm text-white/80">Loading your settings…</p> : null}
       {!report && !reading ? locked(false) : null}
 
-      <div role="radiogroup" aria-label="Belfast and Dublin offer" className="flex gap-2">
-        {(["off", "on"] as const).map((mode) => (
-          <button
-            key={mode}
-            type="button"
-            role="radio"
-            aria-checked={draft.offer === mode}
-            data-belfast-dublin-offer-mode={mode}
-            disabled={!report || busy}
-            onClick={() => change({ offer: mode })}
-            className={`min-h-11 flex-1 rounded-lg border text-sm font-bold text-white disabled:opacity-60 ${draft.offer === mode ? "border-2 border-[#2FBF4A] bg-[#2FBF4A]/15" : "border-white/20"}`}
-          >
-            {mode === "off" ? "Off" : "On"}
-          </button>
-        ))}
-      </div>
+      {CHANNELS.map(({ key, label, help, modes }) => (
+        <div key={key} className="space-y-2">
+          <p className="text-sm font-semibold text-white">{label}</p>
+          <p className="text-xs text-white/70">{help}</p>
+          <div role="radiogroup" aria-label={`Belfast and Dublin offer: ${label}`} className="flex gap-2">
+            {modes.map((m) => (
+              <button
+                key={m.mode}
+                type="button"
+                role="radio"
+                aria-checked={draft[key] === m.mode}
+                data-belfast-dublin-offer-mode={`${key}-${m.mode}`}
+                disabled={!report || busy}
+                onClick={() => change({ [key]: m.mode } as Partial<Draft>)}
+                className={`flex min-h-11 flex-1 items-center justify-center whitespace-nowrap rounded-lg border px-1 text-sm font-bold text-white disabled:opacity-60 ${draft[key] === m.mode ? "border-2 border-[#2FBF4A] bg-[#2FBF4A]/15" : "border-white/20"}`}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      ))}
       <label className="block text-sm text-white">
         <span className="mb-1 block font-semibold">Discount off the vehicle fare</span>
         <select
@@ -184,22 +190,20 @@ export function OwnerBelfastDublinOffer({ ownerKey }: { ownerKey: string }) {
         <p className="mt-1 text-xs text-white/70">Tolls and airport charges are never reduced.</p>
       </div>
 
-      {report ? (
-        <div data-belfast-dublin-offer-channels className="rounded-lg border border-white/20 p-3 text-sm text-white">
-          <p className="font-semibold">Where it can appear</p>
-          <p className="mt-1">{channel("Website offer", report.channels.website)} · {channel("WhatsApp offer", report.channels.whatsapp)}</p>
-          <p className="mt-1 text-xs text-white/70">Each offer’s own switch must be on too. The website one is on this page and the WhatsApp one is in WhatsApp Message Centre.</p>
-        </div>
-      ) : null}
       {report && !report.serverReady ? (
         <p className="rounded-lg border border-[#e0b44c] bg-[#fff4d6] px-3 py-2 text-xs font-semibold text-[#5c3d00]">Offers aren’t set up on the server yet, so customers would only be given their full price.</p>
-      ) : reachesNobody && draft.offer === "on" ? (
-        <p data-belfast-dublin-offer-nobody className="rounded-lg border border-[#e0b44c] bg-[#fff4d6] px-3 py-2 text-xs font-semibold text-[#5c3d00]">Both offers are off, so this would reach nobody yet.</p>
+      ) : report && !report.whatsappReady && draft.whatsapp !== "off" ? (
+        <p className="rounded-lg border border-[#e0b44c] bg-[#fff4d6] px-3 py-2 text-xs font-semibold text-[#5c3d00]">The WhatsApp offer isn’t set up on the server yet, so WhatsApp customers would only be given their full price.</p>
+      ) : null}
+      {report && !report.ownerReady && draft.whatsapp === "owner" ? (
+        <p className="rounded-lg border border-[#e0b44c] bg-[#fff4d6] px-3 py-2 text-xs font-semibold text-[#5c3d00]">Your verified owner mobile isn’t set on the server yet, so “Owner only” would reach nobody.</p>
       ) : null}
 
       <ul className="list-disc space-y-1 pl-5 text-sm text-white/80">
         <li>Covers greater Belfast (your service area) or a Belfast airport, to or from Dublin city or Dublin Airport.</li>
         <li>One-way Saloon and Estate only, one offer per journey, for 30 minutes at most. Never on top of another discount, and never under your minimum fares.</li>
+        <li>While WhatsApp is off here, a Belfast ⇄ Dublin customer who says it’s too expensive gets no discount. Your instant 5% offer is never used on this route.</li>
+        <li>How long a website offer lasts and its smallest fare come from the 10% website offer above, even while that is off.</li>
         <li>If the address can’t be confirmed, there is no offer and your normal price stays.</li>
         <li>Your 5% return discount and your prices don’t change.</li>
       </ul>
