@@ -107,8 +107,12 @@ export const AI_RECEPTIONIST_DIGITS = "02896022952";
 const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const SIGN_IN_TTL_MS = 30 * 60 * 1000;
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
-/** A session in use is renewed to a fresh 30 days once it is at least a day old. */
+/** A remembered session in use is renewed to a fresh 30 days once it is at least a day old. */
 const SESSION_RENEW_AFTER_MS = 24 * 60 * 60 * 1000;
+/** "Remember me" not ticked: one 12-hour session (owner, 30 Dec 2026). */
+const SESSION_SHORT_TTL_MS = 12 * 60 * 60 * 1000;
+/** A remembered session is never kept past 90 days from sign-in. */
+const SESSION_ABSOLUTE_MS = 90 * 24 * 60 * 60 * 1000;
 const EXPIRY_WARNING_DAYS = 30;
 
 export const MESSAGE_CATEGORIES = {
@@ -1104,7 +1108,7 @@ async function driverRoute(request: Request, url: URL, ctx: Ctx): Promise<Respon
       throw new HttpError(400, "Confirm that you hold your own taxi operator licence.");
     }
     await claimLink(ctx, link.tokenHash);
-    const session = await createSessionStatements(ctx, driver.id);
+    const session = await createSessionStatements(ctx, driver.id, body.remember === true);
     await db.batch([
       db
         .prepare(
@@ -1114,7 +1118,7 @@ async function driverRoute(request: Request, url: URL, ctx: Ctx): Promise<Respon
       ...session.statements,
       auditStatement(db, at, "driver", driver.id, "driver.applied", driver.id, { operatorName, operatorLicenceNumber }),
     ]);
-    return json({ ok: true, sessionToken: session.token, expiresAt: session.expiresAt }, 200, cors);
+    return json({ ok: true, sessionToken: session.token, expiresAt: session.expiresAt, remember: session.remember }, 200, cors);
   }
 
   if (path === "/driver-portal/account/sign-in" && request.method === "POST") {
@@ -1125,9 +1129,9 @@ async function driverRoute(request: Request, url: URL, ctx: Ctx): Promise<Respon
       throw new HttpError(403, "This account cannot sign in. Please contact the office.");
     }
     await claimLink(ctx, link.tokenHash);
-    const session = await createSessionStatements(ctx, driver.id);
+    const session = await createSessionStatements(ctx, driver.id, body.remember === true);
     await db.batch([...session.statements, auditStatement(db, at, "driver", driver.id, "driver.signed_in", driver.id)]);
-    return json({ ok: true, sessionToken: session.token, expiresAt: session.expiresAt }, 200, cors);
+    return json({ ok: true, sessionToken: session.token, expiresAt: session.expiresAt, remember: session.remember }, 200, cors);
   }
 
   // Everything below needs a valid individual session.
@@ -1272,17 +1276,19 @@ async function claimLink(ctx: Ctx, tokenHash: string): Promise<void> {
   if (!claimed) throw new HttpError(410, "This link has already been used. Ask the office for a new one.");
 }
 
-async function createSessionStatements(ctx: Ctx, driverId: string) {
+/** Only an explicit "Remember me" gives a 30-day renewing session; otherwise 12 hours. */
+async function createSessionStatements(ctx: Ctx, driverId: string, remember = false) {
   const token = ctx.token("dacc_");
   const at = ctx.now().toISOString();
-  const expiresAt = new Date(ctx.now().getTime() + SESSION_TTL_MS).toISOString();
+  const expiresAt = new Date(ctx.now().getTime() + (remember ? SESSION_TTL_MS : SESSION_SHORT_TTL_MS)).toISOString();
   return {
     token,
     expiresAt,
+    remember,
     statements: [
       ctx.db
-        .prepare("INSERT INTO driver_sessions (token_hash, driver_id, created_at, expires_at) VALUES (?, ?, ?, ?)")
-        .bind(await hashToken(token), driverId, at, expiresAt),
+        .prepare("INSERT INTO driver_sessions (token_hash, driver_id, created_at, expires_at, remember) VALUES (?, ?, ?, ?, ?)")
+        .bind(await hashToken(token), driverId, at, expiresAt, remember ? 1 : 0),
     ],
   };
 }
@@ -1292,30 +1298,44 @@ export async function requireSession(request: Request, ctx: Ctx): Promise<{ driv
   if (!token.startsWith("dacc_")) throw new HttpError(401, "Please sign in.");
   const tokenHash = await hashToken(token);
   const at = ctx.now().toISOString();
-  const session = await ctx.db
-    .prepare("SELECT driver_id, expires_at, revoked_at FROM driver_sessions WHERE token_hash = ?")
-    .bind(tokenHash)
-    .first<{ driver_id: string; expires_at: string; revoked_at: string | null }>();
+  type SessionRow = { driver_id: string; created_at: string; expires_at: string; revoked_at: string | null; remember: number };
+  let session: SessionRow | null;
+  try {
+    session = await ctx.db
+      .prepare("SELECT driver_id, created_at, expires_at, revoked_at, remember FROM driver_sessions WHERE token_hash = ?")
+      .bind(tokenHash)
+      .first<SessionRow>();
+  } catch {
+    // Before migration 0009 adds `remember`: read the session as not remembered (never renewed).
+    const legacy = await ctx.db
+      .prepare("SELECT driver_id, created_at, expires_at, revoked_at FROM driver_sessions WHERE token_hash = ?")
+      .bind(tokenHash)
+      .first<Omit<SessionRow, "remember">>();
+    session = legacy ? { ...legacy, remember: 0 } : null;
+  }
   if (!session || session.revoked_at || session.expires_at <= at) throw new HttpError(401, "Please sign in again.");
   const driver = await getDriver(ctx.db, session.driver_id);
   if (!driver || (driver.status !== "approved" && driver.status !== "applied")) {
     throw new HttpError(403, "This account cannot sign in. Please contact the office.");
   }
-  await renewSessionIfDue(ctx, tokenHash, session.expires_at);
+  if (session.remember === 1) await renewSessionIfDue(ctx, tokenHash, session.expires_at, session.created_at);
   return { driver, tokenHash };
 }
 
 /**
- * "Stay signed in on this iPhone" (owner, 21 Dec 2026): a session that is in use keeps going.
- * At most once a day, a valid session's expiry moves to 30 days from now, so a driver who opens
- * the portal at least once a month never has to ask for a new sign-in link. Revoked, expired or
- * suspended sessions are never renewed (checked above), and sign-out or suspension still end it.
+ * "Remember me on this iPhone" (owner, 21 and 30 Dec 2026): a remembered session that is in use
+ * keeps going. At most once a day its expiry moves to 30 days from now, but never past 90 days from
+ * sign-in. Sessions without "Remember me" (12 hours) and older sessions are never renewed. Revoked,
+ * expired or suspended sessions are never renewed (checked above); sign-out or suspension end it.
  */
-async function renewSessionIfDue(ctx: Ctx, tokenHash: string, expiresAt: string): Promise<void> {
+async function renewSessionIfDue(ctx: Ctx, tokenHash: string, expiresAt: string, createdAt: string): Promise<void> {
   const now = ctx.now().getTime();
   const remaining = Date.parse(expiresAt) - now;
   if (!(remaining < SESSION_TTL_MS - SESSION_RENEW_AFTER_MS)) return;
-  const renewed = new Date(now + SESSION_TTL_MS).toISOString();
+  const cap = Date.parse(createdAt) + SESSION_ABSOLUTE_MS;
+  const renewedAt = Math.min(now + SESSION_TTL_MS, cap);
+  if (!(renewedAt > Date.parse(expiresAt))) return;
+  const renewed = new Date(renewedAt).toISOString();
   try {
     await ctx.db
       .prepare("UPDATE driver_sessions SET expires_at = ? WHERE token_hash = ? AND revoked_at IS NULL AND expires_at > ?")

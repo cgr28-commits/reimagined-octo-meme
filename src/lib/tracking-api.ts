@@ -101,10 +101,11 @@ export type DriverStatusResponse = {
   error?: string;
 };
 
-export async function exchangeDriverPortalAccess(accessToken: string): Promise<{
+export async function exchangeDriverPortalAccess(accessToken: string, remember = false): Promise<{
   sessionToken: string;
   driverName?: string;
   expiresAt?: string;
+  remember?: boolean;
 }> {
   const response = await fetch(`${WORKER_BASE}/driver/portal/exchange`, {
     method: "POST",
@@ -112,7 +113,7 @@ export async function exchangeDriverPortalAccess(accessToken: string): Promise<{
       Accept: "application/json",
       "Content-Type": "application/json",
     },
-    body: JSON.stringify({ access: accessToken.trim() }),
+    body: JSON.stringify({ access: accessToken.trim(), remember: remember === true }),
   });
   const payload = await parseJsonResponse<{
     ok: true;
@@ -121,6 +122,15 @@ export async function exchangeDriverPortalAccess(accessToken: string): Promise<{
     expiresAt?: string;
   }>(response);
   return payload;
+}
+
+/** Sign out / forget this phone: ends the My Jobs session on the server. Best effort for the caller. */
+export async function signOutDriverPortalSession(sessionToken: string): Promise<void> {
+  if (!isDriverPortalSessionToken(sessionToken)) return;
+  await fetch(`${WORKER_BASE}/driver/portal/sign-out`, {
+    method: "POST",
+    headers: { Accept: "application/json", "X-Driver-Session": sessionToken.trim() },
+  });
 }
 
 export async function fetchDriverStatus(driverKey: string): Promise<DriverStatusResponse> {

@@ -1,12 +1,15 @@
 import { corsHeaders } from "../shared/google-places";
 import {
-  driverPortalSessionCookie,
+  clearDriverPortalSessionCookie,
   exchangeDriverPortalLink,
+  revokeDriverPortalSession,
+  type SessionDb,
 } from "./driver-portal-session";
 
 type Env = {
   TRACKING_STORE?: KVNamespace;
   SITE_URL?: string;
+  DRIVER_DB?: unknown;
 };
 
 const DEFAULT_SITE_URL = "https://www.myairporttaxini.co.uk";
@@ -49,7 +52,12 @@ export async function handleDriverPortalExchangeRequest(
     return jsonResponse({ error: "Missing access link" }, 400, origin);
   }
 
-  const exchanged = await exchangeDriverPortalLink(env.TRACKING_STORE, access);
+  // "Remember me on this phone" is opt-in: only an explicit true remembers the device.
+  const remember = body.remember === true;
+  const exchanged = await exchangeDriverPortalLink(env.TRACKING_STORE, access, {
+    db: env.DRIVER_DB as SessionDb | undefined,
+    remember,
+  });
   if (!exchanged) {
     return jsonResponse({ error: "This My Jobs link is invalid or has expired. Ask the office to resend it." }, 401, origin);
   }
@@ -60,12 +68,28 @@ export async function handleDriverPortalExchangeRequest(
       sessionToken: exchanged.sessionToken,
       driverName: exchanged.driverName,
       expiresAt: exchanged.expiresAt,
+      remember: exchanged.remember,
       jobsUrl: `${(env.SITE_URL?.trim() || DEFAULT_SITE_URL).replace(/\/$/, "")}/driver/`,
     },
     200,
     origin,
-    {
-      "Set-Cookie": driverPortalSessionCookie(exchanged.sessionToken),
-    },
+    // No session cookie any more: the Worker is on another site, so iOS Safari blocks it, and the
+    // app sends the token in the X-Driver-Session header. Clear any cookie left by older exchanges.
+    { "Set-Cookie": clearDriverPortalSessionCookie() },
   );
+}
+
+/** Sign out / forget this phone: ends the Driver App session on the server straight away. */
+export async function handleDriverPortalSignOutRequest(
+  request: Request,
+  env: Env,
+  origin: string | null,
+): Promise<Response> {
+  const token = request.headers.get("X-Driver-Session")?.trim() ?? "";
+  try {
+    await revokeDriverPortalSession(env.TRACKING_STORE, token, { db: env.DRIVER_DB as SessionDb | undefined });
+  } catch {
+    return jsonResponse({ error: "Could not sign out on the server. Please try again." }, 503, origin);
+  }
+  return jsonResponse({ ok: true }, 200, origin, { "Set-Cookie": clearDriverPortalSessionCookie() });
 }

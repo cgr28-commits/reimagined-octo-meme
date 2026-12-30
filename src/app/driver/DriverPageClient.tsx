@@ -75,6 +75,7 @@ import {
   fetchDriverRoster,
   fetchDriverLocationHistory,
   exchangeDriverPortalAccess,
+  signOutDriverPortalSession,
   isDriverPortalSessionToken,
   fetchDriverVehicleProfiles,
   fetchDriverVehicle,
@@ -143,6 +144,46 @@ const LiveTrackMap = dynamic(() => import("@/components/LiveTrackMap"), {
     </div>
   ),
 });
+
+/*
+ * My Jobs session with an opt-in "Remember me on this iPhone" (owner, 30 Dec 2026).
+ * Remembered: localStorage (30 days rolling on the server, at most 90). Not remembered: sessionStorage
+ * (12 hours on the server). iOS can restore a closed tab or app, so the server's expiry is what counts.
+ * Only the session token is kept, never a link, key or password.
+ */
+function readPortalSession(): string {
+  try {
+    const shortLived = window.sessionStorage.getItem(DRIVER_PORTAL_SESSION_STORAGE_KEY)?.trim() ?? "";
+    if (isDriverPortalSessionToken(shortLived)) return shortLived;
+    const remembered = window.localStorage.getItem(DRIVER_PORTAL_SESSION_STORAGE_KEY)?.trim() ?? "";
+    return isDriverPortalSessionToken(remembered) ? remembered : "";
+  } catch {
+    return "";
+  }
+}
+
+function storePortalSession(token: string, remember: boolean): void {
+  try {
+    if (remember) {
+      window.localStorage.setItem(DRIVER_PORTAL_SESSION_STORAGE_KEY, token);
+      window.sessionStorage.removeItem(DRIVER_PORTAL_SESSION_STORAGE_KEY);
+    } else {
+      window.sessionStorage.setItem(DRIVER_PORTAL_SESSION_STORAGE_KEY, token);
+      window.localStorage.removeItem(DRIVER_PORTAL_SESSION_STORAGE_KEY);
+    }
+  } catch {
+    // Private browsing: the session lasts for this page only.
+  }
+}
+
+function clearPortalSession(): void {
+  try {
+    window.sessionStorage.removeItem(DRIVER_PORTAL_SESSION_STORAGE_KEY);
+    window.localStorage.removeItem(DRIVER_PORTAL_SESSION_STORAGE_KEY);
+  } catch {
+    /* nothing stored */
+  }
+}
 
 const DRIVER_KEY_STORAGE = "matni-driver-key";
 const OWNER_KEY_STORAGE = "matni-owner-key";
@@ -2725,6 +2766,9 @@ export default function DriverPageClient({
   const [gpsStale, setGpsStale] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** A My Jobs link waiting for the driver to choose "Remember me" before it is exchanged. */
+  const [pendingAccess, setPendingAccess] = useState<string | null>(null);
+  const [rememberPortalDevice, setRememberPortalDevice] = useState(false);
   // Owner defaults to Upcoming so paid jobs with future trip dates show first.
   const [view, setView] = useState<DashboardView>(isOwnerPortal ? "upcoming" : "today");
   const [selectedDate, setSelectedDate] = useState(() => todayLondonDate());
@@ -3147,33 +3191,24 @@ export default function DriverPageClient({
 
     const access = new URLSearchParams(window.location.search).get("access")?.trim() ?? "";
     if (access.startsWith("dpl_")) {
+      // The link leaves the address bar at once; it is kept only in memory until the driver chooses.
       const url = new URL(window.location.href);
       url.searchParams.delete("access");
       window.history.replaceState({}, "", `${url.pathname}${url.search}${url.hash}`);
-      setLoading(true);
-      void exchangeDriverPortalAccess(access)
-        .then((session) => {
-          window.localStorage.setItem(DRIVER_PORTAL_SESSION_STORAGE_KEY, session.sessionToken);
-          setSessionRole("driver");
-          setDriverName(session.driverName ?? null);
-          setSavedKey(session.sessionToken);
-        })
-        .catch((err) => {
-          // An old or expired link must not sign out a driver who is already signed in here.
-          const existing = window.localStorage.getItem(DRIVER_PORTAL_SESSION_STORAGE_KEY)?.trim() ?? "";
-          if (isDriverPortalSessionToken(existing)) {
-            setSessionRole("driver");
-            setSavedKey(existing);
-            return;
-          }
-          setError(err instanceof Error ? err.message : "This My Jobs link could not be opened");
-          setLoading(false);
-        });
+      // Already signed in here: keep that session rather than asking again.
+      const existing = readPortalSession();
+      if (existing) {
+        setSessionRole("driver");
+        setSavedKey(existing);
+        return;
+      }
+      setPendingAccess(access);
+      setLoading(false);
       return;
     }
 
-    const portalSession = window.localStorage.getItem(DRIVER_PORTAL_SESSION_STORAGE_KEY)?.trim() ?? "";
-    if (isDriverPortalSessionToken(portalSession)) {
+    const portalSession = readPortalSession();
+    if (portalSession) {
       setSessionRole("driver");
       setSavedKey(portalSession);
       return;
@@ -3344,9 +3379,32 @@ export default function DriverPageClient({
     )
   ) : null;
 
+  const openPendingAccess = () => {
+    const access = pendingAccess;
+    if (!access) return;
+    const remember = rememberPortalDevice;
+    setLoading(true);
+    setError(null);
+    void exchangeDriverPortalAccess(access, remember)
+      .then((session) => {
+        storePortalSession(session.sessionToken, remember);
+        setPendingAccess(null);
+        setSessionRole("driver");
+        setDriverName(session.driverName ?? null);
+        setSavedKey(session.sessionToken);
+      })
+      .catch((err) => {
+        setError(err instanceof Error ? err.message : "This My Jobs link could not be opened");
+        setLoading(false);
+      });
+  };
+
   const signOut = () => {
+    // Sign out = forget this phone: end the My Jobs session on the server too, not just here.
+    const portalToken = readPortalSession();
+    if (portalToken) void signOutDriverPortalSession(portalToken).catch(() => undefined);
     window.sessionStorage.removeItem(keyStorage);
-    window.localStorage.removeItem(DRIVER_PORTAL_SESSION_STORAGE_KEY);
+    clearPortalSession();
     forgetRememberedOwnerKey();
     setSavedKey(null);
     setJobs([]);
@@ -3469,7 +3527,38 @@ export default function DriverPageClient({
             </p>
           </header>
 
-          {!savedKey ? (
+          {!savedKey && !isOwnerPortal && pendingAccess ? (
+            <section className="rounded-2xl border border-emerald/35 bg-emerald/5 p-6 sm:p-8">
+              <h2 className="text-lg font-bold text-white">Open My Jobs</h2>
+              <p className="mt-2 text-sm text-white/70">Your link is ready. Choose whether this phone should stay signed in.</p>
+              <label className="mt-5 flex items-start gap-3 text-sm text-white/85">
+                <input
+                  type="checkbox"
+                  checked={rememberPortalDevice}
+                  onChange={(event) => setRememberPortalDevice(event.target.checked)}
+                  className="mt-0.5 h-5 w-5 accent-emerald"
+                />
+                <span>
+                  <span className="block font-semibold text-white">Remember me on this iPhone</span>
+                  <span className="mt-1 block text-white/65">
+                    {rememberPortalDevice
+                      ? "Stays signed in for 30 days each time you use it, up to 90 days. Sign out to forget this phone."
+                      : "Not ticked: you stay signed in for up to 12 hours."}{" "}
+                    Don&apos;t tick on a shared or borrowed phone.
+                  </span>
+                </span>
+              </label>
+              {error ? <p className="mt-4 text-sm text-red-300">{error}</p> : null}
+              <button
+                type="button"
+                onClick={openPendingAccess}
+                disabled={loading}
+                className="mt-5 w-full rounded-xl bg-emerald px-5 py-3.5 text-sm font-bold text-navy transition-colors hover:bg-emerald/90 disabled:opacity-60 sm:w-auto"
+              >
+                {loading ? "Opening…" : "Open my jobs"}
+              </button>
+            </section>
+          ) : !savedKey ? (
             isOwnerPortal && loading ? (
               <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-8 text-white/70">
                 Checking saved owner session…

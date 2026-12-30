@@ -58,10 +58,57 @@ export async function createDriverPortalLink(
  * it expires (14 days), so a driver who opens it again — another browser, the mail
  * app's own browser, a new phone — is not locked out of their jobs.
  */
+/* ---------- Driver App sessions with opt-in "Remember me" (owner, 30 Dec 2026) ---------- */
+
+/** Minimal D1 surface used here (matches Cloudflare D1 and the SQLite test harness). */
+export interface SessionDb {
+  prepare(sql: string): {
+    bind(...values: unknown[]): {
+      first<T = Record<string, unknown>>(): Promise<T | null>;
+      run(): Promise<unknown>;
+    };
+  };
+}
+
+export type PortalSessionOptions = {
+  /** DRIVER_DB. With it, new sessions live in D1 (instant revocation); without it, the legacy KV path. */
+  db?: SessionDb;
+  /** Only an explicit `true` remembers the device. */
+  remember?: boolean;
+  now?: () => Date;
+};
+
+const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
+/** Not remembered: one 12-hour session, never renewed. */
+export const APP_SESSION_SHORT_MS = 12 * HOUR_MS;
+/** Remembered: 30 days from the last renewal. */
+export const APP_SESSION_REMEMBER_MS = 30 * DAY_MS;
+/** Remembered sessions are never kept past 90 days from sign-in. */
+export const APP_SESSION_ABSOLUTE_MS = 90 * DAY_MS;
+/** A remembered session in use is renewed at most once a day. */
+export const APP_SESSION_RENEW_AFTER_MS = DAY_MS;
+
+type AppSessionRow = {
+  profile_key: string;
+  driver_name: string;
+  remember: number;
+  renewed_at: string;
+  expires_at: string;
+  absolute_expires_at: string;
+  revoked_at: string | null;
+};
+
+async function hashSessionToken(token: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 export async function exchangeDriverPortalLink(
   store: KVNamespace,
   accessToken: string,
-): Promise<{ sessionToken: string; driverName: string; profileKey: string; expiresAt: string } | null> {
+  options: PortalSessionOptions = {},
+): Promise<{ sessionToken: string; driverName: string; profileKey: string; expiresAt: string; remember: boolean } | null> {
   const token = accessToken.trim();
   if (!isPortalLinkToken(token)) {
     return null;
@@ -72,36 +119,143 @@ export async function exchangeDriverPortalLink(
   }
 
   const sessionToken = createPortalToken(PORTAL_SESSION_PREFIX);
-  const expiresAt = new Date(Date.now() + PORTAL_SESSION_TTL_SECONDS * 1000).toISOString();
+  const rememberRequested = options.remember === true;
+  if (options.db) {
+    const now = (options.now ?? (() => new Date()))();
+    const remember = options.remember === true;
+    const absolute = new Date(now.getTime() + (remember ? APP_SESSION_ABSOLUTE_MS : APP_SESSION_SHORT_MS));
+    const expires = new Date(
+      Math.min(now.getTime() + (remember ? APP_SESSION_REMEMBER_MS : APP_SESSION_SHORT_MS), absolute.getTime()),
+    );
+    const profileKey = record.profileKey.trim().toLowerCase();
+    const driverName = record.driverName?.trim() || "Driver";
+    try {
+      await options.db
+        .prepare(
+          "INSERT INTO driver_app_sessions (token_hash, profile_key, driver_name, remember, created_at, renewed_at, expires_at, absolute_expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(
+          await hashSessionToken(sessionToken),
+          profileKey,
+          driverName,
+          remember ? 1 : 0,
+          now.toISOString(),
+          now.toISOString(),
+          expires.toISOString(),
+          absolute.toISOString(),
+        )
+        .run();
+      return { sessionToken, driverName, profileKey, expiresAt: expires.toISOString(), remember };
+    } catch {
+      // D1 unavailable (or the 0009 table not applied yet): fall back to a KV session below, with the
+      // chosen length but no renewal, so drivers are never locked out of their jobs.
+    }
+  }
+  // Legacy / fallback KV session: 12 hours unless "Remember me" was ticked (then 30 days, not renewed).
+  const ttlSeconds = options.db && !rememberRequested ? APP_SESSION_SHORT_MS / 1000 : PORTAL_SESSION_TTL_SECONDS;
+  const expiresAt = new Date(Date.now() + ttlSeconds * 1000).toISOString();
   const session: PortalSessionRecord = {
     profileKey: record.profileKey.trim().toLowerCase(),
     driverName: record.driverName?.trim() || "Driver",
     expiresAt,
   };
   await store.put(sessionKey(sessionToken), JSON.stringify(session), {
-    expirationTtl: PORTAL_SESSION_TTL_SECONDS,
+    expirationTtl: ttlSeconds,
   });
   return {
     sessionToken,
     driverName: session.driverName,
     profileKey: session.profileKey,
     expiresAt,
+    remember: Boolean(options.db) && rememberRequested,
   };
 }
 
 export async function readDriverPortalSession(
   store: KVNamespace,
   sessionToken: string,
+  options: PortalSessionOptions = {},
 ): Promise<PortalSessionRecord | null> {
   const token = sessionToken.trim();
   if (!isPortalSessionToken(token)) {
     return null;
+  }
+  if (options.db) {
+    const now = (options.now ?? (() => new Date()))();
+    const tokenHash = await hashSessionToken(token);
+    // On a database error a D1 session can't be read, so it is refused (fails closed); only a session
+    // that was itself issued in KV (legacy or fallback) can still be read below.
+    let row: AppSessionRow | null = null;
+    try {
+      row = await options.db
+        .prepare(
+          "SELECT profile_key, driver_name, remember, renewed_at, expires_at, absolute_expires_at, revoked_at FROM driver_app_sessions WHERE token_hash = ?",
+        )
+        .bind(tokenHash)
+        .first<AppSessionRow>();
+    } catch {
+      row = null;
+    }
+    if (row) {
+      const at = now.getTime();
+      if (row.revoked_at || Date.parse(row.expires_at) <= at || Date.parse(row.absolute_expires_at) <= at) {
+        return null;
+      }
+      let expiresAt = row.expires_at;
+      if (row.remember === 1 && at - Date.parse(row.renewed_at) >= APP_SESSION_RENEW_AFTER_MS) {
+        const renewed = new Date(Math.min(at + APP_SESSION_REMEMBER_MS, Date.parse(row.absolute_expires_at))).toISOString();
+        try {
+          // Guarded: a revoked or expired session is never brought back by a renewal racing a sign-out.
+          await options.db
+            .prepare(
+              "UPDATE driver_app_sessions SET expires_at = ?, renewed_at = ? WHERE token_hash = ? AND revoked_at IS NULL AND expires_at > ?",
+            )
+            .bind(renewed, now.toISOString(), tokenHash, now.toISOString())
+            .run();
+          expiresAt = renewed;
+        } catch {
+          // Best effort: the session keeps its current expiry and the next request tries again.
+        }
+      }
+      return { profileKey: row.profile_key, driverName: row.driver_name, expiresAt };
+    }
+    // Not in D1: an older KV session (issued before 30 Dec 2026), read below until it expires.
   }
   const record = await store.get<PortalSessionRecord>(sessionKey(token), "json");
   if (!record || !stillValid(record.expiresAt) || !record.profileKey?.trim()) {
     return null;
   }
   return record;
+}
+
+/**
+ * Sign out / forget this device: ends the session on the server at once (D1), and deletes an
+ * older KV session. Safe to call with an unknown or already-ended token.
+ */
+export async function revokeDriverPortalSession(
+  store: KVNamespace | undefined,
+  sessionToken: string,
+  options: PortalSessionOptions = {},
+): Promise<void> {
+  const token = sessionToken.trim();
+  if (!isPortalSessionToken(token)) {
+    return;
+  }
+  if (options.db) {
+    const now = (options.now ?? (() => new Date()))();
+    await options.db
+      .prepare("UPDATE driver_app_sessions SET revoked_at = ? WHERE token_hash = ? AND revoked_at IS NULL")
+      .bind(now.toISOString(), await hashSessionToken(token))
+      .run();
+  }
+  if (store) {
+    await store.delete(sessionKey(token));
+  }
+}
+
+/** Clears the legacy session cookie (set by older exchanges; the app itself sends the token in a header). */
+export function clearDriverPortalSessionCookie(): string {
+  return [`${DRIVER_PORTAL_COOKIE}=`, "HttpOnly", "Secure", "SameSite=None", "Path=/", "Max-Age=0"].join("; ");
 }
 
 export function driverPortalSessionCookie(sessionToken: string): string {
@@ -136,7 +290,7 @@ function cookieValue(request: Request, name: string): string {
  */
 export async function resolveAuthorizedSession(
   request: Request,
-  env: DriverAuthEnv & { TRACKING_STORE?: KVNamespace },
+  env: DriverAuthEnv & { TRACKING_STORE?: KVNamespace; DRIVER_DB?: unknown },
 ): Promise<DriverSession> {
   const header = request.headers.get("X-Driver-Session")?.trim() ?? "";
   const cookie = header ? "" : cookieValue(request, DRIVER_PORTAL_COOKIE);
@@ -145,7 +299,15 @@ export async function resolveAuthorizedSession(
     if (!env.TRACKING_STORE) {
       return { authorized: false };
     }
-    const session = await readDriverPortalSession(env.TRACKING_STORE, presented);
+    let session: PortalSessionRecord | null = null;
+    try {
+      session = await readDriverPortalSession(env.TRACKING_STORE, presented, {
+        db: env.DRIVER_DB as SessionDb | undefined,
+      });
+    } catch {
+      // Fail closed: an error never falls back to an access key.
+      session = null;
+    }
     if (!session) {
       return { authorized: false };
     }
