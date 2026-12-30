@@ -38,6 +38,8 @@ export type TripSchedule = {
   endpoints?: FareEndpoints;
   outboundFixedPostcode?: boolean;
   returnFixedPostcode?: boolean;
+  /** Pounds added per leg in the owner's Night hours, when more than the percentage due (city centre ↔ Belfast City only). */
+  nightExtraGbp?: number;
   outboundDate?: string;
   outboundTime?: string;
   returnDate?: string;
@@ -116,8 +118,16 @@ export function legSchedule(schedule: TripSchedule, returning: boolean): TripSch
     outboundTime: returning ? schedule.returnTime : schedule.outboundTime,
     outboundFixedPostcode: returning ? schedule.returnFixedPostcode : schedule.outboundFixedPostcode,
     endpoints: returning ? { pickup: endpoints?.dropoff, dropoff: endpoints?.pickup } : endpoints,
+    ...(schedule.nightExtraGbp ? { nightExtraGbp: schedule.nightExtraGbp } : {}),
     returnJourney: false,
   };
+}
+
+/** In the owner's Night hours, on any day, with his night surcharge switched on. */
+function isOwnerNight(date: string, time: string, pricing?: OwnerPricingEngineInput | null): boolean {
+  const parsed = parseLocalDateTime(date, time);
+  if (!parsed || !pricing) return false;
+  return surchargeRateForDateTime({ ...parsed, date, christmasRate: 0, eveningRate: 0, nightRate: 1, weekendRate: 0, rules: ownerPricingEngineOptions(pricing) }) > 0;
 }
 
 export function specialFareLabel(schedule: TripSchedule, pricing?: OwnerPricingEngineInput | null): string | undefined {
@@ -195,10 +205,11 @@ export function applyTripPremium(
     options?.returnDiscountRate ??
     pricingOptions?.returnDiscountRate ??
     RETURN_JOURNEY_DISCOUNT_RATE;
-  const rateForLeg = (returning: boolean): number => {
+  const premiumForLeg = (returning: boolean, fare: number): number => {
     const leg = legSchedule(schedule, returning);
-    return tripSurchargeRate(leg.outboundDate ?? "", leg.outboundTime ?? "", options?.pricing,
-      leg.endpoints, leg.outboundFixedPostcode, premiumRate);
+    const date = leg.outboundDate ?? "", time = leg.outboundTime ?? "";
+    const percentage = fare * tripSurchargeRate(date, time, options?.pricing, leg.endpoints, leg.outboundFixedPostcode, premiumRate);
+    return leg.nightExtraGbp && isOwnerNight(date, time, options?.pricing) ? Math.max(percentage, leg.nightExtraGbp) : percentage;
   };
 
   const outboundFare = oneWayFare;
@@ -209,10 +220,10 @@ export function applyTripPremium(
 
   let premiumAmount = 0;
   if (schedule.outboundDate && schedule.outboundTime) {
-    premiumAmount += outboundFare * rateForLeg(false);
+    premiumAmount += premiumForLeg(false, outboundFare);
   }
   if (schedule.returnJourney && schedule.returnDate && schedule.returnTime) {
-    premiumAmount += returnFare * rateForLeg(true);
+    premiumAmount += premiumForLeg(true, returnFare);
   }
 
   const supplement =

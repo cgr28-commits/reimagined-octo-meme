@@ -153,7 +153,10 @@ const PROTECTED: Array<[string, string]> = [
   ["shared/open-website-payment-fares.ts", "5462889a6c52db7056a977f9324b1a7dbbca824bba3dc5768024921ab9250004"],
   // Owner request 19 Dec 2026 (same switch): adds terminalAccess.alwaysIncluded (stored only when on, so saved
   // settings are unchanged while off) and its change-history row. No other pricing value or rule changed.
-  ["shared/owner-pricing-config.ts", "52a4c895995215207c5209d1d9eb9053ab062aeaa9226eda89121a15ead25618"],
+  // Owner request 30 Dec 2026 (Belfast city centre ↔ Belfast City Airport price; go-live needs Colin's approval): adds
+  // the cityCentreFare setting, off by default, and its change-history rows. No other pricing value or rule changed;
+  // scripts/check-city-centre-fare.ts asserts that every fare is identical while it is off.
+  ["shared/owner-pricing-config.ts", "65f5fbf6ceae24311c013f03b5c56ebf2ddd5f902183088d1059be20e9489695"],
   ["shared/postcode-pricing.ts", "80722a0448d1560d33fcf9187254d8e70f2a045119fe1bc5531fc48bdfae593e"],
   // Owner request 20 Dec 2026 (pricing investigation, go-live needs Colin's approval): a 0% special-date rule
   // (his "City Hall normal price" rule for 22 Dec) is no longer skipped, so it can lift the Christmas rate.

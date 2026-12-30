@@ -106,6 +106,7 @@ async function startingFare(pricing: Pricing, airport: StartingFareAirport, from
     vehicleType: SALOON_VEHICLE,
     routeMetrics: { ...REFERENCE_ROUTES[airport][fromAirport ? "from" : "to"] },
     positioningChargeGbp: drive.chargeGbp,
+    corridorEndpoints: fromAirport ? { pickup: at, dropoff: hall } : { pickup: hall, dropoff: at },
     pricing,
   });
   if (!quote.ok || quote.vehicleType !== SALOON_VEHICLE) return null;
