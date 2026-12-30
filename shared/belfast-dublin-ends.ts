@@ -12,6 +12,14 @@
  * position is in, tightly: a circle of 6 km round each city centre. Holywood, Glengormley, Dunmurry,
  * Dundonald and Lisburn are all further than that from Belfast City Hall; Blackrock, Tallaght, Swords
  * and Dublin Airport from O'Connell Bridge. Only the answer is kept with a quotation, never the position.
+ *
+ * The circle is the central area, not the council boundary. It is narrower than the city and narrower
+ * than the postcode rule (BT1 to BT17, D01 to D24): an address in Dunmurry or Blanchardstown is still
+ * verified by its postcode, but a bare name there is not placed by this.
+ *
+ * The caller decides which positions to ask about. The calculator passes one only when the server
+ * found it by looking up the address text itself: never a position sent with a request, and never
+ * the position of a place id the request supplied (workers/addresses/src/quote-handlers.ts).
  */
 import { haversineKm } from "./corridor-fares";
 

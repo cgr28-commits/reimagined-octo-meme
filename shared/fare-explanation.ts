@@ -91,8 +91,10 @@ function cityFromText(address: string): CityEnd | "elsewhere" | null {
     return namesCity(address, /^belfast$/i) ? "belfast" : null;
   }
   if (side === "ROI") {
-    if (DUBLIN_CITY_EIRCODE.test(address) || namesCity(address, /^dublin(?: (?:[1-9]|1\d|2[0-4]|6w))?$/i)) return "dublin";
-    return EIRCODE.test(address) ? "elsewhere" : null;
+    // A full Eircode decides, as a full postcode does above: "Swords, K67 ..., Dublin" is not Dublin city
+    // whatever follows it. Without one, the city has to be named.
+    if (EIRCODE.test(address)) return DUBLIN_CITY_EIRCODE.test(address) ? "dublin" : "elsewhere";
+    return namesCity(address, /^dublin(?: (?:[1-9]|1\d|2[0-4]|6w))?$/i) ? "dublin" : null;
   }
   return null;
 }
@@ -103,15 +105,17 @@ export type ResolvedCityEnds = { pickupCity?: unknown; dropoffCity?: unknown };
 /**
  * Belfast or Dublin for one end, or null. The text decides when it can. When it cannot tell, the
  * city the server resolved that address to counts (belfast-dublin-ends.ts: within 6 km of the city
- * centre, from the server's own map position, never from typed text). What the text does say is
- * never overridden: not somewhere else it is specific about, and not the side of the border it names.
+ * centre, from the server's own lookup of the address text). What the text does say is never
+ * overridden: not somewhere else it is specific about, and not the side of the border it names.
+ * Where the text names one city and the server placed the address in the other, there is no figure.
  */
 function belfastOrDublin(address: string, resolvedCity?: unknown): CityEnd | null {
   if (!String(address ?? "").trim()) return null;
   const fromText = cityFromText(address);
   if (fromText === "elsewhere") return null;
-  if (fromText) return fromText;
   const resolved = storedCityEnd(resolvedCity);
+  // The words name one city and the server placed the address in the other: the two disagree, so no figure.
+  if (fromText) return resolved && resolved !== fromText ? null : fromText;
   if (!resolved) return null;
   // An airport is verified by its name alone, above. Any other mention of one is left as it was.
   if (/\bairport\b/i.test(address)) return null;

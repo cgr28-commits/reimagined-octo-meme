@@ -25,7 +25,7 @@ import { createPricedQuickQuote } from "../workers/addresses/src/quick-quote-han
 import { createSavedQuoteHeldPrice, savedQuoteFareExplanation } from "../workers/addresses/src/saved-quote-handlers";
 import { handleVoiceQuote } from "../workers/addresses/src/voice-quote";
 import {
-  alex, BFS, casey, channelEnv, CITY_HALL, customerSays, DUB, DUBLIN_CITY, firstQuotation, installOutsideStandIns, nextFestive, quoteRecordFor, taylor,
+  alex, BFS, casey, channelEnv, CITY_HALL, customerSays, DUB, DUBLIN_CITY, firstQuotation, installOutsideStandIns, nextFestive, quoteRecordFor, taylor, TEST_PLACE_IDS,
   type ChannelEnv, type SentMessage,
 } from "./lib/fare-explanation-harness";
 import { standardFareTestDate } from "./lib/standard-fare-date";
@@ -86,6 +86,12 @@ const withoutCities = (record: QuickQuoteRecord): NonNullable<QuickQuoteRecord["
   delete older.dropoffCity;
   return older;
 };
+/** The stand-in road router: straight line times 1.3. */
+function roadKm(a: { lat: number; lng: number }, b: { lat: number; lng: number }): number {
+  const rad = Math.PI / 180;
+  const h = Math.sin(((b.lat - a.lat) * rad) / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(((b.lng - a.lng) * rad) / 2) ** 2;
+  return 2 * 6371 * Math.asin(Math.sqrt(h)) * 1.3;
+}
 const noteFor = (record: QuickQuoteRecord, dublin: "off" | "omit" | "show" = "show") =>
   buildFestiveQuotationNote(explainQuickQuote(record, "festive_quotation", { basis: "instant", whenAbove: "omit", dublin })!);
 
@@ -124,10 +130,12 @@ async function main() {
       ["Cork", 51.8985, -8.4756],
     ];
     for (const [name, lat, lng] of outside) assert.equal(cityOfResolvedPoint({ lat, lng }), null, name);
-    // The edge, due north of each centre: one degree of latitude is 111.195 km here.
-    for (const [centre, city] of [[BELFAST_CITY_CENTRE, "belfast"], [DUBLIN_CITY_CENTRE, "dublin"]] as const) {
-      assert.equal(cityOfResolvedPoint({ lat: centre.lat + 5.95 / 111.195, lng: centre.lng }), city, `${city}: 5.95 km`);
-      assert.equal(cityOfResolvedPoint({ lat: centre.lat + 6.05 / 111.195, lng: centre.lng }), null, `${city}: 6.05 km`);
+    // The edge, due north and due south of each centre. The circle is the central area, not the council
+    // boundary: it is narrower than the city, and narrower than the postcode rule (BT1 to BT17, D01 to D24).
+    const KM_PER_DEGREE = (2 * Math.PI * 6371) / 360;
+    for (const [centre, city] of [[BELFAST_CITY_CENTRE, "belfast"], [DUBLIN_CITY_CENTRE, "dublin"]] as const) for (const way of [1, -1]) {
+      for (const km of [0.5, 3, 5.95, 5.999]) assert.equal(cityOfResolvedPoint({ lat: centre.lat + (way * km) / KM_PER_DEGREE, lng: centre.lng }), city, `${city}: ${km} km`);
+      for (const km of [6.001, 6.05, 7, 20]) assert.equal(cityOfResolvedPoint({ lat: centre.lat + (way * km) / KM_PER_DEGREE, lng: centre.lng }), null, `${city}: ${km} km`);
     }
     // Not a usable position: never a city.
     for (const bad of [
@@ -163,10 +171,16 @@ async function main() {
     ends("Example Airport Road, Belfast", DUB, "belfast", undefined, true, "an address on a road named after the airport");
     // Without either, the mention of an airport is not settled by a position.
     ends("Example Airport Road", DUB, "belfast", undefined, false, "a road named after an airport, no town");
-    // Verified by its own text, exactly as before, whatever was or was not resolved.
-    for (const resolved of [undefined, null, "belfast", "dublin", "nowhere"]) {
-      ends(CITY_HALL, DUB, resolved, resolved, true, `text verifies both ends (resolved ${String(resolved)})`);
-      ends(NAMED, DUBLIN_CITY, resolved, resolved, true, `text verifies both ends (resolved ${String(resolved)})`);
+    // Verified by its own text, exactly as before: with nothing resolved, with the same city resolved, or with something unusable stored.
+    for (const [a, b] of [[CITY_HALL, DUB], [NAMED, DUBLIN_CITY], [CITY_HALL, "1 Example Street, Dublin, D02 X285, Ireland"], [BFS, "1 Example Road, Dublin 6W, D6W X285"], ["George Best Belfast City Airport, Belfast BT3 9JH, UK", "1 Example Street, Dublin 15, D15 X2C4"]] as const) {
+      for (const nothing of [undefined, null, "nowhere", "", 0]) ends(a, b, nothing, nothing, true, `text verifies both ends (stored ${JSON.stringify(nothing)})`);
+      ends(a, b, "belfast", "dublin", true, "text and position agree");
+      ends(a, b, "belfast", undefined, true, "text and position agree at one end");
+      ends(a, b, undefined, "dublin", true, "text and position agree at one end");
+      // The words name one city and the server placed the address in the other: no figure.
+      ends(a, b, "dublin", undefined, false, "words say Belfast, placed in Dublin");
+      ends(a, b, undefined, "belfast", false, "words say Dublin, placed in Belfast");
+      ends(a, b, "dublin", "belfast", false, "both ends placed in the other city");
     }
 
     // Nothing resolved: as before this change. An older quotation is one of these.
@@ -182,6 +196,20 @@ async function main() {
     ends("Belfast Road, Lisburn BT27 4AA", DUB, "belfast", undefined, false, "a full postcode outside BT1 to BT17");
     ends(CITY_HALL, "1 Example Street, Dundalk, A91 X2C4, Ireland", undefined, "dublin", false, "a full Eircode outside Dublin city");
     ends(CITY_HALL, "1 Example Street, Swords, K67 X2C4, Ireland", undefined, "dublin", false, "a full Eircode outside Dublin city");
+    // A full postcode or Eircode decides even when the city's name follows it as a label.
+    for (const resolved of [undefined, "dublin"]) {
+      ends(CITY_HALL, "1 Example Street, Swords, K67 X2C4, Dublin, Ireland", undefined, resolved, false, "an Eircode outside Dublin city, with a Dublin label");
+      ends(CITY_HALL, "1 Example Street, Blackrock, Dublin, A94 X2C4", undefined, resolved, false, "an Eircode outside Dublin city, with a Dublin label");
+      ends(CITY_HALL, "1 Example Street, Lucan, Dublin, K78 X2C4, Ireland", undefined, resolved, false, "an Eircode outside Dublin city, with a Dublin label");
+    }
+    for (const resolved of [undefined, "belfast"]) {
+      ends("1 Example Road, Lisburn, Belfast BT28 1AA", DUB, resolved, undefined, false, "a postcode outside BT1 to BT17, with a Belfast label");
+      ends("1 Example Road, Holywood, Belfast, BT18 9AA", DUB, resolved, undefined, false, "a postcode outside BT1 to BT17, with a Belfast label");
+    }
+    // Reported, not fixed: with no postcode or Eircode, the city named as its own part of the address is taken at its
+    // word, as #1399 does. That includes a place in the county or on the outskirts, which the server places outside the circle.
+    ends(CITY_HALL, "Swords, Dublin", undefined, undefined, true, "a label only: taken at its word");
+    ends("Dunmurry, Belfast", DUB, undefined, undefined, true, "a label only: taken at its word");
     ends("City of Derry Airport", DUB, "belfast", undefined, false, "another airport");
     ends("LDY", DUB, "belfast", undefined, false, "another airport, by its code");
     ends(CITY_HALL, "Cork Airport, Cork, Ireland", undefined, "dublin", false, "another airport");
@@ -327,10 +355,15 @@ async function main() {
         toDublinAirport(taylor.address),
         toDublinAirport("Lisburn Civic Centre"),
         toDublinAirport("Newry Town Hall"),
+        // Names that could be anywhere, or that carry the city's name, placed outside both circles.
+        toDublinAirport("Civic Centre"),
+        between(BARE, "Dublin Mountains"),
+        between("Dublin Mountains", BARE),
       ];
-      for (const draft of journeys) {
+      for (const [index, draft] of journeys.entries()) {
         const name = `${draft.pickupAddress} > ${draft.dropoffAddress}, drive charge ${driveCharge ? "on" : "off"}`;
-        const { messages, note, record } = await quoted(env, draft);
+        // The assistant gives one phone ten quotations an hour, so the list is shared between two.
+        const { messages, note, record } = await quoted(env, draft, index < 8 ? alex.whatsappId : casey.whatsappId);
         assert.equal(messages.length, 2, name);
         // The price, the out-of-area sentence where the drive to the pickup is in the fare, and the reassurance. No figure.
         assert.match(note, /^Your fixed fare: \*£[\d.,]+\*\n\n(?:Our service is based in Belfast\. [^\n]+\n\n)?Our service runs 24\/7/, name);
@@ -392,6 +425,29 @@ async function main() {
       const claimed = await ask(env, { pickupAddress: "Antrim Castle Gardens", dropoffAddress: "Swords Castle" }, { pickupLat: BELFAST.lat, pickupLng: BELFAST.lng, dropoffLat: DUBLIN.lat, dropoffLng: DUBLIN.lng });
       assert.equal(claimed.payload.ok, true, name);
       assert.deepEqual(claimed.told, { pickup: null, dropoff: null }, name);
+      // A place id sent with the request: the server looks the id up, but that it belongs to this address is the
+      // caller's word. Pricing measures from it, as it always has; it never places an end.
+      const ids = { pickupPlaceId: "test-place-belfast-centre", dropoffPlaceId: "test-place-dublin-centre" };
+      const centres = roadKm(TEST_PLACE_IDS[ids.pickupPlaceId]!, TEST_PLACE_IDS[ids.dropoffPlaceId]!);
+      const paired = await ask(env, { pickupAddress: "Newry Town Hall", dropoffAddress: "Swords Castle" }, ids);
+      assert.equal(paired.payload.ok, true, name);
+      assert.ok(Math.abs((paired.payload.diagnostics as { distanceKm: number }).distanceKm - centres) < 0.1, `${name}: measured between the two ids, ${centres.toFixed(1)} km`);
+      assert.deepEqual(paired.told, { pickup: null, dropoff: null }, name);
+      // The same when the words fit the ids: an end that came with a place id is not placed by its position.
+      assert.deepEqual((await ask(env, { pickupAddress: BARE, dropoffAddress: "Trinity College" }, ids)).told, { pickup: null, dropoff: null }, name);
+      // One end with an id, the other looked up from its words.
+      assert.deepEqual((await ask(env, { pickupAddress: BARE, dropoffAddress: "Trinity College" }, { dropoffPlaceId: ids.dropoffPlaceId })).told, { pickup: "belfast", dropoff: null }, name);
+      assert.deepEqual((await ask(env, { pickupAddress: BARE, dropoffAddress: "Trinity College" }, { pickupPlaceId: ids.pickupPlaceId })).told, { pickup: null, dropoff: "dublin" }, name);
+      // And the route kept for a request with ids is never lent to the same words without them.
+      assert.deepEqual((await ask(env, { pickupAddress: "Newry Town Hall", dropoffAddress: "Swords Castle" })).told, { pickup: null, dropoff: null }, name);
+      assert.deepEqual((await ask(env, { pickupAddress: BARE, dropoffAddress: "Trinity College" })).told, { pickup: "belfast", dropoff: "dublin" }, name);
+      // A route already in hand (the calculator keeps one for ten minutes) tells exactly what a fresh one does.
+      const fresh = await ask(env, { pickupAddress: "Grand Opera House", dropoffAddress: "Dublin Castle" });
+      const reused = await ask(env, { pickupAddress: "Grand Opera House", dropoffAddress: "Dublin Castle" });
+      assert.deepEqual(fresh.told, { pickup: "belfast", dropoff: "dublin" }, name);
+      assert.deepEqual(reused.told, fresh.told, name);
+      if (driveCharge) assert.equal((reused.payload.diagnostics as { routeReused?: boolean }).routeReused, true, `${name}: the second request reused the route`);
+      assert.deepEqual((await ask(env, { pickupAddress: "Belfast Zoo", dropoffAddress: "Dublin Castle" })).told, { pickup: null, dropoff: "dublin" }, `${name}: another address has its own ends`);
       // The price is the same whether or not anyone asked which city: asking changes no fare.
       for (const journey of [{ pickupAddress: BARE, dropoffAddress: "Dublin Airport" }, { pickupAddress: "Trinity College", dropoffAddress: "Grand Opera House" }, { pickupAddress: alex.address, dropoffAddress: BFS }]) {
         const [asked, plain] = [await ask(env, journey), await ask(env, journey, {}, false)];
@@ -423,7 +479,7 @@ async function main() {
       }
     }
     // Without the owner's drive charge the route is measured from a position a browser sends, as it always was.
-    // That position is not the server's own, so it places nothing: here it is even the right one.
+    // That position did not come from the server looking up the address, so it places nothing: here it is even the right one.
     const env = await channelEnv({}, { driveCharge: false });
     const sentWith = await ask(env, { pickupAddress: BARE, dropoffAddress: "Dublin Airport" }, { pickupLat: BELFAST.lat, pickupLng: BELFAST.lng });
     assert.deepEqual(sentWith.told, { pickup: null, dropoff: null });

@@ -34,6 +34,7 @@ import { emptyRunPreviewForced, evaluateEmptyRunSafely } from "./empty-run-handl
 import { buildEmptyRunPriceSnapshot, type EmptyRunPriceSnapshot } from "../shared/empty-run-record";
 import { noteDriveChargeMiss, type DriveChargeMonitorEnv } from "./drive-charge-monitor";
 import { resolveJourneyAirportFees } from "../shared/airport-fixed-costs";
+import type { RoutePointSource } from "../shared/route-metrics-resolver";
 import { cityOfResolvedPoint, type CityEnd } from "../shared/belfast-dublin-ends";
 import { signQuoteReceipt, LEGACY_QUOTE_RECEIPT_FORMAT, QUOTE_RECEIPT_FORMAT } from "./quote-receipt";
 import { isProfitabilityProtectionActive } from "../../../src/lib/owner-profitability-settings";
@@ -85,6 +86,7 @@ import {
 import {
   resolveWorkerTripRouteMetrics,
   resolveWorkerTripRouteMetricsForPayment,
+  type ResolvedRouteEnds,
 } from "./resolve-route-metrics";
 import { parseClientRouteMetrics } from "./parse-route-metrics";
 import { resolveAirportTransferIntent } from "../shared/airport-transfer-intent";
@@ -199,6 +201,9 @@ type CachedQuoteRoute = {
   metrics: { distanceKm: number; durationMinutes: number };
   pickup: { lat: number; lng: number } | null;
   dropoff: { lat: number; lng: number } | null;
+  /** How each position was found. Kept with the route so a reused one says the same as a fresh one. */
+  pickupSource: RoutePointSource | null;
+  dropoffSource: RoutePointSource | null;
   storedAt: number;
 };
 
@@ -246,6 +251,8 @@ async function lookUpQuoteRoute(input: QuoteRouteInput): Promise<CachedQuoteRout
     metrics: outcome.metrics,
     pickup: outcome.pickup ?? null,
     dropoff: outcome.dropoff ?? null,
+    pickupSource: outcome.pickupSource ?? null,
+    dropoffSource: outcome.dropoffSource ?? null,
     storedAt: Date.now(),
   };
 }
@@ -290,8 +297,8 @@ export type QuoteCalculateInternals = {
   onTravelInFare?: (inFare: boolean) => void;
   /**
    * Told which city the server resolved each end of the journey to, for the Belfast and Dublin meter
-   * illustration (shared/belfast-dublin-ends.ts): "belfast", "dublin" or null. Never a position or an
-   * address. Changes no fare.
+   * illustration (shared/belfast-dublin-ends.ts): "belfast", "dublin" or null. Null unless the server
+   * found the end by looking up its address text itself. Never a position or an address. Changes no fare.
    */
   onResolvedCities?: (ends: { pickup: CityEnd | null; dropoff: CityEnd | null }) => void;
 };
@@ -399,8 +406,8 @@ export async function handleQuoteCalculateRequest(
   let routeMetrics = serverRouting ? null : clientMetrics;
   let serverPickup: { lat: number; lng: number } | null = null;
   let serverDropoff: { lat: number; lng: number } | null = null;
-  /** The two positions the route was measured between when the protected lookup was not used. Only read for onResolvedCities. */
-  let measuredEnds: { pickup: { lat: number; lng: number }; dropoff: { lat: number; lng: number } } | null = null;
+  /** The two ends the route was measured between and how each was found. Only read for onResolvedCities. */
+  let resolvedEnds: ResolvedRouteEnds | null = null;
   let routeReused = false;
   if (serverRouting) {
     const routeKey = quoteRouteReuseKey({
@@ -427,6 +434,9 @@ export async function handleQuoteCalculateRequest(
       routeMetricsSource = "worker";
       serverPickup = resolved.pickup;
       serverDropoff = resolved.dropoff;
+      if (resolved.pickup && resolved.dropoff) {
+        resolvedEnds = { pickup: resolved.pickup, dropoff: resolved.dropoff, pickupSource: resolved.pickupSource, dropoffSource: resolved.dropoffSource };
+      }
     }
   } else if (routeMetrics) {
     routeMetricsSource = "client";
@@ -443,7 +453,7 @@ export async function handleQuoteCalculateRequest(
       googlePlacesApiKey: env?.GOOGLE_PLACES_API_KEY,
       getAddressApiKey: env?.GETADDRESS_API_KEY,
       trustClientCoordinates: true,
-      ...(internals?.onResolvedCities ? { onResolvedEnds: (ends: NonNullable<typeof measuredEnds>) => { measuredEnds = ends; } } : {}),
+      ...(internals?.onResolvedCities ? { onResolvedEnds: (ends: ResolvedRouteEnds) => { resolvedEnds = ends; } } : {}),
     });
     if (routeMetrics) {
       routeMetricsSource = "worker";
@@ -894,14 +904,16 @@ export async function handleQuoteCalculateRequest(
   }
 
   if (result.ok && internals?.onResolvedCities) {
-    // Only the server's own position for an end counts: one a request sent with it is never used here.
-    const sentWith = (lat: number, lng: number) => Number.isFinite(lat) && Number.isFinite(lng);
-    const measured = measuredEnds as { pickup: { lat: number; lng: number }; dropoff: { lat: number; lng: number } } | null;
-    const own = {
-      pickup: serverPickup ?? (sentWith(pickupLat, pickupLng) ? null : measured?.pickup ?? null),
-      dropoff: serverDropoff ?? (sentWith(dropoffLat, dropoffLng) ? null : measured?.dropoff ?? null),
-    };
-    internals.onResolvedCities({ pickup: cityOfResolvedPoint(own.pickup), dropoff: cityOfResolvedPoint(own.dropoff) });
+    // An end counts only when the server found it by looking up the address text itself ("geocode").
+    // Never a position sent with the request, and never a place id the request supplied: the id's
+    // position is real, but that it belongs to this address is the caller's word.
+    const ends = resolvedEnds as ResolvedRouteEnds | null;
+    const fromItsOwnText = (point: { lat: number; lng: number } | undefined, source: RoutePointSource | null | undefined) =>
+      point && source === "geocode" ? point : null;
+    internals.onResolvedCities({
+      pickup: cityOfResolvedPoint(fromItsOwnText(ends?.pickup, ends?.pickupSource)),
+      dropoff: cityOfResolvedPoint(fromItsOwnText(ends?.dropoff, ends?.dropoffSource)),
+    });
   }
 
   if (result.ok && internals?.onTravelInFare) {

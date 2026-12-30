@@ -57,12 +57,21 @@ export type RouteResolveFailureReason =
   | "provider_unavailable"
   | "routing_unavailable";
 
+/**
+ * How an end's position was found. "geocode" is the server's own lookup of the address text.
+ * "place-id" is the position of a place id the caller supplied: the server looked the id up, but
+ * that the id belongs to this address is the caller's word. "client-coords" came with the request.
+ */
+export type RoutePointSource = "served-airport" | "client-coords" | "place-id" | "geocode";
+
 export type RouteResolveOutcome =
   | {
       ok: true;
       metrics: TripRouteMetricsLike;
       pickup?: RoutePoint;
       dropoff?: RoutePoint;
+      pickupSource?: RoutePointSource;
+      dropoffSource?: RoutePointSource;
     }
   | {
       ok: false;
@@ -124,7 +133,7 @@ export async function resolveRoutePointWithPlaceId(options: {
 }): Promise<{
   point: RoutePoint | null;
   providerError?: boolean;
-  source?: "served-airport" | "client-coords" | "place-id" | "geocode";
+  source?: RoutePointSource;
 }> {
   const placeId = String(options.placeId ?? "").trim();
   const trimmed = options.address.trim();
@@ -285,5 +294,12 @@ export async function resolveTripRouteMetricsOutcome(options: {
   if (!metrics) {
     return { ok: false, reason: "routing_unavailable", endpoint: "route" };
   }
-  return { ok: true, metrics, pickup: origin.point, dropoff: destination.point };
+  return {
+    ok: true,
+    metrics,
+    pickup: origin.point,
+    dropoff: destination.point,
+    ...(origin.source ? { pickupSource: origin.source } : {}),
+    ...(destination.source ? { dropoffSource: destination.source } : {}),
+  };
 }
