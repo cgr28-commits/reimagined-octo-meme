@@ -31,7 +31,7 @@ const LUGGAGE =
   "Luggage space depends on how many people are travelling and what you bring. The quote does not reserve a set number of suitcases.";
 
 const AVAILABILITY =
-  "The 8-Seater Minibus (Passenger Van) is on request. Send your journey from the quote and we confirm availability, luggage space and your fixed fare before you pay.";
+  "The 8-Seater Minibus (Minivan) is on request. Send your journey from the quote and we confirm availability, luggage space and your fixed fare before you pay.";
 
 const SEATS =
   "The 8-seater is arranged for up to eight passengers, plus the driver.";

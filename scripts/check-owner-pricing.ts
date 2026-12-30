@@ -471,7 +471,7 @@ check("public OFF rejects public Minibus quote; owner mode still works", () => {
 });
 
 check("customer label is 8-Seater Minibus, never raw minibus", () => {
-  assert.equal(vehicleCustomerLabel(MINIBUS_VEHICLE), "8-Seater Minibus (Passenger Van)");
+  assert.equal(vehicleCustomerLabel(MINIBUS_VEHICLE), "8-Seater Minibus (Minivan)");
   assert.doesNotMatch(vehicleCustomerLabel(MINIBUS_VEHICLE), /^minibus$/i);
 });
 

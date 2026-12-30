@@ -9,13 +9,13 @@
 import { BUSINESS_CLASS_MAX_PASSENGERS, MINIBUS_MAX_PASSENGERS } from "./passenger-limits";
 
 export const MINIBUS_INTERNAL_TYPE = "Minibus (5–7 passengers)";
-export const MINIBUS_CUSTOMER_NAME = "8-Seater Minibus (Passenger Van)";
+export const MINIBUS_CUSTOMER_NAME = "8-Seater Minibus (Minivan)";
 export const MINIBUS_CUSTOMER_DESCRIPTION = `Up to ${MINIBUS_MAX_PASSENGERS} passengers`;
 
-export const SALOON_CUSTOMER_NAME = "Standard Saloon (Sedan)";
+export const SALOON_CUSTOMER_NAME = "Saloon (Sedan)";
 export const SALOON_CUSTOMER_DESCRIPTION = "1–4 passengers";
 
-export const ESTATE_CUSTOMER_NAME = "Large Luggage Car (Estate)";
+export const ESTATE_CUSTOMER_NAME = "Estate (Station Wagon)";
 export const ESTATE_CUSTOMER_DESCRIPTION = "Up to 4 large suitcases + 2\u00a0small\u00a0bags";
 
 /** Customer label only. Stored bookings stay "Executive Saloon (1–4 passengers)". */

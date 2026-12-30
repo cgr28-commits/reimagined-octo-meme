@@ -50,7 +50,7 @@ const BUSINESS_CLASS_CARDS: readonly RailCard[] = [
 const VEHICLE_CARDS: readonly RailCard[] = [
   {
     key: "estate",
-    label: "Large Luggage Car (Estate)",
+    label: "Estate (Station Wagon)",
     image: withBasePath("/images/hero/optimized/estate-dublin-960.webp"),
     title: "Plenty of luggage? Book an estate",
     text: "Up to 4 passengers with room for 4 large suitcases and 2 small bags. Choose Estate on your quote.",

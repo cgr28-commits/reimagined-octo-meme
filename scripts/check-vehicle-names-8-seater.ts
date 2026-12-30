@@ -16,10 +16,10 @@ import { EVENT_REQUEST_MAX_PASSENGERS } from "../src/lib/bespoke-public";
 import { standardFareTestDate } from "./lib/standard-fare-date";
 
 const NAMES: Array<[string, string]> = [
-  [SALOON_VEHICLE, "Standard Saloon (Sedan)"],
-  [ESTATE_VEHICLE, "Large Luggage Car (Estate)"],
+  [SALOON_VEHICLE, "Saloon (Sedan)"],
+  [ESTATE_VEHICLE, "Estate (Station Wagon)"],
   [EXECUTIVE_VEHICLE, "Business Class (Executive Sedan)"],
-  [MINIBUS_VEHICLE, "8-Seater Minibus (Passenger Van)"],
+  [MINIBUS_VEHICLE, "8-Seater Minibus (Minivan)"],
 ];
 for (const [stored, name] of NAMES) {
   for (const label of [vehicleCustomerLabel, customerFacingVehicleName, vehicleShortLabel]) {
@@ -29,7 +29,7 @@ for (const [stored, name] of NAMES) {
 }
 // Existing bookings, payments and webhooks rely on these. They are not customer wording.
 assert.deepEqual(NAMES.map(([stored]) => stored), ["Standard Saloon (1–4 passengers)", "Estate Car (1–4 passengers)", "Executive Saloon (1–4 passengers)", "Minibus (5–7 passengers)"]);
-assert.equal(voiceVehicleSentence("8-Seater Minibus (Passenger Van)", 0), voiceVehicleSentence(MINIBUS_VEHICLE, 0));
+assert.equal(voiceVehicleSentence("8-Seater Minibus (Minivan)", 0), voiceVehicleSentence(MINIBUS_VEHICLE, 0));
 console.log("OK  four names, one source, stored identifiers unchanged");
 
 for (const [passengers, saloon, business, minibus] of [[1, true, true, true], [4, true, false, true], [5, false, false, true], [7, false, false, true], [8, false, false, true], [9, false, false, false]] as const) {
@@ -70,14 +70,14 @@ assert.equal(nine.ok, false);
 console.log("OK  fares unchanged");
 
 const pricing = toPublicOwnerPricingConfig(settings(true));
-assert.deepEqual(requestStartingPrices(pricing, 45), { executive: 75, minibus: 60 });
-assert.equal(EIGHT_SEATER_STARTING_PRICE_GBP, 60);
+assert.deepEqual(requestStartingPrices(pricing, 45), { executive: 75, minibus: 70 });
+assert.equal(EIGHT_SEATER_STARTING_PRICE_GBP, 70);
 assert.equal(requestStartingPrices({ ...pricing, executive: { ...pricing.executive, minimumFareGbp: 82 } }, 45).executive, 82, "follows the dashboard");
-assert.deepEqual(requestStartingPrices(pricing, 65), { executive: 75, minibus: null }, "never at or below the Saloon fare beside it");
+assert.deepEqual(requestStartingPrices(pricing, 70), { executive: 75, minibus: null }, "never at or below the Saloon fare beside it");
 assert.deepEqual(requestStartingPrices(pricing, 240), { executive: null, minibus: null }, "not on a Dublin journey");
 assert.deepEqual(requestStartingPrices({ ...pricing, version: 1 }, 45), { executive: null, minibus: null }, "never the built-in defaults");
 assert.deepEqual(requestStartingPrices(pricing, null), { executive: null, minibus: null });
-console.log("OK  starting prices: Business Class from the dashboard, 8-seater £60, hidden where they would mislead");
+console.log("OK  starting prices: Business Class from the dashboard, 8-seater £70, hidden where they would mislead");
 
 const files = execFileSync("git", ["ls-files", "src", "shared"], { encoding: "utf8" }).split("\n").filter((f) => /\.tsx?$/.test(f));
 const old: string[] = [];

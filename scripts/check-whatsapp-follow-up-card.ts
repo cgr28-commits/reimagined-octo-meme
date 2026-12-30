@@ -345,7 +345,7 @@ async function main() {
     assert.equal(uploads().length, 0);
     const sent = messages()[0]! as { interactive: any };
     assert.equal(sent.interactive.header.image.link, "https://www.myairporttaxini.co.uk/whatsapp/header.jpg");
-    assert.match(sent.interactive.body.text, /\n2 passengers · 2 suitcases · Standard Saloon \(Sedan\)\n/, "without the picture, the text carries the details");
+    assert.match(sent.interactive.body.text, /\n2 passengers · 2 suitcases · Saloon \(Sedan\)\n/, "without the picture, the text carries the details");
   });
 
   await check("wording helpers: validity rounds down; no journey, no benefit claimed", () => {

@@ -9,8 +9,8 @@
  */
 import type { PublicOwnerPricingConfig } from "./owner-pricing-config";
 
-/** Owner, 30 Dec 2026: "8 seater £60". */
-export const EIGHT_SEATER_STARTING_PRICE_GBP = 60;
+/** Owner, 30 Dec 2026: £70 (replaces £60 from earlier the same day). */
+export const EIGHT_SEATER_STARTING_PRICE_GBP = 70;
 
 export type RequestStartingPrices = { executive: number | null; minibus: number | null };
 

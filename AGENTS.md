@@ -119,14 +119,14 @@ no reliable price the photograph stays alone. No title, meta description, H1, UR
 
 **Vehicle names, 8-Seater Minibus and request starting prices (owner, 30 Dec 2026, #1395):** a limited exception. Asked
 about the two 7-seater pages under the freeze, the owner answered "change regardless of SEO".
-- Names: Standard Saloon (Sedan), Large Luggage Car (Estate), Business Class (Executive Sedan) and 8-Seater Minibus
-  (Passenger Van). `shared/vehicle-display.ts` is the one source; stored vehicle identifiers never change.
+- Names: Saloon (Sedan), Estate (Station Wagon), Business Class (Executive Sedan) and 8-Seater Minibus
+  (Minivan). `shared/vehicle-display.ts` is the one source; stored vehicle identifiers never change.
 - 7-seater wording becomes 8-seater wherever it appears, including the titles, meta descriptions, H1s, links and FAQs of
   `/transfers/7-seater-airport-transfers-belfast/`, `/transfers/belfast-to-dublin-airport-7-seater/` and the pages that
   mention the vehicle. The page addresses do not change: this host cannot redirect them.
 - The minibus carries up to eight passengers, not counting the driver. Eight is always a request, never an instant price.
 - "From" prices on the request-only vehicle cards of the quote screen only (`shared/request-starting-prices.ts`): Business
-  Class is the dashboard's minimum fare, read live; the 8-seater is the owner's £60. `scripts/check-no-public-from-prices.ts`
+  Class is the dashboard's minimum fare, read live; the 8-seater is the owner's £70. `scripts/check-no-public-from-prices.ts`
   is unchanged. No other page's SEO may change, and the 7 January review stays in place.
 
 **Belfast ⇄ Dublin route pages (owner, 26 Dec 2026):** a limited exception for one release on the four Belfast ⇄ Dublin
