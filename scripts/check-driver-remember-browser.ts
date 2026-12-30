@@ -84,6 +84,8 @@ for (const f of ["0001_stage1_driver_accounts.sql", "0002_stage1_alerts_priority
   sqlite.exec(readFileSync(join(root, "workers/addresses/migrations/driver-db", f), "utf8"));
 }
 const d1Down = { on: false };
+/** Owner revoke answer for the ambiguous-response checks: normal, a dropped connection, or a 502 page. */
+const revokeMode: { value: "normal" | "drop" | "bad-gateway" } = { value: "normal" };
 function d1() {
   const make = (sql: string, values: unknown[] = []): Record<string, unknown> => ({
     bind: (...v: unknown[]) => make(sql, v),
@@ -171,7 +173,14 @@ const server = createServer(async (req, res) => {
     const request = new Request(`http://127.0.0.1${req.url}`, { method: req.method, headers, body });
     if (p === "/driver/portal/exchange") return send(res, await handleDriverPortalExchangeRequest(request, portalEnv, null));
     if (p === "/driver/portal/sign-out") return send(res, await handleDriverPortalSignOutRequest(request, portalEnv, null));
-    if (p === "/driver/portal/revoke-profile") return send(res, await handleOwnerRevokeDriverAppSessionsRequest(request, portalEnv, null));
+    if (p === "/driver/portal/revoke-profile") {
+      if (revokeMode.value === "drop" && req.method === "POST") return req.socket.destroy();
+      if (revokeMode.value === "bad-gateway" && req.method === "POST") {
+        res.writeHead(502, { "content-type": "text/html" });
+        return res.end("<html>Bad gateway</html>");
+      }
+      return send(res, await handleOwnerRevokeDriverAppSessionsRequest(request, portalEnv, null));
+    }
     if (p === "/driver/vehicle/profiles") return send(res, await handleDriverVehicleProfilesRequest(request, portalEnv as never, null));
     if (p.startsWith("/driver/")) {
       // Jobs, status etc. are outside this check: an empty answer keeps the signed-in page quiet.
@@ -389,16 +398,56 @@ async function main() {
         } else {
           await page.locator("[data-revoke-go]").click();
           await page.locator("[data-revoke-result]").waitFor({ timeout: 15000 });
-          assert.match((await page.locator("[data-revoke-result]").textContent()) ?? "", /Signed out \d+ phone sessions? for Fictional Driver\. Their jobs are unchanged\./);
+          const text = (await page.locator('[data-revoke-result="done"]').textContent()) ?? "";
+          assert.match(text, /Signed out \d+ active My Jobs sessions? for Fictional Driver\. Their jobs are unchanged\./);
+          assert.match(text, /before this update can't be counted or signed out here/, "older sessions' limit shown in the result");
+          assert.match(text, /sending a new link does not stop the old one/, "link limit shown in the result");
           await page.screenshot({ path: join(shotsDir, `7-owner-result-${width}.png`), fullPage: true });
         }
         await context.close();
       }
       assert.equal(await serverSession(lost.sessionToken), null, "that driver's remembered phone is signed out");
+
+      // No clear answer from the server (dropped connection, then a 502 page): never claims success or
+      // "nothing changed"; Try again works once the server answers.
+      const lost2 = (await exchangeDriverPortalLink(kv, await createDriverPortalLink(kv, { profileKey: "fictional-driver", driverName: "Fictional" }), { db: db as unknown as SessionDb, remember: true }))!;
+      for (const mode of ["drop", "bad-gateway"] as const) {
+        const { context, page } = await newPage();
+        await page.goto(`${base}/owner-preview/`);
+        await page.locator("[data-my-jobs-phones]").click();
+        await page.locator('[data-revoke-profile="fictional-driver"]').click();
+        revokeMode.value = mode;
+        await page.locator("[data-revoke-go]").click();
+        await page.locator('[data-revoke-result="unconfirmed"]').waitFor({ timeout: 15000 });
+        const text = (await page.locator('[data-revoke-result="unconfirmed"]').textContent()) ?? "";
+        assert.match(text, /Couldn.t get confirmation from the server/);
+        assert.doesNotMatch(text, /Nothing was changed|No sessions were ended|Signed out \d/, `${mode}: no false claim`);
+        if (mode === "bad-gateway") await page.screenshot({ path: join(shotsDir, "7b-owner-unconfirmed-390.png"), fullPage: true });
+        revokeMode.value = "normal";
+        await page.locator("[data-revoke-retry]").click();
+        await page.locator('[data-revoke-result="done"]').waitFor({ timeout: 15000 });
+        await context.close();
+      }
+      assert.equal(await serverSession(lost2.sessionToken), null, "retry signed it out");
+
+      // Refused before anything changed (the profile was removed after the list loaded): says so plainly.
+      {
+        const { context, page } = await newPage();
+        await page.goto(`${base}/owner-preview/`);
+        await page.locator("[data-my-jobs-phones]").click();
+        await page.locator('[data-revoke-profile="second-driver"]').click();
+        const saved = kvMap.get("driver:vehicle:second-driver");
+        kvMap.delete("driver:vehicle:second-driver");
+        await page.locator("[data-revoke-go]").click();
+        await page.locator('[data-revoke-result="refused"]').waitFor({ timeout: 15000 });
+        assert.match((await page.locator('[data-revoke-result="refused"]').textContent()) ?? "", /Not signed out: That driver profile wasn't found\. No sessions were ended\./);
+        if (saved) kvMap.set("driver:vehicle:second-driver", saved);
+        await context.close();
+      }
       assert.ok(await serverSession(other.sessionToken), "another driver's phone is untouched");
       assert.equal(JSON.stringify([...kvMap.entries()].filter(([k]) => !k.includes("portal")).sort()), kvBefore, "jobs, profiles and links unchanged");
     }
-    console.log(`OK  [${ENGINE}] owner control: choose driver, confirm (Cancel changes nothing), clear result, only that driver signed out`);
+    console.log(`OK  [${ENGINE}] owner control: confirm/Cancel, exact count with limits stated, unconfirmed answers + retry, refused, only that driver signed out`);
 
     // 6. Phone and desktop screenshots of the driver sign-in screens.
     for (const width of [390, 1280]) {

@@ -285,10 +285,25 @@ async function main() {
     assert.equal((await call({ "X-Owner-Key": "owner-test-key" }, { profileKey: "no-such-driver" })).status, 404, "only a saved profile");
     assert.equal((await call({ "X-Driver-Key": "driver-test-key" }, { profileKey: "no-such-driver" })).status, 401, "no profile probing without owner");
     assert.ok(await readDriverPortalSession(store, a.sessionToken, opts()), "nothing ended by the refused calls");
+    // Count only what is really ended: expired and already-revoked sessions, and older KV-only ones, aren't counted.
+    const expired = (await exchangeDriverPortalLink(store, link, opts()))!;
+    sqlite.prepare("UPDATE driver_app_sessions SET expires_at = ? WHERE token_hash = (SELECT token_hash FROM driver_app_sessions ORDER BY created_at DESC, rowid DESC LIMIT 1)").run(new Date(Date.now() - 1000).toISOString());
+    assert.equal(await readDriverPortalSession(store, expired.sessionToken, opts()), null, "already expired");
+    // The owner endpoint runs on the real clock (this test's own clock is in 2027), so count by the real clock.
+    const realNow = new Date().toISOString();
+    const olderKv = (await exchangeDriverPortalLink(store, link))!; // a session from before this update (KV only)
+    const live = sqlite
+      .prepare("SELECT COUNT(*) AS n FROM driver_app_sessions WHERE profile_key = 'test-driver' AND revoked_at IS NULL AND expires_at > ? AND absolute_expires_at > ?")
+      .get(realNow, realNow) as { n: number };
     const ok = await call({ "X-Owner-Key": "owner-test-key" }, { profileKey: "Test-Driver" });
     assert.equal(ok.status, 200);
     const okBody = (await ok.json()) as { revoked: number; displayName: string };
     assert.ok(okBody.revoked >= 2);
+    assert.equal(okBody.revoked, live.n, "the count is exactly the live sessions since this update");
+    assert.ok(await readDriverPortalSession(store, olderKv.sessionToken, opts()), "older KV session can't be reached this way (stated in the UI)");
+    const again = await call({ "X-Owner-Key": "owner-test-key" }, { profileKey: "test-driver" });
+    assert.equal(((await again.json()) as { revoked: number }).revoked, 0, "retry is safe: nothing left to end, counts 0");
+    assert.ok(await exchangeDriverPortalLink(store, link, opts()), "the My Jobs link still works afterwards (stated in the UI)");
     assert.equal(okBody.displayName, "Test Driver");
     assert.equal(JSON.stringify(await getDriverVehicleProfile(store, "test-driver")), profileBefore, "profile untouched");
     for (const [k, v] of kvBefore) assert.equal(kv.get(k), v, `KV record ${k.split(":")[0]} untouched (jobs, links, profiles)`);
@@ -355,6 +370,10 @@ async function main() {
     const ownerScreen = readFileSync("src/components/owner-mobile/OwnerDriversScreen.tsx", "utf8");
     assert.match(ownerScreen, /function MyJobsPhones/);
     assert.match(ownerScreen, /data-revoke-confirm/, "explicit confirm step");
+    assert.match(ownerScreen, /sending a new link does not stop the old one/, "says a new link doesn't revoke the old one");
+    assert.match(ownerScreen, /before this update can't be counted or signed out here/);
+    assert.doesNotMatch(ownerScreen, /Nothing was changed|every phone signed|30 Dec 2026/i, "no overstated or hard-coded claims");
+    assert.match(readFileSync("src/lib/tracking-api.ts", "utf8"), /kind: "unconfirmed"/, "ambiguous answers are reported as unconfirmed");
     for (const driverFile of ["src/app/driver/DriverPageClient.tsx", "src/app/driver-portal/DriverPortalClient.tsx"]) {
       const src = readFileSync(driverFile, "utf8");
       assert.doesNotMatch(src, /revokeDriverAppSessions|revoke-profile|OwnerDriversScreen/, `${driverFile} has no owner revoke control`);

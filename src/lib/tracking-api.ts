@@ -1048,18 +1048,33 @@ export async function fetchDriverVehicleProfiles(
  * Owner only: signs out every phone that is signed in to My Jobs (the Driver App) for one saved
  * driver profile, remembered or not. Only sessions end: jobs, profile and role are untouched.
  */
-export async function revokeDriverAppSessions(
-  ownerKey: string,
-  profileKey: string,
-): Promise<{ revoked: number; displayName: string }> {
-  const response = await fetch(`${WORKER_BASE}/driver/portal/revoke-profile`, {
-    method: "POST",
-    headers: { Accept: "application/json", "Content-Type": "application/json", "X-Owner-Key": ownerKey.trim() },
-    body: JSON.stringify({ profileKey }),
-    cache: "no-store",
-  });
-  const payload = await parseJsonResponse<{ ok: true; revoked: number; displayName: string }>(response);
-  return { revoked: payload.revoked, displayName: payload.displayName };
+export type RevokeDriverAppSessionsResult =
+  | { kind: "done"; revoked: number; displayName: string }
+  /** The server refused before changing anything (not signed in as owner, unknown driver, bad request). */
+  | { kind: "refused"; message: string }
+  /** No clear answer (network error, server error, unreadable reply): phones may or may not be signed out. */
+  | { kind: "unconfirmed" };
+
+export async function revokeDriverAppSessions(ownerKey: string, profileKey: string): Promise<RevokeDriverAppSessionsResult> {
+  let response: Response;
+  try {
+    response = await fetch(`${WORKER_BASE}/driver/portal/revoke-profile`, {
+      method: "POST",
+      headers: { Accept: "application/json", "Content-Type": "application/json", "X-Owner-Key": ownerKey.trim() },
+      body: JSON.stringify({ profileKey }),
+      cache: "no-store",
+    });
+  } catch {
+    return { kind: "unconfirmed" };
+  }
+  const payload = (await response.json().catch(() => null)) as { ok?: boolean; revoked?: unknown; displayName?: unknown; error?: unknown } | null;
+  if (response.ok && payload?.ok === true && typeof payload.revoked === "number") {
+    return { kind: "done", revoked: payload.revoked, displayName: typeof payload.displayName === "string" ? payload.displayName : "" };
+  }
+  if ([400, 401, 403, 404].includes(response.status)) {
+    return { kind: "refused", message: typeof payload?.error === "string" ? payload.error : "The server refused this request." };
+  }
+  return { kind: "unconfirmed" };
 }
 
 export async function fetchDriverVehicle(

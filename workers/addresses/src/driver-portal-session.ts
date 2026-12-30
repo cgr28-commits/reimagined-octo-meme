@@ -364,8 +364,10 @@ export async function resolveAuthorizedSession(
 /**
  * Owner control: ends every My Jobs session stored for one Driver App profile (a lost phone, or a
  * driver who has left). Driver App profiles have no disabled / removed state of their own, so this
- * is the way to stop a remembered phone early. Sessions from before 30 Dec 2026 live only in KV
- * under the token and can't be listed by profile: they still end at their own 30-day deadline.
+ * is the way to stop a remembered phone early. Only live sessions made since this update are ended and
+ * counted. Sessions from before this update live only in KV under the token and can't be listed by
+ * profile: they still end at their own 30-day deadline. This does NOT cancel the driver's My Jobs link
+ * (reusable until it expires): links aren't stored by profile, so that needs a separate change.
  */
 export async function revokeDriverAppSessionsForProfile(
   db: SessionDb,
@@ -374,9 +376,13 @@ export async function revokeDriverAppSessionsForProfile(
 ): Promise<{ revoked: number }> {
   const key = profileKey.trim().toLowerCase();
   if (!key) return { revoked: 0 };
+  // Only sessions that are still live are ended and counted: expired ones already can't be used.
+  const at = now.toISOString();
   const result = await db
-    .prepare("UPDATE driver_app_sessions SET revoked_at = ? WHERE profile_key = ? AND revoked_at IS NULL")
-    .bind(now.toISOString(), key)
+    .prepare(
+      "UPDATE driver_app_sessions SET revoked_at = ? WHERE profile_key = ? AND revoked_at IS NULL AND expires_at > ? AND absolute_expires_at > ?",
+    )
+    .bind(at, key, at, at)
     .run();
   return { revoked: changedRows(result) ?? 0 };
 }
