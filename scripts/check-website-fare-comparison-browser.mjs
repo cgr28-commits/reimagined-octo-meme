@@ -77,7 +77,7 @@ function look() {
   const card = document.querySelector('[data-vehicle-selected-footer]')?.contains(box)
     ? box.closest('[data-vehicle-selected-footer]').previousElementSibling?.getBoundingClientRect().bottom ?? null
     : document.querySelector('[data-quote-result-price]')?.getBoundingClientRect().bottom ?? null;
-  return { count: boxes.length, faults, amounts: text('amount'), approx: text('approx'), labels: text('label'), basis: text('basis')[0], notes: text('note'), top: outer.top, card, sideBySide: amounts.length === 2 && Math.abs(amounts[0].getBoundingClientRect().top - amounts[1].getBoundingClientRect().top) < 30, buttons: box.querySelectorAll('button, a').length };
+  return { count: boxes.length, faults, amounts: text('amount'), euro: text('euro'), labels: text('label'), basis: text('basis')[0], notes: text('note'), top: outer.top, card, sideBySide: amounts.length === 2 && Math.abs(amounts[0].getBoundingClientRect().top - amounts[1].getBoundingClientRect().top) < 30, buttons: box.querySelectorAll('button, a').length };
 }
 
 async function open(browser, env, { width, url = '/', date, time = '12:00', back = null, scale = 1, endsIn = null }) {
@@ -190,8 +190,8 @@ try {
       await shot(both.page, `irish-and-ni-${width}${large}`);
       sound(seen, await both.price(), at);
       assert.deepEqual(seen.labels.slice(1), ['Illustrative NI metered fare', 'Illustrative Irish metered fare']);
-      assert.match(seen.amounts[2], /^€\d+–€\d+$/);
-      assert.match(seen.approx[0], /^about £\d+–£\d+$/);
+      assert.match(seen.amounts[2], /^£\d+–£\d+$/);
+      assert.match(seen.euro[0], /^€\d+–€\d+$/);
       assert.equal(seen.basis, 'NI meter: New Year’s Day tariff · 0–30 min waiting');
       assert.equal(seen.notes.filter((note) => /not a cross-border fare/.test(note)).length, 2);
       await both.done();

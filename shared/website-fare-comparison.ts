@@ -21,12 +21,12 @@ export type WebsiteFareComparison = {
   /** What the figure is not, and what it leaves out. */
   notes: string[];
   points: string[];
-  /** The Irish figure in pounds, "about £288–£323". */
-  approx?: string;
+  /** The Irish figure in euro, "€345–€368", under its pounds. */
+  euro?: string;
   /** The Irish illustration beside the Northern Ireland one (#1427). On its own it is the main figure. */
   also?: WebsiteFareFigure;
 };
-export type WebsiteFareFigure = { label: string; range: string; basis: string; notes: string[]; approx?: string };
+export type WebsiteFareFigure = { label: string; range: string; basis: string; notes: string[]; euro?: string };
 
 const text = (value: unknown, max: number): value is string => typeof value === "string" && value.trim() !== "" && value.length <= max;
 const texts = (value: unknown, max: number): value is string[] =>
@@ -39,13 +39,13 @@ const EURO = /^€[\d,]+(?:–€[\d,]+)?$/;
 
 /** One figure read back. Neither illustration is ever shown without saying that it is not a real cross-border fare. */
 function parseFigure(raw: Record<string, unknown>): WebsiteFareFigure | null {
-  const { label, range, basis, notes, approx } = raw;
+  const { label, range, basis, notes, euro } = raw;
   if (!text(label, 60) || !text(range, 24) || !text(basis, 160) || !texts(notes, 120)) return null;
   const irish = IRISH_LABEL.test(label);
-  if (!(irish ? EURO.test(range) : NI_LABEL.test(label) && POUNDS.test(range))) return null;
-  if (approx !== undefined && !(irish && text(approx, 32) && /^about /.test(approx) && POUNDS.test(approx.slice(6)))) return null;
+  // The Irish figure is pounds with its euro, or euro alone when there was no exchange rate. Never pounds without the euro.
+  if (irish ? !(euro === undefined ? EURO.test(range) : POUNDS.test(range) && text(euro, 24) && EURO.test(euro)) : !(NI_LABEL.test(label) && POUNDS.test(range) && euro === undefined)) return null;
   if (label.startsWith("Illustrative") && !notes.some((note) => /not a cross-border fare/.test(note))) return null;
-  return { label, range, basis, notes, ...(approx !== undefined ? { approx: approx as string } : {}) };
+  return { label, range, basis, notes, ...(euro !== undefined ? { euro: euro as string } : {}) };
 }
 
 /** The server's reply read back. Anything missing, too long or oddly shaped is no comparison at all. */

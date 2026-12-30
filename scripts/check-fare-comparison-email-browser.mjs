@@ -18,11 +18,11 @@ const SHOTS = process.env.SHOTS || 'test-results/email-readability/fare-comparis
 fs.mkdirSync(SHOTS, { recursive: true });
 const dublin = { label: 'Illustrative NI metered fare', range: '£360–£377', basis: 'New Year’s Day tariff · 0–30 min waiting', notes: ['NI tariff illustration only, not a cross-border fare.', 'Excludes tolls and airport charges.'] };
 const box = (more = {}) => ({ title: 'Fixed fare vs metered fare', fixedFareLabel: '£283', comparison: dublin, details: [], points: ['24/7 service · guaranteed collection once confirmed', 'Driver’s contact details normally 24 hours before pickup', 'No extra charge for traffic'], ...more });
-const irish = { label: 'Illustrative Irish metered fare', range: '€345–€368', approx: 'about £287–£307', basis: 'Premium rate · 0–30 min waiting', notes: ['Irish rates, whole route: illustration, not a cross-border fare.', 'Excludes booking and passenger fees, tolls and airport charges.', 'Pounds at ECB rate, 30 Dec.'] };
+const irish = { label: 'Illustrative Irish metered fare', range: '£287–£307', euro: '€345–€368', basis: 'Premium rate · 0–30 min waiting', notes: ['Irish rates, whole route: illustration, not a cross-border fare.', 'Excludes booking and passenger fees, tolls and airport charges.', 'Pounds at ECB rate, 30 Dec.'] };
 const cases = {
   'irish-only': box({ comparison: irish }),
   'irish-and-ni': box({ comparison: { ...dublin, also: irish } }),
-  'irish-return': box({ fixedFareLabel: '£1,234.50', comparison: { ...dublin, label: `${dublin.label}, both journeys`, range: '£1,204–£1,268', also: { ...irish, label: `${irish.label}, both journeys`, range: '€1,204–€1,268', approx: 'about £1,005–£1,058', basis: 'Standard to Premium rate out, Special rate back · 0–30 min waiting each way' } } }),
+  'irish-return': box({ fixedFareLabel: '£1,234.50', comparison: { ...dublin, label: `${dublin.label}, both journeys`, range: '£1,204–£1,268', also: { ...irish, label: `${irish.label}, both journeys`, range: '£1,005–£1,058', euro: '€1,204–€1,268', basis: 'Standard to Premium rate out, Special rate back · 0–30 min waiting each way' } } }),
   'one-way': box(),
   return: box({ fixedFareLabel: '£513', comparison: { ...dublin, label: `${dublin.label}, both journeys`, range: '£590–£615', basis: 'Rate 1 out and Rate 4 back · 0–30 min waiting each way' }, details: ['Outbound £243.13; return £269.87.'] }),
   'long-amounts': box({ fixedFareLabel: '£1,234.50', comparison: { ...dublin, range: '£1,204–£1,268' } }),
@@ -52,7 +52,7 @@ function look({ title, scale }) {
     const [a, b] = [luminance(cs.color), luminance(getComputedStyle(back).backgroundColor)].sort((x, y) => y - x);
     if ((a + 0.05) / (b + 0.05) < 4.5) faults.push(`hard to read: ${words}`);
     for (const word of window.__lines.words(el)) if (/[£€]/.test(word.text) && word.broken) faults.push(`split: ${word.text}`);
-    if (/^[£€]/.test(words) && cs.whiteSpace === 'nowrap') { const t = el.closest('td').getBoundingClientRect(); tiles.push({ left: t.left, right: t.right, top: t.top, bottom: t.bottom }); }
+    if (/^[£€]/.test(words) && cs.whiteSpace === 'nowrap' && cs.fontWeight === '800') { const t = el.closest('td').getBoundingClientRect(); tiles.push({ left: t.left, right: t.right, top: t.top, bottom: t.bottom }); }
   }
   if (tiles.length === 2) {
     const beside = Math.abs(tiles[0].top - tiles[1].top) < 2;

@@ -31,7 +31,7 @@ export function WebsiteFareComparisonPanel({ comparison, fixedFareLabel }: { com
           <div key={figure.label} data-fc="tile">
             <p data-fc="label">{figure.label}</p>
             <p data-fc="amount">{figure.range}</p>
-            {figure.approx ? <p data-fc="approx">{figure.approx}</p> : null}
+            {figure.euro ? <p data-fc="euro">{figure.euro}</p> : null}
           </div>
         ))}
       </div>

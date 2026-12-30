@@ -229,8 +229,8 @@ async function main() {
       assert.match(also!.label, /^Illustrative Irish metered fare$/);
       assert.deepEqual(card("off", "show"), also, `${name}: the Irish one stands alone`);
       assert.equal(card("off", "off"), null);
-      assert.match(also!.range, /^€\d+–€\d+$/);
-      assert.match(also!.approx!, /^about £\d+–£\d+$/);
+      assert.match(also!.range, /^£\d+–£\d+$/);
+      assert.match(also!.euro!, /^€\d+–€\d+$/);
       assert.match(also!.notes.join(" "), /Irish rates, whole route: illustration, not a cross-border fare\. Excludes booking and passenger fees, tolls and airport charges\. Pounds at ECB rate, \d+ \w+\./);
       assert.doesNotMatch(JSON.stringify(both), /cheaper|sav(?:e|ing)|competitor/i);
       const dear = { ...r, quotedAmount: 900, quotedAmountLabel: "£900" };
@@ -267,16 +267,16 @@ async function main() {
     const both = buildPriceObjectionText(say("show", "show"));
     const ni = buildPriceObjectionText(say("show", "off"));
     assert.ok(both.length <= FARE_EXPLANATION_WHATSAPP_MAX, `${both.length} characters`);
-    assert.match(both, /Illustrative Irish metered fare:\n\*€\d+–€\d+\* \(about £\d+–£\d+\)\n/);
+    assert.match(both, /Illustrative Irish metered fare:\n\*£\d+–£\d+\* \(€\d+–€\d+\)\n/);
     const [niStart, niEnd] = ni.split(" NI tariff illustration only".trim());
     assert.ok(both.startsWith(niStart!), "the Northern Ireland figure and all before it are as they are now");
     assert.ok(both.endsWith(niEnd!.replace(/^[^\n]*/, "")), "and all after the limits");
     assert.match(both, /not a cross-border fare\. Excludes tolls and airport charges, and Irish booking and passenger fees\. Pounds at ECB rate, \d+ \w+\./);
     assert.match(buildPriceObjectionText(say("off", "show", null)), /\*€\d+–€\d+\*\n/, "euro only without a rate");
-    assert.doesNotMatch(buildPriceObjectionText(say("off", "show", null)), /about £|ECB/);
+    assert.doesNotMatch(buildPriceObjectionText(say("off", "show", null)), /ECB|\(€/);
 
     const spoken = buildFestiveQuotationSpoken(say("off", "show"));
-    assert.match(spoken, /^As an example only, Republic of Ireland meter rates over the whole route would be around \d+ to \d+ euro, roughly \d+ to \d+ pounds, at the standard rate, with up to 30 minutes' waiting, before booking and passenger fees, tolls and airport charges\. That isn't an actual cross-border fare\. Once your booking is confirmed/);
+    assert.match(spoken, /^As an example only, Republic of Ireland meter rates over the whole route would be around \d+ to \d+ pounds, that's \d+ to \d+ euro, at the standard rate, with up to 30 minutes' waiting, before booking and passenger fees, tolls and airport charges\. That isn't an actual cross-border fare\. Once your booking is confirmed/);
     assert.doesNotMatch(spoken, /[€£–]|\bNI\b/);
     assert.equal(buildPriceObjectionSpoken(say("show", "off")), buildPriceObjectionSpoken({ ...say("show", "show"), irish: null }));
 
@@ -287,7 +287,7 @@ async function main() {
       assert.ok(mail.html.replace(/<[^>]+>/g, "").replace(/&#39;/g, "'").includes(part), part);
     }
     assert.ok(mail.html.replace(/<[^>]+>/g, "").includes(`NI meter: ${box.comparison!.basis}`));
-    assert.ok(mail.html.includes(box.comparison!.also!.approx!));
+    assert.ok(mail.html.includes(box.comparison!.also!.euro!));
     assert.equal((mail.html.match(/Book now/g) ?? []).length, 0, "no button of its own");
 
     // The picture: the Irish figure alone, whole; with both, the picture he has today and the caption gives both.
@@ -296,7 +296,7 @@ async function main() {
     const drawn = layoutQuoteCard({ ...facts, comparison: alone });
     assert.equal(drawn.tiles?.length, 2, "drawn, not left to the caption");
     const words = drawn.texts.map((t) => t.text).join("\n");
-    for (const part of [alone.label, alone.range, alone.approx!.replace(/^a/, "A"), "not a cross-border fare", "Excludes booking and passenger fees, tolls and airport charges"]) assert.ok(words.includes(part), part);
+    for (const part of [alone.label, alone.range, alone.euro!, "not a cross-border fare", "Excludes booking and passenger fees, tolls and airport charges"]) assert.ok(words.includes(part), part);
     assert.deepEqual(layoutQuoteCard({ ...facts, comparison: buildFareComparisonCard(say("show", "show")) }), layoutQuoteCard({ ...facts, comparison: buildFareComparisonCard(say("show", "off")) }));
     assert.equal(fareComparisonLines(alone, (t) => t).length, 4);
   });
@@ -356,12 +356,13 @@ async function main() {
     assert.match(alone.label, /Irish/);
     assert.equal(alone.also, undefined);
     assert.equal((await site({ website: "on", dublin: "off", irish: "omit" }, null)).comparison, undefined);
-    assert.equal((await site({ website: "on", dublin: "off", irish: "show" }, null)).comparison!.approx, undefined);
+    assert.equal((await site({ website: "on", dublin: "off", irish: "show" }, null)).comparison!.euro, undefined);
+    assert.match((await site({ website: "on", dublin: "off", irish: "show" }, null)).comparison!.range, /^€/, "euro only without a rate");
 
     for (const good of [both.comparison!, alone, today.comparison!]) assert.deepEqual(parseWebsiteFareComparison(JSON.parse(JSON.stringify(good))), good);
     const bad: unknown[] = [
-      { ...alone, notes: ["Excludes tolls."] }, { ...alone, range: "£350–£374" }, { ...alone, approx: "£292" }, { ...alone, approx: "about €292" },
-      { ...today.comparison!, approx: "about £3" }, { ...today.comparison!, range: "€300" }, { ...both.comparison!, also: today.comparison! }, { ...both.comparison!, also: null }, { ...alone, also },
+      { ...alone, notes: ["Excludes tolls."] }, { ...alone, range: "€350–€374" }, { ...alone, euro: undefined }, { ...alone, euro: "£292" }, { ...alone, euro: "about €292" },
+      { ...today.comparison!, euro: "€3" }, { ...today.comparison!, range: "€300" }, { ...both.comparison!, also: today.comparison! }, { ...both.comparison!, also: null }, { ...alone, also },
       { ...both.comparison!, also: { ...also!, notes: ["Excludes tolls."] } },
     ];
     for (const one of bad) assert.equal(parseWebsiteFareComparison(one), null, JSON.stringify(one).slice(0, 160));

@@ -388,8 +388,9 @@ function buildIrishComparisonCard(irish: IrishMeterIllustration): FareComparison
   const both = irish.rates.length > 1;
   return {
     label: `Illustrative Irish metered fare${both ? ", both journeys" : ""}`,
-    range: span("€", irish.lowEuro, irish.highEuro),
-    ...(irish.pounds ? { approx: `about ${span("£", irish.pounds.low, irish.pounds.high)}` } : {}),
+    // Pounds first and the euro small (owner, 30 Dec 2026, 22:47). Without an exchange rate only the euro is known.
+    range: irish.pounds ? span("£", irish.pounds.low, irish.pounds.high) : span("€", irish.lowEuro, irish.highEuro),
+    ...(irish.pounds ? { euro: span("€", irish.lowEuro, irish.highEuro) } : {}),
     basis: `${irishRateWords(irish.rates)} · 0–${irish.waitingMinutes} min waiting${both ? " each way" : ""}`,
     notes: [
       "Irish rates, whole route: illustration, not a cross-border fare.",
@@ -454,9 +455,10 @@ function irishSpoken(irish: IrishMeterIllustration | null): string {
   if (!irish) return "";
   const range = (low: number, high: number) => (low === high ? `${low}` : `${low} to ${high}`);
   const both = irish.rates.length > 1;
-  const pounds = irish.pounds ? `, roughly ${range(irish.pounds.low, irish.pounds.high)} pounds` : "";
+  const euro = `${range(irish.lowEuro, irish.highEuro)} euro`;
+  const amount = irish.pounds ? `${range(irish.pounds.low, irish.pounds.high)} pounds${both ? " for both journeys" : ""}, that's ${euro}` : `${euro}${both ? " for both journeys" : ""}`;
   return (
-    `As an example only, Republic of Ireland meter rates over the whole route would be around ${range(irish.lowEuro, irish.highEuro)} euro${both ? " for both journeys" : ""}${pounds}, ` +
+    `As an example only, Republic of Ireland meter rates over the whole route would be around ${amount}, ` +
     `at the ${irishRateWords(irish.rates).toLowerCase()}, with up to ${irish.waitingMinutes} minutes' waiting${both ? " each way" : ""}, before booking and passenger fees, tolls and airport charges. That isn't an actual cross-border fare.`
   );
 }

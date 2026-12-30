@@ -13,13 +13,13 @@ export type FareComparisonCard = {
   basis: string;
   /** What the figure is not, and what it leaves out. Always shown with the figure. */
   notes: string[];
-  /** The Irish figure in pounds, "about £288–£323". Only on that figure, and only with a usable exchange rate. */
-  approx?: string;
+  /** The Irish figure in euro, "€345–€368", shown small under its pounds. Only on that figure, and only with a usable exchange rate. */
+  euro?: string;
   /** The Irish illustration, when both are shown (#1427). It never has a further one of its own. */
   also?: FareComparisonCard;
 };
 
-/** Starts the line that dates the exchange rate behind `approx`. */
+/** Starts the line that dates the exchange rate behind its pounds. */
 export const IRISH_POUNDS_NOTE = "Pounds at ECB rate,";
 
 /** Every figure to show, in order: the Northern Ireland one, then the Irish one. */
@@ -53,7 +53,7 @@ export type QuoteCardFareComparison = {
   expiresAt?: string | null;
 };
 
-const figureLines = (card: FareComparisonCard, bold: (text: string) => string) => [`${card.label}:`, `${bold(card.range)}${card.approx ? ` (${card.approx})` : ""}`, card.basis];
+const figureLines = (card: FareComparisonCard, bold: (text: string) => string) => [`${card.label}:`, `${bold(card.range)}${card.euro ? ` (${card.euro})` : ""}`, card.basis];
 
 /** The limits of both illustrations, said once under the two of them. */
 export const BOTH_ILLUSTRATIONS_NOTE =

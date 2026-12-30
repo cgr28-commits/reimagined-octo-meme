@@ -5,7 +5,7 @@ Owner request, 30 Dec 2026. **Draft. Off by default. Nothing is merged, deployed
 ## What it is
 
 The Republic of Ireland's maximum taxi meter rates applied to the passenger's whole Belfast and Dublin route, shown
-beside our fixed fare in euro with the approximate pounds. It is an illustration: not a legal tariff for a journey across the
+beside our fixed fare in pounds, with the euro small underneath (owner, 30 Dec 2026). It is an illustration: not a legal tariff for a journey across the
 border (the Order covers journeys "in the State"), not another firm's quotation, and not a statement about licensing.
 
 It appears only where the existing comparison may: the same channels, switches, dates and eligibility, and the same
