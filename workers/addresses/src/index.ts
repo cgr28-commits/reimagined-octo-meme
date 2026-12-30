@@ -709,6 +709,7 @@ import {
   isPublicPricingConfigPath,
   loadOwnerPricingOrDefault,
 } from "./owner-pricing-handlers";
+import { handleStartingFares, isStartingFaresPath } from "./starting-fares";
 import {
   handleOwnerProfitabilityTestRequest,
   isOwnerProfitabilityTestPath,
@@ -6673,6 +6674,8 @@ export default {
       });
       return json(result, 200, origin);
     }
+
+    if (isStartingFaresPath(url.pathname)) return handleStartingFares(request, env, origin);
 
     if (isPublicPricingConfigPath(url.pathname)) {
       if (request.method === "OPTIONS") {

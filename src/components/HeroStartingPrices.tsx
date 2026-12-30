@@ -1,0 +1,143 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { fetchStartingFares } from "@/lib/starting-fares-api";
+import type { StartingFareAirport, StartingFares } from "../../shared/starting-fares";
+import styles from "./HeroStartingPrices.module.css";
+
+/**
+ * Starting prices over the home page photograph (owner, 30 Dec 2026).
+ *
+ * The photograph shows three airports side by side. Each third is a card: the photograph, the price to that
+ * airport, the price home, and round again. The photograph itself is not touched: this lies over it, takes no
+ * room of its own, and draws nothing until the Worker has sent prices. Every price comes from the Worker
+ * (/pricing/starting-fares); none is written here, and a missing one is left out of its card's round.
+ *
+ * Left to right as in the picture (THREE_AIRPORTS_HERO in src/lib/homepage-desktop-hero.ts). If the home page
+ * changes picture, change this order with it.
+ */
+const CARDS: ReadonlyArray<{ code: StartingFareAirport; from: string; name: string; short: string; spoken: string }> = [
+  { code: "BFS", from: "City centre", name: "Belfast International", short: "Belfast Int’l", spoken: "Belfast International Airport" },
+  { code: "DUB", from: "Belfast", name: "Dublin Airport", short: "Dublin Airport", spoken: "Dublin Airport" },
+  { code: "BHD", from: "City centre", name: "Belfast City Airport", short: "City Airport", spoken: "Belfast City Airport" },
+];
+
+/** Each view is still for four seconds, after a 600ms change (the stylesheet's --change). */
+const HOLD_MS = 4000;
+const CHANGE_MS = 600;
+const STEP_MS = HOLD_MS + CHANGE_MS;
+
+function PriceCard({ card, toGbp, fromGbp, index, running }: { card: (typeof CARDS)[number]; toGbp: number | null; fromGbp: number | null; index: number; running: boolean }) {
+  // 0 is the photograph. A price that could not be worked out has no view.
+  const views = [
+    ...(toGbp == null ? [] : [{ key: "to", gbp: toGbp, home: false }]),
+    ...(fromGbp == null ? [] : [{ key: "from", gbp: fromGbp, home: true }]),
+  ];
+  const count = views.length + 1;
+  const [view, setView] = useState(0);
+
+  useEffect(() => {
+    if (!running || count < 2) return;
+    const next = () => setView((now) => (now + 1) % count);
+    let every = 0;
+    // Each card starts a third of a step after the one before, so no two change together.
+    const first = window.setTimeout(() => {
+      next();
+      every = window.setInterval(next, STEP_MS);
+    }, HOLD_MS + (index * STEP_MS) / CARDS.length);
+    return () => {
+      window.clearTimeout(first);
+      window.clearInterval(every);
+    };
+  }, [running, count, index]);
+
+  const airport = (
+    <span className={styles.place}>
+      <span className={styles.full}>{card.name}</span>
+      <span className={styles.short}>{card.short}</span>
+    </span>
+  );
+  const town = <span className={styles.place}>{card.from}</span>;
+  return (
+    <div className={styles.card} data-price-card={card.code} data-view={view === 0 ? "photo" : views[view - 1]?.key}>
+      {views.map((v, i) => (
+        <div key={v.key} className={styles.price} data-shown={view === i + 1 ? "" : undefined}>
+          <span className={styles.route}>
+            {v.home ? airport : town} <span className={styles.arrow}>→</span> {v.home ? town : airport}
+          </span>
+          <span className={styles.from}>From</span>
+          <span className={styles.amount}>£{v.gbp}</span>
+          <span className={styles.note}>whole car<span className={styles.oneWay}>, one way</span></span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export default function HeroStartingPrices() {
+  const [fares, setFares] = useState<StartingFares | null>(null);
+  const [playing, setPlaying] = useState(true);
+  const [inView, setInView] = useState(true);
+  const strip = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    // Asked to keep movement down: stays on the photograph until Play is pressed.
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) setPlaying(false);
+    const stop = new AbortController();
+    const limit = window.setTimeout(() => stop.abort(), 12_000);
+    void fetchStartingFares(stop.signal).then((found) => {
+      window.clearTimeout(limit);
+      if (!stop.signal.aborted) setFares(found);
+    });
+    return () => {
+      window.clearTimeout(limit);
+      stop.abort();
+    };
+  }, []);
+
+  const priced = fares ? CARDS.filter((c) => fares[c.code].toAirportGbp != null || fares[c.code].fromAirportGbp != null) : [];
+  const shown = priced.length > 0;
+
+  // Nothing moves while the photograph is off the screen or the tab is in the background.
+  useEffect(() => {
+    if (!shown || !strip.current) return;
+    let near = true;
+    const settle = () => setInView(near && !document.hidden);
+    const watcher = new IntersectionObserver(([entry]) => {
+      near = entry.isIntersecting;
+      settle();
+    });
+    watcher.observe(strip.current);
+    document.addEventListener("visibilitychange", settle);
+    return () => {
+      watcher.disconnect();
+      document.removeEventListener("visibilitychange", settle);
+    };
+  }, [shown]);
+
+  if (!fares || !shown) return null;
+  return (
+    <div ref={strip} className={styles.strip} role="group" aria-label="Starting prices" data-starting-prices="" data-nosnippet="">
+      <ul className="sr-only">
+        {priced.flatMap((c) => {
+          const place = c.code === "DUB" ? "Belfast" : "Belfast city centre";
+          const { toAirportGbp, fromAirportGbp } = fares[c.code];
+          return [
+            toAirportGbp == null ? null : <li key={`${c.code}-to`}>{`${place} to ${c.spoken}, from £${toAirportGbp} one way for the whole car`}</li>,
+            fromAirportGbp == null ? null : <li key={`${c.code}-from`}>{`${c.spoken} to ${place}, from £${fromAirportGbp} one way for the whole car`}</li>,
+          ];
+        })}
+      </ul>
+      <div className={styles.cards} aria-hidden="true">
+        {CARDS.map((card, index) => (
+          <PriceCard key={card.code} card={card} index={index} toGbp={fares[card.code].toAirportGbp} fromGbp={fares[card.code].fromAirportGbp} running={playing && inView} />
+        ))}
+      </div>
+      <button type="button" className={styles.toggle} onClick={() => setPlaying((now) => !now)} aria-label={playing ? "Pause the changing prices" : "Play the changing prices"}>
+        <svg viewBox="0 0 12 12" width="9" height="9" fill="currentColor" aria-hidden="true">
+          {playing ? <path d="M2.5 1.5h2.4v9H2.5zM7.1 1.5h2.4v9H7.1z" /> : <path d="M3 1.2 10.4 6 3 10.8z" />}
+        </svg>
+      </button>
+    </div>
+  );
+}
