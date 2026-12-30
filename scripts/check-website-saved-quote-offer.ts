@@ -25,6 +25,7 @@ import worker from "../workers/addresses/src/index";
 import { getPaidBookingRecord } from "../workers/addresses/src/paid-booking-store";
 import { getPendingCheckout } from "../workers/addresses/src/pending-checkout-store";
 import { claimPromotionalOffer, holdPromotionalOffer, runPromotionalOfferRetention } from "../workers/addresses/src/promotional-offer-store";
+import { promoEmailHash } from "../workers/addresses/src/promo-store";
 import { getOwnerPricingSettings, saveOwnerPricingSettings } from "../workers/addresses/src/owner-pricing-store";
 import { getQuickQuote } from "../workers/addresses/src/quick-quote-store";
 import { resumeLink } from "../workers/addresses/src/unfinished-payment";
@@ -636,12 +637,45 @@ async function main() {
     assert.equal(whatsAppTemplateDefinitions().some((d) => d.name === "mat_quote_offer"), false, "never submitted with the others");
   });
 
-  await check("without the key that keeps details unreadable there is no offer at all", async () => {
-    const bare = await offerEnv({}, { secret: "" }), t = trip();
-    assert.equal(await offered(bare, t), undefined);
-    assert.equal((await save(bare, t, { email: mail(alex) }, { claimOffer: true, offerTotalPence: 100 })).body.code, "offer_unavailable");
-    assert.equal((await call(bare, "GET", "/owner/saved-quote-offer", undefined, { "X-Owner-Key": OWNER_KEY })).status, 503);
-    assert.equal(rows(bare).length, 0);
+  await check("the offer's own key: without it no offer is made or paid, and no other key stands in for it", async () => {
+    for (const secret of ["", "   ", "too-short"]) {
+      const bare = Object.assign(await offerEnv({}, { secret }), { PROMO_HASH_SECRET: "p".repeat(44) }), t = trip();
+      assert.equal(await offered(bare, t), undefined);
+      assert.equal((await save(bare, t, { email: mail(alex) }, { claimOffer: true, offerTotalPence: 100 })).body.code, "offer_unavailable");
+      const panel = await call(bare, "GET", "/owner/saved-quote-offer", undefined, { "X-Owner-Key": OWNER_KEY });
+      assert.equal(panel.status, 503);
+      assert.match(panel.body.error, /SAVED_QUOTE_OFFER_HASH_SECRET/);
+      assert.equal(rows(bare).length, 0);
+      assert.equal((await save(bare, t, { email: mail(casey) })).status, 200, "an ordinary saved quote never needs it");
+    }
+    // Taken away, or changed, after an offer was sent: that offer can't be paid, and the full price still can.
+    for (const [key, status] of [["", 503], ["another-key-another-key-another-key-0", 409]] as const) {
+      const e = await offerEnv() as OfferEnv & { SAVED_QUOTE_OFFER_HASH_SECRET: string }, t = trip();
+      const got = await claim(e, t, { email: mail(alex) });
+      e.SAVED_QUOTE_OFFER_HASH_SECRET = key;
+      checkouts.length = 0;
+      assert.equal((await pay(e, idOf(got.body.offer.bookingUrl), t, person(alex))).status, status);
+      assert.equal(checkouts.length, 0);
+      assert.equal((await pay(e, idOf(got.body.heldPrice.bookingUrl), t, person(alex))).status, 200);
+      assert.equal(Math.round(checkouts[0]!.amount * 100), got.body.offer.originalPence);
+    }
+  });
+
+  await check("changing the promo code or quote receipt key does nothing to an offer, and the offer's key does nothing to theirs", async () => {
+    const e = await offerEnv() as OfferEnv & Record<string, unknown>, t = trip();
+    const got = await claim(e, t, { email: mail(alex) });
+    e.PROMO_HASH_SECRET = "p".repeat(44);
+    e.QUOTE_RECEIPT_SECRET = "another-test-only-receipt-secret";
+    const again = await claim(e, { ...t, time: "17:00" }, { email: mail(alex) });
+    assert.equal(again.body.code, "offer_used", "still recognised");
+    checkouts.length = 0;
+    assert.equal((await pay(e, idOf(got.body.offer.bookingUrl), t, person(alex))).status, 200);
+    assert.equal(Math.round(checkouts[0]!.amount * 100), got.body.offer.totalPence);
+    // Only the offer's own file, and the list of settings, know its key; the promo code files are as they were.
+    const using = readdirSync("workers/addresses/src").filter((f) => f.endsWith(".ts") && readFileSync(`workers/addresses/src/${f}`, "utf8").includes("SAVED_QUOTE_OFFER_HASH_SECRET")).sort();
+    assert.deepEqual(using, ["index.ts", "promotional-offer.ts"]);
+    assert.equal(await promoEmailHash(alex.email), await promoEmailHash(alex.email, ""), "today's promo code hashing, with no key");
+    assert.doesNotMatch(readFileSync("workers/addresses/src/promotional-offer.ts", "utf8"), /PROMO_HASH_SECRET|QUOTE_RECEIPT_SECRET/);
   });
 
   await check("the database step: adds only its own tables, can be run twice, and its undo leaves the rest alone", () => {

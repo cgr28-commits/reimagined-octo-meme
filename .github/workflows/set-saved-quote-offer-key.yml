@@ -1,0 +1,45 @@
+name: Set saved-quote offer key
+
+# One-off, run by hand only, and only with Colin's approval: create SAVED_QUOTE_OFFER_HASH_SECRET (#1407, #1398) on the
+# production Worker if it is missing. Merging this file runs nothing. It never prints or replaces the value.
+on:
+  workflow_dispatch:
+
+jobs:
+  set-secret:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: workers/addresses/package-lock.json
+
+      - name: Create SAVED_QUOTE_OFFER_HASH_SECRET if missing
+        working-directory: workers/addresses
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error::Missing Cloudflare credentials"
+            exit 1
+          fi
+          npm ci
+          has_secret() {
+            printf '%s' "$1" | node -e 'let s="";process.stdin.on("data",d=>s+=d);process.stdin.on("end",()=>{const rows=JSON.parse(s); if(!Array.isArray(rows)) process.exit(2); process.exit(rows.some(r=>r&&r.name==="SAVED_QUOTE_OFFER_HASH_SECRET")?0:1)})'
+          }
+          list="$(npx wrangler secret list)"
+          if has_secret "$list"; then
+            echo "SAVED_QUOTE_OFFER_HASH_SECRET already present. Not replaced."
+            exit 0
+          fi
+          openssl rand -base64 32 | tr -d '\n' | npx wrangler secret put SAVED_QUOTE_OFFER_HASH_SECRET
+          after="$(npx wrangler secret list)"
+          if ! has_secret "$after"; then
+            echo "::error::SAVED_QUOTE_OFFER_HASH_SECRET was not created"
+            exit 1
+          fi
+          echo "SAVED_QUOTE_OFFER_HASH_SECRET created."
