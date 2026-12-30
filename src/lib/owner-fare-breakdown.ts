@@ -17,6 +17,7 @@
  * ask for it. Never render it on a customer surface.
  */
 
+import { normalizeCityCentreFare } from "../../shared/city-centre-fare";
 import { applyBfsMinimumFare } from "../../shared/bfs-minimum-fare";
 import { getAirportLegFixedCosts } from "../../shared/airport-fixed-costs";
 import { isExecutiveVehicle } from "../../shared/executive-vehicle";
@@ -220,7 +221,10 @@ export function buildOwnerFareBreakdown(input: {
       : afterDublin;
     const surchargeBase = roundGbp(afterMinimum + positioning);
     const legVehicleFare = roundGbp(surchargeBase + estateSupplement);
-    const schedule = legSchedule(input.schedule, leg === "return");
+    const schedule = {
+      ...legSchedule(input.schedule, leg === "return"),
+      ...(cityCentre ? { nightExtraGbp: normalizeCityCentreFare(input.pricing?.cityCentreFare).nightExtraGbp } : {}),
+    };
     const surcharge = applyTripPremium(
       surchargeBase,
       schedule,

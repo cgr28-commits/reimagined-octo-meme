@@ -2,6 +2,9 @@
  * Belfast city centre ↔ Belfast City Airport: one Saloon price the owner sets himself (owner, 30 Dec 2026:
  * "I want to bring Belfast city centre to Belfast city airport from £29"). OFF until he switches it on.
  *
+ * At night (his own Night hours) a set number of pounds is added instead of the night percentage (owner, same day: "Can you
+ * add £9 for night"), or the percentage due at that time when that comes to more. Surcharges never stack.
+ *
  * The price in the dashboard is the ordinary daytime price a customer pays one way, in either direction. It replaces
  * the mileage fare, the Belfast City Airport minimum and the drive-to-pickup charge, for these journeys only. While the
  * Terminal Access charge is always included, that charge is inside the price. The evening, night, weekend and
@@ -14,11 +17,12 @@
 import { haversineKm, type CorridorPoint } from "./corridor-fares";
 import { classifyUniversalVehicle } from "./universal-distance-pricing";
 
-export type CityCentreFareSettings = { enabled: boolean; saloonFareGbp: number };
+export type CityCentreFareSettings = { enabled: boolean; saloonFareGbp: number; nightExtraGbp: number };
 
-export const DEFAULT_CITY_CENTRE_FARE: CityCentreFareSettings = { enabled: false, saloonFareGbp: 29 };
+export const DEFAULT_CITY_CENTRE_FARE: CityCentreFareSettings = { enabled: false, saloonFareGbp: 29, nightExtraGbp: 9 };
 export const CITY_CENTRE_MIN_FARE_GBP = 15;
 export const CITY_CENTRE_MAX_FARE_GBP = 200;
+export const CITY_CENTRE_MAX_NIGHT_EXTRA_GBP = 100;
 
 /** Belfast City Hall, and a radius that takes in BT1, BT2, City Quays and Grand Central Station, but not Titanic Belfast or Queen’s University. */
 export const BELFAST_CITY_HALL: CorridorPoint = { lat: 54.5964, lng: -5.9301 };
@@ -27,23 +31,29 @@ export const CITY_CENTRE_RADIUS_KM = 1.3;
 const validFare = (fare: unknown): fare is number =>
   typeof fare === "number" && Number.isInteger(fare) && fare >= CITY_CENTRE_MIN_FARE_GBP && fare <= CITY_CENTRE_MAX_FARE_GBP;
 
+const validNightExtra = (extra: unknown): extra is number =>
+  typeof extra === "number" && Number.isInteger(extra) && extra >= 0 && extra <= CITY_CENTRE_MAX_NIGHT_EXTRA_GBP;
+
 /** A stored price that makes no sense switches the setting off: ordinary fares, never a guessed one. */
 export function normalizeCityCentreFare(raw: unknown): CityCentreFareSettings {
   if (!raw || typeof raw !== "object") return { ...DEFAULT_CITY_CENTRE_FARE };
-  const { enabled, saloonFareGbp } = raw as Record<string, unknown>;
-  if (!validFare(saloonFareGbp)) return { ...DEFAULT_CITY_CENTRE_FARE };
-  return { enabled: enabled === true, saloonFareGbp };
+  const { enabled, saloonFareGbp, nightExtraGbp = DEFAULT_CITY_CENTRE_FARE.nightExtraGbp } = raw as Record<string, unknown>;
+  if (!validFare(saloonFareGbp) || !validNightExtra(nightExtraGbp)) return { ...DEFAULT_CITY_CENTRE_FARE };
+  return { enabled: enabled === true, saloonFareGbp, nightExtraGbp };
 }
 
 /** Validation for the Owner Dashboard save. Returns error messages (empty = ok). */
 export function validateCityCentreFareInput(raw: unknown): string[] {
   if (raw == null) return [];
   if (typeof raw !== "object") return ["City centre price settings must be an object."];
-  const { enabled, saloonFareGbp } = raw as Record<string, unknown>;
+  const { enabled, saloonFareGbp, nightExtraGbp } = raw as Record<string, unknown>;
   const errors: string[] = [];
   if (enabled != null && typeof enabled !== "boolean") errors.push("City centre price must be on or off.");
   if (!validFare(saloonFareGbp)) {
     errors.push(`Belfast city centre ↔ Belfast City Airport price must be a whole number of pounds between £${CITY_CENTRE_MIN_FARE_GBP} and £${CITY_CENTRE_MAX_FARE_GBP}.`);
+  }
+  if (nightExtraGbp !== undefined && !validNightExtra(nightExtraGbp)) {
+    errors.push(`Belfast city centre ↔ Belfast City Airport night extra must be a whole number of pounds between £0 and £${CITY_CENTRE_MAX_NIGHT_EXTRA_GBP}.`);
   }
   return errors;
 }

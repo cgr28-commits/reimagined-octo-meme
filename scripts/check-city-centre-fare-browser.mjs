@@ -29,18 +29,21 @@ try {
     const card = page.locator("[data-city-centre-fare]");
     await card.waitFor({ timeout: 90_000 });
     const toggle = card.locator("#city-centre-fare-enabled");
-    const price = card.locator("input[inputmode='decimal']");
+    const price = card.getByLabel("Saloon price, one way (weekday daytime)");
+    const night = card.getByLabel("Extra at night");
     const save = page.getByRole("button", { name: "Save Changes", exact: true });
     await card.getByText("It includes the £4.00 Terminal Access charge").waitFor({ timeout: 30_000 }); // his own settings have loaded
     const isOn = async () => (await toggle.getAttribute("aria-checked")) ?? String(await toggle.isChecked());
     assert.equal(await isOn(), "false", "settings saved before this existed: off");
     assert.equal(Number(await price.inputValue()), 29);
+    assert.equal(Number(await night.inputValue()), 9);
     await toggle.click();
+    await page.addStyleTag({ content: "[data-pricing-save-bar],.fixed,.sticky{visibility:hidden}" }).then((tag) => card.screenshot({ path: `test-results/city-centre-fare/${width}.png` }).then(() => tag.evaluate((node) => node.remove())));
     await price.fill("5");
     assert.equal(await save.isDisabled(), true, "a price below the limit can't be saved");
     await price.fill("29");
+    await night.fill("8");
     await card.scrollIntoViewIfNeeded();
-    await card.screenshot({ path: `test-results/city-centre-fare/${width}.png` });
     await save.click();
     const dialog = page.getByRole("dialog", { name: "Confirm pricing changes" });
     assert.match(await dialog.innerText(), /Belfast city centre ↔ Belfast City Airport price/);
@@ -50,6 +53,7 @@ try {
     await card.waitFor({ timeout: 90_000 });
     await page.waitForFunction(() => document.querySelector("#city-centre-fare-enabled")?.getAttribute("aria-checked") === "true" || document.querySelector("#city-centre-fare-enabled")?.checked === true);
     assert.equal(Number(await price.inputValue()), 29);
+    assert.equal(Number(await night.inputValue()), 8);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     assert.equal(writes, 0);
     console.log(`OK  ${width}px: off at first, bad price refused, switched on, listed before saving, kept after reload`);

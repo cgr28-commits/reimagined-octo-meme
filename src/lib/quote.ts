@@ -1,3 +1,4 @@
+import { normalizeCityCentreFare, type CityCentrePricing } from "../../shared/city-centre-fare";
 import { applyBfsMinimumFare, bfsMinimumHasPence } from "../../shared/bfs-minimum-fare";
 import { ALL_AIRPORTS as AIRPORTS, AREAS, VEHICLE_TYPES } from "./data";
 import { isExecutiveVehicle } from "../../shared/executive-vehicle";
@@ -938,6 +939,7 @@ export function calculateQuote(
     endpoints: schedule.endpoints ?? (fromAirport ? { pickup: airportCode, dropoff: address } : { pickup: address, dropoff: airportCode }),
     outboundFixedPostcode: cityCentre == null && postcode.outbound != null,
     returnFixedPostcode: cityCentre == null && postcode.inbound != null,
+    ...(cityCentre != null ? { nightExtraGbp: normalizeCityCentreFare((pricing as CityCentrePricing | null | undefined)?.cityCentreFare).nightExtraGbp } : {}),
   };
   const premium = applyTripPremium(
     outboundFare,

@@ -33,7 +33,7 @@ const QUEENS = { address: "Queen's University Belfast, University Road, BT1 5GS,
 const BANGOR = { address: "Bangor Castle, Bangor BT20 4BT, UK", lat: 54.6536, lng: -5.6689, km: 19 };
 
 /** The live public settings of 30 Dec 2026 that bear on these journeys. */
-function settings(fare?: number, enabled = true) {
+function settings(fare?: number, enabled = true, nightExtraGbp = 9) {
   const s = { ...defaultOwnerPricingSettings(), profitability: defaultProfitabilitySettings() };
   s.version = 465;
   s.bfsMinimumSaloonFareGbp = 49;
@@ -48,7 +48,7 @@ function settings(fare?: number, enabled = true) {
   s.night = { enabled: true, surchargeRate: 0.1, startMinutes: 1320, endMinutes: 600 };
   s.weekend = { enabled: true, surchargeRate: 0.1, days: [0, 6] };
   s.profitability = { ...s.profitability, positioningChargeEnabled: true, positioningFreeMiles: 0, positioningRatePerMileGbp: 0.2 };
-  if (fare != null) s.cityCentreFare = { enabled, saloonFareGbp: fare };
+  if (fare != null) s.cityCentreFare = { enabled, saloonFareGbp: fare, nightExtraGbp };
   return s;
 }
 type Settings = ReturnType<typeof settings>;
@@ -82,24 +82,49 @@ function memory(s: Settings) {
 
 async function main() {
   await check("off by default, and off it changes no price at all", () => {
-    assert.deepEqual(DEFAULT_CITY_CENTRE_FARE, { enabled: false, saloonFareGbp: 29 });
+    assert.deepEqual(DEFAULT_CITY_CENTRE_FARE, { enabled: false, saloonFareGbp: 29, nightExtraGbp: 9 });
     assert.equal(normalizeOwnerPricingSettings({ ...settings(), cityCentreFare: undefined }).cityCentreFare?.enabled, false);
     for (const spot of [HALL, QUEENS, BANGOR]) for (const from of [false, true]) for (const when of [WEEKDAY, SATURDAY, NIGHT]) for (const vehicle of [SALOON_VEHICLE, ESTATE_VEHICLE])
       assert.deepEqual(pays(settings(29, false), { spot, from, when, vehicle }), pays(settings(), { spot, from, when, vehicle }));
     assert.equal(total(settings()), 43, "today's live price");
   });
 
-  await check("on at £29: £29 both ways on a weekday daytime, the surcharge kept at weekends and at night", () => {
+  await check("on at £29: £29 both ways on a weekday daytime, the surcharge kept at weekends", () => {
     const s = settings(29);
     for (const from of [false, true]) {
       assert.equal(total(s, { from }), 29);
       const normal = pays(s, { from, when: SATURDAY });
       assert.equal(normal.quote.journeyFareGbp, 27.5);
       assert.equal(normal.quote.nightWeekendSurchargeGbp, 2.5);
-      assert.equal(normal.total, total(s, { from, when: NIGHT }));
       assert.equal(normal.total, 32, "£31.50, rounded as every fare is");
     }
     for (const fare of [20, 35, 60]) assert.equal(total(settings(fare)), fare, "the dashboard price is the price, higher or lower");
+  });
+
+  await check("at night £9 is added: £38, on any day, never on top of another surcharge, and the card still says £29", async () => {
+    const s = settings(29);
+    const night = (date: string, time: string) => ({ outboundDate: date, outboundTime: time });
+    for (const from of [false, true]) {
+      // His Night hours are 22:00 to 10:00. 13 Nov 2026 is a Friday, 14 Nov a Saturday.
+      for (const when of [NIGHT, night("2026-11-13", "22:00"), night("2026-11-13", "09:59"), night("2026-11-14", "05:00"), night("2026-11-14", "23:30")]) {
+        assert.equal(total(s, { from, when }), 38, JSON.stringify(when));
+        assert.equal(pays(s, { from, when }).quote.nightWeekendSurchargeGbp, 9);
+      }
+      assert.equal(total(s, { from, when: night("2026-11-13", "10:00") }), 29);
+      assert.equal(total(s, { from, when: night("2026-11-13", "19:00") }), 32, "evening keeps its percentage");
+    }
+    assert.equal(total(s, { vehicle: ESTATE_VEHICLE, when: NIGHT }), 47);
+    assert.equal(total(settings(29, true, 0), { when: NIGHT }), 32, "£0 keeps the night percentage");
+    const holiday = settings(29);
+    holiday.specialDateFares = [{ name: "Holiday", enabled: true, start: "2026-11-13T00:00", end: "2026-11-13T23:59", annual: false, direction: "all", venue: "", rate: 0.5 }];
+    assert.equal(total(holiday, { when: NIGHT }), 42, "a dearer holiday rate (£12.50) wins, and £9 is not added to it");
+    const off = settings(29);
+    off.night = { ...off.night, enabled: false };
+    assert.equal(total(off, { when: NIGHT }), 29, "no night charge while his night surcharge is switched off");
+    // A return: only the leg at night carries it, and both share the 5% discount.
+    assert.equal(pays(s, { back: true, when: NIGHT }).quote.journeyFareGbp, 56.05);
+    for (const o of [{ spot: QUEENS }, { spot: BANGOR }, { code: "BFS" as const }]) assert.equal(total(s, { ...o, when: NIGHT }), total(settings(), { ...o, when: NIGHT }), "other journeys keep the night percentage");
+    assert.deepEqual((await currentStartingFares({ TRACKING_STORE: memory(s) }, new Date("2027-01-12T12:00:00Z")))!.BHD, { toAirportGbp: 29, fromAirportGbp: 29 });
   });
 
   await check("Estate adds its supplement, a return takes the usual discount, and other vehicles keep their price", () => {
@@ -135,23 +160,23 @@ async function main() {
   });
 
   await check("settings: checked on saving, kept by an older dashboard, listed in the change history, never a guessed price", async () => {
-    for (const bad of [{ enabled: true, saloonFareGbp: 28.5 }, { enabled: true, saloonFareGbp: 3 }, { enabled: true, saloonFareGbp: 999 }, { enabled: true, saloonFareGbp: "29" }, { enabled: "yes", saloonFareGbp: 29 }, { enabled: true }, 5]) {
+    for (const bad of [{ enabled: true, saloonFareGbp: 28.5 }, { enabled: true, saloonFareGbp: 3 }, { enabled: true, saloonFareGbp: 999 }, { enabled: true, saloonFareGbp: "29" }, { enabled: "yes", saloonFareGbp: 29 }, { enabled: true }, { enabled: true, saloonFareGbp: 29, nightExtraGbp: -1 }, { enabled: true, saloonFareGbp: 29, nightExtraGbp: 9.5 }, { enabled: true, saloonFareGbp: 29, nightExtraGbp: null }, 5]) {
       assert.ok(validateCityCentreFareInput(bad).length, JSON.stringify(bad));
       assert.equal(validateOwnerPricingInput({ ...settings(), cityCentreFare: bad }).ok, false);
     }
     assert.deepEqual(validateCityCentreFareInput(undefined), []);
     assert.equal(normalizeCityCentreFare({ enabled: true, saloonFareGbp: 0 }).enabled, false);
     assert.deepEqual(diffOwnerPricingSettings(settings(29, false), settings(31)).map((c) => [c.oldValue, c.newValue]), [["OFF", "ON"], ["£29.00", "£31.00"]]);
-    assert.deepEqual(toPublicOwnerPricingConfig(settings(29)).cityCentreFare, { enabled: true, saloonFareGbp: 29 });
+    assert.deepEqual(toPublicOwnerPricingConfig(settings(29)).cityCentreFare, { enabled: true, saloonFareGbp: 29, nightExtraGbp: 9 });
     const store = memory(settings(29));
     const { cityCentreFare: _unknownToIt, ...older } = await getOwnerPricingSettings(store);
     void _unknownToIt;
     await saveOwnerPricingSettings(store, older);
-    assert.deepEqual((await getOwnerPricingSettings(store)).cityCentreFare, { enabled: true, saloonFareGbp: 29 });
+    assert.deepEqual((await getOwnerPricingSettings(store)).cityCentreFare, { enabled: true, saloonFareGbp: 29, nightExtraGbp: 9 });
   });
 
   await check("the owner's breakdown explains the price to the penny", () => {
-    for (const vehicleType of [SALOON_VEHICLE, ESTATE_VEHICLE]) for (const when of [WEEKDAY, SATURDAY]) {
+    for (const vehicleType of [SALOON_VEHICLE, ESTATE_VEHICLE]) for (const when of [WEEKDAY, SATURDAY, NIGHT]) {
       const { quote } = pays(settings(29), { vehicle: vehicleType, when });
       assert.equal(quote.cityCentreSaloonFareGbp, 25);
       const b = buildOwnerFareBreakdown({ pricing: settings(29), vehicleType, distanceKm: 7, airportCode: "BHD", fromAirport: false, returnJourney: false, schedule: when, positioningChargeGbp: 2, finalAmountGbp: quote.amount, airportFixedCostsGbp: quote.airportFixedCostsGbp, cityCentreSaloonFareGbp: quote.cityCentreSaloonFareGbp });
@@ -189,7 +214,7 @@ async function main() {
       console.error = () => {};
       const origin = "https://www.myairporttaxini.co.uk";
       const air = at("BHD");
-      for (const signed of [true, false]) for (const from of [false, true]) for (const when of [WEEKDAY, SATURDAY]) for (const vehicle of [SALOON_VEHICLE, ESTATE_VEHICLE]) {
+      for (const signed of [true, false]) for (const from of [false, true]) for (const when of [WEEKDAY, SATURDAY, NIGHT]) for (const vehicle of [SALOON_VEHICLE, ESTATE_VEHICLE]) {
         const s = settings(29);
         const env = { TRACKING_STORE: memory(s), GOOGLE_PLACES_API_KEY: "test", SUMUP_API_KEY: "test", SUMUP_MERCHANT_CODE: "test", PUBLIC_SITE_ORIGIN: origin, ...(signed ? { QUOTE_RECEIPT_SECRET: "test-secret" } : {}) };
         const ends = from ? { pickupAddress: air.formattedAddress, dropoffAddress: HALL.address, pickupPlaceId: air.placeId, dropoffPlaceId: "test-hall" } : { pickupAddress: HALL.address, dropoffAddress: air.formattedAddress, pickupPlaceId: "test-hall", dropoffPlaceId: air.placeId };

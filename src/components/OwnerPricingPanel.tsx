@@ -860,13 +860,19 @@ export default function OwnerPricingPanel({ ownerKey, isolated = false, aboveMob
                 value={draft.cityCentreFare!.saloonFareGbp}
                 onChange={(saloonFareGbp) => update("cityCentreFare", { ...draft.cityCentreFare!, saloonFareGbp })}
               />
+              <MoneyField
+                label="Extra at night"
+                value={draft.cityCentreFare!.nightExtraGbp}
+                onChange={(nightExtraGbp) => update("cityCentreFare", { ...draft.cityCentreFare!, nightExtraGbp })}
+              />
               <p className="mt-1 text-xs text-white/55">
                 This is the price customers see, both directions, and on the home page card. Whole pounds.
                 {draft.terminalAccess.alwaysIncluded === true
                   ? ` It includes the £${draft.terminalAccess.bhdGbp.toFixed(2)} Terminal Access charge.`
                   : " Terminal Access is extra if the customer chooses it."}
-                {" "}Covers addresses within 0.8 miles of City Hall, including Grand Central Station. Evening, night, weekend
-                and special-date rates, the Estate supplement and the return discount still apply. Other areas, Business
+                {" "}Covers addresses within 0.8 miles of City Hall, including Grand Central Station. The night extra
+                applies in your Night hours, instead of the night percentage. Evening, weekend and special-date rates still
+                apply; the higher one is charged, never both. The Estate supplement and return discount apply as usual. Other areas, Business
                 Class and the 7-seater keep their usual prices.
               </p>
             </div>

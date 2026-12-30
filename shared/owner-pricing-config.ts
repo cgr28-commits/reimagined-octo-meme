@@ -987,6 +987,8 @@ export function describeOwnerPricingValue(path: string, settings: OwnerPricingSe
       return normalizeCityCentreFare(settings.cityCentreFare).enabled ? "ON" : "OFF";
     case "cityCentreFare.saloonFareGbp":
       return `£${normalizeCityCentreFare(settings.cityCentreFare).saloonFareGbp.toFixed(2)}`;
+    case "cityCentreFare.nightExtraGbp":
+      return `£${normalizeCityCentreFare(settings.cityCentreFare).nightExtraGbp.toFixed(2)}`;
     case "derryCorridor.enabled":
       return normalizeDerryCorridor(settings.derryCorridor).enabled ? "ON" : "OFF";
     case "derryCorridor.bfsSaloonFareGbp":
@@ -1077,6 +1079,7 @@ const DIFF_PATHS = [
   "postcodeRules",
   "cityCentreFare.enabled",
   "cityCentreFare.saloonFareGbp",
+  "cityCentreFare.nightExtraGbp",
   "derryCorridor.enabled",
   "derryCorridor.bfsSaloonFareGbp",
   "derryCorridor.belfastSaloonFareGbp",
@@ -1129,6 +1132,7 @@ const DIFF_LABELS: Record<(typeof DIFF_PATHS)[number], string> = {
   "postcodePricingEnabled": "Postcode Pricing feature switch",
   "cityCentreFare.enabled": "Belfast city centre ↔ Belfast City Airport price",
   "cityCentreFare.saloonFareGbp": "Belfast city centre ↔ Belfast City Airport — Saloon price",
+  "cityCentreFare.nightExtraGbp": "Belfast city centre ↔ Belfast City Airport — extra at night",
   "derryCorridor.enabled": "Derry corridor fare",
   "derryCorridor.bfsSaloonFareGbp": "Derry corridor — Belfast International Saloon fare",
   "derryCorridor.belfastSaloonFareGbp": "Derry corridor — Belfast City / Greater Belfast Saloon fare",
