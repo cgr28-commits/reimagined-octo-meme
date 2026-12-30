@@ -161,10 +161,15 @@ export default function DriverPortalClient() {
               session={session}
               onChanged={() => loadMe(session)}
               onToast={setToast}
-              onSignedOut={() => {
+              onSignedOut={(confirmed) => {
                 storeDriverSession("");
                 setSession("");
-                setPhase({ kind: "signed-out", message: "You are signed out." });
+                setPhase({
+                  kind: "signed-out",
+                  message: confirmed
+                    ? "You are signed out on this phone and on the server."
+                    : "You are signed out on this phone, but the server couldn't confirm it. If the phone is lost or shared, ask the office to end your sessions.",
+                });
               }}
             />
           ) : null}
@@ -304,7 +309,7 @@ function Home({
   session: string;
   onChanged: () => Promise<void> | void;
   onToast: (t: string) => void;
-  onSignedOut: () => void;
+  onSignedOut: (serverConfirmed: boolean) => void;
 }) {
   const d = me.driver;
   const approved = d.status === "approved";
@@ -442,8 +447,12 @@ function Home({
         type="button"
         className={styles.dangerButton}
         onClick={async () => {
-          await driverAccount.signOut(session).catch(() => undefined);
-          onSignedOut();
+          // This phone forgets the session either way; the message says whether the server confirmed it.
+          const confirmed = await driverAccount.signOut(session).then(
+            (res) => res?.ok === true,
+            () => false,
+          );
+          onSignedOut(confirmed);
         }}
       >
         Sign out of this phone

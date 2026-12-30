@@ -4,8 +4,11 @@
  * Runs the real Worker code against an in-memory SQLite database (the 0009 migration) and an in-memory KV.
  * Fictional data only. Covers: opt-in only by an explicit true; 12 h unremembered, never renewed;
  * remembered 30 days rolling at most once a day with a 90-day cap; sign-out revokes at once and a renewal
- * can't bring a revoked session back; legacy KV sessions keep working, unrenewed, until expiry; database
- * errors fail closed for D1 sessions and fall back safely for new sign-ins; only a hash is stored; the
+ * can't bring a revoked session back (re-read after a raced renewal); legacy KV sessions keep working,
+ * unrenewed, until expiry, and sign-out deletes them even while D1 is down; database errors fail closed
+ * for D1 sessions and refuse new sign-ins (no quiet longer-lived fallback); sign-out reports whether the
+ * server confirmed it; a replayed old session is refused; the owner can end all sessions for one
+ * profile; only a hash is stored; the
  * session stays role "driver"; the exchange no longer sets a session cookie; the page keeps tokens out of
  * URLs and never stores a link, key or password.
  */
@@ -20,10 +23,16 @@ import {
   exchangeDriverPortalLink,
   readDriverPortalSession,
   resolveAuthorizedSession,
+  revokeDriverAppSessionsForProfile,
   revokeDriverPortalSession,
+  SessionStoreUnavailableError,
   type SessionDb,
 } from "../workers/addresses/src/driver-portal-session";
-import { handleDriverPortalExchangeRequest, handleDriverPortalSignOutRequest } from "../workers/addresses/src/driver-portal-handlers";
+import {
+  handleDriverPortalExchangeRequest,
+  handleDriverPortalSignOutRequest,
+  handleOwnerRevokeDriverAppSessionsRequest,
+} from "../workers/addresses/src/driver-portal-handlers";
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -44,12 +53,18 @@ function memoryKv() {
   return { kv, store };
 }
 
-function sqliteDb(): { sqlite: DatabaseSync; db: SessionDb; fail: { on: boolean } } {
+function sqliteDb(): {
+  sqlite: DatabaseSync;
+  db: SessionDb;
+  fail: { on: boolean };
+  beforeRun: { hook: ((sql: string) => void) | null };
+} {
   const sqlite = new DatabaseSync(":memory:");
   // driver_sessions exists from 0001; 0009 adds driver_app_sessions and driver_sessions.remember.
   sqlite.exec(readFileSync("workers/addresses/migrations/driver-db/0001_stage1_driver_accounts.sql", "utf8"));
   sqlite.exec(readFileSync("workers/addresses/migrations/driver-db/0009_driver_app_sessions.sql", "utf8"));
   const fail = { on: false };
+  const beforeRun: { hook: ((sql: string) => void) | null } = { hook: null };
   const db: SessionDb = {
     prepare(sql: string) {
       return {
@@ -61,6 +76,7 @@ function sqliteDb(): { sqlite: DatabaseSync; db: SessionDb; fail: { on: boolean 
             },
             async run() {
               if (fail.on) throw new Error("D1 unavailable");
+              beforeRun.hook?.(sql);
               return sqlite.prepare(sql).run(...(values as never[]));
             },
           };
@@ -68,12 +84,12 @@ function sqliteDb(): { sqlite: DatabaseSync; db: SessionDb; fail: { on: boolean 
       };
     },
   };
-  return { sqlite, db, fail };
+  return { sqlite, db, fail, beforeRun };
 }
 
 async function main() {
   const { store, kv } = memoryKv();
-  const { sqlite, db, fail } = sqliteDb();
+  const { sqlite, db, fail, beforeRun } = sqliteDb();
   let clock = new Date("2027-01-10T09:00:00.000Z");
   const now = () => clock;
   const opts = (extra: Record<string, unknown> = {}) => ({ db, now, ...extra });
@@ -141,7 +157,7 @@ async function main() {
   {
     const s = (await exchangeDriverPortalLink(store, link, opts({ remember: true })))!;
     clock = new Date(clock.getTime() + 2 * DAY);
-    await revokeDriverPortalSession(store, s.sessionToken, opts());
+    assert.deepEqual(await revokeDriverPortalSession(store, s.sessionToken, opts()), { confirmed: true });
     assert.equal(await readDriverPortalSession(store, s.sessionToken, opts()), null, "revoked at once");
     // A renewal prepared before the revoke (the guarded UPDATE) changes nothing afterwards.
     sqlite
@@ -166,21 +182,112 @@ async function main() {
   }
   console.log("OK  older KV sessions keep working until signed out or expired");
 
-  // 7. Database errors: a D1 session fails closed; a new sign-in falls back to a short KV session.
+  // 7. Database errors: a D1 session fails closed; a new sign-in is refused, never a longer-lived KV fallback.
   {
     const s = (await exchangeDriverPortalLink(store, link, opts({ remember: true })))!;
+    const legacy = (await exchangeDriverPortalLink(store, link))!; // a genuine older KV session
+    const kvBefore = kv.size;
     fail.on = true;
     assert.equal(await readDriverPortalSession(store, s.sessionToken, opts()), null, "D1 session refused while D1 is down");
     const env = { TRACKING_STORE: store, DRIVER_DB: db } as never;
     const resolved = await resolveAuthorizedSession(new Request("https://w/driver/jobs", { headers: { "X-Driver-Session": s.sessionToken } }), env);
     assert.equal(resolved.authorized, false, "no fallback to an access key");
-    const fallback = (await exchangeDriverPortalLink(store, link, opts()))!;
-    assert.ok(fallback, "drivers aren't locked out of new sign-ins");
-    assert.ok(Date.parse(fallback.expiresAt) <= clock.getTime() + APP_SESSION_SHORT_MS + 5000, "fallback is short when not remembered");
+    for (const remember of [true, false]) {
+      await assert.rejects(exchangeDriverPortalLink(store, link, opts({ remember })), SessionStoreUnavailableError, "new sign-in refused");
+    }
+    assert.equal(kv.size, kvBefore, "nothing new written to KV while D1 is down");
+    const ex = await handleDriverPortalExchangeRequest(
+      new Request("https://w/driver/portal/exchange", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ access: link, remember: true }) }),
+      env,
+      null,
+    );
+    assert.equal(ex.status, 503, "the page is told to try again");
+    assert.doesNotMatch(await ex.text(), /dps_|dpl_|D1 unavailable/, "no token or internal error in the answer");
+    assert.ok(await readDriverPortalSession(store, legacy.sessionToken, opts()), "older KV session still honoured to its own deadline");
+    // Sign-out during the outage: the older KV session is deleted anyway; a D1 session is reported unconfirmed.
+    assert.deepEqual(await revokeDriverPortalSession(store, legacy.sessionToken, opts()), { confirmed: false });
+    assert.equal(await readDriverPortalSession(store, legacy.sessionToken, opts()), null, "older KV session ended despite the outage");
+    const out = await handleDriverPortalSignOutRequest(
+      new Request("https://w/driver/portal/sign-out", { method: "POST", headers: { "X-Driver-Session": s.sessionToken } }),
+      env,
+      null,
+    );
+    assert.equal(out.status, 503, "no false success");
+    const outBody = (await out.json()) as { ok: boolean };
+    assert.equal(outBody.ok, false);
     fail.on = false;
-    assert.ok(await readDriverPortalSession(store, s.sessionToken, opts()), "back once D1 recovers");
+    assert.ok(await readDriverPortalSession(store, s.sessionToken, opts()), "unconfirmed: still valid until the retry");
+    const retry = await handleDriverPortalSignOutRequest(
+      new Request("https://w/driver/portal/sign-out", { method: "POST", headers: { "X-Driver-Session": s.sessionToken } }),
+      env,
+      null,
+    );
+    assert.equal(retry.status, 200, "retry confirms");
+    assert.equal(await readDriverPortalSession(store, s.sessionToken, opts()), null);
+    assert.ok(await exchangeDriverPortalLink(store, link, opts()), "sign-in works again once D1 recovers");
   }
-  console.log("OK  database errors fail closed for D1 sessions; new sign-ins fall back safely");
+  console.log("OK  D1 outage: sessions refused, new sign-ins refused (503), older KV sessions still end on sign-out");
+
+  // 7b. Renewal racing a sign-out: the guarded UPDATE changes nothing, so the read re-checks and refuses.
+  {
+    const s = (await exchangeDriverPortalLink(store, link, opts({ remember: true })))!;
+    clock = new Date(clock.getTime() + 2 * DAY);
+    const hash = String(row().token_hash);
+    beforeRun.hook = (sql) => {
+      if (sql.startsWith("UPDATE driver_app_sessions SET expires_at")) {
+        beforeRun.hook = null;
+        sqlite.prepare("UPDATE driver_app_sessions SET revoked_at = ? WHERE token_hash = ?").run(clock.toISOString(), hash);
+      }
+    };
+    assert.equal(await readDriverPortalSession(store, s.sessionToken, opts()), null, "a raced renewal is not reported as success");
+    assert.equal(beforeRun.hook, null, "the race really happened");
+    assert.ok(row().revoked_at);
+    assert.equal(await readDriverPortalSession(store, s.sessionToken, opts()), null);
+  }
+  console.log("OK  renewal racing a sign-out: re-read, refused");
+
+  // 7c. Forgotten phone: a copy of the old session kept after sign-out is refused (replay).
+  {
+    const s = (await exchangeDriverPortalLink(store, link, opts({ remember: true })))!;
+    const copied = s.sessionToken;
+    await revokeDriverPortalSession(store, s.sessionToken, opts());
+    clock = new Date(clock.getTime() + 3 * DAY);
+    const env = { TRACKING_STORE: store, DRIVER_DB: db } as never;
+    const replay = await resolveAuthorizedSession(new Request("https://w/driver/jobs", { headers: { "X-Driver-Session": copied } }), env);
+    assert.equal(replay.authorized, false, "replayed session refused");
+    assert.equal(row().revoked_at !== null, true, "and not revived");
+  }
+  console.log("OK  a replayed session after sign-out is refused");
+
+  // 7d. Owner control: end every session for one Driver App profile (lost phone, driver left).
+  {
+    const a = (await exchangeDriverPortalLink(store, link, opts({ remember: true })))!;
+    const b = (await exchangeDriverPortalLink(store, link, opts()))!;
+    const other = await createDriverPortalLink(store, { profileKey: "Other-Driver", driverName: "Other" });
+    const c = (await exchangeDriverPortalLink(store, other, opts({ remember: true })))!;
+    const env = { TRACKING_STORE: store, DRIVER_DB: db, OWNER_ACCESS_KEY: "owner-test-key", DRIVER_ACCESS_KEY: "driver-test-key" };
+    const call = (headers: Record<string, string>, body: unknown) =>
+      handleOwnerRevokeDriverAppSessionsRequest(
+        new Request("https://w/driver/portal/revoke-profile", { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) }),
+        env,
+        null,
+      );
+    assert.equal((await call({}, { profileKey: "test-driver" })).status, 401, "no key: refused");
+    assert.equal((await call({ "X-Driver-Key": "driver-test-key" }, { profileKey: "test-driver" })).status, 401, "driver key isn't owner");
+    assert.equal((await call({ "X-Driver-Session": c.sessionToken }, { profileKey: "test-driver" })).status, 401, "a driver session isn't owner");
+    assert.equal((await call({ "X-Owner-Key": "owner-test-key" }, {})).status, 400);
+    const ok = await call({ "X-Owner-Key": "owner-test-key" }, { profileKey: "Test-Driver" });
+    assert.equal(ok.status, 200);
+    assert.ok(((await ok.json()) as { revoked: number }).revoked >= 2);
+    assert.equal(await readDriverPortalSession(store, a.sessionToken, opts()), null);
+    assert.equal(await readDriverPortalSession(store, b.sessionToken, opts()), null);
+    assert.ok(await readDriverPortalSession(store, c.sessionToken, opts()), "other drivers untouched");
+    assert.deepEqual(await revokeDriverAppSessionsForProfile(db, "  "), { revoked: 0 });
+    fail.on = true;
+    assert.equal((await call({ "X-Owner-Key": "owner-test-key" }, { profileKey: "other-driver" })).status, 503, "outage: no false success");
+    fail.on = false;
+  }
+  console.log("OK  owner can end all sessions for one profile; drivers and driver sessions can't");
 
   // 8. The session stays role "driver" and is scoped to its profile.
   {
@@ -221,7 +328,12 @@ async function main() {
     assert.match(page, /Remember me on this iPhone/);
     assert.match(page, /useState\(false\);\s*\/\/ Owner defaults|const \[rememberPortalDevice, setRememberPortalDevice\] = useState\(false\)/, "off by default");
     assert.match(page, /url\.searchParams\.delete\("access"\)/, "link removed from the address bar");
-    assert.match(page, /signOutDriverPortalSession\(portalToken\)/, "sign-out ends the server session");
+    assert.match(page, /signOutDriverPortalSession\(portalToken\)\.then\(\(confirmed\)/, "sign-out waits for the server's answer");
+    assert.match(page, /Signed out on this phone and on the server\./);
+    assert.match(page, /server couldn&apos;t confirm it|server couldn't confirm it/, "an unconfirmed sign-out says so");
+    assert.doesNotMatch(page, /console\.(log|warn|error)\([^)]*(portalToken|sessionToken)/, "tokens never logged");
+    const api = readFileSync("src/lib/tracking-api.ts", "utf8");
+    assert.match(api, /if \(!response\.ok\) return false;/, "sign-out reads the server result");
     assert.doesNotMatch(page, /localStorage\.setItem\([^)]*access/i, "the link is never stored");
     const portal = readFileSync("src/app/driver-portal/DriverPortalClient.tsx", "utf8");
     assert.match(portal, /Remember me on this iPhone/);

@@ -125,12 +125,24 @@ export async function exchangeDriverPortalAccess(accessToken: string, remember =
 }
 
 /** Sign out / forget this phone: ends the My Jobs session on the server. Best effort for the caller. */
-export async function signOutDriverPortalSession(sessionToken: string): Promise<void> {
-  if (!isDriverPortalSessionToken(sessionToken)) return;
-  await fetch(`${WORKER_BASE}/driver/portal/sign-out`, {
-    method: "POST",
-    headers: { Accept: "application/json", "X-Driver-Session": sessionToken.trim() },
-  });
+/**
+ * Ends a My Jobs session on the server. Resolves true only when the server confirmed it; false on a
+ * network error or any non-2xx answer, so the page never claims a server sign-out that didn't happen.
+ * Nothing about the token is logged.
+ */
+export async function signOutDriverPortalSession(sessionToken: string): Promise<boolean> {
+  if (!isDriverPortalSessionToken(sessionToken)) return true;
+  try {
+    const response = await fetch(`${WORKER_BASE}/driver/portal/sign-out`, {
+      method: "POST",
+      headers: { Accept: "application/json", "X-Driver-Session": sessionToken.trim() },
+    });
+    if (!response.ok) return false;
+    const body = (await response.json().catch(() => null)) as { ok?: boolean } | null;
+    return body?.ok === true;
+  } catch {
+    return false;
+  }
 }
 
 export async function fetchDriverStatus(driverKey: string): Promise<DriverStatusResponse> {

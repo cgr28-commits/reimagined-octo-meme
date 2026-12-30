@@ -416,7 +416,7 @@ import {
   handleDriverRosterRequest,
 } from "./driver-assignment-handlers";
 import { handleDriverPortalExchangeRequest,
-  handleDriverPortalSignOutRequest } from "./driver-portal-handlers";
+  handleDriverPortalSignOutRequest, handleOwnerRevokeDriverAppSessionsRequest } from "./driver-portal-handlers";
 import {
   handleDriverVehicleGetRequest,
   handleDriverVehicleProfilesRequest,
@@ -970,6 +970,7 @@ function parseDriverRoute(
   | "vehicle-profiles"
   | "portal-exchange"
   | "portal-sign-out"
+  | "portal-revoke-profile"
   | null {
   if (pathname === "/driver/jobs" || pathname === "/api/driver/jobs") {
     return "jobs";
@@ -981,6 +982,10 @@ function parseDriverRoute(
 
   if (pathname === "/driver/portal/sign-out" || pathname === "/api/driver/portal/sign-out") {
     return "portal-sign-out";
+  }
+
+  if (pathname === "/driver/portal/revoke-profile" || pathname === "/api/driver/portal/revoke-profile") {
+    return "portal-revoke-profile";
   }
 
   if (pathname === "/driver/status" || pathname === "/api/driver/status") {
@@ -6585,6 +6590,10 @@ export default {
 
     if (driverRoute === "portal-sign-out" && request.method === "POST") {
       return handleDriverPortalSignOutRequest(request, env, origin);
+    }
+
+    if (driverRoute === "portal-revoke-profile" && request.method === "POST") {
+      return handleOwnerRevokeDriverAppSessionsRequest(request, env, origin);
     }
 
     if (driverRoute === "jobs" && request.method === "GET") {

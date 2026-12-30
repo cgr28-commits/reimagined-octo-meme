@@ -298,6 +298,15 @@ async function main() {
     assert.equal(expiry(), legacyExpiry, "legacy session not renewed");
     clock = new Date(clock.getTime() + 11 * day);
     assert.equal((await call("GET", "/driver-portal/account/me", undefined, asDriver(legacySignIn.body.sessionToken))).status, 401, "legacy session ends at its expiry");
+    // Suspension ends a remembered session at once.
+    const susLink = await call("POST", "/owner/driver-accounts/sign-in-link", { driverId }, owner);
+    const susSignIn = await call("POST", "/driver-portal/account/sign-in", { token: susLink.body.signInToken, remember: true });
+    assert.equal(susSignIn.body.remember, true);
+    clock = new Date(clock.getTime() + 2 * day);
+    assert.equal((await call("GET", "/driver-portal/account/me", undefined, asDriver(susSignIn.body.sessionToken))).status, 200);
+    assert.equal((await call("POST", "/owner/driver-accounts/status", { driverId, action: "suspend", reason: "Test suspension" }, owner)).status, 200);
+    assert.equal((await call("GET", "/driver-portal/account/me", undefined, asDriver(susSignIn.body.sessionToken))).status, 401, "suspension ends a remembered session");
+
   }
 
   // Remove.

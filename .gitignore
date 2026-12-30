@@ -73,3 +73,7 @@ workers/addresses/wrangler.bespoke-preview.generated.toml
 /test-results/homepage-white-canvas/
 /test-results/white-quote-pages/
 /test-results/white-quote-results/
+
+# Screenshots from the driver Remember me browser check (PR #1300)
+/test-results/driver-remember-chromium/
+/test-results/driver-remember-webkit/

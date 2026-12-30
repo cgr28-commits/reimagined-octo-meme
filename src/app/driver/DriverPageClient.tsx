@@ -2769,6 +2769,8 @@ export default function DriverPageClient({
   /** A My Jobs link waiting for the driver to choose "Remember me" before it is exchanged. */
   const [pendingAccess, setPendingAccess] = useState<string | null>(null);
   const [rememberPortalDevice, setRememberPortalDevice] = useState(false);
+  const unconfirmedSignOutToken = useRef<string | null>(null);
+  const [signOutStatus, setSignOutStatus] = useState<null | "pending" | "confirmed" | "unconfirmed">(null);
   // Owner defaults to Upcoming so paid jobs with future trip dates show first.
   const [view, setView] = useState<DashboardView>(isOwnerPortal ? "upcoming" : "today");
   const [selectedDate, setSelectedDate] = useState(() => todayLondonDate());
@@ -3388,6 +3390,8 @@ export default function DriverPageClient({
     void exchangeDriverPortalAccess(access, remember)
       .then((session) => {
         storePortalSession(session.sessionToken, remember);
+        unconfirmedSignOutToken.current = null;
+        setSignOutStatus(null);
         setPendingAccess(null);
         setSessionRole("driver");
         setDriverName(session.driverName ?? null);
@@ -3399,10 +3403,23 @@ export default function DriverPageClient({
       });
   };
 
+  const confirmServerSignOut = (portalToken: string) => {
+    // The token is held in memory only (never storage, never logged) so "Try again" can retry.
+    unconfirmedSignOutToken.current = portalToken;
+    setSignOutStatus("pending");
+    void signOutDriverPortalSession(portalToken).then((confirmed) => {
+      if (unconfirmedSignOutToken.current !== portalToken) return;
+      if (confirmed) unconfirmedSignOutToken.current = null;
+      setSignOutStatus(confirmed ? "confirmed" : "unconfirmed");
+    });
+  };
+
   const signOut = () => {
     // Sign out = forget this phone: end the My Jobs session on the server too, not just here.
+    // This phone forgets it at once; the message below says whether the server confirmed it.
     const portalToken = readPortalSession();
-    if (portalToken) void signOutDriverPortalSession(portalToken).catch(() => undefined);
+    if (portalToken) confirmServerSignOut(portalToken);
+    else setSignOutStatus(null);
     window.sessionStorage.removeItem(keyStorage);
     clearPortalSession();
     forgetRememberedOwnerKey();
@@ -3559,7 +3576,34 @@ export default function DriverPageClient({
               </button>
             </section>
           ) : !savedKey ? (
-            isOwnerPortal && loading ? (
+            <>
+            {!isOwnerPortal && signOutStatus ? (
+              <div
+                role="status"
+                data-sign-out-status={signOutStatus}
+                className={`mb-4 rounded-2xl border p-4 text-sm ${
+                  signOutStatus === "unconfirmed" ? "border-amber-300/40 bg-amber-300/10 text-amber-100" : "border-white/15 bg-white/[0.03] text-white/80"
+                }`}
+              >
+                {signOutStatus === "pending"
+                  ? "Signed out on this phone. Checking with the server…"
+                  : signOutStatus === "confirmed"
+                    ? "Signed out on this phone and on the server."
+                    : "Signed out on this phone, but the server couldn't confirm it. If the phone is lost or shared, try again or ask the office to reissue your My Jobs link."}
+                {signOutStatus === "unconfirmed" && unconfirmedSignOutToken.current ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (unconfirmedSignOutToken.current) confirmServerSignOut(unconfirmedSignOutToken.current);
+                    }}
+                    className="mt-3 block rounded-xl border border-amber-200/50 px-4 py-2 font-semibold text-amber-50"
+                  >
+                    Try again
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+            {isOwnerPortal && loading ? (
               <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-8 text-white/70">
                 Checking saved owner session…
               </div>
@@ -3614,26 +3658,6 @@ export default function DriverPageClient({
               <h2 className="mt-1 text-xl font-bold text-white">
                 {isOwnerPortal ? "Enter your owner access key" : "Or use the company driver key"}
               </h2>
-              <form
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  void unlock();
-                }}
-              >
-              {/*
-                A fixed account name beside the key lets the iPhone's Passwords app save the key and
-                fill it with Face ID next time (owner, 21 Dec 2026). It is not secret and never sent.
-              */}
-              <input
-                type="text"
-                name="username"
-                autoComplete="username"
-                value={isOwnerPortal ? "My Airport Taxi NI owner" : "My Airport Taxi NI driver"}
-                readOnly
-                tabIndex={-1}
-                aria-hidden="true"
-                className="sr-only"
-              />
               <label htmlFor="owner-access-key" className="mt-5 block text-sm font-medium text-white/70">
                 {isOwnerPortal
                   ? "Owner access key"
@@ -3649,6 +3673,12 @@ export default function DriverPageClient({
                 autoFocus={isOwnerPortal}
                 value={driverKey}
                 onChange={(event) => setDriverKey(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    void unlock();
+                  }
+                }}
                 className="mt-2 w-full rounded-xl border border-white/15 bg-navy px-4 py-3 text-white outline-none focus:border-emerald"
                 placeholder={isOwnerPortal ? "Paste your owner key" : "Paste your access key"}
               />
@@ -3686,15 +3716,16 @@ export default function DriverPageClient({
                 </p>
               )}
               <button
-                type="submit"
+                type="button"
+                onClick={() => void unlock()}
                 disabled={loading || !driverKey.trim()}
                 className="mt-5 w-full rounded-xl bg-emerald px-5 py-3.5 text-sm font-bold text-navy transition-colors hover:bg-emerald/90 disabled:opacity-60 sm:w-auto"
               >
                 {loading ? "Checking key…" : isOwnerPortal ? "Open dashboard" : "Open with access key"}
               </button>
-              </form>
             </section>
-            )
+            )}
+            </>
           ) : (
             <>
               {isDemoOwnerSession && (
