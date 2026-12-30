@@ -16,13 +16,14 @@ const featured = [
   { label: "Garth Brooks", eventId: "garth-brooks-", match: (e: BelfastEventPublic) => e.id.startsWith("garth-brooks-") },
 ] as const;
 
+/** "Fri 21 May". Safari writes "Fri, 21 May": without the comma every browser matches the built page. */
 function shortDate(iso: string) {
   return new Intl.DateTimeFormat("en-GB", {
     weekday: "short",
     day: "numeric",
     month: "short",
     timeZone: "UTC",
-  }).format(new Date(`${iso}T12:00:00Z`));
+  }).format(new Date(`${iso}T12:00:00Z`)).replace(",", "");
 }
 
 function featuredShows(events: BelfastEventPublic[]): Array<{

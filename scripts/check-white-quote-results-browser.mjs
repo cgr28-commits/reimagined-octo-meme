@@ -55,7 +55,8 @@ function faults() {
     if (cs.visibility === 'hidden' || cs.opacity === '0' || r.width < 4) continue;
     if (![...el.childNodes].some((node) => node.nodeType === 3 && node.nodeValue.trim())) continue;
     if (r.right > innerWidth + 1 || r.left < -1) found.push(`off the screen: ${words.slice(0, 50)}`);
-    if (/hidden|clip/.test(cs.overflowX) && el.scrollWidth > el.clientWidth + 1) found.push(`cut: ${words.slice(0, 50)}`);
+    // The journey summary shortens a long address with "…" on purpose (globals.css, [data-d2-stop] span).
+    if (/hidden|clip/.test(cs.overflowX) && !(cs.textOverflow === 'ellipsis' && el.closest('[data-d2-stop]')) && el.scrollWidth > el.clientWidth + 1) found.push(`cut: ${words.slice(0, 50)}`);
     if (words.includes('£') && words.length < 200) for (const word of L.words(el)) if (word.text.includes('£') && word.broken) found.push(`amount split between lines: ${word.text}`);
   }
   return [...new Set(found)];
