@@ -32,6 +32,7 @@
     "check:quote-authoritative-fare": "npx tsx scripts/check-quote-authoritative-fare.ts",
     "check:pricing-confirmation": "npx tsx scripts/check-pricing-confirmation.ts",
     "check:corridor-fares": "npx tsx scripts/check-corridor-fares.ts",
+    "check:city-centre-fare": "npm run test:safe -- scripts/check-city-centre-fare.ts",
     "check:pricing-vehicle-quote-flow": "npx tsx scripts/check-pricing-vehicle-quote-flow.ts",
     "check:promo-codes": "npx tsx scripts/check-promo-codes.ts",
     "check:promo-checkout": "npx tsx scripts/check-promo-checkout.ts",

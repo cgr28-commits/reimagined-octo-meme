@@ -37,6 +37,7 @@ import {
 } from "./business-class-minimum";
 import { defaultMeetGreetFees, type MeetGreetFeesGbp } from "./meet-greet";
 import { roundGbp } from "./gbp";
+import { DEFAULT_CITY_CENTRE_FARE, normalizeCityCentreFare, validateCityCentreFareInput, type CityCentreFareSettings } from "./city-centre-fare";
 import {
   DEFAULT_DERRY_CORRIDOR,
   normalizeDerryCorridor,
@@ -126,6 +127,8 @@ export type OwnerPricingSettings = {
    * when lower. Missing stored values = OFF. Never touches Dublin or LDY.
    */
   derryCorridor?: DerryCorridorSettings;
+  /** Belfast city centre ↔ Belfast City Airport Saloon price. Missing stored values = OFF. */
+  cityCentreFare?: CityCentreFareSettings;
   schemaVersion: OwnerPricingSchemaVersion;
   version: number;
   updatedAt: string;
@@ -232,6 +235,8 @@ export type PublicOwnerPricingConfig = {
   postcodeRules?: PostcodePricingRule[];
   postcodePricingEnabled?: boolean;
   derryCorridor?: DerryCorridorSettings;
+  /** Belfast city centre ↔ Belfast City Airport Saloon price. Missing stored values = OFF. */
+  cityCentreFare?: CityCentreFareSettings;
   schemaVersion: OwnerPricingSchemaVersion;
   version: number;
   updatedAt: string;
@@ -322,6 +327,7 @@ export function defaultOwnerPricingSettings(
     postcodeRules: [],
     postcodePricingEnabled: false,
     derryCorridor: { ...DEFAULT_DERRY_CORRIDOR },
+    cityCentreFare: { ...DEFAULT_CITY_CENTRE_FARE },
     updatedAt: now.toISOString(),
     saloon: {
       minimumFareGbp: UNIVERSAL_SALOON_MINIMUM_GBP,
@@ -413,6 +419,7 @@ export function validateOwnerPricingInput(
   if (input.postcodePricingEnabled != null && typeof input.postcodePricingEnabled !== "boolean") errors.push({ field: "postcodePricingEnabled", message: "Postcode pricing switch must be on or off." });
   for (const message of postcodes.errors) errors.push({ field: "postcodeRules", message });
   for (const message of validateDerryCorridorInput(input.derryCorridor)) errors.push({ field: "derryCorridor", message });
+  for (const message of validateCityCentreFareInput(input.cityCentreFare)) errors.push({ field: "cityCentreFare", message });
   const defaults = defaultOwnerPricingSettings();
 
   const bfsMinimum = input.bfsMinimumSaloonFareGbp === undefined
@@ -742,6 +749,7 @@ export function validateOwnerPricingInput(
       postcodeRules: postcodes.rules,
       postcodePricingEnabled: postcodePricingIsEnabled(input.postcodePricingEnabled, postcodes.rules),
       derryCorridor: normalizeDerryCorridor(input.derryCorridor),
+      cityCentreFare: normalizeCityCentreFare(input.cityCentreFare),
       schemaVersion: OWNER_PRICING_SCHEMA_VERSION,
       version: Number.isInteger(expectedVersion) && expectedVersion > 0 ? expectedVersion : defaults.version,
       updatedAt: typeof input.updatedAt === "string" ? input.updatedAt : defaults.updatedAt,
@@ -851,6 +859,7 @@ export function toPublicOwnerPricingConfig(
     postcodeRules: postcodePricingIsEnabled(settings.postcodePricingEnabled, settings.postcodeRules) ? (settings.postcodeRules ?? []).filter(r => r.enabled && postcodeRuleApproved(r)).map(({ district, airportCode, saloonFareGbp, enabled, direction }) => ({ district, airportCode, saloonFareGbp, enabled, direction, approvalStatus: "approved" as const })) : [],
     saloonFormula: { ...(settings.saloonFormula ?? DEFAULT_SALOON_FORMULA) },
     derryCorridor: normalizeDerryCorridor(settings.derryCorridor),
+    cityCentreFare: normalizeCityCentreFare(settings.cityCentreFare),
     saloon: settings.saloon,
     estate: settings.estate,
     minibus: {
@@ -974,6 +983,12 @@ export function describeOwnerPricingValue(path: string, settings: OwnerPricingSe
       return `£${settings.estate.upliftGbp.toFixed(2)}`;
     case "postcodeRules":
       return JSON.stringify(settings.postcodeRules ?? []);
+    case "cityCentreFare.enabled":
+      return normalizeCityCentreFare(settings.cityCentreFare).enabled ? "ON" : "OFF";
+    case "cityCentreFare.saloonFareGbp":
+      return `£${normalizeCityCentreFare(settings.cityCentreFare).saloonFareGbp.toFixed(2)}`;
+    case "cityCentreFare.nightExtraGbp":
+      return `£${normalizeCityCentreFare(settings.cityCentreFare).nightExtraGbp.toFixed(2)}`;
     case "derryCorridor.enabled":
       return normalizeDerryCorridor(settings.derryCorridor).enabled ? "ON" : "OFF";
     case "derryCorridor.bfsSaloonFareGbp":
@@ -1062,6 +1077,9 @@ const DIFF_PATHS = [
   "saloonFormula",
   "postcodePricingEnabled",
   "postcodeRules",
+  "cityCentreFare.enabled",
+  "cityCentreFare.saloonFareGbp",
+  "cityCentreFare.nightExtraGbp",
   "derryCorridor.enabled",
   "derryCorridor.bfsSaloonFareGbp",
   "derryCorridor.belfastSaloonFareGbp",
@@ -1112,6 +1130,9 @@ const DIFF_LABELS: Record<(typeof DIFF_PATHS)[number], string> = {
   "saloonFormula": "Saloon mileage formula",
   "postcodeRules": "Postcode Pricing rules (district to airport)",
   "postcodePricingEnabled": "Postcode Pricing feature switch",
+  "cityCentreFare.enabled": "Belfast city centre ↔ Belfast City Airport price",
+  "cityCentreFare.saloonFareGbp": "Belfast city centre ↔ Belfast City Airport — Saloon price",
+  "cityCentreFare.nightExtraGbp": "Belfast city centre ↔ Belfast City Airport — extra at night",
   "derryCorridor.enabled": "Derry corridor fare",
   "derryCorridor.bfsSaloonFareGbp": "Derry corridor — Belfast International Saloon fare",
   "derryCorridor.belfastSaloonFareGbp": "Derry corridor — Belfast City / Greater Belfast Saloon fare",
