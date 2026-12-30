@@ -172,6 +172,8 @@ export async function issueWebsiteOffer(
   env: OfferEnv & { TRACKING_STORE: KVNamespace },
   input: {
     journey: SavedQuoteJourneySnapshot;
+    /** Where the server placed the two ends. The positions in `journey` are the browser's, so they decide nothing here. */
+    ends: { pickup: { lat: number; lng: number } | null; dropoff: { lat: number; lng: number } | null };
     vehicleFareGbp: number;
     totalGbp: number;
     heldAtMinimum: boolean;
@@ -202,8 +204,8 @@ export async function issueWebsiteOffer(
         heldAtMinimum: input.heldAtMinimum,
         pickupDate: full.journey.outboundDate,
         excludedDates: promoExcludedRanges(await getPromoSettings(db)),
-        pickup: { label: full.journey.pickupAddress, airportCode: fromAirport ? full.journey.airportCode : null, lat: journey.pickupLat, lng: journey.pickupLng },
-        dropoff: { label: full.journey.dropoffAddress, airportCode: fromAirport ? null : full.journey.airportCode, lat: journey.dropoffLat, lng: journey.dropoffLng },
+        pickup: { label: full.journey.pickupAddress, airportCode: fromAirport ? full.journey.airportCode : null, ...input.ends.pickup },
+        dropoff: { label: full.journey.dropoffAddress, airportCode: fromAirport ? null : full.journey.airportCode, ...input.ends.dropoff },
         totalGbp: input.totalGbp,
         vehicleFareGbp: input.vehicleFareGbp,
         fareFloorGbp: offerFareFloorGbp(input.pricing, String(full.journey.vehicleType ?? ""), [full.journey.airportCode, matchServedAirportCode(full.journey.pickupAddress), matchServedAirportCode(full.journey.dropoffAddress)]),
@@ -230,8 +232,8 @@ export async function issueWebsiteOffer(
     const contactHash = await promotionalOfferContactHash(input.channel, input.contact, secret);
     if (!contactHash) return refuse("offer_unavailable", OFFER_UNAVAILABLE_MESSAGE, "no_contact");
     const keys = await promotionalOfferJourneyKeys({
-      pickup: { label: full.journey.pickupAddress, lat: journey.pickupLat, lng: journey.pickupLng },
-      dropoff: { label: full.journey.dropoffAddress, lat: journey.dropoffLat, lng: journey.dropoffLng },
+      pickup: { label: full.journey.pickupAddress, ...input.ends.pickup },
+      dropoff: { label: full.journey.dropoffAddress, ...input.ends.dropoff },
       date: full.journey.outboundDate,
     }, secret);
     if (!keys) return refuse("offer_unavailable", OFFER_UNAVAILABLE_MESSAGE, "address_unclear");

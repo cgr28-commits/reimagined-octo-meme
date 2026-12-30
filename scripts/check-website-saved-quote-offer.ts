@@ -547,6 +547,15 @@ async function main() {
     assert.notEqual(nextDoor, t.from);
     assert.equal((await claim(e, { ...t, from: nextDoor }, { email: mail(casey) })).status, 200, "next door, the same day and airport");
     assert.equal(rows(e).filter((r) => r.status !== "withdrawn").length, 2);
+    // The same door without its postcode is known by the server's own position. One sent by the browser counts for nothing.
+    const noPostcode = { ...t, from: t.from.replace(/,?\s*BT\d+\s*\d[A-Z]{2}/i, "") };
+    assert.notEqual(noPostcode.from, t.from);
+    const shown = (await offered(e, noPostcode))!;
+    const forged = { pickupLabel: noPostcode.from, dropoffLabel: t.to, airportCode: "DUB", isAirportTrip: true, isFromAirport: false, tripDate: t.date, tripTime: "20:00", passengers: 2, suitcases: 2, vehicle: "Standard Saloon (1–4 passengers)", tripLabel: "Airport transfer" };
+    for (const journey of [forged, { ...forged, pickupLat: 54.9, pickupLng: -6.9 }]) {
+      const r = await save(e, noPostcode, { email: mail(robin) }, { claimOffer: true, offerTotalPence: shown.totalPence, journey });
+      assert.equal(r.body.code, "offer_used", JSON.stringify(r.body));
+    }
     // The house number left out: not offered, not given if asked for anyway, and the ordinary quote still saves.
     const noDoor = { ...t, from: t.from.replace(/^\s*\d+\s+/, "") };
     assert.notEqual(noDoor.from, t.from);

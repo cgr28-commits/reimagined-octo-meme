@@ -304,7 +304,7 @@ export type QuoteCalculateInternals = {
    */
   onResolvedCities?: (ends: { pickup: CityEnd | null; dropoff: CityEnd | null }) => void;
   /**
-   * For the WhatsApp 10% offer's checks (#1398): where the server placed the two ends, and whether the owner's
+   * For the 10% offers' checks (#1398, #1407): where the server placed the two ends, and whether the owner's
    * profit protection set this fare, which is then not one to reduce. Never stored or sent, and changes no fare.
    */
   onOfferFacts?: (facts: { ends: { pickup: { lat: number; lng: number } | null; dropoff: { lat: number; lng: number } | null }; profitProtected: boolean }) => void;
