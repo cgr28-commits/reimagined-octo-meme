@@ -87,7 +87,7 @@ const withoutCities = (record: QuickQuoteRecord): NonNullable<QuickQuoteRecord["
   return older;
 };
 const noteFor = (record: QuickQuoteRecord, dublin: "off" | "omit" | "show" = "show") =>
-  buildFestiveQuotationNote(explainQuickQuote(record, "festive_quote", { basis: "instant", whenAbove: "omit", dublin })!);
+  buildFestiveQuotationNote(explainQuickQuote(record, "festive_quotation", { basis: "instant", whenAbove: "omit", dublin })!);
 
 async function main() {
   await check("which city a position is in: 6 km round each centre, and nothing else", () => {
