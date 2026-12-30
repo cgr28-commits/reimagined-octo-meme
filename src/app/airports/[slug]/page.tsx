@@ -132,6 +132,7 @@ export default async function AirportTransferPage({ params }: Props) {
           intro={`Pre-booked, fixed-price transfers to and from ${page.shortName}. ${page.durationNote}`}
           journey={{ airportCode: page.code, direction: "to-airport" }}
           airportQuickPicks
+          startingPrices={{ place: page.code }}
           {...(design3Hero
             ? {
                 design3TownHero: true,

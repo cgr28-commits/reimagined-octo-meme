@@ -1,9 +1,10 @@
 /**
- * The starting prices over the home page photograph (HeroStartingPrices), as Chrome's and Safari's engines draw them.
+ * The starting prices and benefits over the home page photograph, and on the airport and Belfast ⇄ Dublin pages
+ * (HeroStartingPrices), as Chrome's and Safari's engines draw them.
  *
  * At phone, tablet and desktop widths: the cards lie exactly over the photograph and move nothing on the page; no
  * words are cut off, on top of each other or under the pause button; each card goes photograph, price out, price
- * home; no two cards change together; Pause holds and Play goes on; reduced motion stays on the photograph; a
+ * home, benefit; no two cards change together; Pause holds and Play goes on; reduced motion stays on the photograph; a
  * missing price is left out; no answer, or prices gone when the visitor comes back, leaves the photograph alone; and
  * the cards go once quote results show.
  *
@@ -25,10 +26,10 @@ const shots = 'test-results/homepage-white-canvas';
 await mkdir(shots, { recursive: true });
 
 /** Three figures on every card: the widest a price is likely to be. */
-const FARES = { BFS: { toAirportGbp: 111, fromAirportGbp: 122 }, DUB: { toAirportGbp: 333, fromAirportGbp: 344 }, BHD: { toAirportGbp: 155, fromAirportGbp: 166 } };
+const FARES = { BFS: { toAirportGbp: 111, fromAirportGbp: 122 }, DUB: { toAirportGbp: 333, fromAirportGbp: 344 }, BHD: { toAirportGbp: 155, fromAirportGbp: 166 }, LDY: { toAirportGbp: 277, fromAirportGbp: 288 }, DUBLIN_CITY: { toAirportGbp: 377, fromAirportGbp: 388 } };
 const STRIP = '[data-starting-prices]';
 
-async function open(browser, size, { fares = FARES, reducedMotion = 'no-preference', clock = false } = {}) {
+async function open(browser, size, { fares = FARES, reducedMotion = 'no-preference', clock = false, path = '/' } = {}) {
   const phone = size[0] < 1200;
   const context = await browser.newContext({ viewport: { width: size[0], height: size[1] }, isMobile: phone, hasTouch: phone, reducedMotion });
   await skipCookieConsent(context);
@@ -47,32 +48,34 @@ async function open(browser, size, { fares = FARES, reducedMotion = 'no-preferen
       for (const x of list) window.__changes.push({ card: x.target.dataset.priceCard, view: x.target.dataset.view, at: performance.now() });
     }).observe(document, { subtree: true, attributes: true, attributeFilter: ['data-view'] });
   });
-  await page.goto(`${base}/`, { waitUntil: 'load' });
+  await page.goto(`${base}${path}`, { waitUntil: 'load' });
   return { context, page, answer };
 }
 const all = (page, view) => page.waitForFunction((v) => {
   const cards = [...document.querySelectorAll('[data-price-card]')];
-  return cards.length === 3 && cards.every((c) => c.dataset.view === v);
+  return cards.length > 0 && cards.every((c) => c.dataset.view === v);
 }, view, { timeout: 25_000 });
 
 /** Runs in the page: the cards against the photograph's own frame, and every word against its card. */
 function drawn(strip) {
   const el = document.querySelector(strip);
   const box = (r) => ({ left: r.left, top: r.top, right: r.right, bottom: r.bottom });
+  const plainFrame = el.dataset.frame === 'plain';
   const quote = () => document.querySelector('#quote > [data-quote-presentation="homepage"]').getBoundingClientRect().top;
   const frame = (() => {
+    if (plainFrame) return { ...box(el.getBoundingClientRect()), plain: 0, withCards: 0 };
     if (innerWidth >= 1200) return box(document.querySelector('.homepage-hero-media').getBoundingClientRect());
     // The phone and tablet photograph is a ::before, which has no box to ask for: put a real element in its place.
     const layout = document.querySelector('.homepage-hero-layout');
     const before = getComputedStyle(layout, '::before');
     const stand = document.createElement('div');
-    stand.style.cssText = `order:3;margin:${before.margin};aspect-ratio:32/9;`;
+    stand.style.cssText = `order:3;margin:${before.margin};aspect-ratio:${before.aspectRatio};`;
     el.style.setProperty('display', 'none', 'important');
     const plain = quote();
     layout.prepend(stand);
     layout.dataset.probe = '';
     const style = document.createElement('style');
-    style.textContent = '@layer brand-override{[data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) .homepage-hero-layout[data-probe]::before{display:none !important}}';
+    style.textContent = `@layer brand-override{[data-mobile-d3] main > .homepage-hero .homepage-hero-layout${'[data-probe]'.repeat(12)}::before{display:none !important}}`;
     document.head.append(style);
     const found = box(stand.getBoundingClientRect());
     stand.remove(); style.remove(); delete layout.dataset.probe;
@@ -101,7 +104,7 @@ for (const [name, engine] of Object.entries(engines)) {
     for (const size of [[320, 640], [360, 740], [390, 844], [430, 932], [768, 1024], [820, 1180], [1199, 800], [1200, 800], [1440, 900]]) {
       const at = `${name} ${size[0]}px`;
       const { context, page } = await open(browser, size);
-      for (const view of ['to', 'from']) {
+      for (const view of ['to', 'from', 'benefit-1']) {
         await all(page, view);
         await page.waitForTimeout(700);
         const seen = await page.evaluate(drawn, STRIP);
@@ -109,7 +112,7 @@ for (const [name, engine] of Object.entries(engines)) {
         if (size[0] < 1200) assert.ok(Math.abs(seen.frame.plain - seen.frame.withCards) <= 0.5, `${at}: the quote card does not move`);
         assert.equal(seen.sideways, false, `${at}: no sideways scrolling`);
         for (const { own, texts } of seen.words) {
-          assert.ok(texts.length >= 4, `${at}: route, From, price and note`);
+          assert.ok(texts.length >= (view.startsWith('benefit') ? 1 : 4), `${at}: route, From, price and note, or a benefit`);
           for (const t of texts) {
             assert.ok(t.left >= own.left && t.right <= own.right && t.top >= own.top - 0.5 && t.bottom <= own.bottom + 0.5, `${at}: "${t.text}" is inside its card`);
             assert.ok(t.size >= 9.9, `${at}: "${t.text}" is ${t.size}px`);
@@ -122,6 +125,48 @@ for (const [name, engine] of Object.entries(engines)) {
       await context.close();
     }
 
+    // The other pages: one journey each, over their own photograph or in a plain frame.
+    for (const [path, frame, first] of [
+      ['/airports/belfast-international/', 'photo', 'to'], ['/airports/belfast-city/', 'photo', 'to'], ['/airports/dublin/', 'photo', 'to'], ['/airports/city-of-derry/', 'photo', 'to'],
+      ['/transfers/belfast-to-dublin-airport/', 'photo', 'to'], ['/transfers/dublin-airport-to-belfast/', 'photo', 'from'],
+      ['/transfers/dublin-to-belfast/', 'photo', 'from'], ['/transfers/belfast-to-dublin-city/', 'plain', 'to'],
+      ['/transfers/belfast-to-belfast-international/', 'plain', 'to'], ['/transfers/belfast-to-belfast-city/', 'plain', 'to'], ['/transfers/belfast-to-city-of-derry/', 'plain', 'to'],
+    ]) for (const size of [[320, 640], [390, 844], [820, 1180], [1200, 800], [1440, 900]]) {
+      const at = `${name} ${path} ${size[0]}px`;
+      const { context, page } = await open(browser, size, { path });
+      assert.equal(await page.locator(STRIP).getAttribute('data-frame', { timeout: 8000 }), frame, at);
+      for (const view of [first, 'benefit-1']) {
+        await all(page, view);
+        await page.waitForTimeout(700);
+        const seen = await page.evaluate(drawn, STRIP);
+        for (const side of ['left', 'top', 'right', 'bottom']) assert.ok(Math.abs(seen.strip[side] - seen.frame[side]) <= 1, `${at}: over the photograph (${side} ${seen.strip[side]} vs ${seen.frame[side]})`);
+        assert.ok(seen.strip.right - seen.strip.left > 250 && seen.strip.bottom - seen.strip.top > 80, `${at}: the frame has its size`);
+        if (size[0] < 1200) assert.ok(Math.abs(seen.frame.plain - seen.frame.withCards) <= 0.5, `${at}: the quote card does not move`);
+        assert.equal(seen.sideways, false, `${at}: no sideways scrolling`);
+        for (const { own, texts } of seen.words) for (const t of texts) {
+          assert.ok(t.left >= own.left && t.right <= own.right && t.top >= own.top - 0.5 && t.bottom <= own.bottom + 0.5, `${at}: "${t.text}" is inside its card`);
+          const b = seen.button;
+          assert.ok(t.right <= b.left || t.left >= b.right || t.bottom <= b.top || t.top >= b.bottom, `${at}: the pause button is clear of "${t.text}"`);
+        }
+        if (size[0] === 390 || size[0] === 1440) await page.screenshot({ path: `${shots}/starting-prices-${name}-${size[0]}${path.replace(/\//g, '_')}${view}.png` });
+      }
+      await context.close();
+    }
+    // Another town's page never shows prices measured from Belfast.
+    {
+      const { context, page } = await open(browser, [390, 844], { path: '/transfers/lisburn-to-dublin-airport/' });
+      await page.waitForTimeout(1500);
+      assert.equal(await page.locator(STRIP).count(), 0, `${name}: no Belfast prices on another town's page`);
+      await context.close();
+    }
+    // A page with no photograph still has its benefits when there are no prices.
+    {
+      const { context, page } = await open(browser, [390, 844], { path: '/transfers/belfast-to-belfast-city/', fares: null });
+      await all(page, 'benefit-1');
+      assert.equal(await page.locator(`${STRIP} li`).count(), 0);
+      await context.close();
+    }
+
     {
       const { context, page } = await open(browser, [390, 844]);
       await all(page, 'from');
@@ -129,7 +174,7 @@ for (const [name, engine] of Object.entries(engines)) {
       const changes = await page.evaluate(() => window.__changes);
       for (const card of ['BFS', 'DUB', 'BHD']) {
         const own = changes.filter((c) => c.card === card);
-        assert.deepEqual(own.slice(0, 3).map((c) => c.view), ['to', 'from', 'photo'], `${name}: ${card} goes out, home, photograph`);
+        assert.deepEqual(own.slice(0, 4).map((c) => c.view), ['to', 'from', 'benefit-1', 'photo'], `${name}: ${card} goes out, home, benefit, photograph`);
         assert.ok(Math.abs(own[1].at - own[0].at - 4600) < 700, `${name}: about four seconds a view`);
       }
       const times = changes.map((c) => c.at).sort((a, b) => a - b);
@@ -158,7 +203,7 @@ for (const [name, engine] of Object.entries(engines)) {
 
     {
       const { context, page } = await open(browser, [390, 844], { fares: { ...FARES, DUB: { toAirportGbp: 333, fromAirportGbp: null }, BHD: { toAirportGbp: null, fromAirportGbp: null } } });
-      await page.waitForFunction(() => window.__changes.length >= 5, null, { timeout: 25_000 });
+      await page.waitForFunction(() => window.__changes.length >= 8, null, { timeout: 25_000 });
       const views = await page.evaluate(() => window.__changes);
       assert.ok(!views.some((c) => c.card === 'BHD') && !views.some((c) => c.card === 'DUB' && c.view === 'from'), `${name}: a missing price has no view`);
       await context.close();

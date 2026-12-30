@@ -255,6 +255,8 @@ export default async function TransferRoutePage({ params }: Props) {
             : {})}
           journeyLinks={DUBLIN_JOURNEY_LINKS[page.slug]}
           airportQuickPicks
+          // Belfast's own airport pages only: the prices are measured from Belfast city centre, not from other towns.
+          startingPrices={page.town.slug === "belfast" ? { place: page.airport.code, homeFirst: page.direction !== "to-airport" } : undefined}
           journey={{
             airportCode: page.airport.code,
             direction: page.direction,

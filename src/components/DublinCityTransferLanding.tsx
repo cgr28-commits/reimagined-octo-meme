@@ -162,6 +162,7 @@ export default function DublinCityTransferLanding({
             quoteCardTitle="Get Your Fixed Price"
             benefits="city"
             journeyLinks={DUBLIN_JOURNEY_LINKS["dublin-to-belfast"]}
+            startingPrices={{ place: "DUBLIN_CITY", homeFirst: true }}
             {...(page.design3HeroImageUrl
               ? { design3TownHero: true, desktopRoomy: true, design3HeroImageUrl: page.design3HeroImageUrl, morePhoto: "day" as const, photoFocus: "0%" }
               : {})}
@@ -175,6 +176,7 @@ export default function DublinCityTransferLanding({
             quoteCardTitle="Get Your Fixed Price"
             benefits="city"
             journeyLinks={path === DUBLIN_CITY_TRANSFER_PATH ? DUBLIN_JOURNEY_LINKS["belfast-to-dublin-city"] : undefined}
+            startingPrices={path === DUBLIN_CITY_TRANSFER_PATH ? { place: "DUBLIN_CITY" } : undefined}
           />
         )}
         {/* Homepage "Book. Stay informed. Relax." showcase, once per page, directly under the quote tool (owner, 23 Dec 2026). */}

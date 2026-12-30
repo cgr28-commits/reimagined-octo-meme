@@ -21,6 +21,7 @@ import QuoteHelpContact from "./QuoteHelpContact";
 import styles from "./HeroSlideshow.module.css";
 import type { CSSProperties, ReactNode } from "react";
 import type { SelectedPlace, TownGuidePickup } from "@/lib/selected-place";
+import type { StartingFarePlace } from "../../shared/starting-fares";
 import type { SavedQuotePublicSummary } from "@/lib/saved-quote-api";
 
 /** Journey details a landing page hands to the quote tool (the homepage passes none). */
@@ -109,6 +110,8 @@ type Props = {
    * replaces the one already in the journey. Not for event, station, port or city-to-city pages.
    */
   airportQuickPicks?: boolean;
+  /** Airport and Belfast ⇄ Dublin pages: the journey whose starting prices show over the photograph. */
+  startingPrices?: { place: StartingFarePlace; homeFirst?: boolean };
   /** Page-specific quote card title (e.g. "Events & Concerts"). */
   quoteCardTitle?: string;
   /**
@@ -150,7 +153,7 @@ const HOMEPAGE_INTRO =
  * Tablet keeps the Belfast International photograph. Desktop uses a static navy
  * gradient; phones retain their existing navy background.
  */
-export default function HeroSlideshow({ heading, headingSubject, twoWay = false, intro, introFromAirport, introFromValue, journey, eventChoices, navId, restore, belowIntro, homepageQuickPicks = false, airportQuickPicks = false, heroBackground, heroBackgroundFrom = 768, heroImageSrc, design3TownHero = false, design3HeroImageUrl, morePhoto = false, photoFocus, showRotatingCards = false, desktopRoomy = false, quoteCardTitle, benefits, journeyLinks }: Props = {}) {
+export default function HeroSlideshow({ heading, headingSubject, twoWay = false, intro, introFromAirport, introFromValue, journey, eventChoices, navId, restore, belowIntro, homepageQuickPicks = false, airportQuickPicks = false, heroBackground, heroBackgroundFrom = 768, heroImageSrc, design3TownHero = false, design3HeroImageUrl, morePhoto = false, photoFocus, showRotatingCards = false, desktopRoomy = false, startingPrices, quoteCardTitle, benefits, journeyLinks }: Props = {}) {
   const introText = intro ?? HOMEPAGE_INTRO;
   const benefitType: JourneyBenefitType =
     benefits ?? (!journey?.airportCode ? "general" : journey.direction === "from-airport" ? "airport-collection" : "airport-departure");
@@ -226,8 +229,10 @@ export default function HeroSlideshow({ heading, headingSubject, twoWay = false,
           Desktop (lg+): heading, then benefits above a centred quote form. */}
       <div className="homepage-hero-layout desktop-shell relative mx-auto grid w-full min-w-0 max-w-7xl grid-cols-1 gap-1.5 px-4 py-1.5 sm:px-6 md:gap-12 md:px-6 md:py-16 lg:max-w-[1400px] lg:items-start lg:gap-14 lg:px-10 lg:py-14 xl:gap-16 xl:px-12 xl:py-16">
         {showRotatingCards ? <HomepageHeroSideRails /> : null}
-        {/* Homepage only: starting prices laid over the framed photograph (owner, 30 Dec 2026). */}
-        {homepageQuickPicks ? <HeroStartingPrices /> : null}
+        {/* Starting prices and benefits over the framed photograph (owner, 30 Dec 2026). */}
+        {homepageQuickPicks ? <HeroStartingPrices /> : startingPrices ? (
+          <HeroStartingPrices places={[startingPrices.place]} homeFirst={startingPrices.homeFirst} photo={design3TownHero || Boolean(heroBackground)} />
+        ) : null}
         <div id="homepage-booking-intro" className="homepage-hero-copy order-1 min-w-0 text-center md:order-2 lg:order-1 lg:pt-2">
           <h1 {...(navId ? { "data-site-nav-heading": navId, tabIndex: -1 } : {})} className="font-sans text-balance text-[1.5625rem] font-semibold leading-[1.15] tracking-tight text-white md:text-[2.7rem] md:leading-[1.08] lg:text-[2.9rem] xl:text-[3.15rem] xl:leading-[1.06]">
             {heading ? (
