@@ -64,7 +64,7 @@ function faultsIn(selector) {
 async function start(browser, env, { width, scale = 1, url = '/', date = nextDate(), from = HOME, to = 'BFS' }) {
   const context = await browser.newContext({ viewport: { width, height: width < 768 ? 844 : width < 1200 ? 1180 : 900 }, deviceScaleFactor: width < 768 ? 2 : 1, isMobile: width < 768, hasTouch: width < 1200, reducedMotion: 'reduce', locale: 'en-GB', timezoneId: 'Europe/London', serviceWorkers: 'block' });
   await skipCookieConsent(context);
-  const errors = [], posts = [];
+  const errors = [], posts = [], lookups = [];
   const answer = async (route) => {
     const request = route.request(), target = new URL(request.url());
     if (target.origin === new URL(base).origin) return route.continue();
@@ -82,7 +82,9 @@ async function start(browser, env, { width, scale = 1, url = '/', date = nextDat
         method: request.method(), headers: { Origin: 'https://www.myairporttaxini.co.uk', 'Content-Type': 'application/json', 'CF-Connecting-IP': `192.0.2.${1 + (posts.length % 250)}` }, ...(request.method() === 'POST' ? { body: request.postData() } : {}),
       }), env, { waitUntil: () => {}, passThroughOnException: () => {} });
       if (request.method() === 'POST') posts.push({ path: target.pathname, body: JSON.parse(request.postData() || '{}'), status: response.status });
-      return route.fulfill({ status: response.status, contentType: 'application/json', headers, body: await response.text() });
+      const body = await response.text();
+      if (target.pathname.endsWith('/by-token')) lookups.push(`${response.status} ${body.slice(0, 80)}`);
+      return route.fulfill({ status: response.status, contentType: 'application/json', headers, body });
     }
     return route.abort();
   };
@@ -115,7 +117,7 @@ async function start(browser, env, { width, scale = 1, url = '/', date = nextDat
   await page.getByRole('button', { name: /Get My Fixed Price/ }).last().click();
   await page.locator('[data-quote-fare-status="ready"]').waitFor({ state: 'attached' });
   await page.waitForTimeout(900);
-  return { page, context, posts, done: async () => { assert.deepEqual(errors, [], 'no page errors'); await context.close(); } };
+  return { page, context, posts, lookups, done: async () => { assert.deepEqual(errors, [], 'no page errors'); await context.close(); } };
 }
 const box = '[data-saved-quote-offer]';
 const shot = async (page, name, selector = box) => {
@@ -274,16 +276,23 @@ try {
     });
     await check(`${width}px: the message's own link, then the end of the offer`, async () => {
       const env = await offerEnv();
-      const { page, done } = await start(browser, env, { width });
+      const { page, lookups, done } = await start(browser, env, { width });
       await page.locator('[data-sqo-open]:visible').click();
       await page.locator('[data-saved-quote-offer-dialog] input').fill(casey.email);
       await page.locator('[data-offer-send]').click();
       await page.locator('[data-saved-quote-offer="claimed"]:visible').waitFor();
       const link = new URL(emails.find((e) => /10% off/.test(e.subject)).html.match(/href="([^"]*book-quote[^"]*)"/)[1].replace(/&amp;/g, '&'));
       const saved = [...env.TRACKING_STORE.data.keys()].find((k) => k.startsWith('saved-quote:token:')).split(':').pop();
-      await page.goto(`${base}/quote/#t=${saved}`);
-      await page.waitForURL(/\/book-quote\/\?id=/);
-      assert.equal(new URL(page.url()).searchParams.get('id'), link.searchParams.get('id'), 'WhatsApp and email lead to the same quotation');
+      // Opened several times: this is the link in the customer's message, so once is not enough.
+      for (let visit = 1; visit <= 4; visit += 1) {
+        await page.goto('about:blank');
+        await page.goto(`${base}/quote/#t=${saved}`);
+        await page.waitForURL(/\/book-quote\/\?id=/).catch(async (error) => {
+          const shown = (await page.locator('main').innerText().catch(() => '')).trim().slice(0, 200);
+          throw new Error(`visit ${visit} stayed on ${new URL(page.url()).pathname}; lookups: ${JSON.stringify(lookups)}; the page says: ${shown}; ${error.message.split('\n')[0]}`);
+        });
+        assert.equal(new URL(page.url()).searchParams.get('id'), link.searchParams.get('id'), 'WhatsApp and email lead to the same quotation');
+      }
       clock.shift += 31 * 60000;
       await page.goto(`${base}${link.pathname}${link.search}`);
       await page.locator('[data-offer-ended]').waitFor();
