@@ -17,7 +17,7 @@ const engine = process.env.PLAYWRIGHT_BROWSER || 'chromium';
 const SHOTS = process.env.SHOTS || 'test-results/email-readability/fare-comparison';
 fs.mkdirSync(SHOTS, { recursive: true });
 const dublin = { label: 'Illustrative NI metered fare', range: '£360–£377', basis: 'New Year’s Day tariff · 0–30 min waiting', notes: ['NI tariff illustration only, not a cross-border fare.', 'Excludes tolls and airport charges.'] };
-const box = (more = {}) => ({ title: 'Fixed fare vs metered fare', fixedFareLabel: '£283', comparison: dublin, details: [], points: ['Guaranteed collection once confirmed', 'Driver’s contact details normally 24 hours before pickup', 'No extra charge for traffic'], ...more });
+const box = (more = {}) => ({ title: 'Fixed fare vs metered fare', fixedFareLabel: '£283', comparison: dublin, details: [], points: ['24/7 service · guaranteed collection once confirmed', 'Driver’s contact details normally 24 hours before pickup', 'No extra charge for traffic'], ...more });
 const cases = {
   'one-way': box(),
   return: box({ fixedFareLabel: '£513', comparison: { ...dublin, label: `${dublin.label}, both journeys`, range: '£590–£615', basis: 'Rate 1 out and Rate 4 back · 0–30 min waiting each way' }, details: ['Outbound £243.13; return £269.87.'] }),

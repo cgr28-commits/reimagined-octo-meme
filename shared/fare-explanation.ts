@@ -249,13 +249,16 @@ function whenLabel(date: string | undefined, time: string | undefined): string {
 
 const shortNotice = (explanation: FareExplanation) => explanation.message.reassurance.includes(DRIVER_DETAILS_SHORT_NOTICE);
 
+/** The website box, in the owner's design of 30 Dec 2026. */
 const GUARANTEE_POINT = "Guaranteed collection once confirmed";
+/** WhatsApp and email also say the service is 24/7 (owner, 29 Dec 2026); the collection is still only guaranteed once confirmed. */
+const SERVICE_POINT = "24/7 service · guaranteed collection once confirmed";
 const TRAFFIC_POINT = "No extra charge for traffic";
 const driverDetails = (explanation: FareExplanation) =>
   shortNotice(explanation) ? "contact details sent once your driver is assigned" : "contact details normally 24 hours before pickup";
 const driverPoint = (explanation: FareExplanation) => `Driver’s ${driverDetails(explanation)}`;
 /** Short ticks, not paragraphs (owner, 30 Dec 2026). The guarantee is only ever of a confirmed booking. */
-const fareExplanationPoints = (explanation: FareExplanation) => [GUARANTEE_POINT, driverPoint(explanation), TRAFFIC_POINT];
+const fareExplanationPoints = (explanation: FareExplanation) => [SERVICE_POINT, driverPoint(explanation), TRAFFIC_POINT];
 const ticks = (points: string[]) => points.map((point) => `✓ ${point}`).join("\n");
 
 function fixedFareLine(explanation: FareExplanation, bold: (text: string) => string): string {
@@ -286,12 +289,25 @@ export function buildPriceObjectionText(explanation: FareExplanation, offer?: Bo
   return paragraphs(["I understand.", price, comparisonText(explanation), explanation.message.outOfArea, ticks(fareExplanationPoints(explanation))]);
 }
 
-/**
- * The note for a festive date where the quotation message cannot carry the comparison itself: picture
- * quotations switched off or refused, the longest addresses, and the owner's own copyable reply.
- */
+/** The explanation inside the owner's own copyable reply, which has the price's link and expiry itself. */
 export function buildFestiveQuotationNote(explanation: FareExplanation): string {
   return paragraphs([fixedFareLine(explanation, starred), comparisonText(explanation), explanation.message.outOfArea, ticks(fareExplanationPoints(explanation))]);
+}
+
+/**
+ * What follows a festive WhatsApp quotation that could not carry the comparison itself (picture
+ * quotations switched off or refused, or the longest addresses). The quotation above has the Book now
+ * link, so this has none; it repeats the price only beside the figure it is compared with.
+ */
+export function buildFestiveFollowOnNote(explanation: FareExplanation, validUntil?: string | null): string {
+  const comparison = comparisonText(explanation);
+  return paragraphs([
+    comparison && fixedFareLine(explanation, starred),
+    comparison,
+    explanation.message.outOfArea,
+    ticks([SERVICE_POINT, driverPoint(explanation)]),
+    validUntil ? `Your quote above is valid until ${validUntil}.` : "",
+  ]);
 }
 
 /** The comparison for the one WhatsApp quotation message: its picture and its caption (#1416). */
@@ -300,7 +316,7 @@ export function buildQuoteCardFareComparison(explanation: FareExplanation, expir
     comparison: buildFareComparisonCard(explanation),
     legs: legAmounts(explanation),
     // "Fixed fare – no extra charge for traffic" is already under What's included.
-    points: [GUARANTEE_POINT],
+    points: [SERVICE_POINT],
     driverDetails: driverDetails(explanation),
     note: explanation.message.outOfArea,
     expiresAt: expiresAt ?? null,

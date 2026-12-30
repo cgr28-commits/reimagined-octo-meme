@@ -22,7 +22,7 @@
 
 import { sendWhatsAppQuoteCard, whatsAppQuoteCardEnabledFor } from "../shared/whatsapp-quote-card-send";
 import {
-  buildFestiveQuotationNote,
+  buildFestiveFollowOnNote,
   buildQuoteCardFareComparison,
   buildPriceObjectionText,
   explainQuickQuote,
@@ -1540,12 +1540,8 @@ async function handleInboundMessage(
           const eligible = await fareExplanationEligibility(env, store, priced.record);
           const clarity = eligible.ok ? explainQuickQuote(priced.record, "festive_quotation", { ...explaining, basis: eligible.basis }) : null;
           if (clarity) {
-            festiveNote = {
-              body: buildFestiveQuotationNote(clarity),
-              bookingUrl: priced.bookingUrl,
-              linkHours: whatsAppQuoteLinkHours(conversation.draft),
-              expiresAt: priced.record.expiresAt,
-            };
+            // Only if the quotation cannot carry it. No link of its own: Book now is in the quotation above it.
+            festiveNote = { body: buildFestiveFollowOnNote(clarity, quoteCardValidUntil(priced.record.expiresAt)) };
             // #1416: the picture quotation carries the comparison itself, so there is no second message.
             if (quoteCard) quoteCard.fareComparison = buildQuoteCardFareComparison(clarity, priced.record.expiresAt);
             conversation.fareExplainedFor = priced.record.id;
@@ -1616,6 +1612,7 @@ async function handleInboundMessage(
       pictureBytes: card.pictureBytes,
       pictureError: card.pictureError,
       error: card.error,
+      ...(card.unconfirmed ? { unconfirmed: true } : {}),
     });
     if (card.sent) {
       await recordDiag(store, { lastReplyOkAt: nowIso() });
@@ -1627,8 +1624,14 @@ async function handleInboundMessage(
       return;
     }
     if (!card.safeToFallBack) {
-      // No answer from WhatsApp: it may have arrived, so nothing else is sent.
-      await appendWhatsAppChat(store, phone, { from: "assistant", text: card.body, failed: true });
+      // No clear answer from WhatsApp: it may have arrived, so nothing else is sent.
+      await appendWhatsAppChat(
+        store,
+        phone,
+        card.unconfirmed
+          ? { from: "assistant", text: `${card.body}\n[Button: Book now]\n${DELIVERY_UNCONFIRMED}` }
+          : { from: "assistant", text: card.body, failed: true },
+      );
       // The comparison was in that message, so it may have arrived with it: never sent again on its own.
       if (!card.fareComparison) await sendFestiveNote(false);
       return;
@@ -1638,6 +1641,9 @@ async function handleInboundMessage(
   if (text) await reply(env, phone, text, buttons, list, quoteBanner ? WHATSAPP_BRAND_HEADER_URL : undefined).then((sent) => { accepted = sent; });
   await sendFestiveNote(accepted);
 }
+
+/** For the owner's chat record only: neither "sent" nor "not delivered" would be true. */
+const DELIVERY_UNCONFIRMED = "[Delivery unconfirmed. It may have arrived, so nothing else was sent.]";
 
 /** A message whose action is booking the quotation. Without a link it is plain text. */
 type BookNowMessage = { body: string; bookingUrl?: string; linkHours?: number; /** When the stored quotation ends. */ expiresAt?: string | null };
@@ -1706,8 +1712,8 @@ async function explainQuotedFare(
 /**
  * Sends an explanation with its Book now button (the brand banner is left out so the words and the
  * button stay together), or the text with the link when picture quotations are off or WhatsApp
- * rejected the button. Each form is tried once: a server error, a timeout or no answer may mean it
- * arrived, so nothing else is then sent.
+ * rejected the button. Each form is tried once: a server error, a timeout, no answer or an acceptance
+ * without a message id may mean it arrived, so nothing else is then sent.
  *
  * "accepted": WhatsApp took it. "unclear": it may have arrived. "refused": it certainly did not.
  */
@@ -1736,16 +1742,17 @@ async function sendBookNowMessage(
   forms.push({ payload: { type: "text", text: { preview_url: true, body: `${message.body}${link}` } }, record: `${message.body}${link}` });
   for (const { payload, record } of forms) {
     const sent = await postWhatsAppMessage(env, phone, payload, fetch, 1);
-    if (sent.sent) {
+    if (sent.sent && sent.messageId) {
       await recordDiag(store, { lastReplyOkAt: nowIso() });
       await appendWhatsAppChat(store, phone, { from: "assistant", text: record });
       return "accepted";
     }
-    logEvent("whatsapp_book_now_failed", phone, { error: sent.error });
-    if (!whatsAppRejected(sent.error)) {
-      await appendWhatsAppChat(store, phone, { from: "assistant", text: record, failed: true });
+    if (sent.sent || !whatsAppRejected(sent.error)) {
+      logEvent("whatsapp_delivery_unconfirmed", phone, { error: sent.sent ? "accepted without a message id" : sent.error });
+      await appendWhatsAppChat(store, phone, { from: "assistant", text: `${record}\n${DELIVERY_UNCONFIRMED}` });
       return "unclear";
     }
+    logEvent("whatsapp_book_now_failed", phone, { error: sent.error });
   }
   return "refused";
 }

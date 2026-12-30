@@ -90,7 +90,9 @@ email use one source, `buildFareComparisonCard` in `shared/fare-explanation.ts`.
 
 - **WhatsApp quotation, festive date:** one message. The picture shows both prices, the tariff and the limits; the caption repeats them as text. The footer gives the stored expiry.
 - **When the picture cannot show every word whole:** the ordinary picture, with the comparison in the caption.
-- **When the caption cannot fit in 1,024 characters, or WhatsApp refuses the picture message:** the ordinary quotation, then one short note, as before. No answer from WhatsApp: nothing else is sent.
+- **When the caption cannot fit in 1,024 characters, or WhatsApp refuses the picture message:** the ordinary quotation with its stored expiry, then one short note with the comparison. The note has no link or second Book now button. A shortened address always says so.
+- **Unclear delivery:** a festive quotation, its note and the price-objection reply are asked for once in each form. Only a definite refusal (400, 401, 403, 404, 413, 415, 422, 429) allows another form. A 5xx, a timeout, no answer or an acceptance without a message id sends nothing more, and the owner's chat record says "Delivery unconfirmed", not "not delivered". Other messages keep their existing rules.
+- **24/7:** WhatsApp and email say "24/7 service · guaranteed collection once confirmed". The website box keeps the owner's design wording.
 - **WhatsApp price objection:** the same trigger, offer sentence and button; shorter wording.
 - **Email:** a box of real text under the existing Book now button. Without a figure it holds three short points.
 - **Olivia:** unchanged.

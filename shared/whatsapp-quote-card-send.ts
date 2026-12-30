@@ -5,6 +5,9 @@
  * - One quotation, one message. The ordinary quotation may be sent instead only when WhatsApp
  *   answered with a refusal (so nothing was delivered) or nothing was sent at all. When a send
  *   fails without an answer, nobody can know whether it arrived, so nothing else is sent.
+ * - A quotation with the festive fare comparison (#1416) is asked for once in each form, and another
+ *   form follows only a definite refusal. A server or gateway error, or an acceptance without a
+ *   message id, is reported as unconfirmed: it is neither sent again nor called failed.
  * - A customer's picture is uploaded straight to WhatsApp and referred to by media id. It never
  *   has a web address and is not stored by us.
  * - Off by default. WHATSAPP_QUOTE_CARD="test" limits it to the numbers in
@@ -15,6 +18,7 @@ import {
   normalizeWhatsAppNumber,
   postWhatsAppMessage,
   resolveWhatsAppProvider,
+  whatsAppRejected,
   whatsAppGraphBase,
   type WhatsAppCloudEnv,
 } from "./whatsapp-cloud";
@@ -105,6 +109,8 @@ export type WhatsAppQuoteCardResult = {
   pictureBytes?: number;
   /** The text carries the festive fare comparison (#1416), so no second message is needed for it. */
   fareComparison?: boolean;
+  /** Festive quotations only: it may have arrived, so nothing else may be sent and it is not a failure. */
+  unconfirmed?: true;
 };
 
 /** A refusal WhatsApp actually answered with. A network failure has no "HTTP" in front of it. */
@@ -162,23 +168,28 @@ export async function sendWhatsAppQuoteCard(
     result.header = "banner";
   }
 
+  const once = Boolean(input.fareComparison);
+  const isRefused = once ? whatsAppRejected : refused;
   // With the picture the text drops what the picture already shows; with the banner it carries everything.
   const pictureText = words(true);
   const send = (withHeader: typeof header) => {
     const words = withHeader && "mediaId" in withHeader ? pictureText : text;
     result.body = words.body;
-    return postWhatsAppMessage(env, to, buildQuoteCardInteractive({ ...words, url: input.bookingUrl, header: withHeader }), fetchImpl);
+    return postWhatsAppMessage(env, to, buildQuoteCardInteractive({ ...words, url: input.bookingUrl, header: withHeader }), fetchImpl, once ? 1 : undefined);
   };
 
   let outcome = await send(header);
-  if (!outcome.sent && result.header === "picture" && refused(outcome.error) && input.staticBannerUrl) {
+  if (!outcome.sent && result.header === "picture" && isRefused(outcome.error) && input.staticBannerUrl) {
     // WhatsApp refused the message with the picture, so nothing was delivered: once more with the banner.
     result.pictureError = outcome.error;
     result.header = "banner";
     outcome = await send({ staticBannerUrl: input.staticBannerUrl });
   }
+  if (once && (outcome.sent ? !outcome.messageId : !isRefused(outcome.error))) {
+    return { ...result, safeToFallBack: false, unconfirmed: true, error: outcome.error ?? "accepted without a message id" };
+  }
   if (outcome.sent) {
     return { ...result, sent: true, messageId: outcome.messageId, safeToFallBack: false };
   }
-  return { ...result, header: "none", safeToFallBack: refused(outcome.error), error: outcome.error };
+  return { ...result, header: "none", safeToFallBack: isRefused(outcome.error), error: outcome.error };
 }

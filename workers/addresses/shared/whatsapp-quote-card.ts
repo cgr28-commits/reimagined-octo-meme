@@ -421,6 +421,9 @@ export function quoteCardFooter(expiresAt: string | null | undefined, hours: num
 
 const starred = (text: string) => `*${text}*`;
 
+/** Said whenever a festive quotation could not carry an address whole, so a short one is never taken for the full one. */
+export const QUOTE_CARD_ADDRESSES_SHORTENED = "(Addresses shortened here. Your booking link shows them in full.)";
+
 /**
  * The quotation with the comparison in it: price first, then the metered fare, the journey and what's
  * included, all as real text whether or not the picture shows it too. Null when it cannot fit whole.
@@ -432,13 +435,16 @@ function comparisonMessageBody(input: QuoteCardMessageInput, extra: QuoteCardFar
   const driver = listed.indexOf("✓ Pre-booked driver");
   if (driver >= 0) listed[driver] = `✓ Pre-booked driver – ${extra.driverDetails}`;
   const benefits = [...listed, ...(driver >= 0 ? [] : [`✓ Driver’s ${extra.driverDetails}`]), ...extra.points.map((point) => `✓ ${point}`)];
-  const build = (pickup: string, dropoff: string, closing: boolean) =>
+  const pickup = (input.journey.pickupAddress ?? "").trim() || facts.from;
+  const dropoff = (input.journey.dropoffAddress ?? "").trim() || facts.to;
+  const build = (from: string, to: string, closing: boolean) =>
     [
       [starred(`${facts.fareLabel} ${facts.returnJourney ? "fixed return fare" : "fixed fare"}`), extra.legs].filter(Boolean).join("\n"),
       extra.comparison ? fareComparisonLines(extra.comparison, starred).join("\n") : "",
       [
-        `From: ${pickup}`,
-        `To: ${dropoff}`,
+        `From: ${from}`,
+        `To: ${to}`,
+        from !== pickup || to !== dropoff ? QUOTE_CARD_ADDRESSES_SHORTENED : "",
         ...facts.legs.map((leg) => `${leg.heading ? `${leg.heading}: ` : ""}${[leg.dateLabel, quoteCardTimeLine(leg)].filter(Boolean).join(" · ")}`),
         [facts.partyLabel, facts.vehicleLabel].filter(Boolean).join(" · "),
       ].filter(Boolean).join("\n"),
@@ -447,8 +453,6 @@ function comparisonMessageBody(input: QuoteCardMessageInput, extra: QuoteCardFar
       extra.note,
       closing ? "Need to change anything? Simply reply to this message." : "",
     ].filter(Boolean).join("\n\n");
-  const pickup = (input.journey.pickupAddress ?? "").trim() || facts.from;
-  const dropoff = (input.journey.dropoffAddress ?? "").trim() || facts.to;
   return [build(pickup, dropoff, true), build(pickup, dropoff, false), build(trimmedAddress(pickup, 2), trimmedAddress(dropoff, 2), false), build(facts.from, facts.to, false)]
     .find((body) => body.length <= QUOTE_CARD_BODY_MAX) ?? null;
 }
@@ -505,9 +509,12 @@ export function buildQuoteCardMessageText(input: QuoteCardMessageInput, options:
   const facts = buildQuoteCardFacts(input.journey, input.amountLabel, now);
   const benefits = quoteCardBenefitLines(quoteBenefitsForQuotedJourney(input.journey, now));
   const compact = options.withPicture === true;
-  const build = (pickup: string, dropoff: string, closing: boolean) => {
+  const pickup = (input.journey.pickupAddress ?? "").trim() || facts.from;
+  const dropoff = (input.journey.dropoffAddress ?? "").trim() || facts.to;
+  const build = (from: string, to: string, closing: boolean) => {
     const lines: string[] = compact ? [] : [`*${facts.fareLabel} ${facts.returnJourney ? "fixed return fare" : "fixed fare"}*`];
-    lines.push(`From: ${pickup}`, `To: ${dropoff}`);
+    lines.push(`From: ${from}`, `To: ${to}`);
+    if (input.fareComparison && (from !== pickup || to !== dropoff)) lines.push(QUOTE_CARD_ADDRESSES_SHORTENED);
     if (!compact) {
       if (!facts.legs.length) lines.push("Date and time: you choose them when you book");
       for (const leg of facts.legs) {
@@ -523,8 +530,6 @@ export function buildQuoteCardMessageText(input: QuoteCardMessageInput, options:
     if (closing) lines.push("", "Need to change anything? Simply reply to this message.");
     return lines.join("\n");
   };
-  const pickup = (input.journey.pickupAddress ?? "").trim() || facts.from;
-  const dropoff = (input.journey.dropoffAddress ?? "").trim() || facts.to;
   let body = build(pickup, dropoff, true);
   if (body.length > QUOTE_CARD_BODY_MAX) body = build(pickup, dropoff, false);
   if (body.length > QUOTE_CARD_BODY_MAX) body = build(trimmedAddress(pickup, 2), trimmedAddress(dropoff, 2), false);
@@ -534,7 +539,11 @@ export function buildQuoteCardMessageText(input: QuoteCardMessageInput, options:
   const hours = input.linkHours;
   return {
     body,
-    footer: `Tap Book now to pay securely. Link valid for ${hours} hour${hours === 1 ? "" : "s"}.`.slice(0, QUOTE_CARD_FOOTER_MAX),
+    // A festive quotation always gives its stored expiry, also when the comparison follows on its own.
+    footer: (input.fareComparison
+      ? quoteCardFooter(input.fareComparison.expiresAt, hours)
+      : `Tap Book now to pay securely. Link valid for ${hours} hour${hours === 1 ? "" : "s"}.`
+    ).slice(0, QUOTE_CARD_FOOTER_MAX),
     button: QUOTE_CARD_BUTTON_LABEL,
   };
 }

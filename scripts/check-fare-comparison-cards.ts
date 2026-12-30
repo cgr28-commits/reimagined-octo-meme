@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import type { FareComparisonCard, FareComparisonEmailBox, QuoteCardFareComparison } from "../shared/fare-comparison-card";
 import { renderBrandedEmail } from "../shared/branded-email-template";
 import { buildFareComparisonCard, buildFareExplanationEmailBox, buildQuoteCardFareComparison, buildWebsiteFareComparison, explainQuickQuote } from "../shared/fare-explanation";
-import { layoutQuoteCard, buildQuoteCardFacts, buildQuoteCardMessageText, quoteCardFooter, quoteCardValidUntil, renderQuoteCardPng, QUOTE_CARD_FOOTER_MAX, QUOTE_CARD_MIN_TEXT, QUOTE_CARD_WIDTH, type QuoteCardJourney } from "../shared/whatsapp-quote-card";
+import { layoutQuoteCard, QUOTE_CARD_ADDRESSES_SHORTENED, buildQuoteCardFacts, buildQuoteCardMessageText, quoteCardFooter, quoteCardValidUntil, renderQuoteCardPng, QUOTE_CARD_FOOTER_MAX, QUOTE_CARD_MIN_TEXT, QUOTE_CARD_WIDTH, type QuoteCardJourney } from "../shared/whatsapp-quote-card";
 import { sendWhatsAppQuoteCard } from "../shared/whatsapp-quote-card-send";
 import { alex, BFS, channelEnv, CITY_HALL, DUB, firstQuotation, installOutsideStandIns, nextFestive, outbox, quoteRecordFor, taylor } from "./lib/fare-explanation-harness";
 
@@ -28,7 +28,7 @@ async function check(name: string, run: () => Promise<void> | void) {
 const DUBLIN: FareComparisonCard = { label: "Illustrative NI metered fare", range: "£360–£377", basis: "New Year’s Day tariff · 0–30 min waiting", notes: ["NI tariff illustration only, not a cross-border fare.", "Excludes tolls and airport charges."] };
 const LOCAL: FareComparisonCard = { label: "Estimated NI metered fare", range: "£59–£76", basis: "Christmas Eve tariff · 0–30 min waiting", notes: ["Excludes tolls and airport charges."] };
 const extra = (comparison: FareComparisonCard | null, more: Partial<QuoteCardFareComparison> = {}): QuoteCardFareComparison =>
-  ({ comparison, legs: "", points: ["Guaranteed collection once confirmed"], driverDetails: "contact details normally 24 hours before pickup", note: "", expiresAt: "2026-12-31T14:30:00Z", ...more });
+  ({ comparison, legs: "", points: ["24/7 service · guaranteed collection once confirmed"], driverDetails: "contact details normally 24 hours before pickup", note: "", expiresAt: "2026-12-31T14:30:00Z", ...more });
 const oneWay: QuoteCardJourney = { pickupAddress: CITY_HALL, dropoffAddress: DUB, airportCode: "DUB", fromAirport: false, returnJourney: false, outboundDate: "2027-01-01", outboundTime: "12:00", passengers: 2, suitcases: 2, vehicleType: "Saloon" };
 const back: QuoteCardJourney = { ...oneWay, returnJourney: true, returnDate: "2027-01-04", returnTime: "14:00" };
 const BAND_TOP = 458;
@@ -110,8 +110,10 @@ async function main() {
     for (const n of [1, 4, 8, 12, 20, 40]) for (const notes of [[], ["⏳ Your pickup is less than 24 hours away and availability changes quickly, so this price is held for 2 hours.\n\n"]]) {
       const text = buildQuoteCardMessageText({ amountLabel: "£1,234.50", journey: { ...back, pickupAddress: long(n), dropoffAddress: `Dublin Airport, ${"Example Terminal ".repeat(n).trim()}, Co. Dublin, Ireland` }, now: NOW, linkHours: 24, notes, fareComparison: whole });
       assert.ok(text.body.length <= 1024, `${n}: ${text.body.length}`);
-      if (!text.fareComparison) { without += 1; assert.doesNotMatch(text.body, /metered|£360/); continue; }
-      for (const words of ["*£1,234.50 fixed return fare*", "*£360–£377*", "not a cross-border fare. Excludes tolls and airport charges.", "Out: Fri 1 Jan · Collection 12:00", "Back: Mon 4 Jan · Flight lands 14:00", "any necessary travel to reach you.", "✓ Guaranteed collection once confirmed"]) assert.ok(text.body.includes(words), `${n}: ${words}`);
+      assert.equal(text.footer, "Tap Book now to pay securely. Valid until Thu 31 Dec 14:30.", "the stored expiry, with or without the comparison");
+      assert.equal(text.body.includes(QUOTE_CARD_ADDRESSES_SHORTENED), !text.body.includes(`From: ${long(n)}\n`), `${n}: a shortened address always says so`);
+      if (!text.fareComparison) { without += 1; assert.doesNotMatch(text.body, /metered|£360/); assert.ok(text.body.includes("*£1,234.50 fixed return fare*")); continue; }
+      for (const words of ["*£1,234.50 fixed return fare*", "*£360–£377*", "not a cross-border fare. Excludes tolls and airport charges.", "Out: Fri 1 Jan · Collection 12:00", "Back: Mon 4 Jan · Flight lands 14:00", "any necessary travel to reach you.", "✓ 24/7 service · guaranteed collection once confirmed"]) assert.ok(text.body.includes(words), `${n}: ${words}`);
     }
     assert.ok(without > 0, "the longest case is covered");
   });
@@ -127,16 +129,18 @@ async function main() {
   });
 
   await check("sending: the drawn picture and the caption agree, and a caption without the comparison never goes under a picture with it", async () => {
-    const run = async (journey: QuoteCardJourney, answers: number[]) => {
+    const run = async (journey: QuoteCardJourney, answers: number[], festive = true) => {
       const sent: Array<Record<string, any>> = [];
       const pictures: number[] = [];
       const fetchImpl = (async (url: string, init: RequestInit) => {
         if (String(url).endsWith("/media")) { pictures.push(((init.body as FormData).get("file") as Blob).size); return new Response(JSON.stringify({ id: "media-1" })); }
         sent.push(JSON.parse(String(init.body)));
         const status = answers.shift() ?? 200;
+        if (status === 0) throw new Error("socket closed");
+        if (status === -1) return new Response(JSON.stringify({ messages: [] })); // accepted, without saying which message
         return new Response(JSON.stringify(status === 200 ? { messages: [{ id: "wamid.1" }] } : { error: { message: "refused" } }), { status });
       }) as typeof fetch;
-      const result = await sendWhatsAppQuoteCard({ D360_API_KEY: "test-key" }, alex.whatsappId, { amountLabel: "£283", journey, now: NOW, linkHours: 24, bookingUrl: BOOKING_URL, staticBannerUrl: "https://www.myairporttaxini.co.uk/whatsapp/header.jpg", fareComparison: extra(DUBLIN) }, fetchImpl);
+      const result = await sendWhatsAppQuoteCard({ D360_API_KEY: "test-key" }, alex.whatsappId, { amountLabel: "£283", journey, now: NOW, linkHours: 24, bookingUrl: BOOKING_URL, staticBannerUrl: "https://www.myairporttaxini.co.uk/whatsapp/header.jpg", ...(festive ? { fareComparison: extra(DUBLIN) } : {}) }, fetchImpl);
       return { sent, pictures, result };
     };
     const ok = await run(oneWay, []);
@@ -150,6 +154,23 @@ async function main() {
     assert.equal(banner.sent.length, 2);
     assert.equal(banner.sent[1]!.interactive.body.text, banner.sent[0]!.interactive.body.text);
     assert.match(banner.sent[1]!.interactive.body.text, /£360–£377/);
+    // Unclear answers: asked once in that form, never another form, reported as unconfirmed. A definite refusal is the only way on.
+    for (const unclear of [500, 502, 503, 504, 408, 499, 0, -1]) {
+      const one = await run(oneWay, [unclear]);
+      assert.deepEqual([one.sent.length, one.result.sent, one.result.safeToFallBack, one.result.unconfirmed], [1, false, false, true], `${unclear}`);
+      const two = await run(oneWay, [400, unclear]);
+      assert.deepEqual([two.sent.length, two.result.sent, two.result.safeToFallBack, two.result.unconfirmed], [2, false, false, true], `400 then ${unclear}`);
+    }
+    for (const refusal of [400, 401, 403, 404, 413, 415, 422, 429]) {
+      const both = await run(oneWay, [refusal, refusal]);
+      assert.deepEqual([both.sent.length, both.result.safeToFallBack, both.result.unconfirmed], [2, true, undefined], `${refusal}`);
+    }
+    // Too long for the comparison: still a festive quotation, so still asked for once.
+    const long = await run({ ...back, pickupAddress: `${"Example Hall ".repeat(40).trim()}, Belfast BT1 1AA`, dropoffAddress: `${"Example Terminal ".repeat(40).trim()}, Co. Dublin` }, [503]);
+    assert.deepEqual([long.sent.length, long.result.unconfirmed], [1, true]);
+    // Any other quotation keeps today's rule: a busy service is asked again.
+    const ordinary = await run(oneWay, [503], false);
+    assert.deepEqual([ordinary.sent.length, ordinary.result.sent], [2, true]);
   });
 
   await check("one source: WhatsApp, the email and the website give the same figure and limits for the same quotation; nothing is sent by building them", async () => {
@@ -178,20 +199,20 @@ async function main() {
 
   await check("the email box: real text in both versions, no picture needed, nothing unescaped, and no trace of it in any other email", () => {
     const spec = { subject: "Test", eyebrow: "Saved quote", headline: "Hi Alex", paragraphs: ["Thanks."], button: { label: "Book now at £283", url: BOOKING_URL } };
-    const box: FareComparisonEmailBox = { title: "Fixed fare vs metered fare", fixedFareLabel: "£283", comparison: DUBLIN, details: ["Outbound £140; return £143."], points: ["Guaranteed collection once confirmed", "No extra charge for traffic"] };
+    const box: FareComparisonEmailBox = { title: "Fixed fare vs metered fare", fixedFareLabel: "£283", comparison: DUBLIN, details: ["Outbound £140; return £143."], points: ["24/7 service · guaranteed collection once confirmed", "No extra charge for traffic"] };
     const plain = renderBrandedEmail(spec);
     const mail = renderBrandedEmail({ ...spec, fareComparison: box });
     const html = mail.html.slice(mail.html.indexOf(">Fixed fare vs metered fare<"), mail.html.indexOf("Kind regards"));
     const read = html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
-    for (const words of ["Your fixed fare £283", "Illustrative NI metered fare £360–£377", "New Year’s Day tariff · 0–30 min waiting", "Excludes tolls and airport charges.", "Outbound £140 ; return £143 .", "Guaranteed collection once confirmed"]) assert.ok(read.includes(words), `${words} in ${read}`);
+    for (const words of ["Your fixed fare £283", "Illustrative NI metered fare £360–£377", "New Year’s Day tariff · 0–30 min waiting", "Excludes tolls and airport charges.", "Outbound £140 ; return £143 .", "24/7 service · guaranteed collection once confirmed"]) assert.ok(read.includes(words), `${words} in ${read}`);
     assert.match(read, /not a cross-border fare \.|not a cross-border fare\./);
     assert.doesNotMatch(html, /<img|<a |background-image|<style/);
     assert.equal(mail.html.match(/Book now/g)!.length, plain.html.match(/Book now/g)!.length, "one Book now button");
-    assert.ok(mail.text.includes("Fixed fare vs metered fare\nYour fixed fare: £283\nIllustrative NI metered fare: £360–£377\nNew Year’s Day tariff · 0–30 min waiting\nNI tariff illustration only, not a cross-border fare.\nExcludes tolls and airport charges.\nOutbound £140; return £143.\n✓ Guaranteed"));
+    assert.ok(mail.text.includes("Fixed fare vs metered fare\nYour fixed fare: £283\nIllustrative NI metered fare: £360–£377\nNew Year’s Day tariff · 0–30 min waiting\nNI tariff illustration only, not a cross-border fare.\nExcludes tolls and airport charges.\nOutbound £140; return £143.\n✓ 24/7 service"));
     // Without a figure: the short points, and nothing about a meter.
     const none = renderBrandedEmail({ ...spec, fareComparison: { ...box, title: "Book with confidence", comparison: null, details: [] } });
     assert.doesNotMatch(none.html + none.text, /meter|tariff/i);
-    assert.match(none.text, /Book with confidence\n✓ Guaranteed/);
+    assert.match(none.text, /Book with confidence\n✓ 24\/7 service/);
     const odd = renderBrandedEmail({ ...spec, fareComparison: { ...box, details: ['<script>"x"</script>'] } });
     assert.doesNotMatch(odd.html, /<script/);
     assert.equal(renderBrandedEmail({ ...spec, fareComparison: undefined }).html, plain.html);

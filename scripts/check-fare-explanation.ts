@@ -23,6 +23,7 @@ import { fareExplanationEligibility } from "../workers/addresses/src/fare-explan
 import worker from "../workers/addresses/src/index";
 import { handleVoiceQuote } from "../workers/addresses/src/voice-quote";
 import { claudeLedClient } from "../workers/addresses/src/whatsapp-claude-led";
+import { getWhatsAppChat } from "../workers/addresses/src/whatsapp-chat-log";
 import { getWhatsAppFollowUp } from "../workers/addresses/src/whatsapp-follow-up";
 import {
   alex, BFS, casey, channelEnv, CITY_HALL, conversationOf, customerSays, DUB, DUBLIN_CITY, firstQuotation, installOutsideStandIns, memoryKv, nextFestive,
@@ -58,7 +59,7 @@ const OFFER = /If you book now, I can give you \*5% off\* — your new price is 
 /** "Thu 31 Dec 14:30" in the UK, worked out separately from the code under test. */
 const ukTime = (iso: string) => new Date(iso).toLocaleString("en-GB", { timeZone: "Europe/London", weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }).replace(/,/g, "").replace("Sept", "Sep").replace(" at ", " ");
 const INSTANT = { basis: "instant", whenAbove: "show", dublin: "show" } as const;
-const EXPLAINED = /NI metered fare|Guaranteed collection once confirmed/;
+const EXPLAINED = /NI metered fare|24\/7 service · guaranteed collection once confirmed/;
 const METER = /meter|Rate \d|tariff|illustrat/i;
 /** The distance the figure is worked out on, from the same quotation the customer was sent. */
 const milesOf = (record: QuickQuoteRecord) => {
@@ -144,7 +145,7 @@ async function main() {
     assert.equal(m.footer, `Tap Book now to pay securely. Valid until ${ukTime(stored.expiresAt!)}.`, "the stored expiry");
     assert.ok(m.body.length <= 1024, `${m.body.length} characters`);
     assert.match(m.body, /^I understand\.\n\n/);
-    assert.match(m.body, /\n\n✓ Guaranteed collection once confirmed\n✓ Driver’s contact details normally 24 hours before pickup\n✓ No extra charge for traffic$/);
+    assert.match(m.body, /\n\n✓ 24\/7 service · guaranteed collection once confirmed\n✓ Driver’s contact details normally 24 hours before pickup\n✓ No extra charge for traffic$/);
     assert.match(m.body, OFFER);
     assert.match(m.body, /\nEstimated NI metered fare:\n\*£\d+–£\d+\*\nWeekday daytime tariff · 0–30 min waiting\nExcludes tolls and airport charges\.\n/);
     assert.doesNotMatch(m.body, /Rate 3|bank.holiday/i, "only the rate that applies");
@@ -152,7 +153,7 @@ async function main() {
     // A range is never on a line with other words: that is what a phone would split.
     for (const line of m.body.split("\n")) if (/–£/.test(line)) assert.match(line, /^\*£[\d,]+–£[\d,]+\*$/);
     // The numbers come first, then the reassurance.
-    assert.ok(m.body.indexOf("new price is") < m.body.indexOf("NI metered fare") && m.body.indexOf("NI metered fare") < m.body.indexOf("✓ Guaranteed"));
+    assert.ok(m.body.indexOf("new price is") < m.body.indexOf("NI metered fare") && m.body.indexOf("NI metered fare") < m.body.indexOf("✓ 24/7 service"));
     assert.doesNotMatch(m.body, /cheaper|save|beat|guaranteed (?:availability|driver)/i);
     // The guarantee is only ever of a confirmed booking.
     assert.equal(m.body.match(/guarantee/gi)?.length, 1);
@@ -325,7 +326,7 @@ async function main() {
       const env = await channelEnv({ whatsapp: "on", whenAbove, dublin });
       for (const make of [southbound, northbound]) {
         const { reply, quotation } = await quoteThenObjection(env, alex.whatsappId, make(WEEKDAY, "09:30"), "any discount?");
-        assert.match(reply[0]!.body, /✓ Guaranteed collection once confirmed/, name);
+        assert.match(reply[0]!.body, /✓ 24\/7 service · guaranteed collection once confirmed/, name);
         assert.equal(NOT_REAL.test(reply[0]!.body), dublin === "show", `${name}: our fare is above it`);
         if (dublin !== "show") assert.doesNotMatch(reply[0]!.body, METER, name);
         const record = await quoteRecordFor(env, quotation[0]!.url!);
@@ -371,7 +372,7 @@ async function main() {
       { ...record, journey: { ...places, vehicleType: "Executive" } },
     ]) {
       const text = buildPriceObjectionText(explainQuickQuote(other, "price_objection", INSTANT)!);
-      assert.match(text, /✓ Guaranteed collection once confirmed/);
+      assert.match(text, /✓ 24\/7 service · guaranteed collection once confirmed/);
       assert.doesNotMatch(text, METER, JSON.stringify(other.journey));
     }
   });
@@ -425,7 +426,7 @@ async function main() {
     assert.match(String(shown.voice.priceObjectionSay), /meter fare/);
     for (const text of [left.note, left.reply, left.voice.priceObjectionSay!, left.voice.say!]) {
       assert.doesNotMatch(text, METER, "nothing at all about a meter, not even the illustration");
-      assert.match(text, /collection is guaranteed|Guaranteed collection once confirmed/);
+      assert.match(text, /collection is guaranteed|24\/7 service · guaranteed collection once confirmed/);
     }
     assert.match(left.reply, OFFER);
     // Where the fare is inside the estimate, the switch changes nothing.
@@ -578,7 +579,7 @@ async function main() {
   });
 
   await check("sending: a server error, a timeout or silence is never followed by a second message; a real refusal is, and the mark follows what happened", async () => {
-    const asks = async (answers: Array<number | "network">) => {
+    const asks = async (answers: Array<number | "network" | "no-id">) => {
       const env = await channelEnv({ whatsapp: "on" });
       await firstQuotation(env, alex.whatsappId, toBfs(alex.address));
       const before = whatsAppRequests.length;
@@ -587,11 +588,16 @@ async function main() {
       assert.equal(whatsAppAnswers.length, 0, "every planned answer was used");
       return { env, got, requests: whatsAppRequests.length - before, marked: Boolean((await conversationOf(env, alex.whatsappId)).fareExplainedFor) };
     };
-    for (const answer of [500, 502, 503, 504, 408, "network"] as const) {
+    for (const answer of [500, 502, 503, 504, 408, 499, "network", "no-id"] as const) {
       const button = await asks([answer]);
       assert.deepEqual([button.got.length, button.requests, button.marked], [0, 1, true], `button: ${answer}`);
       const text = await asks([400, answer]);
       assert.deepEqual([text.got.length, text.requests, text.marked], [0, 2, true], `text: ${answer}`);
+      for (const { env } of [button, text]) {
+        const last = (await getWhatsAppChat(env.TRACKING_STORE, alex.whatsappId))!.messages.at(-1)!;
+        assert.match(last.text, /\n\[Delivery unconfirmed\. It may have arrived, so nothing else was sent\.\]$/, `${answer}`);
+        assert.equal(last.failed, undefined, "never shown to the owner as not delivered");
+      }
       // It may have arrived, so asking again gets today's reply and never the explanation twice.
       assert.doesNotMatch((await customerSays(button.env, alex.whatsappId, "any discount?")).map((m) => m.body).join("\n"), EXPLAINED);
     }
@@ -620,6 +626,20 @@ async function main() {
       // The picture message carried the comparison and may have arrived; the plain one never had it.
       assert.equal(Boolean((await conversationOf(env, casey.whatsappId)).fareExplainedFor), card === "on", name);
     }
+    // The quotation that carries the comparison: one request, whatever the unclear answer, and an honest record of it.
+    for (const answer of [500, 502, 503, 504, 408, 499, "network", "no-id"] as const) {
+      const env = await channelEnv({ whatsapp: "on" });
+      const before = whatsAppRequests.length;
+      whatsAppAnswers.push(answer);
+      const got = await firstQuotation(env, casey.whatsappId, draft);
+      assert.deepEqual([got.length, whatsAppRequests.length - before, whatsAppAnswers.length], [0, 1, 0], `${answer}`);
+      const sent = (await getWhatsAppChat(env.TRACKING_STORE, casey.whatsappId))!.messages.filter((m) => m.from === "assistant");
+      assert.equal(sent.length, 1);
+      assert.match(sent[0]!.text, /NI metered fare[\s\S]*\n\[Button: Book now\]\n\[Delivery unconfirmed\. It may have arrived, so nothing else was sent\.\]$/);
+      assert.equal(sent[0]!.failed, undefined);
+      assert.ok((await conversationOf(env, casey.whatsappId)).fareExplainedFor, "once per quotation still holds");
+      assert.doesNotMatch((await customerSays(env, casey.whatsappId, "any discount?")).map((m) => m.body).join("\n"), EXPLAINED);
+    }
     // Refused with its picture, then with the banner: the ordinary quotation goes, and the comparison once after it.
     const refused = await channelEnv({ whatsapp: "on" });
     const asked = whatsAppRequests.length;
@@ -630,7 +650,13 @@ async function main() {
     assert.equal(instead.length, 2);
     assert.doesNotMatch(instead[0]!.body, EXPLAINED);
     assert.match(instead[1]!.body, EXPLAINED);
-    assert.equal(instead[1]!.button, "Book now");
+    // The quotation above it has the link, so the note has neither a button nor a link of its own, and gives the stored expiry.
+    const linkOf = /https:\/\/www\.myairporttaxini\.co\.uk\/book-quote\/\?id=[a-f0-9]+/;
+    const first = await quoteRecordFor(refused, linkOf.exec(instead[0]!.body)![0]);
+    assert.deepEqual([instead[1]!.type, instead[1]!.button, instead[1]!.url], ["text", undefined, undefined]);
+    assert.doesNotMatch(instead[1]!.body, /https?:|Book (?:now|here)/i);
+    assert.ok(instead[1]!.body.endsWith(`\n\nYour quote above is valid until ${ukTime(first.expiresAt!)}.`), instead[1]!.body);
+    assert.match(instead[1]!.body, /Estimated NI metered fare:\n\*£\d+–£\d+\*\n[^\n]+\nExcludes tolls and airport charges\.\n/);
     // The quotation arrived but its note was refused: it can still be explained if they ask.
     const env = await channelEnv({ whatsapp: "on" }, { card: "off" });
     const real = globalThis.fetch;
@@ -645,6 +671,41 @@ async function main() {
     }
     assert.equal((await conversationOf(env, casey.whatsappId)).fareExplainedFor, undefined);
     assert.match((await customerSays(env, casey.whatsappId, "any discount?"))[0]!.body, EXPLAINED);
+  });
+
+  await check("a quotation too long to carry the comparison: the whole quotation first, then a brief note without a second Book now; none under an unclear one", async () => {
+    const hall = (name: string) => `${`${name} `.repeat(14).trim()}, 1 Sample Street`;
+    const draft = {
+      pickupAddress: `${hall("Example Hall")}, Newry BT34 1AA`, dropoffAddress: BFS, airportCode: "BFS" as const, fromAirport: false,
+      outboundDate: nextFestive("12-31"), outboundTime: "09:30", returnJourney: true, returnDate: nextFestive("01-01"), returnTime: "18:00",
+    };
+    if (draft.returnDate < draft.outboundDate) draft.returnDate = `${Number(draft.outboundDate.slice(0, 4)) + 1}-01-01`;
+    for (const whenAbove of ["show", "omit"] as const) {
+      const env = await channelEnv({ whatsapp: "on", whenAbove }, { driveCharge: true, holidayRate: 1 });
+      const got = await firstQuotation(env, taylor.whatsappId, draft);
+      const record = await quoteRecordFor(env, got[0]!.url!);
+      assert.equal(got[0]!.footer, `Tap Book now to pay securely. Valid until ${ukTime(record.expiresAt!)}.`, "the stored expiry");
+      assert.equal(got.filter((m) => m.button || m.url).length, 1, "one Book now");
+      assert.ok(got[0]!.body.includes(`*${record.quotedAmountLabel} fixed return fare*`) && got.every((m) => m.body.length <= 1024));
+      const all = got.map((m) => m.body).join("\n");
+      assert.match(all, /24\/7 service · guaranteed collection once confirmed/);
+      assert.match(all, /based in Belfast/);
+      assert.equal(/NI metered fare, both journeys:\n\*£/.test(all), whenAbove === "show", `${whenAbove}: ${all}`);
+      if (!got[0]!.body.includes(draft.pickupAddress)) assert.ok(got[0]!.body.includes("(Addresses shortened here. Your booking link shows them in full.)"));
+      if (got.length === 2) {
+        assert.equal(got[1]!.type, "text");
+        assert.doesNotMatch(got[1]!.body, /https?:|Book now/i);
+        assert.ok(got[1]!.body.endsWith(`Your quote above is valid until ${ukTime(record.expiresAt!)}.`));
+      }
+      assert.equal(got.length, 2, `${whenAbove}: this one does not fit in one message`);
+      for (const answer of [502, "network", "no-id"] as const) {
+        const other = await channelEnv({ whatsapp: "on", whenAbove }, { driveCharge: true, holidayRate: 1 });
+        const before = whatsAppRequests.length;
+        whatsAppAnswers.push(answer);
+        assert.equal((await firstQuotation(other, taylor.whatsappId, draft)).length, 0);
+        assert.equal(whatsAppRequests.length - before, 1, `${answer}: no note under a quotation that may not have arrived`);
+      }
+    }
   });
 
   await check("the \"Quote saved\" email: a section under Book now on the four dates only; otherwise the email is byte for byte today's", async () => {
@@ -784,7 +845,7 @@ async function main() {
       const [reply, note] = [buildPriceObjectionText(clarity, offer), buildFestiveQuotationNote(clarity)];
       for (const text of [reply, note]) {
         assert.ok(text.length <= 1024, `${text.length}`);
-        assert.match(text, /✓ Guaranteed collection once confirmed/);
+        assert.match(text, /✓ 24\/7 service · guaranteed collection once confirmed/);
         assert.match(text, /Estimated NI metered fare/);
         longest = Math.max(longest, text.length);
       }

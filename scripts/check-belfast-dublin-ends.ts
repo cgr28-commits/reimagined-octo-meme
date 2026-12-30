@@ -47,7 +47,7 @@ const WEEKDAY = standardFareTestDate(20, "09:30");
 const NOT_REAL = "NI tariff illustration only, not a cross-border fare.";
 const FIGURE = /\nIllustrative NI metered fare:\n\*£\d+–£\d+\*\n/;
 const METER = /meter|Rate \d|tariff|illustrat/i;
-const REASSURANCE = /✓ Guaranteed collection once confirmed/;
+const REASSURANCE = /✓ 24\/7 service · guaranteed collection once confirmed/;
 /** Ids and links are random per quotation. */
 const steady = (messages: SentMessage[]) => messages.map((m) => JSON.stringify(m.raw).replace(/id=[a-f0-9]+/g, "id=X"));
 
@@ -247,7 +247,7 @@ async function main() {
       "New Year’s Day tariff · 0–30 min waiting",
       `${NOT_REAL} Excludes tolls and airport charges.`,
       "",
-      "✓ Guaranteed collection once confirmed",
+      "✓ 24/7 service · guaranteed collection once confirmed",
       "✓ Driver’s contact details normally 24 hours before pickup",
       "✓ No extra charge for traffic",
     ].join("\n");
