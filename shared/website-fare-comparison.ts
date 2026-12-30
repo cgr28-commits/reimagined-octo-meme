@@ -21,12 +21,10 @@ export type WebsiteFareComparison = {
   /** What the figure is not, and what it leaves out. */
   notes: string[];
   points: string[];
-  /** The Irish figure in euro, "€345–€368", under its pounds. */
-  euro?: string;
   /** The Irish illustration beside the Northern Ireland one (#1427). On its own it is the main figure. */
   also?: WebsiteFareFigure;
 };
-export type WebsiteFareFigure = { label: string; range: string; basis: string; notes: string[]; euro?: string };
+export type WebsiteFareFigure = { label: string; range: string; basis: string; notes: string[] };
 
 const text = (value: unknown, max: number): value is string => typeof value === "string" && value.trim() !== "" && value.length <= max;
 const texts = (value: unknown, max: number): value is string[] =>
@@ -39,13 +37,12 @@ const EURO = /^€[\d,]+(?:–€[\d,]+)?$/;
 
 /** One figure read back. Neither illustration is ever shown without saying that it is not a real cross-border fare. */
 function parseFigure(raw: Record<string, unknown>): WebsiteFareFigure | null {
-  const { label, range, basis, notes, euro } = raw;
+  const { label, range, basis, notes } = raw;
   if (!text(label, 60) || !text(range, 24) || !text(basis, 160) || !texts(notes, 120)) return null;
-  const irish = IRISH_LABEL.test(label);
-  // The Irish figure is pounds with its euro, or euro alone when there was no exchange rate. Never pounds without the euro.
-  if (irish ? !(euro === undefined ? EURO.test(range) : POUNDS.test(range) && text(euro, 24) && EURO.test(euro)) : !(NI_LABEL.test(label) && POUNDS.test(range) && euro === undefined)) return null;
+  // An Irish figure is in euro and a Northern Ireland one in pounds, never the other way round.
+  if (!(IRISH_LABEL.test(label) ? EURO.test(range) : NI_LABEL.test(label) && POUNDS.test(range))) return null;
   if (label.startsWith("Illustrative") && !notes.some((note) => /not a cross-border fare/.test(note))) return null;
-  return { label, range, basis, notes, ...(euro !== undefined ? { euro: euro as string } : {}) };
+  return { label, range, basis, notes };
 }
 
 /** The server's reply read back. Anything missing, too long or oddly shaped is no comparison at all. */

@@ -27,11 +27,10 @@ export function WebsiteFareComparisonPanel({ comparison, fixedFareLabel }: { com
           <p data-fc="label">Your fixed fare</p>
           <p data-fc="amount">{fixedFareLabel}</p>
         </div>
-        {figures.map((figure) => (
-          <div key={figure.label} data-fc="tile">
+        {figures.map((figure, i) => (
+          <div key={figure.label} data-fc="tile" {...(i ? { "data-fc-second": true } : {})}>
             <p data-fc="label">{figure.label}</p>
             <p data-fc="amount">{figure.range}</p>
-            {figure.euro ? <p data-fc="euro">{figure.euro}</p> : null}
           </div>
         ))}
       </div>

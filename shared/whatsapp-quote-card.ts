@@ -21,7 +21,7 @@ import {
   type QuoteCardWeight,
 } from "./quote-card-render";
 import { quoteBenefitsForQuotedJourney, type QuotedJourneyFacts } from "./quote-benefits";
-import { fareComparisonLines, IRISH_POUNDS_NOTE, type FareComparisonCard, type QuoteCardFareComparison } from "./fare-comparison-card";
+import { fareComparisonLines, type FareComparisonCard, type QuoteCardFareComparison } from "./fare-comparison-card";
 
 export const QUOTE_CARD_WIDTH = 1200;
 export const QUOTE_CARD_HEIGHT = 628;
@@ -245,10 +245,8 @@ function layoutComparisonCard(facts: QuoteCardFacts, card: FareComparisonCard): 
   push("meter-range", card.range, 92, 56, other.x + inset, top + 136, 800, NAVY, "left", other.width - 2 * inset);
 
   // The picture has room for one metered figure. With both, it is the Northern Ireland one, as before, and
-  // the caption gives both (#1427). The Irish one alone gives its euro beside the rate;
-  // the day of the exchange rate is in the caption.
-  const notes = card.notes.filter((note) => !note.startsWith(IRISH_POUNDS_NOTE)).map((note) => note.replace(/\.$/, ""));
-  const under = [card.euro ? `${card.euro} · ${card.basis}` : card.basis, ...notes];
+  // the caption gives both (#1427).
+  const under = [card.basis, ...card.notes.map((note) => note.replace(/\.$/, ""))];
   if (under.length > 3) return null;
   const start = under.length === 3 ? 348 : 366;
   under.forEach((text, index) => push(`under-${index}`, text, 36, QUOTE_CARD_MIN_TEXT, PAD, start + index * 41, index ? 600 : 800, index ? MUTED : WHITE, "left", QUOTE_CARD_WIDTH - 2 * PAD));

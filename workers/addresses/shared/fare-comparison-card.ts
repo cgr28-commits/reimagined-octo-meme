@@ -13,14 +13,9 @@ export type FareComparisonCard = {
   basis: string;
   /** What the figure is not, and what it leaves out. Always shown with the figure. */
   notes: string[];
-  /** The Irish figure in euro, "€345–€368", shown small under its pounds. Only on that figure, and only with a usable exchange rate. */
-  euro?: string;
   /** The Irish illustration, when both are shown (#1427). It never has a further one of its own. */
   also?: FareComparisonCard;
 };
-
-/** Starts the line that dates the exchange rate behind its pounds. */
-export const IRISH_POUNDS_NOTE = "Pounds at ECB rate,";
 
 /** Every figure to show, in order: the Northern Ireland one, then the Irish one. */
 export const fareComparisonFigures = (card: FareComparisonCard): FareComparisonCard[] => (card.also ? [card, card.also] : [card]);
@@ -53,16 +48,16 @@ export type QuoteCardFareComparison = {
   expiresAt?: string | null;
 };
 
-const figureLines = (card: FareComparisonCard, bold: (text: string) => string) => [`${card.label}:`, `${bold(card.range)}${card.euro ? ` (${card.euro})` : ""}`, card.basis];
+const figureLines = (card: FareComparisonCard, bold: (text: string) => string) => [`${card.label}:`, bold(card.range), card.basis];
 
-/** The limits of both illustrations, said once under the two of them. */
+/** The Irish figure under the Northern Ireland one is the smaller of the two: one line, not bold. The limits of both illustrations, said once under the two of them. */
 export const BOTH_ILLUSTRATIONS_NOTE =
   "Illustrations only: each side’s meter rates over the whole route, not a cross-border fare. Excludes tolls and airport charges, and Irish booking and passenger fees.";
 
 /** The figure as message text. The range has a line to itself, so a phone never splits it at its dash. */
 export function fareComparisonLines(card: FareComparisonCard, bold: (text: string) => string): string[] {
   if (!card.also) return [...figureLines(card, bold), card.notes.join(" ")];
-  // Anything a figure says beyond the shared limits is kept: the meter's £1 a passenger, the day of the exchange rate.
+  // Anything a figure says beyond the shared limits is kept: the meter's £1 a passenger.
   const more = [...card.notes, ...card.also.notes].filter((note) => !/not a cross-border fare\.$|^Excludes /.test(note));
-  return [...figureLines(card, bold), "", ...figureLines(card.also, bold), "", [BOTH_ILLUSTRATIONS_NOTE, ...more].join(" ")];
+  return [...figureLines(card, bold), "", `${card.also.label}: ${card.also.range}`, card.also.basis, "", [BOTH_ILLUSTRATIONS_NOTE, ...more].join(" ")];
 }

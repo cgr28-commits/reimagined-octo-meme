@@ -5,7 +5,7 @@ Owner request, 30 Dec 2026. **Draft. Off by default. Nothing is merged, deployed
 ## What it is
 
 The Republic of Ireland's maximum taxi meter rates applied to the passenger's whole Belfast and Dublin route, shown
-beside our fixed fare in pounds, with the euro small underneath (owner, 30 Dec 2026). It is an illustration: not a legal tariff for a journey across the
+with our fixed fare, in euro only. The Northern Ireland meter is the large figure and this is the smaller one under it (owner, 30 Dec 2026). With the Northern Ireland one off or left out, it takes that place. Pounds are worked out only for "If lower" and are not shown. It is an illustration: not a legal tariff for a journey across the
 border (the Order covers journeys "in the State"), not another firm's quotation, and not a statement about licensing.
 
 It appears only where the existing comparison may: the same channels, switches, dates and eligibility, and the same
@@ -19,7 +19,7 @@ WhatsApp Message Centre → Fare explanation → **Belfast ⇄ Dublin: Irish met
 | --- | --- |
 | Off (default) | Every channel is exactly as before |
 | If lower (recommended) | Shown only when the whole fixed fare is below the lowest pound figure. No usable exchange rate: not shown |
-| Always | Shown either way. No usable exchange rate: euro only |
+| Always | Shown either way. Needs no exchange rate |
 
 It and the Northern Ireland illustration do not affect each other. A dashboard page opened before the choice existed
 leaves it as saved.

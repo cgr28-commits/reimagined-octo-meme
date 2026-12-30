@@ -31,7 +31,7 @@ import { buildIrishMeterIllustration, irishIllustrationAllowed, usableEurGbpRate
 import { isExecutiveVehicle } from "./executive-vehicle";
 import { isGreaterBelfastServiceAddress } from "./ldy-service-area";
 import { isServedAirportLabel } from "./served-airports";
-import { fareComparisonLines, IRISH_POUNDS_NOTE, type FareComparisonCard, type FareComparisonEmailBox, type QuoteCardFareComparison } from "./fare-comparison-card";
+import { fareComparisonLines, type FareComparisonCard, type FareComparisonEmailBox, type QuoteCardFareComparison } from "./fare-comparison-card";
 import type { WebsiteFareComparison } from "./website-fare-comparison";
 
 // ---------------------------------------------------------------------------
@@ -388,19 +388,15 @@ function buildIrishComparisonCard(irish: IrishMeterIllustration): FareComparison
   const both = irish.rates.length > 1;
   return {
     label: `Illustrative Irish metered fare${both ? ", both journeys" : ""}`,
-    // Pounds first and the euro small (owner, 30 Dec 2026, 22:47). Without an exchange rate only the euro is known.
-    range: irish.pounds ? span("£", irish.pounds.low, irish.pounds.high) : span("€", irish.lowEuro, irish.highEuro),
-    ...(irish.pounds ? { euro: span("€", irish.lowEuro, irish.highEuro) } : {}),
+    // In euro, as an Irish meter is (owner, 30 Dec 2026, 22:59). The pounds are only for his "If lower" choice.
+    range: span("€", irish.lowEuro, irish.highEuro),
     basis: `${irishRateWords(irish.rates)} · 0–${irish.waitingMinutes} min waiting${both ? " each way" : ""}`,
     notes: [
       "Irish rates, whole route: illustration, not a cross-border fare.",
       "Excludes booking and passenger fees, tolls and airport charges.",
-      irish.pounds ? `${IRISH_POUNDS_NOTE} ${rateDay(irish.pounds.rateDate)}.` : "",
-    ].filter(Boolean),
+    ],
   };
 }
-/** "30 Dec": never more than a week old. */
-const rateDay = (date: string) => new Date(`${date}T12:00:00Z`).toLocaleDateString("en-GB", { timeZone: "UTC", day: "numeric", month: "short" });
 
 /** The comparison for one quotation, or null when there is no figure to give. One source for every channel that shows it. */
 export function buildFareComparisonCard(explanation: FareExplanation): FareComparisonCard | null {
@@ -455,10 +451,8 @@ function irishSpoken(irish: IrishMeterIllustration | null): string {
   if (!irish) return "";
   const range = (low: number, high: number) => (low === high ? `${low}` : `${low} to ${high}`);
   const both = irish.rates.length > 1;
-  const euro = `${range(irish.lowEuro, irish.highEuro)} euro`;
-  const amount = irish.pounds ? `${range(irish.pounds.low, irish.pounds.high)} pounds${both ? " for both journeys" : ""}, that's ${euro}` : `${euro}${both ? " for both journeys" : ""}`;
   return (
-    `As an example only, Republic of Ireland meter rates over the whole route would be around ${amount}, ` +
+    `As an example only, Republic of Ireland meter rates over the whole route would be around ${range(irish.lowEuro, irish.highEuro)} euro${both ? " for both journeys" : ""}, ` +
     `at the ${irishRateWords(irish.rates).toLowerCase()}, with up to ${irish.waitingMinutes} minutes' waiting${both ? " each way" : ""}, before booking and passenger fees, tolls and airport charges. That isn't an actual cross-border fare.`
   );
 }
