@@ -146,17 +146,6 @@
   line-height: 1.15;
   color: #bcd6ee;
 }
-/* Phones: the shorter airport names and note, which also leaves the corner free for the pause button. */
-@container (max-width: 520px) {
-  .full,
-  .oneWay {
-    display: none;
-  }
-  .short {
-    display: inline;
-  }
-}
-
 /* Small to look at, 44px to touch. */
 .toggle {
   position: absolute;
@@ -176,12 +165,32 @@
 .toggle::after {
   content: "";
   position: absolute;
-  inset: -19px -5px -5px -19px;
+  inset: -12px -5px -12px -19px;
 }
 .toggle:focus-visible {
   outline: 3px solid #ffffff;
   outline-offset: -1px;
   box-shadow: 0 0 0 5px #071c38;
+}
+
+/* Only where the note clears the pause button with it. */
+@container (max-width: 619.98px) {
+  .saloon {
+    display: none;
+  }
+}
+/* Phones: shorter airport names, and the pause button beside the price, where the card has room for it. */
+@container (max-width: 520px) {
+  .full {
+    display: none;
+  }
+  .short {
+    display: inline;
+  }
+  .toggle {
+    right: 4px;
+    bottom: calc(36% - 10px);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

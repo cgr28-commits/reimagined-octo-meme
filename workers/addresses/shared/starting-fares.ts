@@ -25,7 +25,7 @@ export function emptyStartingFares(): StartingFares {
   return { BFS: { toAirportGbp: null, fromAirportGbp: null }, DUB: { toAirportGbp: null, fromAirportGbp: null }, BHD: { toAirportGbp: null, fromAirportGbp: null } };
 }
 
-/** Reads a reply, or a stored copy. Anything unexpected becomes "no price", never a guess. */
+/** Reads a reply. Anything unexpected becomes "no price", never a guess. */
 export function parseStartingFares(raw: unknown): StartingFares {
   const out = emptyStartingFares();
   const rows = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
@@ -38,8 +38,4 @@ export function parseStartingFares(raw: unknown): StartingFares {
     };
   }
   return out;
-}
-
-export function everyFareFound(fares: StartingFares): boolean {
-  return STARTING_FARE_AIRPORTS.every((code) => fares[code].toAirportGbp != null && fares[code].fromAirportGbp != null);
 }

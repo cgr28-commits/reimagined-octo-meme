@@ -31,6 +31,8 @@ const STEP_MS = HOLD_MS + CHANGE_MS;
 const FIRST_MS = 1000;
 /** Then the next card, and the next. Longer than one change, so no two cards change together. */
 const APART_MS = 700;
+const ANSWER_WITHIN_MS = 12_000;
+const OLD_AFTER_MS = 10 * 60 * 1000;
 
 function PriceCard({ card, toGbp, fromGbp, index, running }: { card: (typeof CARDS)[number]; toGbp: number | null; fromGbp: number | null; index: number; running: boolean }) {
   // 0 is the photograph. A price that could not be worked out has no view.
@@ -71,7 +73,7 @@ function PriceCard({ card, toGbp, fromGbp, index, running }: { card: (typeof CAR
           </span>
           <span className={styles.from}>From</span>
           <span className={styles.amount}>£{v.gbp}</span>
-          <span className={styles.note}>whole car<span className={styles.oneWay}>, one way</span></span>
+          <span className={styles.note}><span className={styles.saloon}>Saloon, </span>whole car, one way</span>
         </div>
       ))}
     </div>
@@ -89,15 +91,30 @@ export default function HeroStartingPrices() {
   useEffect(() => {
     // Asked to keep movement down: stays on the photograph until Play is pressed.
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) setPlaying(false);
-    const stop = new AbortController();
-    const limit = window.setTimeout(() => stop.abort(), 12_000);
-    void fetchStartingFares(stop.signal).then((found) => {
-      window.clearTimeout(limit);
-      if (!stop.signal.aborted) setFares(found);
-    });
-    return () => {
-      window.clearTimeout(limit);
+    let stop = new AbortController();
+    let askedAt = 0;
+    const ask = () => {
+      askedAt = Date.now();
       stop.abort();
+      const mine = (stop = new AbortController());
+      const limit = window.setTimeout(() => mine.abort(), ANSWER_WITHIN_MS);
+      void fetchStartingFares(mine.signal).then((found) => {
+        window.clearTimeout(limit);
+        // No answer means no prices, also when there were some before. A newer request answers for itself.
+        if (stop === mine) setFares(found);
+      });
+    };
+    ask();
+    // A page left open and come back to asks again, so it never goes on showing an old price.
+    const back = () => {
+      if (!document.hidden && Date.now() - askedAt > OLD_AFTER_MS) ask();
+    };
+    document.addEventListener("visibilitychange", back);
+    return () => {
+      document.removeEventListener("visibilitychange", back);
+      const mine = stop;
+      stop = new AbortController();
+      mine.abort();
     };
   }, []);
 
@@ -129,8 +146,8 @@ export default function HeroStartingPrices() {
           const place = c.code === "DUB" ? "Belfast" : "Belfast city centre";
           const { toAirportGbp, fromAirportGbp } = fares[c.code];
           return [
-            toAirportGbp == null ? null : <li key={`${c.code}-to`}>{`${place} to ${c.spoken}, from £${toAirportGbp} one way for the whole car`}</li>,
-            fromAirportGbp == null ? null : <li key={`${c.code}-from`}>{`${c.spoken} to ${place}, from £${fromAirportGbp} one way for the whole car`}</li>,
+            toAirportGbp == null ? null : <li key={`${c.code}-to`}>{`${place} to ${c.spoken}, from £${toAirportGbp} one way for the whole Saloon car`}</li>,
+            fromAirportGbp == null ? null : <li key={`${c.code}-from`}>{`${c.spoken} to ${place}, from £${fromAirportGbp} one way for the whole Saloon car`}</li>,
           ];
         })}
       </ul>

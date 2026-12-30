@@ -14,8 +14,9 @@ import { SERVED_AIRPORTS } from "../shared/served-airports";
 import { believableFare, parseStartingFares, STARTING_FARE_AIRPORTS, type StartingFares } from "../shared/starting-fares";
 import { tripSurchargeRate } from "../src/lib/point-to-point-premium";
 import { getOwnerPricingSettings, saveOwnerPricingSettings } from "../workers/addresses/src/owner-pricing-store";
+import { OPERATING_BASE } from "../workers/addresses/src/operating-base";
 import { handleQuoteCalculateRequest } from "../workers/addresses/src/quote-handlers";
-import { BELFAST_REFERENCE, currentStartingFares, handleStartingFares, isStartingFaresPath, standardFareMoment, STARTING_FARES_KEY } from "../workers/addresses/src/starting-fares";
+import { BASE_TO_REFERENCE, BELFAST_REFERENCE, currentStartingFares, handleStartingFares, isStartingFaresPath, REFERENCE_ROUTES, standardFareMoment } from "../workers/addresses/src/starting-fares";
 import { channelEnv, installOutsideStandIns } from "./lib/fare-explanation-harness";
 
 installOutsideStandIns();
@@ -27,10 +28,21 @@ async function check(name: string, run: () => Promise<void> | void) { await run(
 type Env = Awaited<ReturnType<typeof channelEnv>>;
 let lookUps = 0;
 const standIn = globalThis.fetch;
-let mapsDown = false;
+/** The stand-in road router answers these journeys with the distances the prices use, as the real one did. */
+const near = (a: number[], lat: number, lng: number) => Math.abs(a[1]! - lat) < 0.01 && Math.abs(a[0]! - lng) < 0.01;
 globalThis.fetch = (async (...args: Parameters<typeof fetch>) => {
   lookUps += 1;
-  if (mapsDown) return new Response("{}", { status: 500 });
+  const url = String(args[0] instanceof Request ? args[0].url : args[0]);
+  if (url.includes("/route/v1/")) {
+    const [a, b] = [...url.matchAll(/(-?\d+\.\d+),(-?\d+\.\d+)/g)].map((m) => [Number(m[1]), Number(m[2])]);
+    const hall = (p: number[]) => near(p, BELFAST_REFERENCE.lat, BELFAST_REFERENCE.lng);
+    for (const code of STARTING_FARE_AIRPORTS) {
+      const airport = SERVED_AIRPORTS.find((x) => x.code === code)!;
+      const leg = hall(a!) && near(b!, airport.lat, airport.lng) ? REFERENCE_ROUTES[code].to : hall(b!) && near(a!, airport.lat, airport.lng) ? REFERENCE_ROUTES[code].from : null;
+      if (leg) return Response.json({ code: "Ok", routes: [{ distance: leg.distanceKm * 1000, duration: leg.durationMinutes * 60 }] });
+    }
+    if (near(a!, OPERATING_BASE.lat, OPERATING_BASE.lng) && hall(b!)) return Response.json({ code: "Ok", routes: [{ distance: BASE_TO_REFERENCE.distanceKm * 1000, duration: BASE_TO_REFERENCE.durationMinutes * 60 }] });
+  }
   return standIn(...args);
 }) as typeof fetch;
 
@@ -50,7 +62,7 @@ async function asCustomer(env: Env, code: "BFS" | "DUB" | "BHD", fromAirport: bo
   const response = await handleQuoteCalculateRequest(new Request("https://internal.invalid/quote/calculate", {
     method: "POST",
     body: JSON.stringify({
-      pickupAddress: fromAirport ? airport : BELFAST_REFERENCE, dropoffAddress: fromAirport ? BELFAST_REFERENCE : airport,
+      pickupAddress: fromAirport ? airport : BELFAST_REFERENCE.address, dropoffAddress: fromAirport ? BELFAST_REFERENCE.address : airport,
       airportCode: code, fromAirport, returnJourney: false, journeyMode: "one-way", outboundDate: moment.date, outboundTime: moment.time,
       passengers: 1, suitcases: 1, vehicleType: "Standard Saloon (1–4 passengers)", quoteProtocol: "optional-terminal-access-v4",
     }),
@@ -75,13 +87,28 @@ async function main() {
     assert.ok(found.DUB.fromAirportGbp! > found.DUB.toAirportGbp!, "Dublin Airport's collection charge is in the price home");
   });
 
-  await check("a pricing change shows straight away; otherwise the stored answer is used without map look-ups", async () => {
+  await check("no request ever leaves the Worker or writes to storage: many at once, after a change, and with storage failing", async () => {
+    const env = await channelEnv({}, { driveCharge: true });
+    let writes = 0;
+    const real = env.TRACKING_STORE;
+    let failing = false;
+    const store = { ...real, get: async (...args: unknown[]) => { if (failing) throw new Error("storage down"); return (real.get as (...a: unknown[]) => unknown)(...args); }, put: async () => { writes += 1; throw new Error("no writes"); } };
+    const ask = () => handleStartingFares(new Request("https://worker.invalid/pricing/starting-fares"), { TRACKING_STORE: store } as never, null);
+    lookUps = 0;
+    const first = await Promise.all(Array.from({ length: 50 }, ask));
+    assert.ok(first.every((r) => r.status === 200));
+    await change(env, (s) => { s.saloon.minimumFareGbp += 1; });
+    lookUps = 0;
+    await Promise.all(Array.from({ length: 50 }, ask));
+    failing = true;
+    assert.ok((await Promise.all(Array.from({ length: 50 }, ask))).every((r) => r.status === 503), "unreadable settings: no price, not an old one");
+    assert.equal(lookUps, 0);
+    assert.equal(writes, 0);
+  });
+
+  await check("a pricing change shows straight away", async () => {
     const env = await channelEnv({});
     const before = await fares(env);
-    assert.ok(env.TRACKING_STORE.data.has(STARTING_FARES_KEY));
-    lookUps = 0;
-    assert.deepEqual(await fares(env), before);
-    assert.equal(lookUps, 0);
     await change(env, (s) => { s.dublinAirportFareAdjustment = { rate: 0.2 }; });
     const after = await fares(env);
     assert.ok(after.DUB.toAirportGbp! > before.DUB.toAirportGbp!);
@@ -107,6 +134,16 @@ async function main() {
     }
   });
 
+  await check("a price that only a few hours a week can have is not advertised", async () => {
+    const env = await channelEnv({});
+    await change(env, (s) => {
+      s.evening = { enabled: false, surchargeRate: 0, startMinutes: 1080, endMinutes: 1320 };
+      s.night = { enabled: true, surchargeRate: 0.1, startMinutes: 13 * 60, endMinutes: 12 * 60 };
+      s.weekend = { enabled: true, surchargeRate: 0.1, days: [0, 6] };
+    });
+    assert.equal(standardFareMoment(await getOwnerPricingSettings(env.TRACKING_STORE), new Date())!.rate, 0.1);
+  });
+
   await check("when every hour carries a surcharge, so does the price: it can always be booked", async () => {
     const env = await channelEnv({});
     const plain = await fares(env);
@@ -122,18 +159,13 @@ async function main() {
     assert.ok((await fares(env)).DUB.toAirportGbp! > plain.DUB.toAirportGbp!);
   });
 
-  await check("no reliable price, no price: unread settings, no storage, maps down", async () => {
+  await check("no reliable price, no price: unread settings, no storage", async () => {
     const env = await channelEnv({});
     const broken = { ...env, TRACKING_STORE: { ...env.TRACKING_STORE, get: async () => { throw new Error("storage down"); } } };
     assert.equal(await currentStartingFares(broken as never), null, "the built-in default settings are never advertised");
     assert.equal(await currentStartingFares({}), null);
     const reply = await handleStartingFares(new Request("https://worker.invalid/pricing/starting-fares"), {}, null);
     assert.equal(reply.status, 503);
-    mapsDown = true;
-    const without = await fares(env);
-    mapsDown = false;
-    for (const code of STARTING_FARE_AIRPORTS) assert.deepEqual(without[code], { toAirportGbp: null, fromAirportGbp: null });
-    assert.equal(env.TRACKING_STORE.data.has(STARTING_FARES_KEY), false, "an incomplete answer is never stored");
   });
 
   await check("nothing about quotes is recorded, and the reply holds prices only", async () => {
@@ -141,7 +173,7 @@ async function main() {
     const keys = new Set(env.TRACKING_STORE.data.keys());
     const reply = await handleStartingFares(new Request("https://worker.invalid/pricing/starting-fares"), env as never, null);
     const body = (await reply.json()) as { ok: boolean; fares: StartingFares };
-    assert.deepEqual([...env.TRACKING_STORE.data.keys()].filter((k) => !keys.has(k)), [STARTING_FARES_KEY]);
+    assert.deepEqual([...env.TRACKING_STORE.data.keys()].filter((k) => !keys.has(k)), []);
     assert.deepEqual(Object.keys(body).sort(), ["fares", "ok"]);
     assert.deepEqual(body.fares, parseStartingFares(body.fares));
     assert.equal((await handleStartingFares(new Request("https://worker.invalid/pricing/starting-fares", { method: "POST" }), env as never, null)).status, 405);
