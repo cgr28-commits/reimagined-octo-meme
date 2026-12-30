@@ -1,4 +1,7 @@
 import type { Metadata } from "next";
+// White page and navy quote card, as on the home page (#1391). Every rule starts from <main data-white-quote>.
+import "../home-white-canvas.css";
+import "../white-quote-pages.css";
 import Link from "next/link";
 import Header from "@/components/Header";
 import Footer from "@/components/Footer";
@@ -86,7 +89,7 @@ export default function GrandCentralStationPage() {
   return <>
     {schema.map((item) => <script key={item["@type"]} type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(item).replace(/</g, "\\u003c") }} />)}
     <Header />
-    <main className={styles.page}>
+    <main className={styles.page} data-white-quote="">
       {/* Quote tool first: the same quote hero as the homepage, with this page's heading. */}
       <HeroSlideshow
         heading="Belfast Grand Central Station Taxi Transfers"

@@ -35,7 +35,10 @@ const read = (rel: string) => fs.readFileSync(path.join(root, rel), "utf8");
 
 const STYLESHEET = "src/app/home-white-canvas.css";
 const HOME_PAGE = "src/app/page.tsx";
-const HOOK = "main[data-home-white]";
+/** Shared with the other white quote pages (#1391, scripts/check-white-quote-pages.ts). */
+const HOOK = "main[data-white-quote]";
+/** The home page alone: its photograph hangs from this. */
+const HOME_HOOK = "main[data-home-white]";
 /** The first quote step: nothing priced yet and no checkout. Written this way in every existing design. */
 const FIRST_STEP = ":not(:has([data-quote-results], [data-checkout-aside]))";
 const FRAMED_PHOTO = "/images/hero/optimized/desktop-three-airports-dusk-960.avif";
@@ -159,11 +162,11 @@ for (const media of mediaBlocks) {
 const selectors = rules.flatMap((rule) => rule.selectors.map((selector) => ({ media: rule.media, selector })));
 const short = (selector: string) => (selector.length > 110 ? `${selector.slice(0, 110)}…` : selector);
 
-console.log("=== 1. Home page only ===");
+console.log("=== 1. The home page carries both hooks; its photograph's hook is its own ===");
 {
   const home = read(HOME_PAGE);
   assert.match(home, /^import "\.\/home-white-canvas\.css";$/m, "the home page imports the stylesheet");
-  assert.match(home, /<main className="overflow-x-clip" data-home-white="">/, "the home page's <main> carries the hook");
+  assert.match(home, /<main className="overflow-x-clip" data-white-quote="" data-home-white="">/, "the home page's <main> carries the hooks");
   assert.equal(home.match(/data-home-white=/g)?.length, 1, "the hook is set once");
 
   const elsewhere: string[] = [];
@@ -173,15 +176,15 @@ console.log("=== 1. Home page only ===");
       if (entry.isDirectory()) walk(rel);
       else if (/\.(tsx?|jsx?|mjs|css)$/.test(entry.name) && rel !== HOME_PAGE && rel !== STYLESHEET) {
         const text = read(rel);
-        // Setting the hook or loading the stylesheet. A comment that only names the file is fine.
-        if (/data-home-white\s*[=:]|["']data-home-white["']|dataHomeWhite|import\s+["'][^"']*home-white-canvas\.css["']|@import[^;]*home-white-canvas/.test(text)) elsewhere.push(rel);
+        // Setting the home page's own hook. The shared one is for the other pages too (check-white-quote-pages.ts).
+        if (/data-home-white\s*=[^=]|["']data-home-white["']|dataHomeWhite/.test(text)) elsewhere.push(rel);
       }
     }
   };
   walk("src");
-  assert.deepEqual(elsewhere, [], "no other page or component sets the hook or loads the stylesheet");
+  assert.deepEqual(elsewhere, [], "no other page or component sets the home page's own hook");
   assert.doesNotMatch(read("src/app/layout.tsx"), /home-white-canvas/, "the site-wide layout does not load it");
-  console.log("OK  src/app/page.tsx alone loads the stylesheet and sets data-home-white on <main>");
+  console.log("OK  src/app/page.tsx alone sets data-home-white on <main>");
 }
 
 console.log("\n=== 2. Every rule: from the hook, first step only, right screen sizes ===");
@@ -195,7 +198,9 @@ console.log("\n=== 2. Every rule: from the hook, first step only, right screen s
   assert.equal(narrow.length, 1, "the under-350px step holds one rule");
   assert.ok(narrow[0].selectors.every((s) => s.endsWith(":is(#pickup, #dropoff)::placeholder")), "and it is the address hint's size, nothing else");
   for (const { media, selector } of selectors) {
-    assert.ok(selector.includes(HOOK), `starts from the home page hook: ${short(selector)}`);
+    const photograph = (media === PHONE || media === TABLET) && selector.endsWith(" .homepage-hero-layout::before");
+    assert.ok(selector.includes(photograph ? HOME_HOOK : HOOK), `starts from ${photograph ? "the home page's own hook" : "the shared hook"}: ${short(selector)}`);
+    assert.equal(selector.includes(HOME_HOOK), photograph, `only the photograph is the home page's own: ${short(selector)}`);
     assert.ok(selector.includes(FIRST_STEP), `first quote step only: ${short(selector)}`);
     if (media === DESKTOP) {
       // Desktop is the shared two-column layout, which phones and tablets never get.
@@ -449,7 +454,7 @@ console.log("\n=== 9. Wording layout: place names and short phrases stay on one 
   // The page: the three places the white home page shows these sentences, and nowhere else.
   assert.equal(hero.match(/<KeepTogether /g)?.length, 3, "the first sentence on phones and tablets, the second sentence, and the first sentence on desktop");
   assert.ok(hero.includes(`<KeepTogether text="${FIRST}" groups={HOMEPAGE_INTRO_KEEP} />`), "desktop: the same first sentence, written out as before");
-  assert.match(hero, /\{introSplit \? \(\s*<KeepTogether text=\{introLead\} groups=\{HOMEPAGE_INTRO_KEEP\} \/>\s*\) : \(\s*<FromAirportText text=\{introLead\} fromAirportText=\{introFromAirport\} fromValue=\{introFromValue\} \/>\s*\)\}/, "the home page alone (it passes no introduction of its own); every other page's introduction is rendered as before");
+  assert.match(hero, /\{introSplit \? \(\s*<KeepTogether text=\{introLead\} groups=\{HOMEPAGE_INTRO_KEEP\} \/>\s*\) : \(\s*<FromAirportText text=\{introLead\} fromAirportText=\{introFromAirport\} fromValue=\{introFromValue\} keepPlaceNames \/>\s*\)\}/, "the home page alone (it passes no introduction of its own); every other page marks only the place names in its own introduction");
   const component = read("src/components/KeepTogether.tsx");
   assert.doesNotMatch(component, /<br|\\n|&nbsp;|\u00a0|dangerouslySetInnerHTML/, "the component writes no line breaks of its own");
   const users: string[] = [];
@@ -461,7 +466,7 @@ console.log("\n=== 9. Wording layout: place names and short phrases stay on one 
     }
   };
   walk("src");
-  assert.deepEqual(users.sort(), [STYLESHEET, "src/components/HeroSlideshow.tsx", "src/components/KeepTogether.tsx", "src/lib/keep-together.ts"].sort(), "nothing else marks or styles these groups");
+  assert.deepEqual(users.sort(), [STYLESHEET, "src/app/white-quote-pages.css", "src/components/FromAirportText.tsx", "src/components/HeroSlideshow.tsx", "src/components/HubHeadingText.tsx", "src/components/KeepTogether.tsx", "src/lib/keep-together.ts"].sort(), "nothing else marks or styles these groups");
 
   // The stylesheet: each sentence measures its own box, and a group is held together only inside that measure.
   const P = `[data-mobile-d3] ${HOOK} > .homepage-hero${FIRST_STEP} #homepage-booking-intro > [data-d3-intro-sub]`;
@@ -545,8 +550,9 @@ console.log("\n=== 10. Built site (when present) ===");
     console.log("--  no built site here (out/); skipped");
   } else {
     const cssDir = path.join(out, "_next/static/css");
-    const built = fs.readdirSync(cssDir).filter((file) => file.endsWith(".css") && fs.readFileSync(path.join(cssDir, file), "utf8").includes("data-home-white"));
-    assert.equal(built.length, 1, `one built stylesheet holds the white home page rules, found ${built.length}`);
+    // The rules' own stylesheet, wherever the build put it: the one that draws the home page's photograph.
+    const built = fs.readdirSync(cssDir).filter((file) => file.endsWith(".css") && fs.readFileSync(path.join(cssDir, file), "utf8").includes(FRAMED_PHOTO));
+    assert.ok(built.length >= 1, "a built stylesheet holds the white home page rules");
     const pages: string[] = [];
     const walk = (dir: string) => {
       for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -558,11 +564,12 @@ console.log("\n=== 10. Built site (when present) ===");
     };
     walk(out);
     const marked = pages.filter((page) => /<main[^>]*\sdata-home-white/.test(fs.readFileSync(page, "utf8"))).map((page) => path.relative(out, page));
-    const linked = pages.filter((page) => fs.readFileSync(page, "utf8").includes(`<link rel="stylesheet" href="/_next/static/css/${built[0]}`)).map((page) => path.relative(out, page));
+    const linked = pages.filter((page) => built.some((file) => fs.readFileSync(page, "utf8").includes(`<link rel="stylesheet" href="/_next/static/css/${file}`))).map((page) => path.relative(out, page));
+    const white = pages.filter((page) => /<main[^>]*\sdata-white-quote/.test(fs.readFileSync(page, "utf8"))).map((page) => path.relative(out, page));
     assert.deepEqual(marked, ["index.html"], "only the home page carries the hook");
-    assert.deepEqual(linked, ["index.html"], "only the home page links the stylesheet");
-    const grouped = pages.filter((page) => fs.readFileSync(page, "utf8").includes("data-keep=")).map((page) => path.relative(out, page));
-    assert.deepEqual(grouped, ["index.html"], "only the home page's introduction carries the word groups");
+    assert.deepEqual(linked.sort(), white.sort(), "exactly the white quote pages link the stylesheet, the home page among them");
+    const grouped = pages.filter((page) => /data-keep="clause"/.test(fs.readFileSync(page, "utf8"))).map((page) => path.relative(out, page));
+    assert.deepEqual(grouped, ["index.html"], "only the home page's introduction carries its hand-made word groups");
     // The home page's words, read without the markup, are the sentences as written.
     const home = fs.readFileSync(path.join(out, "index.html"), "utf8");
     const markupOf = (attribute: string) => {

@@ -700,16 +700,6 @@ export function getTransferRoutePage(slug: string): TransferRoutePage | undefine
   );
 }
 
-/**
- * True when one page serves the route in both directions: a town-to-airport page, which turns its heading and quote
- * round with ?from=airport. A route whose opposite direction has its own page (Belfast and Dublin Airport) is not.
- */
-export function isTwoWayTransferRoute(page: Pick<TransferRoutePage, "town" | "airport" | "direction">): boolean {
-  return page.direction === "to-airport" && !TRANSFER_ROUTE_PAGES.some(
-    (other) => other.direction === "from-airport" && other.town.slug === page.town.slug && other.airport.code === page.airport.code,
-  );
-}
-
 export type TransferLegacyRedirect = {
   fromSlug: string;
   toSlug: string;
