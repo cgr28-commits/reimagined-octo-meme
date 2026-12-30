@@ -28,6 +28,8 @@ export function housePrompt() {
     labelColour: getComputedStyle(label).color,
     helpColour: getComputedStyle(help).color,
     helpText: help.textContent.trim(),
+    // What the pickup box holds: empty if the postcode was wiped.
+    typed: document.getElementById('pickup').value,
     surface: getComputedStyle(surface).backgroundColor,
     overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
   };
@@ -53,4 +55,20 @@ export async function housePromptOpen(page) {
       last = height;
     }
   });
+}
+
+/**
+ * Waits until React has taken over the address boxes. Returns how long that took (0 if it already had).
+ *
+ * A page is drawn first and made to work a moment later. In that moment a press is not answered, and anything typed
+ * is wiped when React starts: the box goes back to empty, no address is looked up, and the house-number prompt
+ * never opens. On a desktop nothing else in these checks waits for that moment, and Safari's test browser gets to
+ * the box inside it now and then. A check that presses or types straight after opening a page waits here first.
+ */
+export async function whenLive(page, selector = '#pickup') {
+  const live = (box) => { const el = document.querySelector(box); return Boolean(el && Object.keys(el).some((key) => key.startsWith('__reactProps$'))); };
+  if (await page.evaluate(live, selector)) return 0;
+  const from = Date.now();
+  await page.waitForFunction(live, selector);
+  return Date.now() - from;
 }

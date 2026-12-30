@@ -23,8 +23,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { chromium, webkit } from 'playwright';
 import { installLineReader } from './lib/line-reader.mjs';
-import { housePrompt, housePromptOpen } from './lib/house-prompt.mjs';
-import { whenQuiet } from './playwright-open-when-quiet.mjs';
+import { housePrompt, housePromptOpen, whenLive } from './lib/house-prompt.mjs';
 import { skipCookieConsent } from './playwright-cookie-consent.mjs';
 import { routeWithSchedulePricing } from './playwright-schedule-pricing.mjs';
 
@@ -201,6 +200,9 @@ for (const [name, engine] of Object.entries(engines)) {
         }, swapSelector);
         assert.deepEqual(swap, { background: 'rgb(255, 255, 255)', stroke: NAVY, label: 'Swap pickup and drop-off' }, `${at}: white swap button, navy arrows`);
 
+        // Pressing starts here: once the page answers.
+        await whenLive(page);
+
         // The airport buttons, where the page has them.
         const picks = page.locator('[data-quick-pick]:visible');
         const count = await picks.count();
@@ -241,10 +243,13 @@ for (const [name, engine] of Object.entries(engines)) {
         // A postcode on its own: the house-number prompt stays inside its box.
         if ([390, 1536].includes(width)) {
           const again = await open(browser, url, width, height);
-          await whenQuiet(again.page);
+          // Typed before the page answers, the postcode is wiped and the prompt never opens (lib/house-prompt.mjs).
+          const waited = await whenLive(again.page);
+          if (waited) console.log(`NOTE ${at}: waited ${waited}ms after the page opened for it to answer, then typed the postcode`);
           await again.page.locator('#pickup').fill(POSTCODE);
           await housePromptOpen(again.page);
           const prompt = await again.page.evaluate(housePrompt);
+          assert.ok(prompt.parts.label !== undefined, `${at}: the house-number prompt opens for a postcode on its own (the pickup box holds "${prompt.typed}")`);
           for (const [part, bottom] of Object.entries(prompt.parts)) assert.ok(bottom !== undefined && bottom <= prompt.box.bottom + 0.5, `${at}: the house-number prompt's ${part} is inside its address box (${bottom}, box ends at ${prompt.box.bottom})`);
           for (const [what, top] of Object.entries(prompt.below)) if (top !== null) assert.ok(top >= prompt.box.bottom - 0.5, `${at}: the ${what} starts under the open prompt (${top}, box ends at ${prompt.box.bottom})`);
           await again.page.screenshot({ path: `${SHOTS}/${name}${url.replace(/\//g, '_')}${width}-house.png` });
