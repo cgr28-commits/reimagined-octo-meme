@@ -20,6 +20,7 @@ import {
   OFFER_NO_WHATSAPP_MESSAGE,
   OFFER_PRICE_CHANGED_MESSAGE,
   OFFER_UNAVAILABLE_MESSAGE,
+  promotionalOfferEnd,
   promotionalOfferExpiresAt,
   promotionalOfferFor,
   readPromotionalOfferChoices,
@@ -115,36 +116,22 @@ export async function websiteQuoteOffer(
   }
 }
 
-const EIRCODE = /\b[AC-FHKNPRTV-Y]\d[0-9W]\s?[0-9AC-FHKNPRTV-Y]{4}\b/i;
-const UK_POSTCODE = /\b[A-Z]{1,2}\d[A-Z\d]?\s?\d[A-Z]{2}\b/i;
-function endKey(label: string): string {
-  const airport = matchServedAirportCode(label);
-  if (airport) return airport;
-  const code = UK_POSTCODE.exec(label)?.[0] ?? EIRCODE.exec(label)?.[0];
-  const plain = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, "");
-  return code ? `${plain(code)}#${doorOf(label)}` : plain(label);
-}
 /**
- * The house, flat or unit numbers in an address, in any order. A postcode or 100 metres covers a whole street, so
- * without these a neighbour going to the same airport that day would be refused their own offer. "" when none is given.
- */
-function doorOf(label: string): string {
-  const rest = label.replace(new RegExp(UK_POSTCODE, "gi"), " ").replace(new RegExp(EIRCODE, "gi"), " ").replace(/\bdublin\s+\d{1,2}w?\b/gi, " ");
-  return (rest.match(/\b\d+[a-z]?\b/gi) ?? []).map((n) => n.toLowerCase()).sort().join("-");
-}
-/**
- * The same journey, whichever channel asked and however the address was written: both ends and the
+ * The same journey, whichever channel asked and however the address was written: both exact addresses and the
  * day. Not the time, vehicle or passengers, so changing one of those never earns a second offer.
+ * `journeyKey` is by postcode and door, `placeKey` by position and door, for an address written without its
+ * postcode. Null: an end isn't precise enough, and there is no offer (see promotionalOfferEnd).
  */
-export function promotionalOfferJourneyKey(input: { pickup: string; dropoff: string; date: string }, secret: string): Promise<string> {
-  return sha256Hex(`offer-journey:${secret}:${endKey(input.pickup)}>${endKey(input.dropoff)}@${input.date.trim()}`);
-}
-type Position = { label: string; lat?: number | null; lng?: number | null };
-/** The same journey by position (to about 100 metres), for an address written without its postcode. Null when an end has none. */
-export async function promotionalOfferPlaceKey(input: { pickup: Position; dropoff: Position; date: string }, secret: string): Promise<string | null> {
-  const at = (end: Position) => matchServedAirportCode(end.label) ?? (typeof end.lat === "number" && typeof end.lng === "number" ? `${end.lat.toFixed(3)},${end.lng.toFixed(3)}#${doorOf(end.label)}` : null);
-  const from = at(input.pickup), to = at(input.dropoff);
-  return from && to ? sha256Hex(`offer-place:${secret}:${from}>${to}@${input.date.trim()}`) : null;
+export async function promotionalOfferJourneyKeys(
+  input: { pickup: Parameters<typeof promotionalOfferEnd>[0]; dropoff: Parameters<typeof promotionalOfferEnd>[0]; date: string },
+  secret: string,
+): Promise<{ journeyKey: string; placeKey: string | null } | null> {
+  const from = promotionalOfferEnd(input.pickup), to = promotionalOfferEnd(input.dropoff), date = input.date.trim();
+  if (!from || !to) return null;
+  return {
+    journeyKey: await sha256Hex(`offer-journey:${secret}:${from.written}>${to.written}@${date}`),
+    placeKey: from.placed && to.placed ? await sha256Hex(`offer-place:${secret}:${from.placed}>${to.placed}@${date}`) : null,
+  };
 }
 export async function promotionalOfferContactHash(channel: "email" | "whatsapp", contact: string, secret: string): Promise<string> {
   const value = channel === "email" ? canonicalPromoEmail(contact) : whatsAppRecipient(contact);
@@ -242,17 +229,18 @@ export async function issueWebsiteOffer(
     const secret = secretOf(env);
     const contactHash = await promotionalOfferContactHash(input.channel, input.contact, secret);
     if (!contactHash) return refuse("offer_unavailable", OFFER_UNAVAILABLE_MESSAGE, "no_contact");
+    const keys = await promotionalOfferJourneyKeys({
+      pickup: { label: full.journey.pickupAddress, lat: journey.pickupLat, lng: journey.pickupLng },
+      dropoff: { label: full.journey.dropoffAddress, lat: journey.dropoffLat, lng: journey.dropoffLng },
+      date: full.journey.outboundDate,
+    }, secret);
+    if (!keys) return refuse("offer_unavailable", OFFER_UNAVAILABLE_MESSAGE, "address_unclear");
     const claimId = crypto.randomUUID();
     const claimed = await claimPromotionalOffer(
       db,
       {
         id: claimId, source: "website", channel: input.channel, contactHash, amounts, expiresAt,
-        journeyKey: await promotionalOfferJourneyKey({ pickup: full.journey.pickupAddress, dropoff: full.journey.dropoffAddress, date: full.journey.outboundDate }, secret),
-        placeKey: await promotionalOfferPlaceKey({
-          pickup: { label: full.journey.pickupAddress, lat: journey.pickupLat, lng: journey.pickupLng },
-          dropoff: { label: full.journey.dropoffAddress, lat: journey.dropoffLat, lng: journey.dropoffLng },
-          date: full.journey.outboundDate,
-        }, secret),
+        ...keys,
         pickupDate: full.journey.outboundDate.trim(),
       },
       now,

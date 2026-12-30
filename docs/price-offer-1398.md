@@ -18,7 +18,7 @@ A journey that never qualifies gets the usual full-price reply straight away. No
 
 Offers are claimed, held for payment and marked as used only by #1423's service and its `promotional_offers` table
 (migration 0010). WhatsApp has no record of its own. One offer for a journey from either channel, one for a customer in 24
-hours or for the same day, and one payment page. The rules, amounts, deadline and Belfast and Dublin test are #1423's
+hours or for the same day, and one payment page. The rules, amounts, deadline, journey match and Belfast and Dublin test are #1423's
 `shared/promotional-offer.ts`.
 
 What is WhatsApp's own: `price-offer.ts` (switches, checks, issuing), `price-offer-timer.ts` (the three-minute wait, nothing
@@ -51,9 +51,12 @@ Without the table, `PROMO_HASH_SECRET` or the timer, there is no offer and no pr
 - The three-minute timer holds the WhatsApp number until it fires, then deletes it.
 - **The same person on two journeys:** an email address on the website and a number on WhatsApp can't be matched, so they could
   have one offer for each journey.
-- **A house number left out:** matching uses the postcode or position together with the house or flat number, so neighbours
-  are not refused each other's offer. The same address without its number counts as another journey.
-- **One household:** two people at one address going to the same place on the same day share one offer.
+- **What counts as one journey:** both exact addresses and the date, never the time, vehicle or passengers. An address is an
+  airport, an Eircode, a named hotel, or a house or flat number with a postcode or a position. Neighbours are told apart.
+- **An address without its house number gets no offer** on either channel. The full price stays open.
+- **One address, one offer a day:** two people in one house, or two guests of one hotel, going to the same place on the same
+  day share one offer, even at different times.
+- **A flat number left out** can't be noticed when the house number is there, so it reads as another address.
 - The reminder can tell that a payment page was opened, not that someone is still filling in the booking form.
 
 Checks: `npm run test:safe -- scripts/check-price-offer.ts` and `scripts/check-website-saved-quote-offer.ts`

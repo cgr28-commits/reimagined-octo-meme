@@ -25,7 +25,7 @@ import { fareExplanationEligibility, type FareExplanationEligibility } from "./f
 import { listUpcomingPaidBookings } from "./paid-booking-store";
 import { listRecentPendingCheckouts } from "./pending-checkout-store";
 import { getPromoSettings, promoDb, type PromoEnv } from "./promo-store";
-import { offerDb, offerFareFloorGbp, promotionalOfferContactHash, promotionalOfferJourneyKey, promotionalOfferPlaceKey, secretOf } from "./promotional-offer";
+import { offerDb, offerFareFloorGbp, promotionalOfferContactHash, promotionalOfferJourneyKeys, secretOf } from "./promotional-offer";
 import {
   claimPromotionalOffer,
   notePromotionalOfferDelivery,
@@ -187,9 +187,10 @@ export async function checkPriceOffer(env: OfferEnv, record: QuickQuoteRecord, q
     if (!bookable.ok) return no(bookable.reason);
 
     const secret = secretOf(env), date = j.outboundDate.trim();
+    const keys = await promotionalOfferJourneyKeys({ pickup, dropoff, date }, secret);
+    if (!keys) return no("address_unclear");
     const identity: Identity = {
-      journeyKey: await promotionalOfferJourneyKey({ pickup: j.pickupAddress, dropoff: j.dropoffAddress, date }, secret),
-      placeKey: await promotionalOfferPlaceKey({ pickup, dropoff, date }, secret),
+      ...keys,
       pickupDate: date,
       contactHash: await promotionalOfferContactHash("whatsapp", `+${phone.replace(/\D/g, "")}`, secret),
     };
