@@ -177,15 +177,15 @@ type TemplateDefinition = {
  */
 export const QUOTE_OFFER_TEMPLATE = "mat_quote_offer" as const;
 const QUOTE_OFFER_TEXT =
-  "Hi, here is the quote you asked us to send, with 10% off your vehicle fare.\n\n" +
-  "{{1}} on {{2}}: {{3}} instead of {{4}}, saving {{5}}.\n\n" +
-  "Offer valid until {{6}} (UK time). Tap the button below to check your details and book. Nothing is booked yet.";
+  "Hi, here is the quote you asked us to send, with {{1}} off your vehicle fare.\n\n" +
+  "{{2}} on {{3}}: {{4}} instead of {{5}}, saving {{6}}.\n\n" +
+  "Offer valid until {{7}} (UK time). Tap the button below to check your details and book. Nothing is booked yet.";
 export function quoteOfferTemplateDefinition(): TemplateDefinition {
   return {
     name: QUOTE_OFFER_TEMPLATE,
     category: "MARKETING",
     components: [
-      { type: "BODY", text: QUOTE_OFFER_TEXT, example: { body_text: [["Newry to Dublin Airport", "Fri 15 Jan at 12:00", "£188.50", "£209", "£20.50", "Wednesday 30 December, 10:30am"]] } },
+      { type: "BODY", text: QUOTE_OFFER_TEXT, example: { body_text: [["10%", "Newry to Dublin Airport", "Fri 15 Jan at 12:00", "£188.50", "£209", "£20.50", "Wednesday 30 December, 10:30am"]] } },
       { type: "BUTTONS", buttons: [{ type: "URL", text: "Book now", url: `${SITE}/quote/?t={{1}}`, example: [`${SITE}/quote/?t=abc123`] }] },
     ],
     degrees_of_freedom_spec: NO_AUTOMATIC_CHANGES,
@@ -1550,7 +1550,7 @@ export async function quoteOfferWhatsAppReady(env: WhatsAppTemplateEnv, fetchImp
 /** The 10% offer the customer has just asked for, sent once to the number they typed. */
 export function sendQuoteOfferWhatsApp(
   env: WhatsAppTemplateEnv,
-  input: { savedQuoteToken: string; mobile: string; journeyLabel: string; whenLabel: string; priceLabel: string; originalLabel: string; savingLabel: string; untilLabel: string },
+  input: { savedQuoteToken: string; mobile: string; journeyLabel: string; whenLabel: string; priceLabel: string; originalLabel: string; savingLabel: string; untilLabel: string; percentLabel: string },
   fetchImpl: typeof fetch = fetch,
 ): Promise<TemplateSendResult> {
   return safely(async () => {
@@ -1561,7 +1561,7 @@ export function sendQuoteOfferWhatsApp(
     if (!(await quoteOfferWhatsAppReady(env, fetchImpl))) return { sent: false, reason: "disabled_or_not_approved" };
     const markerKey = `whatsapp:tpl:${QUOTE_OFFER_TEMPLATE}:${input.savedQuoteToken}`;
     if (await store.get(markerKey)) return { sent: false, reason: "already_sent" };
-    const words = [templateParam(input.journeyLabel, 200), ...[input.whenLabel, input.priceLabel, input.originalLabel, input.savingLabel, input.untilLabel].map((text) => templateParam(text, 60))];
+    const words = [templateParam(input.percentLabel, 10), templateParam(input.journeyLabel, 200), ...[input.whenLabel, input.priceLabel, input.originalLabel, input.savingLabel, input.untilLabel].map((text) => templateParam(text, 60))];
     const result = await postWhatsAppMessage(env, to, buildTemplatePayload(QUOTE_OFFER_TEMPLATE, words, input.savedQuoteToken), fetchImpl);
     console.log(JSON.stringify({ event: result.sent ? "whatsapp_template_sent" : "whatsapp_template_failed", template: QUOTE_OFFER_TEMPLATE, phoneSuffix: to.slice(-4), ...(result.sent ? {} : { error: result.error }) }));
     if (!result.sent) return { sent: false, reason: "send_failed", error: result.error };

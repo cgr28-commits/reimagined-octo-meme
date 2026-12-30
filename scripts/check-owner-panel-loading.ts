@@ -37,6 +37,7 @@ import {
   sendOwnerPanelSave,
   type OwnerPanelSave,
 } from "../src/lib/owner-panel-fetch";
+import { fetchBelfastDublinOffer, sameBelfastDublinOfferChoices, saveBelfastDublinOffer, type BelfastDublinOfferChoices } from "../src/lib/belfast-dublin-offer-api";
 import { fetchPriceOffer, samePriceOfferChoices, savePriceOffer, type PriceOfferChoices } from "../src/lib/price-offer-api";
 import { fetchFareExplanation, sameFareExplanationChoices, saveFareExplanation, type FareExplanationChoices } from "../src/lib/fare-explanation-api";
 import { fetchPictureCards, samePictureCardChoices, savePictureCards, type PictureCardChoices } from "../src/lib/whatsapp-picture-cards-api";
@@ -431,7 +432,7 @@ async function panel<S extends object, R extends { settings: Stamped<S> }>(p: Pa
 // 3. The panels themselves: locked until settings load, the reason at the top, turning on asks twice.
 // ---------------------------------------------------------------------------------------------------
 function panels() {
-  for (const file of ["OwnerFareExplanation", "OwnerPriceOffer", "OwnerWhatsAppPictureCards"]) {
+  for (const file of ["OwnerFareExplanation", "OwnerPriceOffer", "OwnerBelfastDublinOffer", "OwnerWhatsAppPictureCards"]) {
     const source = readFileSync(`src/components/${file}.tsx`, "utf8");
     const firstSwitch = source.indexOf('role="radiogroup"');
     // Loading, and the reason for a lock with its button, come before the first switch.
@@ -464,7 +465,7 @@ function panels() {
     assert.doesNotMatch(source, /\bfetch\(/, file);
   }
   // The three settings modules ask through the shared address, and keep no path of their own.
-  for (const file of ["fare-explanation-api", "price-offer-api", "whatsapp-picture-cards-api", "whatsapp-centre-api"]) {
+  for (const file of ["fare-explanation-api", "price-offer-api", "belfast-dublin-offer-api", "whatsapp-picture-cards-api", "whatsapp-centre-api"]) {
     const source = readFileSync(`src/lib/${file}.ts`, "utf8");
     assert.match(source, /ownerPanelUrl\(ROUTE/, file);
     assert.doesNotMatch(source, /resolveWorkerBaseUrl|whatsapp-centre\//, file);
@@ -507,6 +508,20 @@ async function main() {
     same: samePriceOfferChoices,
     fetch: fetchPriceOffer,
     save: savePriceOffer,
+  });
+
+  const routeOff: BelfastDublinOfferChoices = { offer: "off", percent: 10 };
+  await panel({
+    name: "Belfast and Dublin offer",
+    route: "belfast-dublin-offer",
+    extra: { serverReady: true, channels: { website: null, whatsapp: null } },
+    off: routeOff,
+    wanted: { offer: "on", percent: 10 },
+    other: { offer: "off", percent: 4 },
+    unusable: [{}, { settings: null }, { settings: "off" }, { settings: { offer: "on" } }, { settings: { percent: 5 } }, { settings: { offer: "on", percent: 11 } }, { settings: { offer: "always", percent: 5 } }],
+    same: sameBelfastDublinOfferChoices,
+    fetch: fetchBelfastDublinOffer,
+    save: saveBelfastDublinOffer,
   });
 
   const cardsOff: PictureCardChoices = { mode: "off", kinds: {} };

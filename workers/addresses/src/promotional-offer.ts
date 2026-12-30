@@ -35,6 +35,7 @@ import type { SavedQuoteJourneySnapshot, SavedQuotePromotionalOffer } from "../s
 import { matchServedAirportCode } from "../shared/served-airports";
 import { fareExplanationEligibility } from "./fare-explanation-eligibility";
 import { promoExcludedRanges } from "../shared/promo-code";
+import { readBelfastDublinOfferSettings } from "./belfast-dublin-offer";
 import { getPromoSettings, promoDb, sha256Hex, type PromoDb, type PromoEnv } from "./promo-store";
 import {
   attachPromotionalOffer,
@@ -67,6 +68,12 @@ export function offerDb(env: OfferEnv): PromoDb | null {
   return secretOf(env) ? promoDb(env) : null;
 }
 
+/** The road distance behind a price this server worked out, or null. */
+export function quoteRouteKm(quote: object): number | null {
+  const km = (quote as { diagnostics?: { distanceKm?: unknown } }).diagnostics?.distanceKm;
+  return typeof km === "number" && Number.isFinite(km) && km > 0 ? km : null;
+}
+
 /** For the quote page, beside an ordinary price the server has just routed and signed. Null on any doubt. */
 export async function websiteQuoteOffer(
   env: OfferEnv,
@@ -95,11 +102,13 @@ export async function websiteQuoteOffer(
         excludedDates: promoExcludedRanges(await getPromoSettings(db)),
         pickup: { label: journey.pickupAddress, airportCode: airports.pickupAirportCode ?? (airports.fromAirport ? airports.airportCode : null), ...ends.pickup },
         dropoff: { label: journey.dropoffAddress, airportCode: airports.dropoffAirportCode ?? (airports.fromAirport ? null : airports.airportCode), ...ends.dropoff },
+        routeKm: quoteRouteKm(quote),
         totalGbp: breakdown.finalAmountPayableGbp,
         vehicleFareGbp: breakdown.promoEligibleVehicleFareGbp,
         fareFloorGbp: offerFareFloorGbp(pricing, quote.vehicleType, [airports.airportCode, airports.pickupAirportCode, airports.dropoffAirportCode]),
       },
       settings,
+      await readBelfastDublinOfferSettings(env.TRACKING_STORE),
     );
     if (!offer.ok) return null;
     const now = facts.now ?? new Date(Date.now());
@@ -174,6 +183,8 @@ export async function issueWebsiteOffer(
     journey: SavedQuoteJourneySnapshot;
     /** Where the server placed the two ends. The positions in `journey` are the browser's, so they decide nothing here. */
     ends: { pickup: { lat: number; lng: number } | null; dropoff: { lat: number; lng: number } | null };
+    /** The passenger's journey by road, as this server measured it for this price. */
+    routeKm: number | null;
     vehicleFareGbp: number;
     totalGbp: number;
     heldAtMinimum: boolean;
@@ -206,11 +217,13 @@ export async function issueWebsiteOffer(
         excludedDates: promoExcludedRanges(await getPromoSettings(db)),
         pickup: { label: full.journey.pickupAddress, airportCode: fromAirport ? full.journey.airportCode : null, ...input.ends.pickup },
         dropoff: { label: full.journey.dropoffAddress, airportCode: fromAirport ? null : full.journey.airportCode, ...input.ends.dropoff },
+        routeKm: input.routeKm,
         totalGbp: input.totalGbp,
         vehicleFareGbp: input.vehicleFareGbp,
         fareFloorGbp: offerFareFloorGbp(input.pricing, String(full.journey.vehicleType ?? ""), [full.journey.airportCode, matchServedAirportCode(full.journey.pickupAddress), matchServedAirportCode(full.journey.dropoffAddress)]),
       },
       settings,
+      await readBelfastDublinOfferSettings(env.TRACKING_STORE),
     );
     if (!decided.ok) return refuse("offer_unavailable", OFFER_UNAVAILABLE_MESSAGE, decided.reason);
     const { amounts } = decided;
@@ -372,8 +385,8 @@ export async function redeemOfferForBooking(
   if (!input.offer?.claimId) return "none";
   const tell = (what: string) =>
     input.alertOwner(
-      `10% offer needs a look: ${input.bookingReference}`,
-      `Booking ${input.bookingReference} was paid at its 10% offer price, and the booking stands.\n\n${what}\n\nNothing needs refunding. The offer totals in your dashboard may be out by one.`,
+      `Offer needs a look: ${input.bookingReference}`,
+      `Booking ${input.bookingReference} was paid at its ${input.offer!.percent}% offer price, and the booking stands.\n\n${what}\n\nNothing needs refunding. The offer totals in your dashboard may be out by one.`,
     ).catch(() => undefined);
   const db = promoDb(env);
   try {

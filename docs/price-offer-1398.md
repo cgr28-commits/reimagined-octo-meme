@@ -32,7 +32,7 @@ Without the table, `PROMO_HASH_SECRET` or the timer, there is no offer and no pr
   set, special prices, anything already reduced, or a journey the owner confirms first.
 - **New Year's Eve and New Year's Day are included**, at the normal holiday price. The owner's other promo code exclusion dates
   stay excluded.
-- Never greater Belfast and Dublin (#1419's own switch), or an end that can't be placed.
+- Greater Belfast and Dublin only by its own switch and percentage (docs/belfast-dublin-offer-1419.md). Never when an end can't be placed.
 - 10% of the vehicle fare only, part-pennies dropped. Never below the owner's minimum fares, or his own floor for offers.
 - 30 minutes at most, sooner when the quotation or online booking ends. Under five minutes left: no offer.
 - It must be booked with the WhatsApp number it was sent to, for the date and time quoted.

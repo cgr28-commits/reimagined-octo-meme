@@ -41,6 +41,7 @@ import {
   whatsAppPriceOfferNote,
   withCurrentPriceOffer,
 } from "../shared/price-offer";
+import { isBelfastDublinOfferRoute, offerEndKnown } from "../shared/promotional-offer";
 import { checkPriceOffer, issueWhatsAppPriceOffer, readPriceOfferSettings, settleWhatsAppPriceOffer } from "./price-offer";
 import { schedulePriceOffer, type PriceOfferJob } from "./price-offer-timer";
 import { QUOTE_CARD_BUTTON_LABEL, buildQuoteCardInteractive, quoteCardFooter, quoteCardValidUntil, type QuoteCardMessageInput } from "../shared/whatsapp-quote-card";
@@ -147,7 +148,7 @@ import { applyOwnerMorningStart, getBookingSettings } from "./booking-settings-s
 import { fareExplanationEligibility } from "./fare-explanation-eligibility";
 import { evaluateOwnerNoAvailabilityFromStore, shouldForceShortNotice } from "./short-notice-handlers";
 import { enforceCustomerSmartAvailabilityGate } from "./smart-ops-handlers";
-import { createPricedQuickQuote } from "./quick-quote-handlers";
+import { createPricedQuickQuote, priceQuickQuoteForOffer } from "./quick-quote-handlers";
 import { answerWhatsAppQuestion } from "./whatsapp-ai";
 import {
   appendWhatsAppChat,
@@ -1354,13 +1355,16 @@ async function handleInboundMessage(
     }
   }
 
-  if (decision.action === "discount" && ownerSwitchCovers(priceOfferSettings.whatsapp, phone, env.OWNER_APPROVAL_WHATSAPP)) {
+  const delayedOffer = ownerSwitchCovers(priceOfferSettings.whatsapp, phone, env.OWNER_APPROVAL_WHATSAPP);
+  // Belfast ⇄ Dublin has its own offer switch (#1419). The instant 5% offer is never made on that route: off means
+  // no discount at all, whatever the other switches say (owner, 30 Dec 2026).
+  if (decision.action === "discount" && (delayedOffer || (await onBelfastDublinOfferRoute(env, store, conversation)))) {
     // The 10% offer (#1398) in place of the instant 5% one: acknowledged now, sent by itself in three minutes.
     // Never offered twice in a chat, whatever happens next.
     conversation.discountOffered = true;
     const quoteId = quickQuoteIdFromUrl(conversation.lastQuoteUrl) ?? "";
     buttons = undefined;
-    if (await startPriceOffer(env, store, phone, conversation, quoteId)) {
+    if (delayedOffer && (await startPriceOffer(env, store, phone, conversation, quoteId))) {
       conversation.priceOffer = { state: "checking", quoteId };
       text = PRICE_OFFER_ACKNOWLEDGEMENT;
     } else {
@@ -1806,6 +1810,23 @@ async function quotationForOffer(env: WhatsAppEnv, store: KVNamespace, conversat
 }
 
 const offerQuoteBody = (conversation: WhatsAppConversation) => whatsAppDraftToQuoteBody(whatsAppQuoteLegs(conversation.draft)[0]!.draft);
+
+/**
+ * Is the journey they were quoted Belfast ⇄ Dublin, for the owner's offer switch? By its addresses when they say.
+ * Otherwise by where this server places the two ends. If neither can tell, it counts as that route.
+ */
+async function onBelfastDublinOfferRoute(env: WhatsAppEnv, store: KVNamespace, conversation: WhatsAppConversation): Promise<boolean> {
+  const draft = whatsAppQuoteLegs(conversation.draft)[0]!.draft;
+  const code = draft.airportCode ?? null;
+  const pickup = { label: draft.pickupAddress ?? "", airportCode: draft.fromAirport ? code : null };
+  const dropoff = { label: draft.dropoffAddress ?? "", airportCode: draft.fromAirport ? null : code };
+  if (offerEndKnown(pickup) && offerEndKnown(dropoff)) return isBelfastDublinOfferRoute(pickup, dropoff);
+  const priced = await priceQuickQuoteForOffer(offerQuoteBody(conversation), { ...env, TRACKING_STORE: store } as never).catch(() => null);
+  // Far too short a road journey to be it, wherever the ends are.
+  if (typeof priced?.routeKm === "number" && priced.routeKm < 100) return false;
+  if (!priced?.ends.pickup || !priced.ends.dropoff) return true;
+  return isBelfastDublinOfferRoute({ ...pickup, ...priced.ends.pickup }, { ...dropoff, ...priced.ends.dropoff });
+}
 
 /**
  * The customer finds the fare too high. True when a check was really made, the journey can have the

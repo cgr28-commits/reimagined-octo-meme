@@ -7,8 +7,10 @@
  * Worker (workers/addresses/src/promotional-offer.ts). Nothing here changes a fare, a minimum or a
  * booking rule: the ordinary full price stays available beside the offer.
  */
-import { cityOfResolvedPoint } from "./belfast-dublin-ends";
-import { isGreaterBelfastServiceAddress } from "./ldy-service-area";
+import { BELFAST_CITY_CENTRE, cityOfResolvedPoint, DUBLIN_CITY_CENTRE } from "./belfast-dublin-ends";
+import type { BelfastDublinOfferChoices } from "./belfast-dublin-offer";
+import { haversineKm } from "./corridor-fares";
+import { isGreaterBelfastServiceAddress, isWithinGreaterBelfastGeofence } from "./ldy-service-area";
 import { isExecutiveVehicle } from "./executive-vehicle";
 import { matchServedAirportCode } from "./served-airports";
 import { parseLondonLocalDateTime } from "./uk-time";
@@ -62,12 +64,15 @@ type End = { label: string; airportCode?: string | null; lat?: number | null; ln
 const BELFAST_POSTCODE = /\bBT(?:[1-9]|1[0-7])\s?\d[A-Z]{2}\b/i;
 /** Dublin's own Eircodes and the county's (Swords, Malahide, Dún Laoghaire and so on). */
 const DUBLIN_EIRCODE = /\b(?:D(?:0[1-9]|1[0-8]|2[024]|6W)|A9[46]|K(?:3[2-6]|45|56|67|78))\s?[A-Z0-9]{4}\b/i;
+/** The city's name, but not a street named after it: "Dublin Road, Belfast" is in Belfast. */
+const namesPlace = (label: string, city: "belfast" | "dublin") =>
+  new RegExp(`\\b${city}\\b(?!\\s+(?:road|rd|street|st|lane|ln|avenue|ave|park|pk|close|drive|dr|hill|way|terrace|gardens|court|mews)\\b)`, "i").test(label);
 function cityOf(end: End): "belfast" | "dublin" | null {
   const code = String(end.airportCode ?? "").toUpperCase();
   if (code === "DUB") return "dublin";
   if (code === "BFS" || code === "BHD") return "belfast";
-  if (/\bdublin\b/i.test(end.label) || DUBLIN_EIRCODE.test(end.label)) return "dublin";
-  if (/\bbelfast\b/i.test(end.label) || BELFAST_POSTCODE.test(end.label) || isGreaterBelfastServiceAddress(end.label)) return "belfast";
+  if (namesPlace(end.label, "dublin") || DUBLIN_EIRCODE.test(end.label)) return "dublin";
+  if (namesPlace(end.label, "belfast") || BELFAST_POSTCODE.test(end.label) || isGreaterBelfastServiceAddress(end.label)) return "belfast";
   return cityOfResolvedPoint({ lat: end.lat, lng: end.lng });
 }
 /** Somewhere this server can place: a full postcode or Eircode, a served airport, or a real position. */
@@ -83,6 +88,42 @@ export function isBelfastDublinOfferRoute(pickup: End, dropoff: End): boolean {
   const a = cityOf(pickup), b = cityOf(dropoff);
   if (a !== null && b !== null) return a !== b;
   return (a !== null && !placed(dropoff)) || (b !== null && !placed(pickup));
+}
+/** Enough is known about an end, from its words alone, to say whether it is on that route. */
+export const offerEndKnown = (end: End): boolean => cityOf(end) !== null || placed(end);
+
+const DUBLIN_CITY_EIRCODE = /\bD(?:0[1-9]|1[0-8]|2[024]|6W)\s?[A-Z0-9]{4}\b/i;
+/** By road, greater Belfast and Dublin are about 130 to 230 km apart. Outside this, an end was not placed correctly. */
+const BELFAST_DUBLIN_OFFER_KM = { min: 130, max: 230 };
+/** One end, verified: greater Belfast (the service area) or Dublin city, or one of their airports. Words and map must agree. */
+function verifiedCityOf(end: End): "belfast" | "dublin" | null {
+  const city = cityOf(end);
+  if (!city) return null;
+  const at = typeof end.lat === "number" && typeof end.lng === "number" ? { lat: end.lat, lng: end.lng } : null;
+  const own = city === "belfast" ? BELFAST_CITY_CENTRE : DUBLIN_CITY_CENTRE;
+  const other = city === "belfast" ? "dublin" : "belfast";
+  const named = matchServedAirportCode(end.label);
+  if (named && end.airportCode && named !== end.airportCode.toUpperCase()) return null;
+  if (at && haversineKm(at, own) > 60) return null;
+  if (named || end.airportCode) return cityOf({ label: "", airportCode: named || end.airportCode }) === city ? city : null;
+  const postcode = /\bBT\d{1,2}\s?\d[A-Z]{2}\b/i.test(end.label), eircode = !postcode && (end.label.match(EIRCODE)?.length ?? 0) > 0;
+  if (namesPlace(end.label, other)) return null;
+  if (city === "belfast") {
+    if (eircode) return null;
+    return postcode ? city : at && isWithinGreaterBelfastGeofence(at.lat, at.lng) ? city : null;
+  }
+  if (postcode) return null;
+  if (eircode) return DUBLIN_CITY_EIRCODE.test(end.label) ? city : null;
+  return at && haversineKm(at, DUBLIN_CITY_CENTRE) <= 12 ? city : null;
+}
+/**
+ * A Belfast ⇄ Dublin journey this server has verified, in either direction: both ends and the road distance. Only
+ * these can have the route's own offer. One that looks like the route but can't be verified gets no offer at all.
+ */
+export function verifiedBelfastDublinOfferRoute(pickup: End, dropoff: End, routeKm: number | null | undefined): boolean {
+  if (typeof routeKm !== "number" || !(routeKm >= BELFAST_DUBLIN_OFFER_KM.min && routeKm <= BELFAST_DUBLIN_OFFER_KM.max)) return false;
+  const a = verifiedCityOf(pickup), b = verifiedCityOf(dropoff);
+  return a !== null && b !== null && a !== b;
 }
 
 const UK_POSTCODE = /\b[A-Z]{1,2}\d[A-Z\d]?\s?\d[A-Z]{2}\b/gi;
@@ -131,7 +172,10 @@ export type PromotionalOfferRefusal =
   | "vehicle"
   | "event"
   | "discounted"
+  /** Its own switch (#1419) is off or could not be read. */
   | "belfast_dublin"
+  /** Looks like Belfast ⇄ Dublin, but an end or the distance could not be verified. */
+  | "belfast_dublin_unverified"
   | "address_unclear"
   | "excluded_date"
   | "fixed_minimum"
@@ -153,6 +197,8 @@ export type PromotionalOfferFacts = {
   excludedDates: readonly { from: string; to: string }[];
   pickup: End;
   dropoff: End;
+  /** The passenger's own journey by road, as this server measured it. */
+  routeKm: number | null | undefined;
   /** The whole price, and the vehicle fare inside it. */
   totalGbp: number;
   vehicleFareGbp: number;
@@ -170,18 +216,21 @@ export type PromotionalOfferAmounts = {
 
 const pence = (gbp: number) => Math.round(gbp * 100);
 
-/** Exactly 10% of the vehicle fare. A part-penny is dropped, so the saving is never more than 10%. */
-export function promotionalOfferAmounts(totalGbp: number, vehicleFareGbp: number): PromotionalOfferAmounts | null {
+/** Exactly this percentage of the vehicle fare, 10% at most. A part-penny is dropped, so the saving is never more. */
+export function promotionalOfferAmounts(totalGbp: number, vehicleFareGbp: number, percent: number = PROMOTIONAL_OFFER_PERCENT): PromotionalOfferAmounts | null {
+  if (!whole(percent, 1, PROMOTIONAL_OFFER_PERCENT)) return null;
   const originalPence = pence(totalGbp), vehicleFarePence = pence(vehicleFareGbp);
   if (!(vehicleFarePence > 0) || !(originalPence >= vehicleFarePence)) return null;
-  const savingPence = Math.floor((vehicleFarePence * PROMOTIONAL_OFFER_PERCENT) / 100);
+  const savingPence = Math.floor((vehicleFarePence * percent) / 100);
   if (!(savingPence > 0)) return null;
-  return { percent: PROMOTIONAL_OFFER_PERCENT, originalPence, vehicleFarePence, savingPence, totalPence: originalPence - savingPence };
+  return { percent, originalPence, vehicleFarePence, savingPence, totalPence: originalPence - savingPence };
 }
 
 export function promotionalOfferFor(
   facts: PromotionalOfferFacts,
   settings: Pick<PromotionalOfferSettings, "minimumVehicleFareGbp">,
+  /** The owner's own choices for Belfast ⇄ Dublin (#1419). Null, off or unread: no offer there. */
+  belfastDublin: BelfastDublinOfferChoices | null,
 ): { ok: true; amounts: PromotionalOfferAmounts } | { ok: false; reason: PromotionalOfferRefusal } {
   if (facts.returnJourney) return { ok: false, reason: "return" };
   if (isExecutiveVehicle(facts.vehicleType) || !/saloon|estate/i.test(facts.vehicleType)) return { ok: false, reason: "vehicle" };
@@ -190,10 +239,16 @@ export function promotionalOfferFor(
   // A holiday rate is part of the ordinary fare, not a discount. A date that can't be read is no date.
   if (!/^\d{4}-\d{2}-\d{2}$/.test(facts.pickupDate.trim())) return { ok: false, reason: "unclear" };
   if (promotionalOfferDateExcluded(facts.pickupDate.trim(), facts.excludedDates)) return { ok: false, reason: "excluded_date" };
-  if (isBelfastDublinOfferRoute(facts.pickup, facts.dropoff)) return { ok: false, reason: "belfast_dublin" };
+  // One percentage for a journey: the route's own, or the general one. Never both, and never one in place of the other.
+  let percent = PROMOTIONAL_OFFER_PERCENT;
+  if (isBelfastDublinOfferRoute(facts.pickup, facts.dropoff)) {
+    if (belfastDublin?.offer !== "on") return { ok: false, reason: "belfast_dublin" };
+    if (!verifiedBelfastDublinOfferRoute(facts.pickup, facts.dropoff, facts.routeKm)) return { ok: false, reason: "belfast_dublin_unverified" };
+    percent = belfastDublin.percent;
+  }
   if (!promotionalOfferEnd(facts.pickup) || !promotionalOfferEnd(facts.dropoff)) return { ok: false, reason: "address_unclear" };
   if (facts.heldAtMinimum) return { ok: false, reason: "fixed_minimum" };
-  const amounts = promotionalOfferAmounts(facts.totalGbp, facts.vehicleFareGbp);
+  const amounts = promotionalOfferAmounts(facts.totalGbp, facts.vehicleFareGbp, percent);
   if (!amounts) return { ok: false, reason: "unclear" };
   if (amounts.vehicleFarePence < pence(settings.minimumVehicleFareGbp)) return { ok: false, reason: "below_minimum" };
   if (amounts.vehicleFarePence - amounts.savingPence < pence(facts.fareFloorGbp)) return { ok: false, reason: "below_minimum" };
@@ -243,7 +298,7 @@ export function formatOfferPence(value: number): string {
   return `£${(value / 100).toFixed(value % 100 === 0 ? 0 : 2)}`;
 }
 
-/** Said wherever airport charges or tolls are inside the price, so 10% is never read as 10% of everything. */
+/** Said wherever airport charges or tolls are inside the price, so the percentage is never read as one of everything. */
 export function promotionalOfferScope(amounts: Pick<PromotionalOfferAmounts, "originalPence" | "vehicleFarePence" | "percent">): string {
   const vehicle = formatOfferPence(amounts.vehicleFarePence);
   return amounts.originalPence === amounts.vehicleFarePence
@@ -262,10 +317,10 @@ export type WebsiteQuoteOffer = PromotionalOfferAmounts & {
 export function parseWebsiteQuoteOffer(raw: unknown): WebsiteQuoteOffer | null {
   if (!raw || typeof raw !== "object") return null;
   const { percent, originalPence, vehicleFarePence, savingPence, totalPence, minutes } = raw as Record<string, unknown>;
-  if (percent !== PROMOTIONAL_OFFER_PERCENT) return null;
+  if (!whole(percent, 1, PROMOTIONAL_OFFER_PERCENT)) return null;
   if (!whole(minutes, PROMOTIONAL_OFFER_MIN_MINUTES, PROMOTIONAL_OFFER_MAX_MINUTES)) return null;
   if (![originalPence, vehicleFarePence, savingPence, totalPence].every((v) => whole(v, 1, 1_000_000))) return null;
-  const again = promotionalOfferAmounts(Number(originalPence) / 100, Number(vehicleFarePence) / 100);
+  const again = promotionalOfferAmounts(Number(originalPence) / 100, Number(vehicleFarePence) / 100, Number(percent));
   if (!again || again.savingPence !== savingPence || again.totalPence !== totalPence) return null;
   return { ...again, minutes: minutes as number, whatsapp: (raw as { whatsapp?: unknown }).whatsapp === true };
 }
@@ -297,29 +352,29 @@ export type BookingPromotionalOffer = {
 };
 
 export const OFFER_UNAVAILABLE_MESSAGE =
-  "Sorry, the 10% offer isn't available for this journey. Your fixed price is unchanged and you can still book it.";
+  "Sorry, this offer isn't available for this journey. Your fixed price is unchanged and you can still book it.";
 export const OFFER_NO_WHATSAPP_MESSAGE = "We can't send this offer by WhatsApp yet. Please choose email.";
 export const OFFER_ALREADY_USED_MESSAGE =
-  "A 10% offer has already been sent for this journey. Please use that message, or book at your usual fixed price.";
+  "An offer has already been sent for this journey. Please use that message, or book at your usual fixed price.";
 export const OFFER_CONTACT_BUSY_MESSAGE =
-  "We have already sent you a 10% offer. Please use that one, or book this journey at your usual fixed price.";
+  "We have already sent you an offer. Please use that one, or book this journey at your usual fixed price.";
 export const OFFER_PRICE_CHANGED_MESSAGE =
   "Your price has just been updated. Please check it and try again.";
 export const OFFER_NOT_SENT_MESSAGE = {
   email: "We couldn't send that email, so your offer hasn't started. Please check the address or try WhatsApp.",
   whatsapp: "We couldn't send that WhatsApp message, so your offer hasn't started. Please check the number or try email.",
 } as const;
-export const OFFER_ENDED_MESSAGE = "This 10% offer has ended. You can still book this journey at the full fixed price.";
+export const OFFER_ENDED_MESSAGE = "This offer has ended. You can still book this journey at the full fixed price.";
 export const OFFER_FIXED_TIME_MESSAGE =
-  "This 10% offer is for the date and time you were quoted. To change them, please get a new quote.";
+  "This offer is for the date and time you were quoted. To change them, please get a new quote.";
 export const OFFER_CONTACT_MESSAGE = {
-  email: "This 10% offer is for the email address it was sent to. Please book with that email address.",
-  whatsapp: "This 10% offer is for the mobile number it was sent to. Please book with that number.",
+  email: "This offer is for the email address it was sent to. Please book with that email address.",
+  whatsapp: "This offer is for the mobile number it was sent to. Please book with that number.",
 } as const;
 export const OFFER_IN_USE_MESSAGE =
-  "This 10% offer is already being used on another payment page, or has been used. Please finish that payment, or book at the full fixed price.";
+  "This offer is already being used on another payment page, or has been used. Please finish that payment, or book at the full fixed price.";
 export const OFFER_CHECK_FAILED_MESSAGE =
-  "We couldn't check your 10% offer just now. Please try again in a moment.";
+  "We couldn't check your offer just now. Please try again in a moment.";
 
 /** The offer kept on a booking's own details, read back. Anything that isn't one the server wrote is none. */
 export function bookedPromotionalOffer(booking: object): BookingPromotionalOffer | undefined {

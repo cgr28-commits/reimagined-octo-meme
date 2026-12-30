@@ -21,6 +21,7 @@ import {
 import { formatQuickQuoteAmount, generateQuickQuoteId, quickQuoteCalculatedAmount, quickQuoteStandsAt, type QuickQuoteRecord } from "../shared/quick-quote";
 import { matchServedAirportCode } from "../shared/served-airports";
 import { sameCustomerPhone } from "../shared/whatsapp-pickup-info";
+import { readBelfastDublinOfferSettings } from "./belfast-dublin-offer";
 import { fareExplanationEligibility, type FareExplanationEligibility } from "./fare-explanation-eligibility";
 import { listUpcomingPaidBookings } from "./paid-booking-store";
 import { listRecentPendingCheckouts } from "./pending-checkout-store";
@@ -169,11 +170,13 @@ export async function checkPriceOffer(env: OfferEnv, record: QuickQuoteRecord, q
         excludedDates: promoExcludedRanges(promo),
         pickup,
         dropoff,
+        routeKm: fresh.routeKm,
         totalGbp: record.quotedAmount,
         vehicleFareGbp: (pence(calculated) - pence(fresh.fixedChargesGbp)) / 100,
         fareFloorGbp: offerFareFloorGbp(fresh.ownerPricing, vehicleType, [j.airportCode, matchServedAirportCode(j.pickupAddress), matchServedAirportCode(j.dropoffAddress)]),
       },
       settings,
+      await readBelfastDublinOfferSettings(store),
     );
     if (!offer.ok) return no(offer.reason);
 
@@ -234,7 +237,7 @@ export async function issueWhatsAppPriceOffer(env: OfferEnv, full: QuickQuoteRec
     status: "open",
     quotedAmount: total,
     quotedAmountLabel: formatQuickQuoteAmount(total),
-    // A fixed amount: 10% of the vehicle fare only, so the charges in the fare are never discounted.
+    // A fixed amount: a percentage of the vehicle fare only, so the charges in the fare are never discounted.
     discountType: "fixed",
     discountValue: saving,
     discountAmount: saving,

@@ -107,7 +107,8 @@ const PROTECTED: Array<[string, string]> = [
   // email / WhatsApp picker, and once claimed shows the server's offer price on this screen and sends Continue to that
   // quotation's own booking page. The card works out no price and its payment step is unchanged. No tracking,
   // attribution, conversion or golf change; scripts/check-website-saved-quote-offer.ts and its browser check assert it.
-  ["src/components/QuoteCard.tsx", "c0f27d3fbca445f55e2c256fbdb3f125b58fd21f21565eb5135e1dbeb026bfc4"],
+  // #1419 (owner, 30 Dec 2026): that offer's row in the price summary names its own percentage, not always "10%".
+  ["src/components/QuoteCard.tsx", "61336f39f5d385155d78f35a36a08c29b63c5682f1a09b120363fe3054f12741"],
   // Email migration stage 3 (owner order, 8 Dec 2026: branded paid confirmations): one routing hook
   // around the existing customer confirmation send, plus two imports. No tracking, pricing,
   // payment or Ads code changed; scripts/check-paid-confirmation.ts asserts the hook.
