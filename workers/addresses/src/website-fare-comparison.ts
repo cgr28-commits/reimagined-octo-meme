@@ -134,7 +134,7 @@ export async function websiteFareComparison(
       expiresAt: validUntil,
     };
     const explanation = explainQuickQuote(quotation, "festive_quotation", { basis: "instant", now, ...fareExplanationFigures(settings) });
-    return explanation ? buildWebsiteFareComparison(explanation, journey, { totalGbp, validUntil }) : null;
+    return explanation ? buildWebsiteFareComparison(explanation, { totalGbp, validUntil }) : null;
   } catch (error) {
     console.warn("[website-fare-comparison] not shown", error instanceof Error ? error.message : error);
     return null;

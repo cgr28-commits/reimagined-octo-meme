@@ -44,10 +44,10 @@ async function check(name: string, run: () => Promise<void> | void) {
 
 const NEW_YEARS_DAY = nextFestive("01-01");
 const WEEKDAY = standardFareTestDate(20, "09:30");
-const NOT_REAL = "This applies Northern Ireland rates to the whole route as an example. It is not an actual Irish or cross-border fare.";
-const FIGURE = /\nIllustrative NI meter fare:\n\*£\d+–£\d+\*\n/;
-const METER = /meter|Rate \d|illustrat/i;
-const REASSURANCE = /Our service runs 24\/7/;
+const NOT_REAL = "NI tariff illustration only, not a cross-border fare.";
+const FIGURE = /\nIllustrative NI metered fare:\n\*£\d+–£\d+\*\n/;
+const METER = /meter|Rate \d|tariff|illustrat/i;
+const REASSURANCE = /✓ 24\/7 service · guaranteed collection once confirmed/;
 /** Ids and links are random per quotation. */
 const steady = (messages: SentMessage[]) => messages.map((m) => JSON.stringify(m.raw).replace(/id=[a-f0-9]+/g, "id=X"));
 
@@ -64,12 +64,12 @@ const fromDublinAirport = (dropoffAddress: string, date = NEW_YEARS_DAY, time = 
 const between = (pickupAddress: string, dropoffAddress: string, date = NEW_YEARS_DAY, time = "11:00"): Draft =>
   ({ pickupAddress, dropoffAddress, outboundDate: date, outboundTime: time });
 
-/** The first quotation for a festive date: the card, then the note under it. */
+/** The first quotation for a festive date: one message (#1416). `note` is its price and comparison, above the journey. */
 async function quoted(env: ChannelEnv, draft: Draft, phone = alex.whatsappId) {
   const messages = await firstQuotation(env, phone, draft);
   const url = messages.map((m) => m.url).find(Boolean);
   assert.ok(url, `a quotation for ${draft.pickupAddress} > ${draft.dropoffAddress}`);
-  return { messages, note: messages[1]?.body ?? "", record: await quoteRecordFor(env, url) };
+  return { messages, note: messages[0]?.body.split("\n\nFrom: ")[0] ?? "", record: await quoteRecordFor(env, url) };
 }
 
 /** The reviewer's synthetic figures on a stored quotation: about 158 km at a fixed £280. */
@@ -238,16 +238,18 @@ async function main() {
   });
 
   await check("New Year's Day, Saloon, Belfast City Hall and Dublin Airport: the illustration whichever way the pickup is held, both directions", async () => {
-    const day = new Date(`${NEW_YEARS_DAY}T12:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", timeZone: "UTC" });
     // About 158 km at a fixed £280: Rate 4 over 98.2 miles, with nothing and with 30 minutes of waiting.
     const expected = [
       "Your fixed fare: *£280*",
       "",
-      "Illustrative NI meter fare:",
+      "Illustrative NI metered fare:",
       "*£360–£377*",
-      `Based on the NI maximum meter tariff for ${day} 1 Jan at 11:00: Rate 4 (Christmas and New Year), 0 to 30 minutes' waiting. Tolls and airport charges are not included (they are in your fixed fare). ${NOT_REAL}`,
+      "New Year’s Day tariff · 0–30 min waiting",
+      `${NOT_REAL} Excludes tolls and airport charges.`,
       "",
-      "Our service runs 24/7, and once your booking is confirmed your collection is guaranteed, day or night. We normally send your driver's contact details 24 hours before pickup, and your fare stays fixed whatever the traffic.",
+      "✓ 24/7 service · guaranteed collection once confirmed",
+      "✓ Driver’s contact details normally 24 hours before pickup",
+      "✓ No extra charge for traffic",
     ].join("\n");
     // The two ways the calculator measures a route: with the owner's drive-to-pickup charge on, and without it.
     for (const driveCharge of [true, false]) {
@@ -256,21 +258,20 @@ async function main() {
       for (const make of [toDublinAirport, fromDublinAirport]) for (const place of PICKUP_FORMS) {
         const name = `${make === toDublinAirport ? "to" : "from"} Dublin Airport, held as "${place}", drive charge ${driveCharge ? "on" : "off"}`;
         const { messages, note, record } = await quoted(env, make(place));
-        assert.equal(messages.length, 2, name);
+        assert.equal(messages.length, 1, name);
         assert.match(note, FIGURE, name);
-        assert.match(note, /: Rate 4 \(Christmas and New Year\), 0 to 30 minutes' waiting\./, name);
+        assert.match(note, /\nNew Year’s Day tariff · 0–30 min waiting\n/, name);
         assert.ok(note.includes(NOT_REAL), name);
-        assert.doesNotMatch(note, /cheaper|sav(?:e|ing)|Estimated meter/i, name);
+        assert.doesNotMatch(note, /cheaper|sav(?:e|ing)|Estimated NI/i, name);
         assert.ok(note.length <= 1024, `${name}: ${note.length}`);
         assert.equal(record.journey.vehicleType, "Standard Saloon (1–4 passengers)", name);
-        sent.push(note.replace(/Your fixed fare: \*£[\d.,]+\*/, "Your fixed fare"));
+        sent.push(note.replace(/^\*£[\d.,]+ fixed fare\*/, "Your fixed fare"));
         // Held by its name only, the end is verified by where the server placed it. The airport is verified by its name.
         const end = make === toDublinAirport ? record.fareParts!.pickupCity : record.fareParts!.dropoffCity;
         assert.equal(end, "belfast", name);
         assert.equal(make === toDublinAirport ? record.fareParts!.dropoffCity : record.fareParts!.pickupCity, undefined, `${name}: the airport is outside the Dublin circle`);
         // The reviewer's figures, on this stored quotation.
-        if (make === toDublinAirport) assert.equal(noteFor(at158km(record)), expected, name);
-        else assert.equal(noteFor(at158km(record)).replace(" (they are in your fixed fare)", ""), expected.replace(" (they are in your fixed fare)", ""), name);
+        assert.equal(noteFor(at158km(record)), expected, name);
         // The owner's default leaves the figure out only when our fare is the higher one. Off is off.
         assert.match(noteFor(at158km(record), "omit"), FIGURE, name);
         assert.doesNotMatch(noteFor({ ...at158km(record), quotedAmount: 400, quotedAmountLabel: "£400" }, "omit"), METER, name);
@@ -300,11 +301,11 @@ async function main() {
         const name = `${from} > ${to}, drive charge ${driveCharge ? "on" : "off"}`;
         const { note, record } = await quoted(env, between(from, to));
         assert.match(note, FIGURE, name);
-        assert.match(note, /: Rate 4 \(Christmas and New Year\)/, name);
+        assert.match(note, /New Year’s Day tariff/, name);
         assert.ok(note.includes(NOT_REAL), name);
         assert.equal(record.fareParts!.pickupCity, pickupCity, name);
         assert.equal(record.fareParts!.dropoffCity, dropoffCity, name);
-        assert.match(noteFor(at158km(record)), /\nIllustrative NI meter fare:\n\*£360–£377\*\n/, name);
+        assert.match(noteFor(at158km(record)), /\nIllustrative NI metered fare:\n\*£360–£377\*\n/, name);
       }
     }
     // No town in either name. The WhatsApp assistant passes such a journey to the owner, as it always has
@@ -335,7 +336,7 @@ async function main() {
       assert.equal(quotation.length, 1, "no note on an ordinary date");
       const reply = await customerSays(env, casey.whatsappId, "any discount?");
       assert.match(reply[0]!.body, FIGURE, `${draft.pickupAddress} > ${draft.dropoffAddress}`);
-      assert.match(reply[0]!.body, /: Rate 1 \(weekday daytime\)/);
+      assert.match(reply[0]!.body, /\nWeekday daytime tariff · /);
       assert.ok(reply[0]!.body.includes(NOT_REAL));
       assert.equal(reply[0]!.button, "Book now");
     }
@@ -364,9 +365,11 @@ async function main() {
         const name = `${draft.pickupAddress} > ${draft.dropoffAddress}, drive charge ${driveCharge ? "on" : "off"}`;
         // The assistant gives one phone ten quotations an hour, so the list is shared between two.
         const { messages, note, record } = await quoted(env, draft, index < 8 ? alex.whatsappId : casey.whatsappId);
-        assert.equal(messages.length, 2, name);
-        // The price, the out-of-area sentence where the drive to the pickup is in the fare, and the reassurance. No figure.
-        assert.match(note, /^Your fixed fare: \*£[\d.,]+\*\n\n(?:Our service is based in Belfast\. [^\n]+\n\n)?Our service runs 24\/7/, name);
+        assert.equal(messages.length, 1, name);
+        // The price and, further down, the reassurance and the out-of-area sentence where the drive is in the fare. No figure.
+        assert.match(note, /^\*£[\d.,]+ fixed fare\*$/, name);
+        assert.match(messages[0]!.body, REASSURANCE, name);
+        assert.doesNotMatch(messages[0]!.body, METER, name);
         assert.doesNotMatch(note, METER, name);
         // Whatever was resolved for the Belfast end, the other end is not one of the two cities.
         assert.equal([record.fareParts!.pickupCity, record.fareParts!.dropoffCity].filter(Boolean).length <= 1, true, name);
@@ -488,7 +491,7 @@ async function main() {
     assert.deepEqual(own.told, { pickup: "belfast", dropoff: null });
   });
 
-  await check("switched off, nothing is kept and the quotation is byte for byte the same; switched on, the card and the price are untouched", async () => {
+  await check("switched off, nothing is kept and the quotation is byte for byte the same; switched on, the price and the benefits are untouched", async () => {
     for (const draft of [toDublinAirport(BARE), fromDublinAirport(BARE), between(BARE, "Trinity College"), toDublinAirport(BARE, WEEKDAY, "09:30")]) {
       const name = `${draft.pickupAddress} > ${draft.dropoffAddress} ${draft.outboundDate}`;
       const off = await quoted(await channelEnv({}), draft);
@@ -500,7 +503,11 @@ async function main() {
         assert.doesNotMatch(JSON.stringify(none.record), /pickupCity|dropoffCity/, name);
       }
       assert.deepEqual(steady(alsoOff.messages), steady(off.messages), name);
-      assert.deepEqual(steady(on.messages.slice(0, 1)), steady(off.messages), `${name}: the quotation itself is untouched and goes first`);
+      // A festive date: still one message, with every benefit the ordinary one has (#1416). Any other date: byte for byte the same.
+      if (draft.outboundDate === NEW_YEARS_DAY) {
+        assert.equal(on.messages.length, 1, name);
+        for (const line of off.messages[0]!.body.split("\n").filter((l) => l.startsWith("✓"))) assert.ok(on.messages[0]!.body.includes(line), `${name}: ${line}`);
+      } else assert.deepEqual(steady(on.messages), steady(off.messages), name);
       assert.equal(on.record.quotedAmount, off.record.quotedAmount, `${name}: the same price`);
       assert.equal(on.record.quotedAmountLabel, off.record.quotedAmountLabel, name);
       // What anyone with the link can read says nothing about it.
@@ -532,8 +539,8 @@ async function main() {
     const section = await savedQuoteFareExplanation(env as never, saved, now);
     assert.ok(section, "a section for the email");
     const email = buildSavedQuoteInitialBrandedEmail(saved, { now, fareExplanation: section });
-    assert.match(email.text, /Illustrative NI meter fare:\n£\d+–£\d+\n/);
-    assert.match(email.text, /: Rate 4 \(Christmas and New Year\)/);
+    assert.match(email.text, /Illustrative NI metered fare: £\d+–£\d+\n/);
+    assert.match(email.text, /New Year’s Day tariff/);
     assert.ok(email.text.includes(NOT_REAL));
 
     // Olivia: the answer kept ready for "that's too dear".

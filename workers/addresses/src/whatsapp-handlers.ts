@@ -22,14 +22,15 @@
 
 import { sendWhatsAppQuoteCard, whatsAppQuoteCardEnabledFor } from "../shared/whatsapp-quote-card-send";
 import {
-  buildFestiveQuotationNote,
+  buildFestiveFollowOnNote,
+  buildQuoteCardFareComparison,
   buildPriceObjectionText,
   explainQuickQuote,
   isFestiveQuotation,
 } from "../shared/fare-explanation";
 import { fareExplanationAllowedOnWhatsApp, fareExplanationFigures, type FareExplanationFigures } from "../shared/fare-explanation-settings";
 import { readFareExplanationSettings } from "./fare-explanation";
-import { QUOTE_CARD_BUTTON_LABEL, buildQuoteCardInteractive, type QuoteCardMessageInput } from "../shared/whatsapp-quote-card";
+import { QUOTE_CARD_BUTTON_LABEL, buildQuoteCardInteractive, quoteCardFooter, quoteCardValidUntil, type QuoteCardMessageInput } from "../shared/whatsapp-quote-card";
 import { recordWhatsAppOptOutMessage } from "./tap-wifi-invite";
 import { recordCentreStatus, whatsAppAutomaticMessagesHeld } from "./whatsapp-centre-store";
 import { handleReviewWhatsAppReply, recordReviewWhatsAppStatus } from "./review-sequence";
@@ -1366,6 +1367,7 @@ async function handleInboundMessage(
             }),
             bookingUrl: offer.bookingUrl,
             linkHours: offer.linkHours,
+            expiresAt: offer.record.expiresAt,
           };
           conversation.fareExplainedFor = offer.quoteId;
         }
@@ -1538,11 +1540,10 @@ async function handleInboundMessage(
           const eligible = await fareExplanationEligibility(env, store, priced.record);
           const clarity = eligible.ok ? explainQuickQuote(priced.record, "festive_quotation", { ...explaining, basis: eligible.basis }) : null;
           if (clarity) {
-            festiveNote = {
-              body: buildFestiveQuotationNote(clarity),
-              bookingUrl: priced.bookingUrl,
-              linkHours: whatsAppQuoteLinkHours(conversation.draft),
-            };
+            // Only if the quotation cannot carry it. No link of its own: Book now is in the quotation above it.
+            festiveNote = { body: buildFestiveFollowOnNote(clarity, quoteCardValidUntil(priced.record.expiresAt)) };
+            // #1416: the picture quotation carries the comparison itself, so there is no second message.
+            if (quoteCard) quoteCard.fareComparison = buildQuoteCardFareComparison(clarity, priced.record.expiresAt);
             conversation.fareExplainedFor = priced.record.id;
           }
         }
@@ -1611,6 +1612,7 @@ async function handleInboundMessage(
       pictureBytes: card.pictureBytes,
       pictureError: card.pictureError,
       error: card.error,
+      ...(card.unconfirmed ? { unconfirmed: true } : {}),
     });
     if (card.sent) {
       await recordDiag(store, { lastReplyOkAt: nowIso() });
@@ -1618,13 +1620,20 @@ async function handleInboundMessage(
         from: "assistant",
         text: `${card.body}\n[${card.header === "picture" ? "Quotation picture" : "Banner"} | Button: Book now]`,
       });
-      await sendFestiveNote(true);
+      if (!card.fareComparison) await sendFestiveNote(true);
       return;
     }
     if (!card.safeToFallBack) {
-      // No answer from WhatsApp: it may have arrived, so nothing else is sent.
-      await appendWhatsAppChat(store, phone, { from: "assistant", text: card.body, failed: true });
-      await sendFestiveNote(false);
+      // No clear answer from WhatsApp: it may have arrived, so nothing else is sent.
+      await appendWhatsAppChat(
+        store,
+        phone,
+        card.unconfirmed
+          ? { from: "assistant", text: `${card.body}\n[Button: Book now]\n${DELIVERY_UNCONFIRMED}` }
+          : { from: "assistant", text: card.body, failed: true },
+      );
+      // The comparison was in that message, so it may have arrived with it: never sent again on its own.
+      if (!card.fareComparison) await sendFestiveNote(false);
       return;
     }
   }
@@ -1633,8 +1642,11 @@ async function handleInboundMessage(
   await sendFestiveNote(accepted);
 }
 
+/** For the owner's chat record only: neither "sent" nor "not delivered" would be true. */
+const DELIVERY_UNCONFIRMED = "[Delivery unconfirmed. It may have arrived, so nothing else was sent.]";
+
 /** A message whose action is booking the quotation. Without a link it is plain text. */
-type BookNowMessage = { body: string; bookingUrl?: string; linkHours?: number };
+type BookNowMessage = { body: string; bookingUrl?: string; linkHours?: number; /** When the stored quotation ends. */ expiresAt?: string | null };
 
 /** How to explain the fare to this customer, or null while the owner's WhatsApp switch does not cover them. */
 async function fareExplanationFor(env: WhatsAppEnv, store: KVNamespace, phone: string): Promise<FareExplanationFigures | null> {
@@ -1694,14 +1706,14 @@ async function explainQuotedFare(
   if (!clarity) return undefined;
   conversation.fareExplainedFor = id;
   const hoursLeft = record.expiresAt ? Math.floor((Date.parse(record.expiresAt) - Date.now()) / 3_600_000) : undefined;
-  return { body: buildPriceObjectionText(clarity), bookingUrl: conversation.lastQuoteUrl, linkHours: hoursLeft };
+  return { body: buildPriceObjectionText(clarity), bookingUrl: conversation.lastQuoteUrl, linkHours: hoursLeft, expiresAt: record.expiresAt };
 }
 
 /**
  * Sends an explanation with its Book now button (the brand banner is left out so the words and the
  * button stay together), or the text with the link when picture quotations are off or WhatsApp
- * rejected the button. Each form is tried once: a server error, a timeout or no answer may mean it
- * arrived, so nothing else is then sent.
+ * rejected the button. Each form is tried once: a server error, a timeout, no answer or an acceptance
+ * without a message id may mean it arrived, so nothing else is then sent.
  *
  * "accepted": WhatsApp took it. "unclear": it may have arrived. "refused": it certainly did not.
  */
@@ -1712,14 +1724,15 @@ async function sendBookNowMessage(
   message: BookNowMessage,
 ): Promise<"accepted" | "unclear" | "refused"> {
   const hours = message.linkHours;
-  const valid = hours != null && hours >= 1 ? `${hours} hour${hours === 1 ? "" : "s"}` : null;
-  const link = message.bookingUrl ? `\n\nBook here${valid ? ` (link valid for ${valid})` : ""}:\n${message.bookingUrl}` : "";
+  const until = quoteCardValidUntil(message.expiresAt);
+  const valid = until ? `valid until ${until}` : hours != null && hours >= 1 ? `link valid for ${hours} hour${hours === 1 ? "" : "s"}` : null;
+  const link = message.bookingUrl ? `\n\nBook here${valid ? ` (${valid})` : ""}:\n${message.bookingUrl}` : "";
   const forms: Array<{ payload: Record<string, unknown>; record: string }> = [];
   if (message.bookingUrl && whatsAppQuoteCardEnabledFor(env, phone)) {
     forms.push({
       payload: buildQuoteCardInteractive({
         body: message.body,
-        footer: valid ? `Tap Book now to pay securely. Link valid for ${valid}.` : "Tap Book now to pay securely.",
+        footer: quoteCardFooter(message.expiresAt, hours),
         button: QUOTE_CARD_BUTTON_LABEL,
         url: message.bookingUrl,
       }),
@@ -1729,16 +1742,17 @@ async function sendBookNowMessage(
   forms.push({ payload: { type: "text", text: { preview_url: true, body: `${message.body}${link}` } }, record: `${message.body}${link}` });
   for (const { payload, record } of forms) {
     const sent = await postWhatsAppMessage(env, phone, payload, fetch, 1);
-    if (sent.sent) {
+    if (sent.sent && sent.messageId) {
       await recordDiag(store, { lastReplyOkAt: nowIso() });
       await appendWhatsAppChat(store, phone, { from: "assistant", text: record });
       return "accepted";
     }
-    logEvent("whatsapp_book_now_failed", phone, { error: sent.error });
-    if (!whatsAppRejected(sent.error)) {
-      await appendWhatsAppChat(store, phone, { from: "assistant", text: record, failed: true });
+    if (sent.sent || !whatsAppRejected(sent.error)) {
+      logEvent("whatsapp_delivery_unconfirmed", phone, { error: sent.sent ? "accepted without a message id" : sent.error });
+      await appendWhatsAppChat(store, phone, { from: "assistant", text: `${record}\n${DELIVERY_UNCONFIRMED}` });
       return "unclear";
     }
+    logEvent("whatsapp_book_now_failed", phone, { error: sent.error });
   }
   return "refused";
 }

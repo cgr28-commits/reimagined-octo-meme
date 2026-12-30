@@ -88,8 +88,8 @@ export function memoryKv(): KVNamespace & { data: Map<string, string> } {
 /** What WhatsApp would have been asked to send, newest last. */
 export type SentMessage = { to: string; type: string; body: string; footer?: string; button?: string; url?: string; header?: boolean; raw: Record<string, unknown> };
 export const outbox: SentMessage[] = [];
-/** Next answers from WhatsApp: a status refuses, "network" gives no answer. Empty: accepted. */
-export const whatsAppAnswers: Array<number | "network"> = [];
+/** Next answers from WhatsApp: a status refuses, "network" gives no answer, "no-id" accepts without saying which message. Empty: accepted. */
+export const whatsAppAnswers: Array<number | "network" | "no-id"> = [];
 /** Every message request made to WhatsApp, accepted or not: a message tried twice is counted twice. */
 export const whatsAppRequests: string[] = [];
 
@@ -122,6 +122,7 @@ export function installOutsideStandIns(): void {
       whatsAppRequests.push(init.body);
       const answer = whatsAppAnswers.shift();
       if (answer === "network") throw new Error("socket closed");
+      if (answer === "no-id") return json({ messages: [] });
       if (typeof answer === "number") return json({ error: { message: "refused" } }, answer);
       const raw = JSON.parse(init.body) as {
         to: string;

@@ -23,14 +23,13 @@ import { quickQuoteStandsAt, type QuickQuoteRecord } from "./quick-quote";
 import { pickQuotedJourneyFacts, quoteAirportNamedBy } from "./quote-benefits";
 import { buildQuoteClarity, meterJurisdictionOf, type QuoteClarity, type QuotePositioningRecord } from "./quote-clarity";
 import {
-  COLLECTION_GUARANTEED,
-  DRIVER_DETAILS_NORMAL,
   DRIVER_DETAILS_SHORT_NOTICE,
   quoteValueSpokenBrief,
   type QuoteValueTrigger,
 } from "./quote-value-message";
 import { isGreaterBelfastServiceAddress } from "./ldy-service-area";
 import { isServedAirportLabel } from "./served-airports";
+import { fareComparisonLines, type FareComparisonCard, type FareComparisonEmailBox, type QuoteCardFareComparison } from "./fare-comparison-card";
 import type { WebsiteFareComparison } from "./website-fare-comparison";
 
 // ---------------------------------------------------------------------------
@@ -171,6 +170,7 @@ export type FareExplanation = QuoteClarity & {
   /** The stored amount, exactly as quoted. */
   fixedFareLabel: string;
   returnJourney: boolean;
+  outboundDate: string;
 };
 
 /**
@@ -223,7 +223,7 @@ export function explainQuickQuote(
   });
   if (!clarity) return null;
   const when = [whenLabel(j.outboundDate, j.outboundTime), j.returnJourney ? whenLabel(j.returnDate, j.returnTime) : ""].filter(Boolean).join(" and ");
-  return { ...clarity, when, fixedFareLabel: record.quotedAmountLabel, returnJourney: j.returnJourney === true };
+  return { ...clarity, when, fixedFareLabel: record.quotedAmountLabel, returnJourney: j.returnJourney === true, outboundDate: j.outboundDate ?? "" };
 }
 
 // ---------------------------------------------------------------------------
@@ -247,36 +247,19 @@ function whenLabel(date: string | undefined, time: string | undefined): string {
   return `${day.toLocaleDateString("en-GB", { timeZone: "UTC", weekday: "short", day: "numeric", month: "short" }).replace(",", "")} at ${time}`;
 }
 
-/**
- * The meter figure and the one line that goes with it, or empty when there is no figure to give.
- * The range has a line to itself, so a phone never splits "£200–£208" at its dash (owner, 29 Dec 2026).
- */
-function meterLines(explanation: FareExplanation, bold: (text: string) => string): string[] {
-  const facts = explanation.message.comparisonFacts;
-  if (!facts || facts.scope !== "quotation") return [];
-  const illustration = facts.basis === "cross_border_illustration";
-  const range = facts.rangeLabel.replace(/^around /, "");
-  const scope = facts.journeys > 1 ? " for both journeys" : "";
-  const waiting = facts.highDelayMinutes > 0 ? `0 to ${facts.highDelayMinutes} minutes' waiting${facts.journeys > 1 ? " each way" : ""}` : "no extra waiting";
-  const charges =
-    facts.charges === "left_out_in_our_fare"
-      ? "Tolls and airport charges are not included (they are in your fixed fare)."
-      : facts.charges === "left_out"
-        ? "Tolls and airport charges are not included."
-        : `Includes ${facts.verifiedCharges}.`;
-  const passengers = facts.extraPassengerCharge ? " Includes the meter's £1 for each passenger after the fourth." : "";
-  return [
-    `${illustration ? "Illustrative NI meter fare" : "Estimated meter fare"}${scope}:`,
-    bold(range),
-    `Based on the NI maximum meter tariff for ${explanation.when}: ${facts.tariff}, ${waiting}. ${charges}${passengers}` +
-      (illustration ? " This applies Northern Ireland rates to the whole route as an example. It is not an actual Irish or cross-border fare." : ""),
-  ];
-}
+const shortNotice = (explanation: FareExplanation) => explanation.message.reassurance.includes(DRIVER_DETAILS_SHORT_NOTICE);
 
-function reassurance(explanation: FareExplanation): string {
-  const details = explanation.message.reassurance.includes(DRIVER_DETAILS_SHORT_NOTICE) ? DRIVER_DETAILS_SHORT_NOTICE : DRIVER_DETAILS_NORMAL;
-  return `${COLLECTION_GUARANTEED} ${details}, and your fare stays fixed whatever the traffic.`;
-}
+/** The website box, in the owner's design of 30 Dec 2026. */
+const GUARANTEE_POINT = "Guaranteed collection once confirmed";
+/** WhatsApp and email also say the service is 24/7 (owner, 29 Dec 2026); the collection is still only guaranteed once confirmed. */
+const SERVICE_POINT = "24/7 service · guaranteed collection once confirmed";
+const TRAFFIC_POINT = "No extra charge for traffic";
+const driverDetails = (explanation: FareExplanation) =>
+  shortNotice(explanation) ? "contact details sent once your driver is assigned" : "contact details normally 24 hours before pickup";
+const driverPoint = (explanation: FareExplanation) => `Driver’s ${driverDetails(explanation)}`;
+/** Short ticks, not paragraphs (owner, 30 Dec 2026). The guarantee is only ever of a confirmed booking. */
+const fareExplanationPoints = (explanation: FareExplanation) => [SERVICE_POINT, driverPoint(explanation), TRAFFIC_POINT];
+const ticks = (points: string[]) => points.map((point) => `✓ ${point}`).join("\n");
 
 function fixedFareLine(explanation: FareExplanation, bold: (text: string) => string): string {
   const legs = explanation.legs?.ok ? ` (outbound ${explanation.legs.outbound.amountLabel}, return ${explanation.legs.return.amountLabel})` : "";
@@ -284,43 +267,101 @@ function fixedFareLine(explanation: FareExplanation, bold: (text: string) => str
 }
 
 const starred = (text: string) => `*${text}*`;
-const plain = (text: string) => text;
 const paragraphs = (parts: string[]) => parts.filter(Boolean).join("\n\n");
+
+const legAmounts = (explanation: FareExplanation) =>
+  explanation.legs?.ok ? `Outbound ${explanation.legs.outbound.amountLabel}; return ${explanation.legs.return.amountLabel}.` : "";
+const comparisonText = (explanation: FareExplanation) => {
+  const card = buildFareComparisonCard(explanation);
+  return card ? fareComparisonLines(card, starred).join("\n") : "";
+};
 
 /**
  * WhatsApp reply to "that's too expensive". With the existing one-time offer, its own sentence is
  * used word for word in place of the plain price. The Book now button (or link) goes with it.
  */
 export function buildPriceObjectionText(explanation: FareExplanation, offer?: BookNowOffer | null): string {
-  const legs = explanation.legs?.ok ? `\nOutbound ${explanation.legs.outbound.amountLabel}; return ${explanation.legs.return.amountLabel}.` : "";
+  const legs = legAmounts(explanation);
   const price = offer
     ? `If you book now, I can give you *${offer.percent}% off* — your new price is *${offer.amountLabel}*` +
-      `${offer.previousAmountLabel ? ` (was ${offer.previousAmountLabel})` : ""} 🎉${legs}`
+      `${offer.previousAmountLabel ? ` (was ${offer.previousAmountLabel})` : ""} 🎉${legs ? `\n${legs}` : ""}`
     : fixedFareLine(explanation, starred);
-  return paragraphs(["I understand.", price, meterLines(explanation, starred).join("\n"), explanation.message.outOfArea, reassurance(explanation)]);
+  return paragraphs(["I understand.", price, comparisonText(explanation), explanation.message.outOfArea, ticks(fareExplanationPoints(explanation))]);
 }
 
-/** The note under a WhatsApp quotation for a festive date. What's included is already in the quotation above. */
+/** The explanation inside the owner's own copyable reply, which has the price's link and expiry itself. */
 export function buildFestiveQuotationNote(explanation: FareExplanation): string {
-  return paragraphs([fixedFareLine(explanation, starred), meterLines(explanation, starred).join("\n"), explanation.message.outOfArea, reassurance(explanation)]);
+  return paragraphs([fixedFareLine(explanation, starred), comparisonText(explanation), explanation.message.outOfArea, ticks(fareExplanationPoints(explanation))]);
 }
 
-/** The section in the branded "Quote saved" email, shown under its Book now button. */
-export function buildFareExplanationEmailSection(explanation: FareExplanation): { title: string; paragraphs: string[] } {
+/**
+ * What follows a festive WhatsApp quotation that could not carry the comparison itself (picture
+ * quotations switched off or refused, or the longest addresses). The quotation above has the Book now
+ * link, so this has none; it repeats the price only beside the figure it is compared with.
+ */
+export function buildFestiveFollowOnNote(explanation: FareExplanation, validUntil?: string | null): string {
+  const comparison = comparisonText(explanation);
+  return paragraphs([
+    comparison && fixedFareLine(explanation, starred),
+    comparison,
+    explanation.message.outOfArea,
+    ticks([SERVICE_POINT, driverPoint(explanation)]),
+    validUntil ? `Your quote above is valid until ${validUntil}.` : "",
+  ]);
+}
+
+/** The comparison for the one WhatsApp quotation message: its picture and its caption (#1416). */
+export function buildQuoteCardFareComparison(explanation: FareExplanation, expiresAt?: string | null): QuoteCardFareComparison {
   return {
-    title: "Your fixed fare explained",
-    paragraphs: [fixedFareLine(explanation, plain), ...meterLines(explanation, plain), explanation.message.outOfArea, reassurance(explanation)].filter(Boolean),
+    comparison: buildFareComparisonCard(explanation),
+    legs: legAmounts(explanation),
+    // "Fixed fare – no extra charge for traffic" is already under What's included.
+    points: [SERVICE_POINT],
+    driverDetails: driverDetails(explanation),
+    note: explanation.message.outOfArea,
+    expiresAt: expiresAt ?? null,
+  };
+}
+
+/** The box in the branded "Quote saved" email, shown under its Book now button. */
+export function buildFareExplanationEmailBox(explanation: FareExplanation): FareComparisonEmailBox {
+  const comparison = buildFareComparisonCard(explanation);
+  return {
+    title: comparison ? "Fixed fare vs metered fare" : "Book with confidence",
+    fixedFareLabel: explanation.fixedFareLabel,
+    comparison,
+    details: [legAmounts(explanation), explanation.message.outOfArea].filter(Boolean),
+    points: fareExplanationPoints(explanation),
   };
 }
 
 const FESTIVE_DAYS: Record<string, string> = { "12-24": "Christmas Eve", "12-25": "Christmas Day", "12-31": "New Year’s Eve", "01-01": "New Year’s Day" };
 
 /** "New Year’s Day tariff" only when the Christmas and New Year rate is the one that applies; otherwise the rate that does. */
-function websiteTariff(tariff: string, date: string, returnJourney: boolean): string {
+function tariffWords(tariff: string, date: string, returnJourney: boolean): string {
   const named = /^Rate (\d) \((.+)\)$/.exec(tariff);
   if (!named) return tariff; // "Rate 4 out and Rate 1 back", or a journey close to a change of rate
   const words = (named[1] === "4" && !returnJourney && FESTIVE_DAYS[date.slice(5)]) || named[2]!;
   return `${words.charAt(0).toUpperCase()}${words.slice(1)} tariff`;
+}
+
+/** The comparison for one quotation, or null when there is no figure to give. One source for every channel that shows it. */
+export function buildFareComparisonCard(explanation: FareExplanation): FareComparisonCard | null {
+  const facts = explanation.message.comparisonFacts;
+  if (!facts || facts.scope !== "quotation") return null;
+  const illustration = facts.basis === "cross_border_illustration";
+  const each = facts.journeys > 1 ? " each way" : "";
+  const waiting = facts.highDelayMinutes > 0 ? `0–${facts.highDelayMinutes} min waiting${each}` : "no extra waiting";
+  return {
+    label: `${illustration ? "Illustrative" : "Estimated"} NI metered fare${facts.journeys > 1 ? ", both journeys" : ""}`,
+    range: facts.rangeLabel.replace(/^around /, ""),
+    basis: `${tariffWords(facts.tariff, explanation.outboundDate, explanation.returnJourney)} · ${waiting}`,
+    notes: [
+      illustration ? "NI tariff illustration only, not a cross-border fare." : "",
+      facts.charges === "left_out" || facts.charges === "left_out_in_our_fare" ? "Excludes tolls and airport charges." : `Includes ${facts.verifiedCharges}.`,
+      facts.extraPassengerCharge ? "Includes the meter’s £1 for each passenger after the fourth." : "",
+    ].filter(Boolean),
+  };
 }
 
 /**
@@ -330,27 +371,10 @@ function websiteTariff(tariff: string, date: string, returnJourney: boolean): st
  */
 export function buildWebsiteFareComparison(
   explanation: FareExplanation,
-  journey: Pick<QuotationJourney, "outboundDate">,
   binding: { totalGbp: number; validUntil: string },
 ): WebsiteFareComparison | null {
-  const facts = explanation.message.comparisonFacts;
-  if (!facts || facts.scope !== "quotation") return null;
-  const illustration = facts.basis === "cross_border_illustration";
-  const each = facts.journeys > 1 ? " each way" : "";
-  const waiting = facts.highDelayMinutes > 0 ? `0–${facts.highDelayMinutes} min waiting${each}` : "no extra waiting";
-  return {
-    totalPence: Math.round(binding.totalGbp * 100),
-    validUntil: binding.validUntil,
-    label: `${illustration ? "Illustrative" : "Estimated"} NI metered fare${facts.journeys > 1 ? ", both journeys" : ""}`,
-    range: facts.rangeLabel.replace(/^around /, ""),
-    basis: `${websiteTariff(facts.tariff, journey.outboundDate, explanation.returnJourney)} · ${waiting}`,
-    notes: [
-      illustration ? "NI tariff illustration only, not a cross-border fare." : "",
-      facts.charges === "left_out" || facts.charges === "left_out_in_our_fare" ? "Excludes tolls and airport charges." : `Includes ${facts.verifiedCharges}.`,
-      facts.extraPassengerCharge ? "Includes the meter’s £1 for each passenger after the fourth." : "",
-    ].filter(Boolean),
-    points: ["Guaranteed collection once confirmed", "No extra charge for traffic"],
-  };
+  const card = buildFareComparisonCard(explanation);
+  return card && { totalPence: Math.round(binding.totalGbp * 100), validUntil: binding.validUntil, ...card, points: [GUARANTEE_POINT, TRAFFIC_POINT] };
 }
 
 /** What Olivia adds to a festive quotation. The price has just been said, so it is not repeated. */
