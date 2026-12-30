@@ -28,6 +28,11 @@ export const DUBLIN_CITY = "1 Example Street, Dublin 2, Ireland";
 export const CITY_HALL = "Belfast City Hall, Donegall Square N, Belfast BT1 5GS";
 
 const PLACES = [
+  // Public landmarks for check-belfast-dublin-ends.ts: places a customer names without a town or a postcode.
+  { key: "belfast zoo", lat: 54.658, lng: -5.9423 }, // about 7 km north of Belfast City Hall
+  { key: "grand opera house", lat: 54.595, lng: -5.9349 }, // central Belfast
+  { key: "trinity college", lat: 53.3438, lng: -6.2546 }, // central Dublin
+  { key: "swords castle", lat: 53.4597, lng: -6.2181 }, // about 13 km north of central Dublin
   { key: "belfast international", lat: 54.6575, lng: -6.2158 },
   { key: "city airport", lat: 54.6181, lng: -5.8725 },
   { key: "dublin airport", lat: 53.4264, lng: -6.2499 },

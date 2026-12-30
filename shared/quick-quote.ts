@@ -196,6 +196,14 @@ export type QuickQuoteFareParts = {
    * charge, the miles and the base address are never kept here or shown.
    */
   travelToPickupInFare: boolean;
+  /**
+   * The city the server resolved each end to when it priced this journey (belfast-dublin-ends.ts):
+   * within 6 km of Belfast City Hall or of O'Connell Bridge in Dublin. Missing when the end is
+   * outside both, or was not resolved. From the server's own map position for the address, never
+   * from typed text, and the position itself is not kept.
+   */
+  pickupCity?: "belfast" | "dublin";
+  dropoffCity?: "belfast" | "dublin";
 };
 
 export type QuickQuoteSpecialPriceEnded = {

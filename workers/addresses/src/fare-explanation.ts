@@ -13,6 +13,7 @@ import {
   parseFareExplanationSettings,
   type FareExplanationSettings,
 } from "../shared/fare-explanation-settings";
+import type { CityEnd } from "../shared/belfast-dublin-ends";
 import type { QuickQuoteFareParts } from "../shared/quick-quote";
 import type { MainQuoteResult } from "./main-quote-pricing";
 
@@ -43,6 +44,9 @@ export function quickQuoteFareParts(
     returnDiscountRate: number;
     wholePoundTotal: boolean;
     travelInFare: boolean;
+    /** The city the server resolved each end to when it priced the journey, or null. */
+    pickupCity?: CityEnd | null;
+    dropoffCity?: CityEnd | null;
   },
 ): QuickQuoteFareParts {
   const payload = quote.payload;
@@ -59,7 +63,13 @@ export function quickQuoteFareParts(
     routeDurationMinutes: figure(diagnostics.routeDurationMinutes),
   };
   for (const key of Object.keys(optional) as (keyof QuickQuoteFareParts)[]) if (optional[key] === undefined) delete optional[key];
-  return { ...optional, wholePoundTotal: facts.wholePoundTotal, travelToPickupInFare: facts.travelInFare };
+  return {
+    ...optional,
+    wholePoundTotal: facts.wholePoundTotal,
+    travelToPickupInFare: facts.travelInFare,
+    ...(facts.pickupCity ? { pickupCity: facts.pickupCity } : {}),
+    ...(facts.dropoffCity ? { dropoffCity: facts.dropoffCity } : {}),
+  };
 }
 
 export type FareExplanationAuditEntry = { at: string; change: string };

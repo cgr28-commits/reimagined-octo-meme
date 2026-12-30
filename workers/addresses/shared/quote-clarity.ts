@@ -70,6 +70,12 @@ export type QuoteClarityJourney = QuotedJourneyFacts & {
   /** Country codes from the address search, when the quotation kept them. */
   pickupCountryCode?: string | null;
   dropoffCountryCode?: string | null;
+  /**
+   * The jurisdiction the server resolved an end to, from its own map position for the address.
+   * Used only where the address itself cannot tell ("unknown"); what the text says is never overridden.
+   */
+  pickupResolvedSide?: "NI" | "ROI" | null;
+  dropoffResolvedSide?: "NI" | "ROI" | null;
 };
 
 export type QuoteClarityStatus = "bookable" | "awaiting_owner_approval" | "expired";
@@ -235,16 +241,18 @@ export function buildQuoteClarity(input: QuoteClarityInput): QuoteClarity | null
 
   // One end of the journey each: the airport comes from the address first, then the quotation's flag.
   const flagged = String(journey.airportCode ?? "").trim().toUpperCase();
-  const pickupEnd = meterJurisdictionOf({
+  const orResolved = (fromText: NiMeterJurisdiction, resolved: "NI" | "ROI" | null | undefined): NiMeterJurisdiction =>
+    fromText === "unknown" && (resolved === "NI" || resolved === "ROI") ? resolved : fromText;
+  const pickupEnd = orResolved(meterJurisdictionOf({
     address: journey.pickupAddress,
     countryCode: journey.pickupCountryCode,
     airportCode: benefits.pickupAirport ?? (journey.fromAirport === true && !String(journey.pickupAddress ?? "").trim() ? flagged : ""),
-  });
-  const dropoffEnd = meterJurisdictionOf({
+  }), journey.pickupResolvedSide);
+  const dropoffEnd = orResolved(meterJurisdictionOf({
     address: journey.dropoffAddress,
     countryCode: journey.dropoffCountryCode,
     airportCode: benefits.dropoffAirport ?? (journey.fromAirport !== true && !String(journey.dropoffAddress ?? "").trim() ? flagged : ""),
-  });
+  }), journey.dropoffResolvedSide);
 
   // Our own tolls and airport charges for each journey, exactly as the quotation holds them. They say
   // what the estimate leaves out; they are never added to it. Not known unless both parts are present.

@@ -16,6 +16,7 @@
  * Off until the owner switches it on, one switch per channel (fare-explanation-settings.ts). Off
  * means every message is exactly what it was. No price, offer, link life, booking rule, follow-up or consent rule is changed.
  */
+import { storedCityEnd, type CityEnd } from "./belfast-dublin-ends";
 import type { FareExplanationFigures } from "./fare-explanation-settings";
 import { isFestiveComparisonDate } from "./ni-taxi-meter";
 import { quickQuoteStandsAt, type QuickQuoteRecord } from "./quick-quote";
@@ -71,18 +72,52 @@ const DUBLIN_CITY_EIRCODE = /\bD(?:0[1-9]|1[0-8]|2[024]|6W)\s?[A-Z0-9]{4}\b/i;
 /** One comma-separated part of the address is the city itself: never a street, a hotel or a county named after it. */
 const namesCity = (address: string, city: RegExp) => address.split(",").some((part) => city.test(part.trim()));
 
-/** Belfast or Dublin (the city, or its airport) for one end of a journey, or null when it cannot be told safely. */
-function belfastOrDublin(address: string): "belfast" | "dublin" | null {
+/** A full Eircode of any routing area (D6W is the one that is not a letter and two digits). */
+const EIRCODE = /\b(?:[AC-FHKNPRTV-Y]\d{2}|D6W)\s?[AC-FHKNPRTV-Y0-9]{4}\b/i;
+
+/**
+ * What the address text alone says about one end of a journey. A city (or its airport) when the text
+ * verifies it. "elsewhere" when the text is specific and is not that city: another airport, a full
+ * postcode outside BT1 to BT17, or a full Eircode outside Dublin city. Null when it cannot be told:
+ * a place held by its name only, or a street with no postcode.
+ */
+function cityFromText(address: string): CityEnd | "elsewhere" | null {
   const airport = quoteAirportNamedBy(address);
-  if (airport) return airport === "DUB" ? "dublin" : airport === "BFS" || airport === "BHD" ? "belfast" : null;
+  if (airport) return airport === "DUB" ? "dublin" : airport === "BFS" || airport === "BHD" ? "belfast" : "elsewhere";
   const side = meterJurisdictionOf({ address });
   if (side === "NI") {
     // A full postcode decides; without one, the city has to be named.
-    if (/\bBT\d{1,2}\s*\d[A-Z]{2}\b/i.test(address)) return BELFAST_CITY_DISTRICT.test(address) ? "belfast" : null;
+    if (/\bBT\d{1,2}\s*\d[A-Z]{2}\b/i.test(address)) return BELFAST_CITY_DISTRICT.test(address) ? "belfast" : "elsewhere";
     return namesCity(address, /^belfast$/i) ? "belfast" : null;
   }
-  if (side === "ROI") return DUBLIN_CITY_EIRCODE.test(address) || namesCity(address, /^dublin(?: (?:[1-9]|1\d|2[0-4]|6w))?$/i) ? "dublin" : null;
+  if (side === "ROI") {
+    if (DUBLIN_CITY_EIRCODE.test(address) || namesCity(address, /^dublin(?: (?:[1-9]|1\d|2[0-4]|6w))?$/i)) return "dublin";
+    return EIRCODE.test(address) ? "elsewhere" : null;
+  }
   return null;
+}
+
+/** What the server resolved each end of a quotation to when it priced it (QuickQuoteFareParts). */
+export type ResolvedCityEnds = { pickupCity?: unknown; dropoffCity?: unknown };
+
+/**
+ * Belfast or Dublin for one end, or null. The text decides when it can. When it cannot tell, the
+ * city the server resolved that address to counts (belfast-dublin-ends.ts: within 6 km of the city
+ * centre, from the server's own map position, never from typed text). What the text does say is
+ * never overridden: not somewhere else it is specific about, and not the side of the border it names.
+ */
+function belfastOrDublin(address: string, resolvedCity?: unknown): CityEnd | null {
+  if (!String(address ?? "").trim()) return null;
+  const fromText = cityFromText(address);
+  if (fromText === "elsewhere") return null;
+  if (fromText) return fromText;
+  const resolved = storedCityEnd(resolvedCity);
+  if (!resolved) return null;
+  // An airport is verified by its name alone, above. Any other mention of one is left as it was.
+  if (/\bairport\b/i.test(address)) return null;
+  const side = meterJurisdictionOf({ address });
+  if ((side === "ROI" && resolved === "belfast") || (side === "NI" && resolved === "dublin")) return null;
+  return resolved;
 }
 
 /** By road, any Belfast and Dublin ends are about 150 to 190 km apart. Outside this, one end was not placed correctly. */
@@ -91,10 +126,18 @@ const BELFAST_DUBLIN_KM = { min: 130, max: 230 };
 /**
  * A verified Belfast to Dublin or Dublin to Belfast journey, city or airport at each end: the only
  * cross-border journey given an illustration (owner, 29 Dec 2026). Every other one has no figure.
+ *
+ * 30 Dec 2026: a place held by its name only ("Belfast City Hall") could not be verified from its
+ * text, so the owner's own Belfast to Dublin test got no figure. `resolved` is what the server
+ * resolved each end to when it priced the journey, and is used only where the text cannot tell.
  */
-export function isBelfastDublinJourney(journey: Pick<QuotationJourney, "pickupAddress" | "dropoffAddress">, routeDistanceKm: number | null | undefined): boolean {
+export function isBelfastDublinJourney(
+  journey: Pick<QuotationJourney, "pickupAddress" | "dropoffAddress">,
+  routeDistanceKm: number | null | undefined,
+  resolved?: ResolvedCityEnds | null,
+): boolean {
   if (typeof routeDistanceKm !== "number" || !(routeDistanceKm >= BELFAST_DUBLIN_KM.min && routeDistanceKm <= BELFAST_DUBLIN_KM.max)) return false;
-  const ends = [belfastOrDublin(journey.pickupAddress), belfastOrDublin(journey.dropoffAddress)];
+  const ends = [belfastOrDublin(journey.pickupAddress, resolved?.pickupCity), belfastOrDublin(journey.dropoffAddress, resolved?.dropoffCity)];
   return ends.includes("belfast") && ends.includes("dublin");
 }
 
@@ -130,7 +173,10 @@ export function explainQuickQuote(
   const approved = options.basis === "instant" || options.basis === "owner_approved";
   if (!approved || record.specialPriceEnded || !quickQuoteStandsAt(record, now)) return null;
   // Belfast and Dublin have the owner's own setting; the other one is for journeys inside Northern Ireland.
-  const dublinRoute = isBelfastDublinJourney(j, parts?.routeDistanceKm);
+  const dublinRoute = isBelfastDublinJourney(j, parts?.routeDistanceKm, parts);
+  // On that verified journey, an end the server resolved to one of the two cities is in that city's
+  // jurisdiction even when its text does not say so (a hotel held by its name).
+  const side = (city: unknown) => (dublinRoute ? (storedCityEnd(city) === "belfast" ? "NI" : storedCityEnd(city) === "dublin" ? "ROI" : null) : null);
   const dublin = options.dublin ?? "omit";
   const clarity = buildQuoteClarity({
     trigger,
@@ -139,6 +185,8 @@ export function explainQuickQuote(
       returnDate: j.returnDate ?? null,
       returnTime: j.returnTime ?? null,
       passengers: j.passengers,
+      pickupResolvedSide: side(parts?.pickupCity),
+      dropoffResolvedSide: side(parts?.dropoffCity),
     },
     fixedTotalGbp: record.quotedAmount,
     status: "bookable",

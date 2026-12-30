@@ -153,6 +153,11 @@ export async function resolveWorkerTripRouteMetrics(options: {
   getAddressApiKey?: string;
   /** Default true for backwards-compatible quote handlers. */
   trustClientCoordinates?: boolean;
+  /**
+   * Told the two positions the route was measured between, when it was measured the usual way.
+   * Changes nothing about the lookup or the route. A position may be one the caller passed in.
+   */
+  onResolvedEnds?: (ends: { pickup: { lat: number; lng: number }; dropoff: { lat: number; lng: number } }) => void;
 }): Promise<TripRouteMetricsLike | null> {
   const apiKey = options.googlePlacesApiKey?.trim() ?? "";
   const geocode = async (address: string) => {
@@ -180,7 +185,10 @@ export async function resolveWorkerTripRouteMetrics(options: {
     fetchRouteMetrics: roadRouteMetrics,
   });
 
-  if (outcome.ok) return outcome.metrics;
+  if (outcome.ok) {
+    if (options.onResolvedEnds && outcome.pickup && outcome.dropoff) options.onResolvedEnds({ pickup: outcome.pickup, dropoff: outcome.dropoff });
+    return outcome.metrics;
+  }
 
   // Legacy callers that only pass addresses (no place IDs) keep the old path
   // when the outcome-aware resolve failed solely because coords were absent —

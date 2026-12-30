@@ -34,6 +34,7 @@ import { emptyRunPreviewForced, evaluateEmptyRunSafely } from "./empty-run-handl
 import { buildEmptyRunPriceSnapshot, type EmptyRunPriceSnapshot } from "../shared/empty-run-record";
 import { noteDriveChargeMiss, type DriveChargeMonitorEnv } from "./drive-charge-monitor";
 import { resolveJourneyAirportFees } from "../shared/airport-fixed-costs";
+import { cityOfResolvedPoint, type CityEnd } from "../shared/belfast-dublin-ends";
 import { signQuoteReceipt, LEGACY_QUOTE_RECEIPT_FORMAT, QUOTE_RECEIPT_FORMAT } from "./quote-receipt";
 import { isProfitabilityProtectionActive } from "../../../src/lib/owner-profitability-settings";
 import {
@@ -287,6 +288,12 @@ export type QuoteCalculateInternals = {
    * fare it did not change, profitability protection and Smart Journey prices. Changes no fare.
    */
   onTravelInFare?: (inFare: boolean) => void;
+  /**
+   * Told which city the server resolved each end of the journey to, for the Belfast and Dublin meter
+   * illustration (shared/belfast-dublin-ends.ts): "belfast", "dublin" or null. Never a position or an
+   * address. Changes no fare.
+   */
+  onResolvedCities?: (ends: { pickup: CityEnd | null; dropoff: CityEnd | null }) => void;
 };
 const quoteInternals = new WeakMap<object, QuoteCalculateInternals>();
 export function withQuoteInternals<T extends object>(env: T, internals: QuoteCalculateInternals): T {
@@ -392,6 +399,8 @@ export async function handleQuoteCalculateRequest(
   let routeMetrics = serverRouting ? null : clientMetrics;
   let serverPickup: { lat: number; lng: number } | null = null;
   let serverDropoff: { lat: number; lng: number } | null = null;
+  /** The two positions the route was measured between when the protected lookup was not used. Only read for onResolvedCities. */
+  let measuredEnds: { pickup: { lat: number; lng: number }; dropoff: { lat: number; lng: number } } | null = null;
   let routeReused = false;
   if (serverRouting) {
     const routeKey = quoteRouteReuseKey({
@@ -434,6 +443,7 @@ export async function handleQuoteCalculateRequest(
       googlePlacesApiKey: env?.GOOGLE_PLACES_API_KEY,
       getAddressApiKey: env?.GETADDRESS_API_KEY,
       trustClientCoordinates: true,
+      ...(internals?.onResolvedCities ? { onResolvedEnds: (ends: NonNullable<typeof measuredEnds>) => { measuredEnds = ends; } } : {}),
     });
     if (routeMetrics) {
       routeMetricsSource = "worker";
@@ -881,6 +891,17 @@ export async function handleQuoteCalculateRequest(
       };
       return fare(1) !== fare(0);
     });
+  }
+
+  if (result.ok && internals?.onResolvedCities) {
+    // Only the server's own position for an end counts: one a request sent with it is never used here.
+    const sentWith = (lat: number, lng: number) => Number.isFinite(lat) && Number.isFinite(lng);
+    const measured = measuredEnds as { pickup: { lat: number; lng: number }; dropoff: { lat: number; lng: number } } | null;
+    const own = {
+      pickup: serverPickup ?? (sentWith(pickupLat, pickupLng) ? null : measured?.pickup ?? null),
+      dropoff: serverDropoff ?? (sentWith(dropoffLat, dropoffLng) ? null : measured?.dropoff ?? null),
+    };
+    internals.onResolvedCities({ pickup: cityOfResolvedPoint(own.pickup), dropoff: cityOfResolvedPoint(own.dropoff) });
   }
 
   if (result.ok && internals?.onTravelInFare) {
