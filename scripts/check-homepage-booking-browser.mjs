@@ -188,7 +188,7 @@ try {
     await checkQuoteCountDefaults(page);
     const counters = await page.locator('#quote-section-passengers').evaluate(el=>el.tagName==='OUTPUT');
     if (counters) {
-      for (const [field,maximum,minimum] of [['passengers',7,1],['suitcases',5,0]]) {
+      for (const [field,maximum,minimum] of [['passengers',8,1],['suitcases',5,0]]) {
         const row=page.locator('#quote-section-'+field).locator('..');
         await setQuoteCount(page,field,maximum);
         assert.ok(await row.locator('[data-d2-stepper-btn="plus"]').isDisabled());
@@ -196,7 +196,7 @@ try {
         assert.ok(await row.locator('[data-d2-stepper-btn="minus"]').isDisabled());
       }
     } else {
-      assert.deepEqual(await page.locator('#quote-section-passengers option').allTextContents(),['Select','1','2','3','4','5','6','7']);
+      assert.deepEqual(await page.locator('#quote-section-passengers option').allTextContents(),['Select','1','2','3','4','5','6','7','8']);
       assert.deepEqual(await page.locator('#quote-section-suitcases option').allTextContents(),['Select','None','1','2','3','4','5+']);
     }
     await disabled(page);
@@ -356,13 +356,13 @@ try {
     pass(`${width}px: return fields visible; invalid return ordering fails validation and no payment is initiated`);
 
     await gotoWhenQuiet(page, `${base}/?previewJourney=bfs&previewMinibus=0`);
-    await setQuoteCount(page,'passengers',7);
+    await setQuoteCount(page,'passengers',8);
     await setQuoteCount(page,'suitcases',0);
     await disabled(page);
     assert.match(await page.locator('#homepage-quote-requirements').innerText(),/unavailable/);
-    pass(`${width}px: 7-Seater unavailable blocks 5–7 passenger quote without removing options`);
+    pass(`${width}px: 8-Seater unavailable blocks 5–8 passenger quote without removing options`);
     await gotoWhenQuiet(page, `${base}/?previewJourney=bfs&previewMinibus=1`);
-    await setQuoteCount(page,'passengers',7);
+    await setQuoteCount(page,'passengers',8);
     await setQuoteCount(page,'suitcases',5); await disabled(page);
     await page.getByRole('checkbox',{name:/My Airport Taxi NI has confirmed/}).check();
     assert.ok(await page.getByRole('button',{name:/Get My Fixed Price/}).last().isEnabled());

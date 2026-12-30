@@ -140,7 +140,9 @@ try {
         const name2 = name;
         assert.equal(r.overflow, false, `${name2}: horizontal overflow`);
         // No new wrapping compared with the unchanged base build (some lines already wrap on main with real fonts).
-        if (expectNote) assert.deepEqual(r.squeezed.filter((t) => !(baseline[name2]?.squeezed ?? []).includes(t)), [], `${name2}: a vehicle card's passenger line wraps that didn't before`);
+        // #1395: the minibus line reads 8 where main reads 7. The same line, already wrapping there, is not a new wrap.
+        const wrappedBefore = (baseline[name2]?.squeezed ?? []).map((t) => (t === 'Up to 7 passengers' ? 'Up to 8 passengers' : t));
+        if (expectNote) assert.deepEqual(r.squeezed.filter((t) => !wrappedBefore.includes(t)), [], `${name2}: a vehicle card's passenger line wraps that didn't before`);
         if (expectNote) {
           assert.equal(r.note, 'Your own vehicle. Your party only.', `${name2}: note`);
           assert.equal(r.noteLines, 1, `${name2}: note on one line`);
