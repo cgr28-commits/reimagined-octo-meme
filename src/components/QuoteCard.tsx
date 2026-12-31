@@ -2,6 +2,7 @@
 
 import ReturnDiscountBadge from "@/components/ReturnDiscountBadge";
 import { overnightTooSoonBody } from "../../shared/owner-quiet-hours";
+import { ADDRESS_CONFIRMATION_MESSAGE, ADDRESS_CONFIRMATION_REASON, OUTSIDE_SERVICE_AREA_MESSAGE, OUTSIDE_SERVICE_AREA_REASON } from "../../shared/ireland-service-area";
 import PaymentMethodLogos from "@/components/PaymentMethodLogos";
 import { isOnSitePaymentUrl } from "@/lib/stripe-pay";
 import { emailTypoSuggestion } from "../../shared/email-typo";
@@ -1285,6 +1286,8 @@ function QuoteCard({
   const [serverFareParts, setServerFareParts] = useState<ServerFarePartyParts | null>(null);
   /** Worker quote finished without a fare — only then may the loaded client engine paint. */
   const [serverQuoteUnavailable, setServerQuoteUnavailable] = useState(false);
+  /** The journey (pickup→drop-off) the server won't price because of an address, and what to say (#1451). Any other journey is unaffected. */
+  const [addressRefusal, setAddressRefusal] = useState<{ route: string; message: string } | null>(null);
   const serverQuoteGenRef = useRef(0);
   /** Fare key already given one automatic silent retry (a dropped or raced request must not leave "Price unavailable"). */
   const quoteAutoRetryKeyRef = useRef<string | null>(null);
@@ -3154,7 +3157,12 @@ function QuoteCard({
           return false;
         }
       }
-      if (await retrySelectedFareOnce()) return true;
+      const refusal = result.ok ? null : result.reason === OUTSIDE_SERVICE_AREA_REASON ? OUTSIDE_SERVICE_AREA_MESSAGE
+        : result.reason === ADDRESS_CONFIRMATION_REASON ? ADDRESS_CONFIRMATION_MESSAGE : null;
+      if (refusal) {
+        // An answer, not a fault: trying again gives the same one.
+        setAddressRefusal({ route: `${pickup}→${dropoff}`, message: refusal });
+      } else if (await retrySelectedFareOnce()) return true;
       setServerFareParts(null);
       setVehicleFareUpdating(false);
       setServerQuoteUnavailable(true);
@@ -7810,7 +7818,11 @@ function QuoteCard({
     );
   }
 
+  const addressRefusalMessage = addressRefusal?.route === `${pickupAddress.trim()}→${dropoffAddress.trim()}` ? addressRefusal.message : undefined;
+  const quoteUnavailableMessage = addressRefusalMessage ?? AUTHORITATIVE_QUOTE_UNAVAILABLE_MESSAGE;
+
   function renderAuthoritativeQuoteRetry() {
+    if (addressRefusalMessage) return null;
     return (
       <button
         type="button"
@@ -7864,7 +7876,7 @@ function QuoteCard({
             </p>
             {authoritativeQuoteFailed ? (
               <p className="mt-2 text-sm font-semibold leading-relaxed text-white" data-quote-fare-status="unavailable">
-                {AUTHORITATIVE_QUOTE_UNAVAILABLE_MESSAGE}
+                {quoteUnavailableMessage}
               </p>
             ) : (
             <p className="quote-price-figure mt-2">
@@ -7927,7 +7939,7 @@ function QuoteCard({
             </p>
             {authoritativeQuoteFailed ? (
               <p className="mt-2 text-sm font-semibold leading-relaxed text-white" data-quote-fare-status="unavailable">
-                {AUTHORITATIVE_QUOTE_UNAVAILABLE_MESSAGE}
+                {quoteUnavailableMessage}
               </p>
             ) : (
             <p className="quote-price-figure mt-2">
@@ -10258,7 +10270,7 @@ function QuoteCard({
         ? formatQuote(shownTotal)
         : null;
     const amountLabel = authoritativeQuoteFailed
-      ? AUTHORITATIVE_QUOTE_UNAVAILABLE_MESSAGE
+      ? quoteUnavailableMessage
       : liveLabel
         ? liveLabel
         : "Calculating…";
@@ -10339,6 +10351,7 @@ function QuoteCard({
         }}
         businessClassInclusions={renderBusinessClassInclusions()}
         priceUnavailable={authoritativeQuoteFailed}
+        priceUnavailableMessage={addressRefusalMessage}
         onRetryPrice={retryAuthoritativeQuote}
         hasAirportCollection={isFromAirport || (returnJourney && Boolean(isAirportTrip || dropoffAirportCode))}
         layoutBusinessClassInclusions={layoutBusinessClassInclusions}
@@ -11310,7 +11323,7 @@ function QuoteCard({
                 {scheduleUpFront && !scheduleEntered
                   ? QUOTE_PRICE_WAIT_FOR_SCHEDULE
                   : authoritativeQuoteFailed
-                    ? AUTHORITATIVE_QUOTE_UNAVAILABLE_MESSAGE
+                    ? quoteUnavailableMessage
                     : canShowPrice && instantPriceExpected && !mayPaintNumericFare
                     ? "Calculating your transfer price…"
                     : canShowPrice && !liveQuote
@@ -11477,6 +11490,13 @@ function QuoteCard({
                           ) : null}
                         </div>
                       </div>
+                    ) : null}
+                    {/* #1451: phones and tablets show no price panel here, so the reason goes first. Desktop has it in the panel. */}
+                    {addressRefusalMessage && authoritativeQuoteFailed ? (
+                      <p role="alert" data-outside-service-area
+                        className="mb-3 rounded-xl border border-amber-500/60 bg-amber-50 px-4 py-3 text-sm font-semibold leading-snug text-navy min-[1200px]:hidden">
+                        {addressRefusalMessage}
+                      </p>
                     ) : null}
                     {renderQuoteVehicleChoice()}
                     {promoConfig?.enabled && openWebsiteFareBreakdown && !appliedPersonalQuote && !promoUnavailableReason() && !promoBlackoutNotice() ? (

@@ -49,6 +49,8 @@ type QuoteResultShowcaseProps = {
   trustBadge?: ReactNode;
   /** Worker quote failed. Do not show a fallback fare in the price slot. */
   priceUnavailable?: boolean;
+  /** Why, when trying again would not help. Replaces the usual message and its button. */
+  priceUnavailableMessage?: string;
   onRetryPrice?: () => void;
   requestQuote?: { heading: string; description: string };
   /** Desktop (1200px+) only: the journey summary at the top of the price panel. */
@@ -165,6 +167,7 @@ const QuoteResultShowcase = forwardRef<HTMLDivElement, QuoteResultShowcaseProps>
       onDepositSelect,
       trustBadge = null,
       priceUnavailable = false,
+      priceUnavailableMessage,
       onRetryPrice,
       requestQuote,
       desktopJourney = null,
@@ -305,9 +308,9 @@ const QuoteResultShowcase = forwardRef<HTMLDivElement, QuoteResultShowcaseProps>
           {priceUnavailable ? (
             <div className="mt-1" data-quote-fare-status="unavailable">
               <p className="text-sm font-semibold leading-snug text-navy">
-                {AUTHORITATIVE_QUOTE_UNAVAILABLE_MESSAGE}
+                {priceUnavailableMessage ?? AUTHORITATIVE_QUOTE_UNAVAILABLE_MESSAGE}
               </p>
-              {onRetryPrice ? (
+              {onRetryPrice && !priceUnavailableMessage ? (
                 <button
                   type="button"
                   onClick={onRetryPrice}

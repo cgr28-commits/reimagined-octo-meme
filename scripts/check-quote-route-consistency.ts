@@ -11,6 +11,7 @@
  * No network: Google Places and OSRM are stubbed.
  */
 import assert from "node:assert/strict";
+import { knownToTheServer } from "./lib/known-address";
 import { handleQuoteCalculateRequest } from "../workers/addresses/src/quote-handlers";
 import { defaultOwnerPricingSettings } from "../shared/owner-pricing-config";
 import { buildAuthoritativeSavedQuotePricing } from "../workers/addresses/src/saved-quote-handlers";
@@ -108,6 +109,7 @@ async function savedQuoteTotal(pricing?: ReturnType<typeof defaultOwnerPricingSe
 async function main() {
   const saved = await savedQuoteTotal();
 
+  await knownToTheServer(PICKUP, DROPOFF); // A route from the browser is only priced once the server knows both addresses (#1451).
   const website = await websiteQuote(SERVER_KM);
   assert.equal(website.amount, saved, `website GBP ${website.amount} must equal saved quote GBP ${saved}`);
 

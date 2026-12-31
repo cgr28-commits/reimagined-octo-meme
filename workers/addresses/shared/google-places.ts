@@ -1270,8 +1270,33 @@ function geocodeCacheKey(address: string): string {
   return address.trim().replace(/\s+/g, " ").toLowerCase();
 }
 
+/**
+ * Where this server itself found a place id, and the addresses it gave the customer for it, from lookups it was making
+ * anyway. Free to ask again. Never holds anything that came from a browser.
+ */
+type RememberedPlace = { lat: number; lng: number; labels: string[] };
+const placeMemory = new Map<string, { at: number; value: RememberedPlace }>();
+function rememberPlace(placeId: string, lat: number | null | undefined, lng: number | null | undefined, labels: string[] = []): void {
+  const id = placeId.trim();
+  if (!id || typeof lat !== "number" || typeof lng !== "number") return;
+  const known = [...(rememberedPlace(id)?.labels ?? []), ...labels.map(geocodeCacheKey)].filter(Boolean);
+  placeMemory.delete(id);
+  if (placeMemory.size >= GEOCODE_CACHE_MAX) placeMemory.delete(placeMemory.keys().next().value!);
+  placeMemory.set(id, { at: Date.now(), value: { lat, lng, labels: [...new Set(known)].slice(-6) } });
+}
+export function rememberedPlace(placeId: string): RememberedPlace | null {
+  const hit = placeMemory.get(placeId.trim());
+  return hit && Date.now() - hit.at < GEOCODE_CACHE_FOUND_MS ? hit.value : null;
+}
+/** A position this server already found for an address, or null. Never makes a lookup. */
+export function rememberedAddressPosition(address: string): { lat: number; lng: number } | null {
+  const hit = geocodeCache.get(geocodeCacheKey(address));
+  return hit && Date.now() - hit.at < GEOCODE_CACHE_FOUND_MS ? hit.value : null;
+}
+
 /** Test hook: forget remembered geocodes. */
 export function clearGeocodeCache(): void {
+  placeMemory.clear();
   geocodeCache.clear();
   geocodeInFlight.clear();
 }
@@ -1445,7 +1470,7 @@ export async function resolveGooglePlaceLocation(
   apiKey: string,
   placeId: string,
 ): Promise<
-  | { ok: true; lat: number; lng: number }
+  | { ok: true; lat: number; lng: number; address?: string }
   | { ok: false; reason: "not_found" | "provider_error" }
 > {
   const id = placeId.trim();
@@ -1455,10 +1480,12 @@ export async function resolveGooglePlaceLocation(
 
   try {
     const url = new URL(`https://places.googleapis.com/v1/places/${encodeURIComponent(id)}`);
+    url.searchParams.set("languageCode", "en-GB");
     const response = await fetch(url, {
       headers: {
         "X-Goog-Api-Key": apiKey,
-        "X-Goog-FieldMask": "id,location",
+        // The address is billed at the same Place Details Essentials rate as the location, so it costs nothing more.
+        "X-Goog-FieldMask": "id,location,formattedAddress",
       },
     });
 
@@ -1471,6 +1498,7 @@ export async function resolveGooglePlaceLocation(
 
     const data = (await response.json()) as {
       location?: { latitude?: number; longitude?: number };
+      formattedAddress?: string;
     };
     const lat = data.location?.latitude;
     const lng = data.location?.longitude;
@@ -1482,7 +1510,8 @@ export async function resolveGooglePlaceLocation(
     ) {
       return { ok: false, reason: "not_found" };
     }
-    return { ok: true, lat, lng };
+    rememberPlace(id, lat, lng);
+    return { ok: true, lat, lng, ...(data.formattedAddress ? { address: data.formattedAddress } : {}) };
   } catch {
     return { ok: false, reason: "provider_error" };
   }
@@ -1612,6 +1641,7 @@ export async function resolveGooglePlaceDetails(
   const parts = parseGoogleAddressComponents(data.addressComponents);
   const lat = data.location?.latitude ?? null;
   const lng = data.location?.longitude ?? null;
+  rememberPlace(placeId, lat, lng);
 
   if (
     !isAddressAllowedForAirport(normaliseAirportCode(airportCode), {
@@ -1649,6 +1679,8 @@ export async function resolveGooglePlaceDetails(
     data.types,
   );
   const displayAddress = buildGoogleDisplayAddress(placeName, formatted);
+  // The customer's form sends back the id with one of these labels.
+  for (const id of new Set([placeId, data.id || placeId])) rememberPlace(id, lat, lng, [formatted, displayAddress]);
 
   const countryShort =
     data.addressComponents?.find((component) => component.types?.includes("country"))?.shortText ??

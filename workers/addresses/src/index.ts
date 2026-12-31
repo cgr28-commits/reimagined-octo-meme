@@ -1,3 +1,5 @@
+import { ADDRESS_CONFIRMATION_REASON, addressHasIrishPostcode, AUTOMATIC_LINK_EXCEPTION_ENDS, OUTSIDE_SERVICE_AREA_MESSAGE, OUTSIDE_SERVICE_AREA_REASON, QUOTE_LINK_CONFIRMATION_MESSAGE } from "../shared/ireland-service-area";
+import { serviceAreaEvidence } from "./service-area-evidence";
 import { normalizeQuoteAcquisitionSource, quoteAcquisitionSourceLabel } from "../shared/quote-acquisition-source";
 import { handleOwnerPictureCards } from "./whatsapp-picture-card-settings";
 import { handleOwnerFareExplanation } from "./fare-explanation";
@@ -2903,6 +2905,24 @@ async function preparePaymentRequest(
     // Prefer locked journey from KV for fare; customer contact comes from booking.
     const j = record.journey;
 
+    // A link priced automatically before #1451 is paid online only when the server knows both ends are on the island.
+    // One exception, because the customer already has the price: a full Irish postcode in the address. It is not proof
+    // of where the journey goes. It covers only links made before AUTOMATIC_LINK_EXCEPTION_ENDS, never a new one.
+    // Stored positions came from a browser, so they can only count against it. Otherwise
+    // the customer is asked to contact us. No lookup is made and nothing is cancelled. A price the owner set himself
+    // is his decision and stays payable.
+    if (record.pricingSource === "website-pricing-engine" && !record.serviceAreaChecked) {
+      const route = j.diaryRoute;
+      const sentBefore1451 = Date.parse(record.createdAt) < Date.parse(AUTOMATIC_LINK_EXCEPTION_ENDS);
+      const ends = [[j.pickupAddress, route?.pickupLat, route?.pickupLng], [j.dropoffAddress, route?.dropoffLat, route?.dropoffLng]] as const;
+      const known = ends.map(([address, lat, lng]) => {
+        const evidence = serviceAreaEvidence({ address, claimed: typeof lat === "number" && typeof lng === "number" ? { lat, lng } : null });
+        return evidence === "unknown" && sentBefore1451 && addressHasIrishPostcode(address) ? "island" : evidence;
+      });
+      if (known.includes("outside")) return json({ error: OUTSIDE_SERVICE_AREA_MESSAGE, code: OUTSIDE_SERVICE_AREA_REASON }, 409, origin);
+      if (known.includes("unknown")) return json({ error: QUOTE_LINK_CONFIRMATION_MESSAGE, code: ADDRESS_CONFIRMATION_REASON }, 409, origin);
+    }
+
     // Quick Quotes are owner-approved and stored in KV. Use the stored base fare for
     // both website-priced and manual quotes — do not re-run the website engine here
     // (route-less recalculation can return no_fare for valid long-distance links).
@@ -3304,6 +3324,26 @@ async function preparePaymentRequest(
         isAnyCityCentreFareOn(receiptPricing))
         ? await resolvePaymentRoute()
         : null;
+    // The receipt holds the price, not where the journey goes, so both ends are checked here too (#1451). When no
+    // position was looked up, or the lookup failed, the server's own signed check stands. A price signed before that
+    // check existed (they last 3 hours) needs what the server already knows.
+    if (receiptClaims && !receiptCoordinates?.ok && (!receiptClaims.serviceAreaChecked || receiptCoordinates?.reason === "outside_service_area" || receiptCoordinates?.reason === "address_mismatch")) {
+      if (receiptCoordinates?.reason === "address_mismatch") return json(paymentErrorForRouteFailure("address_mismatch", receiptCoordinates.endpoint), 409, origin);
+      const ends = [
+        { endpoint: "pickup" as const, evidence: serviceAreaEvidence({ address: paymentPickupLabel, placeId: paymentPickupPlaceId }) },
+        { endpoint: "dropoff" as const, evidence: serviceAreaEvidence({ address: paymentDropoffLabel, placeId: paymentDropoffPlaceId }) },
+      ];
+      const outside = receiptCoordinates?.reason === "outside_service_area"
+        ? receiptCoordinates.endpoint
+        : ends.find((end) => end.evidence === "outside")?.endpoint;
+      if (outside) return json(paymentErrorForRouteFailure("outside_service_area", outside), 409, origin);
+      if (ends.some((end) => end.evidence === "unknown")) {
+        // A failed lookup is worth another try. Otherwise the quote is made again, which confirms the addresses.
+        return receiptCoordinates
+          ? json(paymentErrorForRouteFailure("provider_unavailable"), 503, origin)
+          : json({ error: QUOTE_RECEIPT_REFRESH_MESSAGE, code: "quote_refresh_required" }, 409, origin);
+      }
+    }
     const routeOutcome = receiptClaims
       ? {
           ok: true as const,
