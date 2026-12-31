@@ -507,9 +507,9 @@ async function main() {
     assert.equal(await promotionalOfferContactHash("whatsapp", `+${taylor.whatsappId}`, secret), await promotionalOfferContactHash("whatsapp", taylor.mobile, secret));
   });
 
-  await check("the owner's city centre ↔ Belfast City price (#1426), off or on: the same price on both channels and at payment, minimums kept", async () => {
-    // Off, or on in the daytime: the fare is at his minimum already, so neither channel offers anything. £29 stays £29.
-    for (const [on, time, minimum, full] of [[false, "09:30", 0, 33], [true, "09:30", 0, 29], [true, "09:30", 29, 29], [false, "02:30", 0, 36], [true, "02:30", 34, 38]] as const) {
+  await check("the owner's city centre ↔ Belfast City price (#1426), off or on: the same price on both channels and at payment, offered on his price and held to his minimums without it", async () => {
+    // Off: the fare is at his minimum already, so neither channel offers anything.
+    for (const [on, time, minimum, full] of [[false, "09:30", 0, 33], [false, "02:30", 0, 36]] as const) {
       const env = await cityEnv(on, minimum), name = `${on} ${time} ${minimum}`;
       const { reply, original } = await quoteAndObject(env, taylor.whatsappId, toBhd(time));
       assert.equal(original.quotedAmount, full, name);
@@ -521,7 +521,18 @@ async function main() {
       assert.equal([...checkouts.values()].at(-1)!.amount, full, name);
     }
 
-    // On, at night: £38 is £34 of fare and £4 of airport charge. Only the fare is reduced, and it stays above his £30.
+    // On (owner, 31 Dec 2026): offered whatever his minimum fares are. The £4 airport charge inside the price is not reduced.
+    for (const [time, minimum, full, lower] of [["09:30", 0, 29, 26.5], ["09:30", 37, 29, 26.5], ["02:30", 37, 38, 34.6]] as const) {
+      const app = await cityEnv(true, minimum), web = await cityEnv(true, minimum), name = `on ${time} ${minimum}`;
+      const sent = await sentOffer(app, taylor.whatsappId, toBhd(time));
+      assert.deepEqual([sent.original.quotedAmount, sent.offered.quotedAmount], [full, lower], name);
+      assert.equal((await onWebsite(web, CENTRE, casey.email, DAY, time, BHD)).status, 200, name);
+      assert.equal(rows(web)[0]!.total_pence, pence(lower), name);
+      assert.equal((await pay(app, sent.offered)).status, 200, name);
+      assert.equal([...checkouts.values()].at(-1)!.amount, lower, name);
+    }
+
+    // On, at night: £38 is £34 of fare and £4 of airport charge. Only the fare is reduced.
     const night = await cityEnv(true);
     const { original, offered } = await sentOffer(night, taylor.whatsappId, toBhd("02:30"));
     assert.deepEqual([original.quotedAmount, offered.quotedAmount], [38, 34.6]);
@@ -560,7 +571,7 @@ async function main() {
       assert.equal(rows(env).length, 0);
     }
 
-    // Both New Year dates, on: only the vehicle fare is reduced, and never below his minimum.
+    // Both New Year dates, on: only the vehicle fare is reduced.
     for (const date of [`${YEAR}-12-31`, `${YEAR + 1}-01-01`]) {
       const env = await cityEnv(true);
       const eve = await sentOffer(env, taylor.whatsappId, toBhd("02:30", date));
@@ -591,11 +602,14 @@ async function main() {
     assert.equal([...checkouts.values()].at(-1)!.amount, offered.quotedAmount);
     console.log(`    £57 with a £45 minimum: £${offered.quotedAmount.toFixed(2)} on both channels`);
 
-    const held = await bfsEnv(50); // 10% off would go below £50
-    const { reply } = await quoteAndObject(held, taylor.whatsappId, toBfs(CENTRE));
-    assert.doesNotMatch(reply[0]!.body, /% off|flexibility/);
-    assert.deepEqual(await pass(held, 4 * MINUTE), []);
-    await assert.rejects(onWebsite(held, CENTRE, casey.email), /the website shows its offer/);
+    // Owner, 31 Dec 2026: allowed on this price even where 10% off goes below his ordinary minimum, alike on both.
+    const under = await bfsEnv(50), underWeb = await bfsEnv(50);
+    const low = await sentOffer(under, taylor.whatsappId, toBfs(CENTRE));
+    assert.equal(low.offered.quotedAmount, 51.8);
+    assert.equal((await onWebsite(underWeb, CENTRE, casey.email)).status, 200);
+    assert.deepEqual(money(under), money(underWeb));
+    assert.equal((await pay(under, low.offered)).status, 200);
+    assert.equal([...checkouts.values()].at(-1)!.amount, 51.8);
   });
 
   await check("no table, no key or no answer from it: no offer, no promise, and never the 5% one", async () => {

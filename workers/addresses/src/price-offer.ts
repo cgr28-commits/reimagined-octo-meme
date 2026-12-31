@@ -182,7 +182,7 @@ export async function checkPriceOffer(env: OfferEnv, record: QuickQuoteRecord, q
         routeKm: fresh.routeKm,
         totalGbp: record.quotedAmount,
         vehicleFareGbp: (pence(calculated) - pence(fresh.fixedChargesGbp)) / 100,
-        fareFloorGbp: offerFareFloorGbp(fresh.ownerPricing, vehicleType, [j.airportCode, matchServedAirportCode(j.pickupAddress), matchServedAirportCode(j.dropoffAddress)]),
+        fareFloorGbp: offerFareFloorGbp(fresh.ownerPricing, vehicleType, [j.airportCode, matchServedAirportCode(j.pickupAddress), matchServedAirportCode(j.dropoffAddress)], { airportCode: j.airportCode, fromAirport, ends: fresh.ends }),
       },
       settings,
       await whatsAppOfferPermission(env, phone),

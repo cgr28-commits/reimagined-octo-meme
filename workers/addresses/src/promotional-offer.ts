@@ -31,6 +31,7 @@ import {
 } from "../shared/promotional-offer";
 import { destinationEligibleForStandardAirportPickup } from "../shared/airport-pickup-service-area";
 import { applyBfsMinimumFare } from "../shared/bfs-minimum-fare";
+import { resolveCityCentreSaloonFareGbp } from "../shared/city-centre-fare";
 import type { OwnerPricingSettings } from "../shared/owner-pricing-config";
 import { canonicalPromoEmail } from "../shared/promo-code";
 import { buildQuickQuoteCustomerUrl, formatQuickQuoteAmount, generateQuickQuoteId, quickQuoteStandsAt, type QuickQuoteRecord } from "../shared/quick-quote";
@@ -59,8 +60,20 @@ import { quoteOfferWhatsAppReady, whatsAppRecipient, type WhatsAppTemplateEnv } 
 
 type OfferEnv = PromoEnv & { SAVED_QUOTE_OFFER_HASH_SECRET?: string; TRACKING_STORE?: KVNamespace; SITE_ORIGIN?: string };
 
-/** The highest of the owner's minimum vehicle fares for this vehicle and these airports. An Estate's includes its uplift. */
-export function offerFareFloorGbp(pricing: OwnerPricingSettings, vehicleType: string, airportCodes: readonly (string | null | undefined)[]): number {
+/**
+ * The highest of the owner's minimum vehicle fares for this vehicle and these airports. An Estate's includes its uplift.
+ *
+ * None for a journey at his own Belfast city centre price (owner, 31 Dec 2026: "I want to allow them to get the 10% off").
+ * That price already stands in place of the minimums, so they would refuse the offer on it every time. It is found
+ * exactly as the calculator finds it, by where the server placed the two ends, never by typed words.
+ */
+export function offerFareFloorGbp(
+  pricing: OwnerPricingSettings,
+  vehicleType: string,
+  airportCodes: readonly (string | null | undefined)[],
+  trip?: { airportCode?: string | null; fromAirport?: boolean; ends: { pickup: { lat: number; lng: number } | null; dropoff: { lat: number; lng: number } | null } },
+): number {
+  if (trip && resolveCityCentreSaloonFareGbp({ settings: pricing, vehicle: vehicleType, airportCode: trip.airportCode, fromAirport: trip.fromAirport, ...trip.ends }) !== null) return 0;
   const saloon = pricing.saloonFormula?.enabled ? pricing.saloonFormula.minimumFareGbp : pricing.saloon.minimumFareGbp;
   const general = saloon + (/estate/i.test(vehicleType) ? pricing.estate.upliftGbp : 0);
   return Math.max(general, applyBfsMinimumFare(0, vehicleType, airportCodes, pricing));
@@ -128,7 +141,7 @@ export async function websiteQuoteOffer(
         routeKm: quoteRouteKm(quote),
         totalGbp: breakdown.finalAmountPayableGbp,
         vehicleFareGbp: offerVehicleFareGbp(breakdown.finalAmountPayableGbp, [quote.airportFixedCostsGbp, access.airportAccessChargeGbp, quote.dublinTollsGbp]),
-        fareFloorGbp: offerFareFloorGbp(pricing, quote.vehicleType, [airports.airportCode, airports.pickupAirportCode, airports.dropoffAirportCode]),
+        fareFloorGbp: offerFareFloorGbp(pricing, quote.vehicleType, [airports.airportCode, airports.pickupAirportCode, airports.dropoffAirportCode], { airportCode: airports.airportCode, fromAirport: airports.fromAirport, ends }),
       },
       settings,
       permission,
@@ -255,7 +268,7 @@ export async function issueWebsiteOffer(
         routeKm: input.routeKm,
         totalGbp: input.totalGbp,
         vehicleFareGbp: input.vehicleFareGbp,
-        fareFloorGbp: offerFareFloorGbp(input.pricing, String(full.journey.vehicleType ?? ""), [full.journey.airportCode, matchServedAirportCode(full.journey.pickupAddress), matchServedAirportCode(full.journey.dropoffAddress)]),
+        fareFloorGbp: offerFareFloorGbp(input.pricing, String(full.journey.vehicleType ?? ""), [full.journey.airportCode, matchServedAirportCode(full.journey.pickupAddress), matchServedAirportCode(full.journey.dropoffAddress)], { airportCode: full.journey.airportCode, fromAirport, ends: input.ends }),
       },
       settings,
       permission,
