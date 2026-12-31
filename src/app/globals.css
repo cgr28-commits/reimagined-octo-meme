@@ -9673,17 +9673,18 @@ html[data-mobile-d3] .quote-flow[data-quote-presentation]:not([data-d3-render]) 
     }
   }
 }
-/* 340 to 389px: a slightly smaller picture and gap, so "Up to 8 passengers" stays on one line beside a price. */
+/* 340 to 389px: a slightly smaller picture and gap, so "Up to 8 passengers" stays on one line beside a price.
+   The chosen card has its own layout and is not touched. */
 @media (min-width: 340px) and (max-width: 389.98px) {
   @layer base {
-    html:root:root:root:root:root:root[data-mobile-d3] [data-d2="vehicle"] [data-vehicle-option-layout] {
+    html:root:root:root:root:root:root[data-mobile-d3] [data-d2="vehicle"] [data-vehicle-category]:not([aria-pressed="true"]) [data-vehicle-option-layout] {
       grid-template-columns: 4.75rem minmax(0, 1fr) auto !important;
       column-gap: 0.5rem !important;
     }
-    html:root:root:root:root:root:root[data-mobile-d3] [data-d2="vehicle"] [data-vehicle-request-row] [data-vehicle-option-layout] {
+    html:root:root:root:root:root:root[data-mobile-d3] [data-d2="vehicle"] [data-vehicle-request-row] [data-vehicle-category]:not([aria-pressed="true"]) [data-vehicle-option-layout] {
       grid-template-columns: 4.75rem minmax(0, 1fr) !important;
     }
-    html:root:root:root:root:root:root[data-mobile-d3] [data-d2="vehicle"] [data-vehicle-option-layout] > [data-vehicle-art-size="option"] {
+    html:root:root:root:root:root:root[data-mobile-d3] [data-d2="vehicle"] [data-vehicle-category]:not([aria-pressed="true"]) [data-vehicle-option-layout] > [data-vehicle-art-size="option"] {
       width: 4.75rem !important;
       max-width: 4.75rem !important;
     }
