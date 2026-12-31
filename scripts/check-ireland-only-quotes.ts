@@ -10,7 +10,8 @@ import { standardFareTestDate } from "./lib/standard-fare-date";
 import { fictionalCustomer } from "./fixtures/fictional-customers";
 import { knownToTheServer } from "./lib/known-address";
 import { isolatedPaymentCoordinator } from "./fixtures/payment-coordinator";
-import { ADDRESS_CONFIRMATION_MESSAGE, addressStatesGreatBritain, addressHasIrishPostcode, isOnIslandOfIreland, OUTSIDE_SERVICE_AREA_MESSAGE, QUOTE_LINK_CONFIRMATION_MESSAGE } from "../shared/ireland-service-area";
+import { ADDRESS_CONFIRMATION_MESSAGE, AUTOMATIC_LINK_EXCEPTION_ENDS, addressStatesGreatBritain, addressHasIrishPostcode, isOnIslandOfIreland, OUTSIDE_SERVICE_AREA_MESSAGE, QUOTE_LINK_CONFIRMATION_MESSAGE } from "../shared/ireland-service-area";
+import { addressFitsPlace } from "../shared/address-place-match";
 import { isAddressAllowedForAirport } from "../shared/address-validation";
 import { resolveTripRouteMetricsOutcome } from "../shared/route-metrics-resolver";
 import { paymentErrorForRouteFailure } from "../shared/route-reconfirmation";
@@ -50,12 +51,12 @@ const OFF_ISLAND: Record<string, [number, number]> = {
   "Mull of Oa": [55.59, -6.33], Colonsay: [56.07, -6.2], "Peel, Isle of Man": [54.222, -4.698], Paris: [48.857, 2.352], "0,0": [0, 0],
 };
 
-const PLACES: Record<string, { lat: number; lng: number }> = {
-  "place-lisburn": { lat: 54.512, lng: -6.045 },
-  "place-galway": { lat: 53.27, lng: -9.05 },
-  "place-down": { lat: 54.21, lng: -5.89 },
-  "place-england": { lat: 53.48, lng: -2.24 },
-  "place-kintyre": { lat: 55.425, lng: -5.605 },
+const PLACES: Record<string, { lat: number; lng: number; address: string }> = {
+  "place-lisburn": { lat: 54.512, lng: -6.045, address: "12 Example Street, Lisburn BT28 1AA, UK" },
+  "place-galway": { lat: 53.27, lng: -9.05, address: "Example Street, Galway, Ireland" },
+  "place-down": { lat: 54.21, lng: -5.89, address: "5 Sample Road, Newcastle, UK" },
+  "place-england": { lat: 53.48, lng: -2.24, address: "12 Example Street, Sampleton, UK" },
+  "place-kintyre": { lat: 55.425, lng: -5.605, address: "2 Sample Lane, Sampleton, UK" },
 };
 /** Text lookups: labels with nothing in them that says which country they are in. */
 const TEXT: Record<string, { lat: number; lng: number }> = {
@@ -96,7 +97,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       return Response.json({ places: hit ? [{ location: { latitude: hit.lat, longitude: hit.lng } }] : [] });
     }
     const hit = PLACES[decodeURIComponent(url.pathname.split("/").at(-1)!)];
-    return hit ? Response.json({ id: decodeURIComponent(url.pathname.split("/").at(-1)!), formattedAddress: "Example Street, Newcastle", addressComponents: [{ longText: "United Kingdom", shortText: "GB", types: ["country"] }], location: { latitude: hit.lat, longitude: hit.lng } }) : new Response(null, { status: 404 });
+    return hit ? Response.json({ id: decodeURIComponent(url.pathname.split("/").at(-1)!), formattedAddress: hit.address, addressComponents: [{ longText: "United Kingdom", shortText: "GB", types: ["country"] }], location: { latitude: hit.lat, longitude: hit.lng } }) : new Response(null, { status: 404 });
   }
   if (url.pathname.includes("/driving/")) {
     roadRoutes++;
@@ -259,6 +260,23 @@ async function main() {
     await refused(false, toBfs(LISBURN, { pickupPlaceId: "place-england", ...forged }));
     assert.equal(lookups, before);
   });
+  await check("server routing: a local place id does not carry somebody else's address, with one lookup as before", async () => {
+    clearGeocodeCache();
+    const before = lookups;
+    await unconfirmed(true, toBfs("7 Sample Way, Otherton", { pickupPlaceId: "place-lisburn" }));
+    await unconfirmed(true, { ...fromBfs("7 Sample Way, Otherton", { dropoffPlaceId: "place-galway" }), returnJourney: true });
+    assert.equal(lookups, before + 2, "one each: the text is not looked up as well");
+    await unconfirmed(true, { ...toBfs("7 Sample Way, Otherton", { pickupPlaceId: "place-lisburn" }), passengers: 2 });
+    assert.equal(lookups, before + 2, "another vehicle pays for nothing");
+    await priced(true, toBfs("Example Hall, 12 Example Street, Lisburn", { pickupPlaceId: "place-lisburn" }));
+    await priced(true, toBfs("Example Hall Hotel", { pickupPlaceId: "place-lisburn" }));
+  });
+  await check("an address fits its place on a street, town or postcode in common", () => {
+    for (const [sent, found] of [["12 Example Street, Lisburn", "Example St, Lisburn BT28 1AA, UK"], ["Example Hall, BT28 1AA", "1 Sample Road, Lisburn BT281AA"], ["Example Hall Hotel", "1 Sample Road, Newcastle"], ["Example Hall Hotel, Northern Ireland", "1 Sample Road, Newcastle"], ["Main Street, Dún Laoghaire", "Main St, Dun Laoghaire, Co. Dublin"], ["12 Example Street, Lisburn", undefined]] as const)
+      assert.ok(addressFitsPlace(sent, found), sent);
+    for (const [sent, found] of [["7 Sample Way, Otherton", "12 Example Street, Lisburn BT28 1AA, UK"], ["Main Street, Otherton, UK", "Main Street, Lisburn, UK"], ["7 Sample Way", "Example Street, Galway, Ireland"]] as const)
+      assert.ok(!addressFitsPlace(sent, found), sent);
+  });
   await check("server routing ignores a false position from the browser", async () => {
     await refused(true, toBfs(ENGLAND, { pickupPlaceId: "place-england", pickupLat: 54.512, pickupLng: -6.045, ...forged }));
     await priced(true, toBfs(LISBURN, { pickupPlaceId: "place-lisburn", pickupLat: 0, pickupLng: 0 }));
@@ -316,6 +334,12 @@ async function main() {
     // Priced again at payment.
     assert.deepEqual(await pay({ pickupPlaceId: "place-england", ...forged }, ENGLAND, ""), refusedPayment);
     assert.deepEqual(await pay({ pickupPlaceId: "place-lisburn" }, "1 Example Street, Sampleton, England", ""), refusedPayment);
+    // Somebody else's address beside a local place id: choose the address again, priced again or holding a signed price.
+    for (const extra of [{}, { quoteReceipt: await oldReceipt("7 Sample Way, Otherton", "place-lisburn", true) }] as Journey[]) {
+      const mixed = await pay({ pickupPlaceId: "place-lisburn", ...extra }, "7 Sample Way, Otherton", extra.quoteReceipt ? undefined : "");
+      assert.equal(mixed.status, 409);
+      assert.deepEqual([mixed.body.code, mixed.body.endpoint], ["route_reconfirmation_required", "pickup"]);
+    }
     // Holding a price signed earlier.
     assert.deepEqual(await pay({ pickupPlaceId: "place-england", quoteReceipt: await oldReceipt(ENGLAND, "place-england") }, ENGLAND), refusedPayment);
     assert.equal(checkouts, before);
@@ -371,7 +395,15 @@ async function main() {
     assert.deepEqual(await payLink(vague, ENGLAND), { error: QUOTE_LINK_CONFIRMATION_MESSAGE, code: "address_confirmation_required" });
     assert.equal(JSON.parse(store.get([...store.keys()].find((key) => key.includes(vague.id))!)!).status, "open", "asked to contact us, not cancelled");
     assert.equal(checkouts, before);
-    for (const ok of [link(engine, LISBURN, null), link(engine, "5 Sample Road, Newcastle", null, { serviceAreaChecked: true }), link("owner-manual", ENGLAND, null)]) {
+    // The postcode exception is for links sent before this change, never a new one.
+    const late = await link(engine, LISBURN, null);
+    const key = [...store.keys()].find((name) => name.includes(late.id))!;
+    store.set(key, JSON.stringify({ ...JSON.parse(store.get(key)!), createdAt: AUTOMATIC_LINK_EXCEPTION_ENDS }));
+    assert.equal((await payLink(late, LISBURN)).code, "address_confirmation_required");
+    const early = await link(engine, LISBURN, null);
+    const earlyKey = [...store.keys()].find((name) => name.includes(early.id))!;
+    store.set(earlyKey, JSON.stringify({ ...JSON.parse(store.get(earlyKey)!), createdAt: "2026-12-31T12:00:00Z" }));
+    for (const ok of [Promise.resolve(early), link(engine, "5 Sample Road, Newcastle", null, { serviceAreaChecked: true }), link("owner-manual", ENGLAND, null)]) {
       const record = await ok;
       assert.ok(!blockedCodes.includes(String((await payLink(record, record.journey.pickupAddress)).code)), record.journey.pickupAddress);
     }

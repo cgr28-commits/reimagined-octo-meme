@@ -75,6 +75,9 @@ export function addressStatesGreatBritain(address: string): boolean {
   return text.split(",").some((part) => MAINLAND_COUNTRY.test(part.trim())) || MAINLAND_POSTCODE.test(text);
 }
 
+/** Links made from this moment never use the postcode exception below, whenever this is released. */
+export const AUTOMATIC_LINK_EXCEPTION_ENDS = "2027-01-07T00:00:00Z";
+
 /**
  * The address carries a full Northern Ireland postcode or an Eircode, and nothing that says Great Britain. Whoever
  * typed it could have made it up, so this never prices a journey. It only decides whether a quote link that was

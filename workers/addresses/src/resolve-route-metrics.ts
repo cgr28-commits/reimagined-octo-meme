@@ -6,6 +6,7 @@
  * Payment must pass place IDs and must NOT trust browser lat/lng.
  */
 
+import { addressFitsPlace } from "../shared/address-place-match";
 import { geocodeAddress, resolveGooglePlaceLocation } from "../shared/google-places";
 import {
   isGetAddressPlaceId,
@@ -129,7 +130,10 @@ function buildPlaceIdResolver(env: WorkerRouteMetricsEnv) {
     }
     const google = await resolveGooglePlaceLocation(googleKey, id);
     if (google.ok) {
-      return { point: { lat: google.lat, lng: google.lng } };
+      return {
+        point: { lat: google.lat, lng: google.lng },
+        ...(addressHint && !addressFitsPlace(addressHint, google.address) ? { addressMismatch: true } : {}),
+      };
     }
     if (google.reason === "provider_error") {
       return { point: null, providerError: true };
@@ -215,7 +219,7 @@ export async function resolveWorkerTripRouteMetrics(options: {
 
   options.onFailure?.(outcome.reason);
   // Outside the island is an answer, not a lookup that failed: never fall back to the unchecked path (#1451).
-  if (outcome.reason === "outside_service_area") return null;
+  if (outcome.reason === "outside_service_area" || outcome.reason === "address_mismatch") return null;
 
   // Legacy callers that only pass addresses (no place IDs) keep the old path
   // when the outcome-aware resolve failed solely because coords were absent —

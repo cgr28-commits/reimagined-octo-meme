@@ -215,12 +215,13 @@ type CachedQuoteRoute = {
 /** Same addresses, another vehicle: reuse the worker route instead of calling OSRM again. */
 const QUOTE_ROUTE_REUSE_MS = 10 * 60 * 1000;
 const quoteRouteCache = new Map<string, CachedQuoteRoute>();
-type QuoteRouteLookup = { route: CachedQuoteRoute | null; outsideIreland: boolean };
-const NO_ROUTE: QuoteRouteLookup = { route: null, outsideIreland: false };
+/** Why the addresses themselves stop a price (#1451). */
+type AddressRefusal = "outside_service_area" | "address_mismatch";
+type QuoteRouteLookup = { route: CachedQuoteRoute | null; refusal: AddressRefusal | null };
 const quoteRouteInflight = new Map<string, Promise<QuoteRouteLookup>>();
-/** Journeys already found to leave the island, so pricing each vehicle doesn't pay for the lookup again. */
-const quoteOutsideCache = new Map<string, number>();
-const QUOTE_OUTSIDE_CACHE_MAX = 500;
+/** Journeys already refused for their addresses, so pricing each vehicle doesn't pay for the lookup again. */
+const quoteRefusalCache = new Map<string, { at: number; refusal: AddressRefusal }>();
+const QUOTE_REFUSAL_CACHE_MAX = 500;
 
 function quoteRouteReuseKey(input: {
   pickupAddress: string;
@@ -256,8 +257,11 @@ async function lookUpQuoteRoute(input: QuoteRouteInput): Promise<QuoteRouteLooku
     googlePlacesApiKey: input.googlePlacesApiKey,
     getAddressApiKey: input.getAddressApiKey,
   });
-  if (!outcome.ok) return outcome.reason === OUTSIDE_SERVICE_AREA_REASON ? { route: null, outsideIreland: true } : NO_ROUTE;
-  return { outsideIreland: false, route: {
+  if (!outcome.ok) {
+    const { reason } = outcome;
+    return { route: null, refusal: reason === "outside_service_area" || reason === "address_mismatch" ? reason : null };
+  }
+  return { refusal: null, route: {
     metrics: outcome.metrics,
     pickup: outcome.pickup ?? null,
     dropoff: outcome.dropoff ?? null,
@@ -275,17 +279,17 @@ export async function resolveProtectedQuoteRoute(input: QuoteRouteInput): Promis
 async function protectedQuoteRouteLookup(input: QuoteRouteInput): Promise<QuoteRouteLookup> {
   const key = quoteRouteReuseKey(input);
   const cached = quoteRouteCache.get(key);
-  if (cached && Date.now() - cached.storedAt < QUOTE_ROUTE_REUSE_MS) return { route: cached, outsideIreland: false };
-  const outsideAt = quoteOutsideCache.get(key);
-  if (outsideAt != null && Date.now() - outsideAt < QUOTE_ROUTE_REUSE_MS) return { route: null, outsideIreland: true };
+  if (cached && Date.now() - cached.storedAt < QUOTE_ROUTE_REUSE_MS) return { route: cached, refusal: null };
+  const refused = quoteRefusalCache.get(key);
+  if (refused && Date.now() - refused.at < QUOTE_ROUTE_REUSE_MS) return { route: null, refusal: refused.refusal };
   const existing = quoteRouteInflight.get(key);
   if (existing) return existing;
   const promise = (async () => {
     const resolved = await lookUpQuoteRoute(input);
     if (resolved.route) quoteRouteCache.set(key, resolved.route);
-    else if (resolved.outsideIreland) {
-      if (quoteOutsideCache.size >= QUOTE_OUTSIDE_CACHE_MAX) quoteOutsideCache.clear();
-      quoteOutsideCache.set(key, Date.now());
+    else if (resolved.refusal) {
+      if (quoteRefusalCache.size >= QUOTE_REFUSAL_CACHE_MAX) quoteRefusalCache.clear();
+      quoteRefusalCache.set(key, { at: Date.now(), refusal: resolved.refusal });
     }
     return resolved;
   })().finally(() => {
@@ -443,8 +447,8 @@ export async function handleQuoteCalculateRequest(
       : serviceAreaEvidence({ address, placeId, claimed });
     return { claimed, evidence };
   });
-  let outsideIreland = ends.some((end) => end.evidence === "outside");
-  if (!outsideIreland && !serverRouting && ends.some((end) => end.evidence === "unknown" && (clientMetrics || end.claimed))) {
+  let refusal: AddressRefusal | null = ends.some((end) => end.evidence === "outside") ? "outside_service_area" : null;
+  if (!refusal && !serverRouting && ends.some((end) => end.evidence === "unknown" && (clientMetrics || end.claimed))) {
     return json({ ok: false, reason: ADDRESS_CONFIRMATION_REASON, message: ADDRESS_CONFIRMATION_MESSAGE }, 422, origin);
   }
   let routeMetrics = serverRouting ? null : clientMetrics;
@@ -453,7 +457,7 @@ export async function handleQuoteCalculateRequest(
   /** The two ends the route was measured between and how each was found. Only read for onResolvedCities. */
   let resolvedEnds: ResolvedRouteEnds | null = null;
   let routeReused = false;
-  if (outsideIreland) {
+  if (refusal) {
     routeMetrics = null;
   } else if (serverRouting) {
     const routeKey = quoteRouteReuseKey({
@@ -475,7 +479,7 @@ export async function handleQuoteCalculateRequest(
       googlePlacesApiKey: env?.GOOGLE_PLACES_API_KEY,
       getAddressApiKey: env?.GETADDRESS_API_KEY,
     });
-    outsideIreland = lookup.outsideIreland;
+    refusal = lookup.refusal;
     const resolved = lookup.route;
     if (resolved) {
       routeMetrics = resolved.metrics;
@@ -501,7 +505,7 @@ export async function handleQuoteCalculateRequest(
       googlePlacesApiKey: env?.GOOGLE_PLACES_API_KEY,
       getAddressApiKey: env?.GETADDRESS_API_KEY,
       trustClientCoordinates: true,
-      onFailure: (reason) => { outsideIreland = reason === OUTSIDE_SERVICE_AREA_REASON; },
+      onFailure: (reason) => { refusal = reason === "outside_service_area" || reason === "address_mismatch" ? reason : null; },
       ...(internals?.onResolvedCities ? { onResolvedEnds: (ends: ResolvedRouteEnds) => { resolvedEnds = ends; } } : {}),
     });
     if (routeMetrics) {
@@ -510,8 +514,10 @@ export async function handleQuoteCalculateRequest(
   }
   const routeReadyAt = Date.now();
 
-  if (outsideIreland) {
-    return json({ ok: false, reason: OUTSIDE_SERVICE_AREA_REASON, message: OUTSIDE_SERVICE_AREA_MESSAGE }, 422, origin);
+  if (refusal) {
+    return json(refusal === "address_mismatch"
+      ? { ok: false, reason: ADDRESS_CONFIRMATION_REASON, message: ADDRESS_CONFIRMATION_MESSAGE }
+      : { ok: false, reason: OUTSIDE_SERVICE_AREA_REASON, message: OUTSIDE_SERVICE_AREA_MESSAGE }, 422, origin);
   }
 
   if (!routeMetrics) {

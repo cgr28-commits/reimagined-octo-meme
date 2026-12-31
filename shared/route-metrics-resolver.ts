@@ -50,6 +50,8 @@ export type ResolvePlaceIdCoordinatesFn = (
 ) => Promise<{
   point: RoutePoint | null;
   providerError?: boolean;
+  /** The place is real but its own address has nothing in common with the one sent beside it (#1451). */
+  addressMismatch?: boolean;
 }>;
 
 export type RouteResolveFailureReason =
@@ -57,6 +59,8 @@ export type RouteResolveFailureReason =
   | "place_unresolved"
   /** An end is outside the island of Ireland (#1451): no automatic price and no online payment. */
   | "outside_service_area"
+  /** The place id belongs to a different address (#1451). The customer chooses the address again. */
+  | "address_mismatch"
   | "provider_unavailable"
   | "routing_unavailable";
 
@@ -136,6 +140,7 @@ export async function resolveRoutePointWithPlaceId(options: {
 }): Promise<{
   point: RoutePoint | null;
   providerError?: boolean;
+  addressMismatch?: boolean;
   source?: RoutePointSource;
 }> {
   const placeId = String(options.placeId ?? "").trim();
@@ -176,7 +181,7 @@ export async function resolveRoutePointWithPlaceId(options: {
   if (placeId && options.resolvePlaceId) {
     const resolved = await options.resolvePlaceId(placeId, trimmed || undefined);
     if (resolved.point) {
-      return { point: resolved.point, source: "place-id" };
+      return { point: resolved.point, source: "place-id", ...(resolved.addressMismatch ? { addressMismatch: true } : {}) };
     }
     if (resolved.providerError) {
       // Still try text geocode as a soft fallback when the place provider blipped.
@@ -291,6 +296,8 @@ export async function resolveTripRouteMetricsOutcome(options: {
   if (!options.allowOutsideIreland) {
     if (origin.point && !isOnIslandOfIreland(origin.point.lat, origin.point.lng)) return outside("pickup");
     if (destination.point && !isOnIslandOfIreland(destination.point.lat, destination.point.lng)) return outside("dropoff");
+    if (origin.addressMismatch) return { ok: false, reason: "address_mismatch", endpoint: "pickup" };
+    if (destination.addressMismatch) return { ok: false, reason: "address_mismatch", endpoint: "dropoff" };
   }
   if (!origin.point && origin.providerError) {
     return { ok: false, reason: "provider_unavailable", endpoint: "pickup" };

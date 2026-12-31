@@ -1470,7 +1470,7 @@ export async function resolveGooglePlaceLocation(
   apiKey: string,
   placeId: string,
 ): Promise<
-  | { ok: true; lat: number; lng: number }
+  | { ok: true; lat: number; lng: number; address?: string }
   | { ok: false; reason: "not_found" | "provider_error" }
 > {
   const id = placeId.trim();
@@ -1480,10 +1480,12 @@ export async function resolveGooglePlaceLocation(
 
   try {
     const url = new URL(`https://places.googleapis.com/v1/places/${encodeURIComponent(id)}`);
+    url.searchParams.set("languageCode", "en-GB");
     const response = await fetch(url, {
       headers: {
         "X-Goog-Api-Key": apiKey,
-        "X-Goog-FieldMask": "id,location",
+        // The address is billed at the same Place Details Essentials rate as the location, so it costs nothing more.
+        "X-Goog-FieldMask": "id,location,formattedAddress",
       },
     });
 
@@ -1496,6 +1498,7 @@ export async function resolveGooglePlaceLocation(
 
     const data = (await response.json()) as {
       location?: { latitude?: number; longitude?: number };
+      formattedAddress?: string;
     };
     const lat = data.location?.latitude;
     const lng = data.location?.longitude;
@@ -1508,7 +1511,7 @@ export async function resolveGooglePlaceLocation(
       return { ok: false, reason: "not_found" };
     }
     rememberPlace(id, lat, lng);
-    return { ok: true, lat, lng };
+    return { ok: true, lat, lng, ...(data.formattedAddress ? { address: data.formattedAddress } : {}) };
   } catch {
     return { ok: false, reason: "provider_error" };
   }
