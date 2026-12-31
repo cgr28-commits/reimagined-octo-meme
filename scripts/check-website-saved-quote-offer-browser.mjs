@@ -18,6 +18,7 @@ import { installLineReader } from './lib/line-reader.mjs';
 import { whenLive } from './lib/house-prompt.mjs';
 import { skipCookieConsent } from './playwright-cookie-consent.mjs';
 import { setQuoteCount } from './playwright-quote-count.mjs';
+import { DEFAULT_PROMO_SETTINGS } from '../shared/promo-code';
 import { standardFareTestDate } from './lib/standard-fare-date';
 import { saveBelfastDublinOfferSettings } from '../workers/addresses/src/belfast-dublin-offer';
 import { getOwnerPricingSettings, saveOwnerPricingSettings } from '../workers/addresses/src/owner-pricing-store';
@@ -63,8 +64,8 @@ function faultsIn(selector) {
   return faults;
 }
 
-async function start(browser, env, { width, scale = 1, url = '/', date = nextDate(), from = HOME, to = 'BFS', place: where = { lat: 54.66, lng: -5.67, countryCode: 'GB', postalCode: 'BT20 3AA' } }) {
-  const context = await browser.newContext({ viewport: { width, height: width < 768 ? 844 : width < 1200 ? 1180 : 900 }, deviceScaleFactor: width < 768 ? 2 : 1, isMobile: width < 768, hasTouch: width < 1200, reducedMotion: 'reduce', locale: 'en-GB', timezoneId: 'Europe/London', serviceWorkers: 'block' });
+async function start(browser, env, { width, height = width < 768 ? 844 : width < 1200 ? 1180 : 900, scale = 1, url = '/', date = nextDate(), from = HOME, to = 'BFS', place: where = { lat: 54.66, lng: -5.67, countryCode: 'GB', postalCode: 'BT20 3AA' } }) {
+  const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: width < 768 ? 2 : 1, isMobile: width < 768, hasTouch: width < 1200, reducedMotion: 'reduce', locale: 'en-GB', timezoneId: 'Europe/London', serviceWorkers: 'block' });
   await skipCookieConsent(context);
   const errors = [], posts = [], lookups = [];
   const answer = async (route) => {
@@ -116,6 +117,8 @@ async function start(browser, env, { width, scale = 1, url = '/', date = nextDat
   if (width >= 1200) { await setQuoteCount(page, 'passengers', 2); await setQuoteCount(page, 'suitcases', 1); }
   await page.locator('#date').fill(date, { force: true });
   await page.locator('#time').fill('12:00', { force: true });
+  // As a customer does on a short laptop screen: scroll only until the button can be pressed, not half the page past it.
+  if (width >= 1200) await page.getByRole('button', { name: /Get My Fixed Price/ }).last().evaluate((el) => window.scrollTo(0, Math.max(0, el.getBoundingClientRect().bottom + scrollY - innerHeight + 10)));
   await page.getByRole('button', { name: /Get My Fixed Price/ }).last().click();
   await page.locator('[data-quote-fare-status="ready"]').waitFor({ state: 'attached' });
   await page.waitForTimeout(900);
@@ -200,6 +203,41 @@ try {
       await page.waitForURL(/checkout\.sumup\.com/);
       assert.equal(checkouts.length, 1);
       assert.equal(`£${checkouts[0].amount.toFixed(checkouts[0].amount % 1 ? 2 : 0)}`, offerPrice, 'exactly the price shown');
+      await done();
+    });
+  }
+  // Seen without scrolling (#1435). 664px and 548px: what Safari leaves of an iPhone's screen, and of a small one. The emailed
+  // code is off, as it is on the site.
+  for (const [width, height] of [[320, 548], [360, 640], [390, 664], [430, 740], [820, 1100], [1024, 700], [1280, 650], [1440, 800]].filter(([w]) => !only || only.includes(w))) {
+    await check(`${width}×${height}: the offer is on the first screen, with the price, and above everything else`, async () => {
+      const env = await offerEnv({}, { promoSettings: { ...DEFAULT_PROMO_SETTINGS, enabled: false, blackoutDates: [], journeyBefore: null } });
+      const { page, done } = await start(browser, env, { width, height });
+      const seen = () => page.evaluate(() => {
+        const shown = (q) => [...document.querySelectorAll(q)].filter((el) => el.getClientRects().length);
+        const [offer] = shown('[data-saved-quote-offer]'), r = offer.getBoundingClientRect(), item = offer.closest('[role="listitem"]');
+        const uncovered = [...offer.querySelectorAll('strong, button, p')].every((el) => { const b = el.getBoundingClientRect(); return [b.top + 2, b.bottom - 2].every((y) => { const top = document.elementFromPoint(b.left + b.width / 2, y); return top && offer.contains(top); }); });
+        const button = offer.querySelector('button').getBoundingClientRect();
+        const go = shown('#quote-book-now-button')[0]?.getBoundingClientRect();
+        return {
+          count: shown('[data-saved-quote-offer]').length, uncovered, target: Math.round(button.height),
+          onScreen: r.top >= 0 && r.bottom <= innerHeight, continueOnScreen: Boolean(go) && go.top >= 0 && go.bottom <= innerHeight,
+          vehicle: item?.querySelector('[data-vehicle-category][aria-pressed="true"]')?.getAttribute('data-vehicle-category') ?? null,
+          aboveBenefits: shown('[data-vehicle-selected-benefits]').every((el) => r.bottom <= el.getBoundingClientRect().top + 1 || item !== el.closest('[role="listitem"]')),
+        };
+      });
+      const now = await seen();
+      assert.ok(now.target >= 44, `the button is ${now.target}px tall`);
+      delete now.target;
+      assert.deepEqual(now, { count: 1, uncovered: true, onScreen: true, continueOnScreen: true, vehicle: 'saloon', aboveBenefits: true });
+      assert.deepEqual(await page.evaluate(faultsIn, box), []);
+      await page.screenshot({ path: `${SHOTS}/${engine}-first-screen-${width}.png` });
+      // It goes with the vehicle that is chosen.
+      const saloon = await priceOf(page);
+      await page.locator('[data-vehicle-category="estate"]').click();
+      await page.waitForFunction((was) => document.querySelector('[data-quote-fare-status="ready"]')?.textContent.trim() !== was, saloon);
+      await page.locator(`${box}:visible`).waitFor();
+      const estate = await seen();
+      assert.deepEqual([estate.count, estate.vehicle], [1, 'estate']);
       await done();
     });
   }
