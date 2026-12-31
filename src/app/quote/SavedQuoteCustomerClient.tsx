@@ -6,6 +6,8 @@ import { fetchSavedQuoteByToken, type SavedQuotePublicSummary } from "@/lib/save
 import type { SelectedPlace } from "@/lib/selected-place";
 import { formatOfferPence } from "../../../shared/promotional-offer";
 import { SAVED_QUOTE_ADD_SCHEDULE_COPY, savedQuoteHasSchedule } from "../../../shared/saved-quote";
+/** Safari now and then drops the move to the booking page. Still here after this long: show the quote, with its Book now button, and try the move once more. */
+const STILL_HERE_MS = 5000;
 export default function SavedQuoteCustomerClient() {
   const [quote,setQuote] = useState<SavedQuotePublicSummary | null>(null);
   const [error,setError] = useState("");
@@ -17,6 +19,7 @@ export default function SavedQuoteCustomerClient() {
     const editing = hash.get("edit") === "1";
     if (location.search) history.replaceState(null,"",`${location.pathname}#t=${encodeURIComponent(token)}`);
     let cancelled = false;
+    let stillHere: ReturnType<typeof setTimeout> | undefined;
     fetchSavedQuoteByToken(token).then(result => {
       if (cancelled) return;
       if (result.ok) {
@@ -28,7 +31,13 @@ export default function SavedQuoteCustomerClient() {
             const target = new URL(held.bookingUrl, location.origin);
             const sameSite = target.origin === location.origin || /(^|\.)myairporttaxini\.co\.uk$/.test(target.hostname);
             if (sameSite) {
-              location.replace(`${location.origin}${target.pathname}${target.search}#change=${encodeURIComponent(token)}`);
+              const move = () => location.replace(`${location.origin}${target.pathname}${target.search}#change=${encodeURIComponent(token)}`);
+              move();
+              stillHere = setTimeout(() => {
+                if (cancelled) return;
+                setQuote(result.quote);
+                move();
+              }, STILL_HERE_MS);
               return;
             }
           } catch { /* fall through to the quote page */ }
@@ -37,7 +46,7 @@ export default function SavedQuoteCustomerClient() {
       }
       else setError(result.error === "expired" ? "Your saved quote has expired. Please get a new quote." : result.message || "This saved quote is unavailable. Please get a new quote.");
     }).catch(() => { if (!cancelled) setError("We couldn’t retrieve your quote. Please try again."); });
-    return () => { cancelled = true; };
+    return () => { cancelled = true; clearTimeout(stillHere); };
   }, []);
   if (error) return <div className="mx-auto max-w-lg px-4 pb-16 pt-36 text-center text-white md:pt-40"><p role="alert">{error}</p><Link className="btn-primary mt-4 inline-block" href="/#quote">Get a new quote</Link></div>;
   if (!quote) return <p role="status" className="px-4 pb-16 pt-36 text-center text-white md:pt-40">Retrieving your quote…</p>;
@@ -52,25 +61,26 @@ export default function SavedQuoteCustomerClient() {
     placeName: (pickup ? j.pickupPlaceName : j.dropoffPlaceName) || null,
     streetNumber: (pickup ? j.pickupStreetNumber : j.dropoffStreetNumber) || null,
   });
-  const summary = <div data-saved-quote-summary className="mx-auto flex max-w-[1400px] flex-col gap-3 rounded-2xl border border-emerald/40 bg-[#0b2a52] p-4 text-left text-white sm:flex-row sm:items-center sm:justify-between sm:gap-5 sm:p-5">
+  // Always navy: the phone design turns "white" into navy ink, which could not be read here.
+  const summary = <div data-saved-quote-summary style={{ ["--color-white" as string]: "#ffffff" }} className="mx-auto flex max-w-[1400px] flex-col gap-3 rounded-2xl border border-emerald/40 bg-[#0b2a52] p-4 text-left text-white sm:flex-row sm:items-center sm:justify-between sm:gap-5 sm:p-5">
     {quote.offer ? <>
       <div className="min-w-0">
         <p className="text-base font-bold">Your {quote.offer.percent}% offer · {formatOfferPence(quote.offer.totalPence)} (was {formatOfferPence(quote.offer.originalPence)})</p>
         <p className="mt-1 text-sm font-bold text-white">Offer valid until {quote.offer.untilLabel} (UK time)</p>
-        <p className="mt-1 text-sm text-white/85">Ref {quote.reference}. Not booked yet.</p>
-        <p className="mt-1 text-xs text-white/70">The offer is for this journey, date and time. If you edit your journey below, it is priced again without the offer.</p>
+        <p className="mt-1 text-sm text-white">Ref {quote.reference}. Not booked yet.</p>
+        <p className="mt-1 text-xs text-white">The offer is for this journey, date and time. If you edit your journey below, it is priced again without the offer.</p>
       </div>
       <a className="btn-primary block shrink-0 text-center sm:inline-block" href={quote.offer.bookingUrl} referrerPolicy="no-referrer">Book now at {formatOfferPence(quote.offer.totalPence)}</a>
     </> : quote.heldPrice ? <>
       <div className="min-w-0">
         <p className="text-base font-bold">Your saved quote · {quote.heldPrice.amountLabel}</p>
-        <p className="mt-1 text-sm text-white/85">Ref {quote.reference}. Price held until {quote.heldPrice.heldUntilLabel}. Not booked yet.</p>
-        <p className="mt-1 text-xs text-white/70">Want to change something? Edit your journey below; a changed journey is priced again.</p>
+        <p className="mt-1 text-sm text-white">Ref {quote.reference}. Price held until {quote.heldPrice.heldUntilLabel}. Not booked yet.</p>
+        <p className="mt-1 text-xs text-white">Want to change something? Edit your journey below; a changed journey is priced again.</p>
       </div>
       <a className="btn-primary block shrink-0 text-center sm:inline-block" href={quote.heldPrice.bookingUrl} referrerPolicy="no-referrer">Book at {quote.heldPrice.amountLabel}</a>
     </> : <div className="min-w-0">
       <p className="text-base font-bold">Your saved quote · original fare {quote.amountLabel}</p>
-      <p className="mt-1 text-sm text-white/85">Ref {quote.reference}. {savedQuoteHasSchedule(j)
+      <p className="mt-1 text-sm text-white">Ref {quote.reference}. {savedQuoteHasSchedule(j)
         ? `Retrieve until ${quote.expiresAtLabel}. Your fare is recalculated using current prices. Not booked yet.`
         : `Retrieve until ${quote.expiresAtLabel}. ${SAVED_QUOTE_ADD_SCHEDULE_COPY} Not booked yet.`}</p>
     </div>}

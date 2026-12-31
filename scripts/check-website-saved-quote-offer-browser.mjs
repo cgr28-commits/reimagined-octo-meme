@@ -431,6 +431,49 @@ try {
       assert.equal(await priceOf(page), full);
       await done();
     });
+    await check(`${width}px: the browser drops the move from the message's link to the booking page: the quote and its button are shown`, async () => {
+      const env = await offerEnv();
+      const { page, context, settled, done } = await start(browser, env, { width });
+      await page.locator('[data-sqo-open]:visible').click();
+      await page.locator('[data-saved-quote-offer-dialog] input').fill(casey.email);
+      await page.locator('[data-offer-send]').click();
+      await page.locator('[data-saved-quote-offer="claimed"]:visible').waitFor();
+      const saved = [...env.TRACKING_STORE.data.keys()].find((k) => k.startsWith('saved-quote:token:')).split(':').pop();
+      await settled();
+      // An answer of "no content" leaves the browser where it is, as a dropped move does.
+      let dropped = 0;
+      const drop = (route) => { if (!route.request().isNavigationRequest()) return route.fallback(); dropped += 1; return route.fulfill({ status: 204 }); };
+      await context.route('**/book-quote/**', drop);
+      await page.goto('about:blank');
+      await page.goto(`${base}/quote/#t=${saved}`);
+      const summary = page.locator('[data-saved-quote-summary]:visible');
+      await summary.waitFor({ timeout: 20000 });
+      await page.waitForTimeout(1000);
+      assert.equal(dropped, 2, 'one more try, and no more');
+      assert.match(await summary.innerText(), /Your 10% offer[\s\S]*Offer valid until[\s\S]*Book now at £/);
+      await shot(page, `dropped-${width}`, '[data-saved-quote-summary]');
+      assert.deepEqual(await page.evaluate(faultsIn, '[data-saved-quote-summary]'), []);
+      await page.waitForTimeout(7000);
+      assert.equal(dropped, 2, 'it never keeps trying');
+      await context.unroute('**/book-quote/**', drop);
+      await settled();
+      const href = await summary.locator('a').getAttribute('href');
+      await page.goto(`${base}${new URL(href).pathname}${new URL(href).search}`);
+      await page.locator('[data-offer-summary]').waitFor();
+      await settled();
+      // Dropped once only: the second try takes them to the booking page by itself.
+      let first = 0;
+      const once = (route) => { if (!route.request().isNavigationRequest() || first) return route.fallback(); first += 1; return route.fulfill({ status: 204 }); };
+      await context.route('**/book-quote/**', once);
+      await page.goto('about:blank');
+      await page.goto(`${base}/quote/#t=${saved}`);
+      // Not waitForURL: that gives up at the dropped move.
+      for (let i = 0; i < 100 && !/\/book-quote\/\?id=/.test(page.url()); i += 1) await page.waitForTimeout(200);
+      assert.match(page.url(), /\/book-quote\/\?id=/, 'the second try takes them there');
+      assert.equal(first, 1);
+      await settled();
+      await done();
+    });
     await check(`${width}px: the message's own link, then the end of the offer`, async () => {
       const env = await offerEnv();
       const { page, lookups, settled, cutOff, done } = await start(browser, env, { width });
