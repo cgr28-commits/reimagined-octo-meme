@@ -102,7 +102,13 @@ const PROTECTED: Array<[string, string]> = [
   // box under the selected vehicle. The card asks the quote service for it, keeps it with the fare it came with and
   // shows it only beside that exact total. Display only, off by default; no price, tracking, attribution, conversion,
   // payment, Save My Quote or golf change; scripts/check-website-fare-comparison.ts and its browser check assert it.
-  ["src/components/QuoteCard.tsx", "e4cea859a54934e6b3ac7c2b819af7524e440e0bcd0a61bed677e085b30488bb"],
+  // #1407, 30 Dec 2026 (draft; merging needs the owner's separate approval): the optional 10% saved-quote offer, off by
+  // default. The card asks the quote service for it, shows it only beside that exact ordinary price, opens its own
+  // email / WhatsApp picker, and once claimed shows the server's offer price on this screen and sends Continue to that
+  // quotation's own booking page. The card works out no price and its payment step is unchanged. No tracking,
+  // attribution, conversion or golf change; scripts/check-website-saved-quote-offer.ts and its browser check assert it.
+  // #1419 (owner, 30 Dec 2026): that offer's row in the price summary names its own percentage, not always "10%".
+  ["src/components/QuoteCard.tsx", "61336f39f5d385155d78f35a36a08c29b63c5682f1a09b120363fe3054f12741"],
   // Email migration stage 3 (owner order, 8 Dec 2026: branded paid confirmations): one routing hook
   // around the existing customer confirmation send, plus two imports. No tracking, pricing,
   // payment or Ads code changed; scripts/check-paid-confirmation.ts asserts the hook.
@@ -156,7 +162,9 @@ const PROTECTED: Array<[string, string]> = [
   // Owner request 30 Dec 2026 (Belfast city centre ↔ Belfast City Airport price; go-live needs Colin's approval): adds
   // the cityCentreFare setting, off by default, and its change-history rows. No other pricing value or rule changed;
   // scripts/check-city-centre-fare.ts asserts that every fare is identical while it is off.
-  ["shared/owner-pricing-config.ts", "65f5fbf6ceae24311c013f03b5c56ebf2ddd5f902183088d1059be20e9489695"],
+  // Owner request 31 Dec 2026 (the same for Belfast International, £57; go-live needs Colin's approval): adds the
+  // bfsCityCentreFare setting, off by default, and its change-history rows. Same check, same assertion.
+  ["shared/owner-pricing-config.ts", "9dfe4a26ef2ee82e7fcff09e9bbaac18f8ca4b63727fa580838ea896bedae9e5"],
   ["shared/postcode-pricing.ts", "80722a0448d1560d33fcf9187254d8e70f2a045119fe1bc5531fc48bdfae593e"],
   // Owner request 20 Dec 2026 (pricing investigation, go-live needs Colin's approval): a 0% special-date rule
   // (his "City Hall normal price" rule for 22 Dec) is no longer skipped, so it can lift the Christmas rate.

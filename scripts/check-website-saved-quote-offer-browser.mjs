@@ -1,0 +1,312 @@
+/**
+ * The optional 10% saved-quote offer on the real pages (issue #1407), in a browser.
+ *
+ *   GITHUB_PAGES=true npm run build && npx serve out -l 3000
+ *   node --import tsx scripts/check-website-saved-quote-offer-browser.mjs
+ *
+ * Quote screen → offer → email or WhatsApp → booking page → payment request. Every request the pages make to the
+ * Worker is answered by the Worker's own code with in-memory storage; email, WhatsApp, maps and cards are stand-ins.
+ * Fictional customers only.   PLAYWRIGHT_BROWSER=webkit: the Safari engine.   SHOTS=<folder>: keeps the pictures.
+ */
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { chromium, webkit } from 'playwright';
+import workerModule from '../workers/addresses/src/index';
+import { alex, casey } from './lib/fare-explanation-harness';
+import { checkouts, clock, emailAnswers, emails, installOfferStandIns, offerEnv, whatsApps, whatsAppOffer } from './lib/offer-harness';
+import { installLineReader } from './lib/line-reader.mjs';
+import { whenLive } from './lib/house-prompt.mjs';
+import { skipCookieConsent } from './playwright-cookie-consent.mjs';
+import { setQuoteCount } from './playwright-quote-count.mjs';
+import { standardFareTestDate } from './lib/standard-fare-date';
+
+const worker = workerModule.fetch ? workerModule : workerModule.default;
+installOfferStandIns();
+const say = console.log;
+console.log = (...args) => { if (!String(args[0]).startsWith('{')) say(...args); };
+console.warn = console.error = () => {};
+const base = (process.env.TEST_BASE_URL || 'http://127.0.0.1:3000').replace(/\/$/, '');
+const engine = process.env.PLAYWRIGHT_BROWSER || 'chromium';
+const SHOTS = process.env.SHOTS || 'test-results/website-saved-quote-offer';
+fs.mkdirSync(SHOTS, { recursive: true });
+const HOME = casey.address;
+let days = 14;
+const nextDate = () => { const d = standardFareTestDate(days, '12:00'); days = Math.round((Date.parse(d) - Date.now()) / 86400000) + 2; return d; };
+
+/** Faults in how a box is drawn: cut, small, hard to read, an amount split between lines, or the page scrolling sideways. */
+function faultsIn(selector) {
+  const faults = [];
+  const wide = document.documentElement.scrollWidth - document.documentElement.clientWidth;
+  if (wide > 0) faults.push(`the page scrolls sideways by ${wide}px`);
+  const box = [...document.querySelectorAll(selector)].find((el) => el.getClientRects().length);
+  if (!box) return [...faults, `${selector} is not on the page`];
+  const outer = box.getBoundingClientRect();
+  if (outer.left < -1 || outer.right > innerWidth + 1) faults.push('off the screen');
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 1;
+  const ink = canvas.getContext('2d', { willReadFrequently: true });
+  const paint = (values) => { ink.clearRect(0, 0, 1, 1); for (const v of values) { ink.fillStyle = v; ink.fillRect(0, 0, 1, 1); } return [...ink.getImageData(0, 0, 1, 1).data].slice(0, 3); };
+  const luminance = (rgb) => { const [r, g, b] = rgb.map((c) => (c / 255 <= 0.03928 ? c / 255 / 12.92 : ((c / 255 + 0.055) / 1.055) ** 2.4)); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+  for (const el of box.querySelectorAll('p, button, a, label')) {
+    if (!el.getClientRects().length || !el.textContent.trim()) continue;
+    const cs = getComputedStyle(el), r = el.getBoundingClientRect(), words = el.textContent.trim().slice(0, 50);
+    if (el.scrollWidth > el.clientWidth + 1 && cs.display !== 'inline' || r.right > outer.right + 1 || r.left < outer.left - 1) faults.push(`cut or outside: ${words}`);
+    if (parseFloat(cs.fontSize) < 11.9) faults.push(`small text (${cs.fontSize}): ${words}`);
+    const layers = [];
+    for (let up = el; up; up = up.parentElement) layers.unshift(getComputedStyle(up).backgroundColor);
+    const [a, b] = [luminance(paint(['#fff', ...layers, cs.webkitTextFillColor || cs.color])), luminance(paint(['#fff', ...layers]))].sort((x, y) => y - x);
+    if ((a + 0.05) / (b + 0.05) < 4.5 && !el.disabled) faults.push(`hard to read (${((a + 0.05) / (b + 0.05)).toFixed(1)}:1): ${words}`);
+    for (const word of window.__lines.words(el)) if (/£|\dam|\dpm/.test(word.text) && word.broken) faults.push(`split between lines: ${word.text}`);
+  }
+  return faults;
+}
+
+async function start(browser, env, { width, scale = 1, url = '/', date = nextDate(), from = HOME, to = 'BFS' }) {
+  const context = await browser.newContext({ viewport: { width, height: width < 768 ? 844 : width < 1200 ? 1180 : 900 }, deviceScaleFactor: width < 768 ? 2 : 1, isMobile: width < 768, hasTouch: width < 1200, reducedMotion: 'reduce', locale: 'en-GB', timezoneId: 'Europe/London', serviceWorkers: 'block' });
+  await skipCookieConsent(context);
+  const errors = [], posts = [], lookups = [];
+  const answer = async (route) => {
+    const request = route.request(), target = new URL(request.url());
+    if (target.origin === new URL(base).origin) return route.continue();
+    const headers = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': '*' };
+    const json = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', headers, body: JSON.stringify(body) });
+    if (request.method() === 'OPTIONS') return json({});
+    if (target.pathname.includes('/route/v1/driving')) return json({ code: 'Ok', routes: [{ distance: 52000, duration: 3000, geometry: { coordinates: [[-5.67, 54.66], [-6.216, 54.657]], type: 'LineString' } }] });
+    if (target.pathname.endsWith('/addresses')) {
+      const place = { placeId: 'test-home', address: from, formattedAddress: from, lat: 54.66, lng: -5.67, countryCode: 'GB', postalCode: 'BT20 3AA' };
+      return json(target.searchParams.has('id') ? place : { suggestions: [{ id: 'test-home', label: from, mainText: from, secondaryText: '' }] });
+    }
+    if (target.hostname === 'checkout.sumup.com') return route.fulfill({ status: 200, contentType: 'text/html', body: '<title>Card page</title><p>Stand-in card page</p>' });
+    if (/^\/(quote\/|saved-quotes|quick-quotes|payments$|pricing\/public|booking-settings|promo\/config)/.test(target.pathname)) {
+      const response = await worker.fetch(new Request(`https://internal.invalid${target.pathname}${target.search}`, {
+        method: request.method(), headers: { Origin: 'https://www.myairporttaxini.co.uk', 'Content-Type': 'application/json', 'CF-Connecting-IP': `192.0.2.${1 + (posts.length % 250)}` }, ...(request.method() === 'POST' ? { body: request.postData() } : {}),
+      }), env, { waitUntil: () => {}, passThroughOnException: () => {} });
+      if (request.method() === 'POST') posts.push({ path: target.pathname, body: JSON.parse(request.postData() || '{}'), status: response.status });
+      const body = await response.text();
+      if (target.pathname.endsWith('/by-token')) lookups.push(`${response.status} ${body.slice(0, 80)}`);
+      return route.fulfill({ status: response.status, contentType: 'application/json', headers, body });
+    }
+    return route.abort();
+  };
+  await context.route('**/*', answer);
+  const page = await context.newPage();
+  // Safari reports a link's early load that a page change cut short. Nothing was asked of it, so it is not a fault.
+  page.on('pageerror', (error) => { if (!(engine === 'webkit' && /\/index\.txt\?_rsc=\S* due to access control checks/.test(error.message))) errors.push(error.message); });
+  await page.addInitScript((size) => {
+    const style = document.createElement('style');
+    style.textContent = `nextjs-portal{display:none!important}${size === 1 ? '' : `html{font-size:${size * 100}%!important}`}`;
+    const add = () => document.head.appendChild(style);
+    if (document.head) add(); else document.addEventListener('DOMContentLoaded', add);
+  }, scale);
+  await page.addInitScript(installLineReader);
+  await page.goto(base + url);
+  await page.locator('#pickup').waitFor();
+  await page.evaluate(() => document.fonts.ready);
+  await whenLive(page);
+  await page.waitForTimeout(400);
+  if (!(await page.locator('#pickup').inputValue())) {
+    await page.locator('#pickup').fill('4 Sample Avenue');
+    const option = page.locator('[role="option"]:visible, #quote li button:visible').first();
+    await option.waitFor();
+    await option.click();
+  }
+  if (!(await page.locator('#dropoff').inputValue())) await page.locator(`[data-quick-pick="${to}"]:visible`).first().click();
+  if (width >= 1200) { await setQuoteCount(page, 'passengers', 2); await setQuoteCount(page, 'suitcases', 1); }
+  await page.locator('#date').fill(date, { force: true });
+  await page.locator('#time').fill('12:00', { force: true });
+  await page.getByRole('button', { name: /Get My Fixed Price/ }).last().click();
+  await page.locator('[data-quote-fare-status="ready"]').waitFor({ state: 'attached' });
+  await page.waitForTimeout(900);
+  return { page, context, posts, lookups, done: async () => { assert.deepEqual(errors, [], 'no page errors'); await context.close(); } };
+}
+const box = '[data-saved-quote-offer]';
+const shot = async (page, name, selector = box) => {
+  const el = page.locator(`${selector}:visible`).first();
+  if (await el.count()) await el.evaluate((node) => { const at = node.getBoundingClientRect(); window.scrollTo(0, at.top + scrollY - Math.max(90, (innerHeight - at.height) / 2)); });
+  await page.waitForTimeout(250);
+  await page.screenshot({ path: `${SHOTS}/${engine}-${name}.png` });
+};
+const priceOf = async (page) => (await page.locator('[data-quote-fare-status="ready"]').first().textContent()).trim();
+const amounts = (text) => (text.match(/£[\d,.]*\d/g) ?? []);
+const continueButton = (page) => page.getByRole('button', { name: /Continue to booking|BOOK THIS TRANSFER/i }).filter({ visible: true }).first();
+
+const browser = await { chromium, webkit }[engine].launch({ headless: true, executablePath: engine === 'chromium' ? process.env.PLAYWRIGHT_EXECUTABLE_PATH || undefined : undefined });
+const broken = [];
+async function check(name, run) {
+  emails.length = whatsApps.length = checkouts.length = emailAnswers.length = 0;
+  clock.shift += 3600000; // the Worker's hourly limits never decide a test
+  try { await run(); say(`PASS ${engine} ${name}`); } catch (error) { broken.push(name); say(`FAULT ${engine} ${name}\n${String(error.stack).slice(0, 1200)}`); }
+}
+const only = process.env.WIDTHS?.split(',').map(Number);
+const sizes = [[320, 1], [375, 1], [390, 1], [430, 1], [768, 1], [820, 1], [1024, 1], [1200, 1], [1440, 1], [320, 1.5], [390, 1.5], [820, 1.5], [1440, 1.5]].filter(([w]) => !only || only.includes(w));
+try {
+  for (const [width, scale] of sizes) {
+    const at = `${width}px${scale === 1 ? '' : ' at 150% text'}`, tag = `${width}${scale === 1 ? '' : '-large-text'}`;
+    const phoneNumber = width === 390 || width === 1440;
+    await check(`${at}: offered, claimed and carried to payment`, async () => {
+      const env = await offerEnv();
+      const { page, posts, done } = await start(browser, env, { width, scale });
+      const full = await priceOf(page);
+      assert.equal(await page.locator(`${box}:visible`).count(), 1, 'shown once');
+      assert.deepEqual(await page.evaluate(faultsIn, box), [], 'the offer');
+      await shot(page, `1-offer-${tag}`);
+      const [offerPrice, was] = amounts(await page.locator(`${box}:visible [data-sqo="prices"]`).textContent());
+      assert.equal(was, full, 'beside the price on screen');
+      assert.ok(await continueButton(page).count(), 'the ordinary button is still there');
+
+      await page.locator('[data-sqo-open]:visible').click();
+      const dialog = page.locator('[data-quote-action-dialog]');
+      await dialog.waitFor();
+      if (phoneNumber) { await page.locator('[data-offer-channel="whatsapp"]').click(); await dialog.locator('input').fill(alex.mobile); } else await dialog.locator('input').fill(alex.email);
+      assert.deepEqual(await page.evaluate(faultsIn, '[data-saved-quote-offer-dialog]'), [], 'the picker');
+      await page.screenshot({ path: `${SHOTS}/${engine}-2-picker-${tag}.png` });
+      await page.locator('[data-offer-send]').click();
+      await page.locator('[data-saved-quote-offer="claimed"]:visible').waitFor();
+      await page.waitForTimeout(300);
+      assert.deepEqual([emails.filter((e) => /10% off/.test(e.subject)).length, whatsApps.length], phoneNumber ? [0, 1] : [1, 0], 'one message, one channel');
+      assert.deepEqual(await page.evaluate(faultsIn, box), [], 'the claimed offer');
+      assert.match(await page.locator('[data-sqo="deadline"]:visible').textContent(), /^Offer valid until \w+day \d+ \w+( \d{4})?, \d+:\d\d[ap]m \(UK time\)$/);
+      assert.equal(await priceOf(page), offerPrice, 'the page now shows the offer price');
+      const elsewhere = await page.evaluate((old) => [...document.querySelectorAll('[data-quote-result-price], [data-vehicle-option][aria-pressed="true"], [data-mobile-total], [data-quote-sticky]')].filter((el) => el.getClientRects().length && el.textContent.includes(old)).map((el) => el.textContent.trim().slice(0, 80)), full);
+      assert.deepEqual(elsewhere, [], 'and nowhere still shows the old total as the price to pay');
+      const covered = await page.evaluate(() => {
+        const price = document.querySelector('[data-d2-sticky-price] strong');
+        if (!price?.getClientRects().length) return false;
+        const r = price.getBoundingClientRect(), top = document.elementFromPoint(r.right - 3, r.top + r.height / 2);
+        return !price.contains(top);
+      });
+      assert.equal(covered, false, 'the price in the bottom bar is not covered');
+      await shot(page, `3-claimed-${tag}`);
+
+      const quotesBefore = posts.length;
+      await continueButton(page).click();
+      await page.waitForURL(/\/book-quote\/\?id=/);
+      await page.locator('[data-offer-summary]').waitFor();
+      assert.equal(posts.slice(quotesBefore).filter((p) => p.path === '/payments').length, 0);
+      assert.ok((await page.locator('body').textContent()).includes(offerPrice));
+      assert.deepEqual(await page.evaluate(faultsIn, '[data-offer-summary]'), [], 'the booking page');
+      assert.ok(await page.locator('#book-quote-date').isDisabled() && await page.locator('#book-quote-time').isDisabled(), 'the date and time are fixed');
+      await shot(page, `4-booking-${tag}`, '[data-offer-summary]');
+      const [email, mobile] = [page.locator('input[autocomplete="email"]'), page.locator('input[autocomplete="tel"]')];
+      assert.equal(await (phoneNumber ? mobile : email).inputValue(), phoneNumber ? alex.mobile : alex.email, 'nothing to type twice');
+      await page.locator('input[autocomplete="name"]').first().fill(alex.name);
+      await email.fill(alex.email);
+      await mobile.fill(alex.mobile);
+      await page.locator('input[type="checkbox"]').last().check({ force: true }).catch(() => {});
+      for (const tick of await page.locator('input[type="checkbox"]:visible').all()) if (/terms/i.test(await tick.evaluate((el) => el.closest('label')?.textContent ?? el.parentElement?.textContent ?? ''))) await tick.check({ force: true });
+      await page.getByRole('button', { name: /Confirm Booking & Pay/ }).click();
+      await page.waitForURL(/checkout\.sumup\.com/);
+      assert.equal(checkouts.length, 1);
+      assert.equal(`£${checkouts[0].amount.toFixed(checkouts[0].amount % 1 ? 2 : 0)}`, offerPrice, 'exactly the price shown');
+      await done();
+    });
+  }
+  for (const width of [390, 820, 1440].filter((w) => !only || only.includes(w))) {
+    await check(`${width}px: the switch off, or Belfast to Dublin: nothing is added`, async () => {
+      for (const [settings, options] of [[{ website: 'off' }, {}], [{}, { from: 'Belfast City Hall, Donegall Square N, Belfast BT1 5GS', to: 'DUB' }]]) {
+        const { page, done } = await start(browser, await offerEnv(settings), { width, ...options });
+        assert.equal(await page.locator(box).count(), 0);
+        if (settings.website) await shot(page, `switch-off-${width}`, '[data-quote-fare-status="ready"]');
+        await done();
+      }
+    });
+    await check(`${width}px: before WhatsApp approves its message, email is the only choice`, async () => {
+      whatsAppOffer.status = 'pending';
+      try {
+        const { page, done } = await start(browser, await offerEnv(), { width });
+        await page.locator('[data-sqo-open]:visible').click();
+        const dialog = page.locator('[data-saved-quote-offer-dialog]');
+        assert.equal(await dialog.locator('[data-offer-channel]').count(), 0);
+        assert.equal(await dialog.locator('input').getAttribute('type'), 'email');
+        assert.doesNotMatch(await dialog.textContent(), /WhatsApp/);
+        await shot(page, `email-only-${width}`, '[data-saved-quote-offer-dialog]');
+        await dialog.locator('input').fill(casey.email);
+        await page.locator('[data-offer-send]').click();
+        await page.locator('[data-saved-quote-offer="claimed"]:visible').waitFor();
+        await done();
+      } finally { whatsAppOffer.status = 'approved'; }
+    });
+    await check(`${width}px: New Year's Day, beside its holiday notice`, async () => {
+      const { page, done } = await start(browser, await offerEnv(), { width, date: '2028-01-01' });
+      assert.equal(await page.locator(`${box}:visible`).count(), 1);
+      assert.deepEqual(await page.evaluate(faultsIn, box), []);
+      assert.equal(amounts(await page.locator(`${box}:visible [data-sqo="prices"]`).textContent())[1], await priceOf(page));
+      await shot(page, `new-years-day-${width}`);
+      await done();
+    });
+    await check(`${width}px: another vehicle has its own offer, and drops one already claimed`, async () => {
+      const { page, done } = await start(browser, await offerEnv(), { width });
+      const saloon = await priceOf(page);
+      const estate = async () => page.locator('[data-vehicle-option]:visible, [data-quote-vehicle]:visible, button:visible', { hasText: /^Estate|Estate/ }).first().click();
+      await page.locator('[data-sqo-open]:visible').click();
+      await page.locator('[data-saved-quote-offer-dialog] input').fill(casey.email);
+      await page.locator('[data-offer-send]').click();
+      await page.locator('[data-saved-quote-offer="claimed"]:visible').waitFor();
+      const claimed = await priceOf(page);
+      await estate();
+      await page.waitForFunction((was) => document.querySelector('[data-quote-fare-status="ready"]')?.textContent.trim() !== was, claimed);
+      await page.waitForTimeout(500);
+      assert.equal(await page.locator('[data-saved-quote-offer="claimed"]:visible').count(), 0);
+      assert.notEqual(await priceOf(page), saloon);
+      // Asking again for the same journey is refused in plain words, and the ordinary price still goes on.
+      await page.locator('[data-sqo-open]:visible').click();
+      await page.locator('[data-saved-quote-offer-dialog] input').fill(casey.email);
+      await page.locator('[data-offer-send]').click();
+      await page.locator('[data-saved-quote-offer-dialog] [role="alert"]').waitFor();
+      assert.match(await page.locator('[data-saved-quote-offer-dialog] [role="alert"]').textContent(), /already been sent for this journey/);
+      await shot(page, `refused-${width}`, '[data-saved-quote-offer-dialog]');
+      await page.getByRole('button', { name: 'Close' }).click();
+      await continueButton(page).click();
+      await page.waitForTimeout(600);
+      assert.doesNotMatch(page.url(), /book-quote/, 'the ordinary booking steps');
+      await done();
+    });
+    await check(`${width}px: a message that can't be sent says so, and the price is unchanged`, async () => {
+      const { page, done } = await start(browser, await offerEnv(), { width });
+      const full = await priceOf(page);
+      emailAnswers.push(422, 422, 422);
+      await page.locator('[data-sqo-open]:visible').click();
+      await page.locator('[data-saved-quote-offer-dialog] input').fill(casey.email);
+      await page.locator('[data-offer-send]').click();
+      await page.locator('[data-saved-quote-offer-dialog] [role="alert"]').waitFor();
+      assert.match(await page.locator('[data-saved-quote-offer-dialog] [role="alert"]').textContent(), /couldn't send that email/);
+      await page.getByRole('button', { name: 'Close' }).click();
+      assert.equal(await priceOf(page), full);
+      await done();
+    });
+    await check(`${width}px: the message's own link, then the end of the offer`, async () => {
+      const env = await offerEnv();
+      const { page, lookups, done } = await start(browser, env, { width });
+      await page.locator('[data-sqo-open]:visible').click();
+      await page.locator('[data-saved-quote-offer-dialog] input').fill(casey.email);
+      await page.locator('[data-offer-send]').click();
+      await page.locator('[data-saved-quote-offer="claimed"]:visible').waitFor();
+      const link = new URL(emails.find((e) => /10% off/.test(e.subject)).html.match(/href="([^"]*book-quote[^"]*)"/)[1].replace(/&amp;/g, '&'));
+      const saved = [...env.TRACKING_STORE.data.keys()].find((k) => k.startsWith('saved-quote:token:')).split(':').pop();
+      // Opened several times: this is the link in the customer's message, so once is not enough.
+      for (let visit = 1; visit <= 4; visit += 1) {
+        await page.goto('about:blank');
+        await page.goto(`${base}/quote/#t=${saved}`);
+        await page.waitForURL(/\/book-quote\/\?id=/).catch(async (error) => {
+          const shown = (await page.locator('main').innerText().catch(() => '')).trim().slice(0, 200);
+          throw new Error(`visit ${visit} stayed on ${new URL(page.url()).pathname}; lookups: ${JSON.stringify(lookups)}; the page says: ${shown}; ${error.message.split('\n')[0]}`);
+        });
+        assert.equal(new URL(page.url()).searchParams.get('id'), link.searchParams.get('id'), 'WhatsApp and email lead to the same quotation');
+      }
+      clock.shift += 31 * 60000;
+      await page.goto(`${base}${link.pathname}${link.search}`);
+      await page.locator('[data-offer-ended]').waitFor();
+      assert.deepEqual(await page.evaluate(faultsIn, '[data-offer-ended]'), []);
+      await shot(page, `ended-${width}`, '[data-offer-ended]');
+      const fullLink = await page.locator('[data-offer-ended] a').getAttribute('href');
+      await page.goto(`${base}${new URL(fullLink).pathname}${new URL(fullLink).search}`);
+      await page.getByRole('button', { name: /Confirm Booking & Pay/ }).waitFor();
+      assert.equal(await page.locator('[data-offer-summary]').count(), 0, 'the full price still books');
+      await done();
+    });
+  }
+} finally {
+  await browser.close();
+}
+assert.equal(broken.length, 0, `${broken.length} with a fault: ${broken.join('; ')}`);
+say(`Website saved-quote offer browser check passed (${engine}).`);

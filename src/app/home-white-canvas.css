@@ -34,7 +34,8 @@
  *
  * The photograph on phones and tablets is the smallest copy of the home page's picture
  * (THREE_AIRPORTS_HERO, src/lib/homepage-desktop-hero.ts). The
- * home page preloads it for phones (HOMEPAGE_FRAMED_PHOTO_PRELOAD, src/lib/homepage-hero-preload.ts);
+ * home page preloads it for phones (HOMEPAGE_FRAMED_PHOTO_PRELOAD, src/lib/homepage-hero-preload.ts), and so do the
+ * eleven airport and Belfast ⇄ Dublin pages that show the same frame (data-page-photo="airports", owner 31 Dec 2026);
  * keep the file, type and phone breakpoint below in step with it (scripts/check-homepage-load-speed.ts).
  * On desktop the photograph is still the page's own <picture>.
  *
@@ -49,7 +50,8 @@
 /* ---------- Phones (up to 767.98px): the photograph ---------- */
 @media (max-width: 767.98px) {
 @layer brand-override {
-  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) .homepage-hero-layout::before {
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) .homepage-hero-layout::before,
+  [data-mobile-d3] main[data-white-quote] > .homepage-hero[data-page-photo="airports"]:not(:has([data-quote-results], [data-checkout-aside])) .homepage-hero-layout::before {
     /* A 32:9 frame at every width (about 100px high on most iPhones), so the same slice of the picture shows
        everywhere: the three terminals from the Belfast International sign down to the forecourt. */
     /* As wide as its column (the shared rule below), its height from the ratio. No least height or width: a least
@@ -71,7 +73,8 @@
 /* ---------- Tablets (768px to 1199.98px): the photograph ---------- */
 @media (min-width: 768px) and (max-width: 1199.98px) {
 @layer brand-override {
-  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) .homepage-hero-layout::before {
+  [data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) .homepage-hero-layout::before,
+  [data-mobile-d3] main[data-white-quote] > .homepage-hero[data-page-photo="airports"]:not(:has([data-quote-results], [data-checkout-aside])) .homepage-hero-layout::before {
     /* The same 32:9 frame as on phones: about 175px high in the tablet column. */
     min-width: 0 !important;
     height: auto !important;

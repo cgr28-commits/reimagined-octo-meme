@@ -10,7 +10,7 @@ import { validFareMinute } from "../shared/special-date-fares";
  * - force Minibus via vehicleChoice / vehicleType using existing multipliers
  */
 
-import { normalizeCityCentreFare } from "../shared/city-centre-fare";
+import { isAnyCityCentreFareOn } from "../shared/city-centre-fare";
 import { normalizeDerryCorridor } from "../shared/corridor-fares";
 import { corsHeaders } from "../shared/google-places";
 import {
@@ -38,6 +38,7 @@ import { resolveJourneyAirportFees } from "../shared/airport-fixed-costs";
 import type { RoutePointSource } from "../shared/route-metrics-resolver";
 import { cityOfResolvedPoint, type CityEnd } from "../shared/belfast-dublin-ends";
 import { websiteFareComparison, type WebsiteQuoteFacts } from "./website-fare-comparison";
+import { websiteQuoteOffer } from "./promotional-offer";
 import { signQuoteReceipt, verifyQuoteReceipt, LEGACY_QUOTE_RECEIPT_FORMAT, QUOTE_RECEIPT_FORMAT } from "./quote-receipt";
 import { isProfitabilityProtectionActive } from "../../../src/lib/owner-profitability-settings";
 import {
@@ -303,6 +304,11 @@ export type QuoteCalculateInternals = {
    * found the end by looking up its address text itself. Never a position or an address. Changes no fare.
    */
   onResolvedCities?: (ends: { pickup: CityEnd | null; dropoff: CityEnd | null }) => void;
+  /**
+   * For the 10% offers' checks (#1398, #1407): where the server placed the two ends, and whether the owner's
+   * profit protection set this fare, which is then not one to reduce. Never stored or sent, and changes no fare.
+   */
+  onOfferFacts?: (facts: { ends: { pickup: { lat: number; lng: number } | null; dropoff: { lat: number; lng: number } | null }; profitProtected: boolean }) => void;
 };
 const quoteInternals = new WeakMap<object, QuoteCalculateInternals>();
 export function withQuoteInternals<T extends object>(env: T, internals: QuoteCalculateInternals): T {
@@ -404,7 +410,7 @@ export async function handleQuoteCalculateRequest(
     protectionActive ||
     isPositioningChargeActive(pricingForRoute.profitability) ||
     normalizeDerryCorridor(pricingForRoute.derryCorridor).enabled ||
-    normalizeCityCentreFare(pricingForRoute.cityCentreFare).enabled;
+    isAnyCityCentreFareOn(pricingForRoute);
   let routeMetricsSource: "worker" | "client" | "none" = "none";
   let routeMetrics = serverRouting ? null : clientMetrics;
   let serverPickup: { lat: number; lng: number } | null = null;
@@ -919,6 +925,7 @@ export async function handleQuoteCalculateRequest(
     };
   };
   if (result.ok && internals?.onResolvedCities) internals.onResolvedCities(resolvedCities());
+  if (result.ok) internals?.onOfferFacts?.({ ends: { pickup: serverPickup, dropoff: serverDropoff }, profitProtected: profitabilityApplied });
 
   if (result.ok && internals?.onTravelInFare) {
     const chargeable = appliedPositioningChargeGbp > 0 && !profitabilityApplied && !emptyRun?.applied && quoteInput;
@@ -1140,6 +1147,32 @@ export async function handleQuoteCalculateRequest(
       cities: resolvedCities(),
     });
     if (comparison) quoteBody.fareComparison = comparison;
+  }
+
+  // The 10% saved-quote offer (#1407): figures for the quote page to show, beside an ordinary one-way fare
+  // that the server routed and signed itself. Nothing is added while the owner's switch is off.
+  if (
+    body.includeSavedQuoteOffer === true && !ownerMode && !internals && !legacyQuote &&
+    typeof quoteBody.quoteReceipt === "string" && routeMetricsSource === "worker" && !emptyRun?.applied &&
+    !profitabilityApplied && (quoteBody.ownerAvailability as { blocked?: boolean } | undefined)?.blocked !== true
+  ) {
+    const offer = await websiteQuoteOffer(env as Parameters<typeof websiteQuoteOffer>[0], {
+      pricing: pricingForRoute,
+      quote: quoteBody as WebsiteQuoteFacts["quote"],
+      journey: {
+        pickupAddress, dropoffAddress, passengers, suitcases, returnJourney,
+        outboundDate: schedule.outboundDate, outboundTime: schedule.outboundTime,
+        returnDate: schedule.returnDate, returnTime: schedule.returnTime,
+      },
+      airports: {
+        airportCode, fromAirport: Boolean(fromAirport), isAirportToAirport: Boolean(isAirportToAirport),
+        pickupAirportCode: addressAirport.ok ? addressAirport.context.pickupAirportCode : null,
+        dropoffAirportCode: addressAirport.ok ? addressAirport.context.dropoffAirportCode : null,
+      },
+      ends: { pickup: serverPickup, dropoff: serverDropoff },
+      noticeHours: Number(quoteBody.minimumBookingNoticeHours ?? 24),
+    });
+    if (offer) quoteBody.savedQuoteOffer = offer;
   }
 
   if (env?.TRACKING_STORE && !internals?.comparison) {

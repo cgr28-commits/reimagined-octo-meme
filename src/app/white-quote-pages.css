@@ -13,7 +13,8 @@
  *
  * data-page-photo on the hero (HeroSlideshow.tsx) says where the photograph comes from: "own" is the page's
  * --design3-hero-image (or Derry's --derry-photo), "picture" is its <picture> (the same
- * airports picture on every device).
+ * airports picture on every device); "airports" is the home page's own framed picture (owner, 31 Dec 2026: the airport and
+ * Belfast ⇄ Dublin pages with starting prices), drawn by home-white-canvas.css.
  *
  * Same layer and !important as home-white-canvas.css; see the note there.
  * Guarded by scripts/check-white-quote-pages.ts and scripts/check-white-quote-pages-browser.mjs.
@@ -104,7 +105,7 @@
     content: none !important;
     display: none !important;
   }
-  [data-mobile-d3] main[data-white-quote]:not([data-home-white]) > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside]))[data-page-photo] .homepage-hero-layout::before {
+  [data-mobile-d3] main[data-white-quote]:not([data-home-white]) > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside]))[data-page-photo]:not(:where([data-page-photo="airports"])) .homepage-hero-layout::before {
     min-width: 0 !important;
     min-height: 0 !important;
     height: auto !important;
@@ -158,7 +159,7 @@
 /* ---------- Tablets only ---------- */
 @media (min-width: 768px) and (max-width: 1199.98px) {
 @layer brand-override {
-  [data-mobile-d3] main[data-white-quote]:not([data-home-white]) > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside]))[data-page-photo] .homepage-hero-layout::before {
+  [data-mobile-d3] main[data-white-quote]:not([data-home-white]) > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside]))[data-page-photo]:not(:where([data-page-photo="airports"])) .homepage-hero-layout::before {
     aspect-ratio: 3 / 1 !important;
     margin: 18px 0 !important;
     border-radius: 16px !important;
@@ -221,7 +222,7 @@
   html:not([data-mobile-d3]) main[data-white-quote]:not([data-home-white]) > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])):not([data-page-photo]) > .homepage-hero-media {
     display: none !important;
   }
-  html:not([data-mobile-d3]) main[data-white-quote]:not([data-home-white]) > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside]))[data-page-photo] > .homepage-hero-media {
+  html:not([data-mobile-d3]) main[data-white-quote]:not([data-home-white]) > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside]))[data-page-photo]:not(:where([data-page-photo="airports"])) > .homepage-hero-media {
     aspect-ratio: 3 / 1 !important;
   }
   html:not([data-mobile-d3]) main[data-white-quote]:not([data-home-white]) > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside]))[data-page-photo="own"] > .homepage-hero-media {

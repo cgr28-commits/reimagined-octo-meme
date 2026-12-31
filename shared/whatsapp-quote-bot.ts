@@ -89,6 +89,13 @@ export type WhatsAppConversation = {
   lastQuoteAmountLabel?: string;
   /** The one-time 5% "book now" offer was made for this journey (only after "too expensive"). */
   discountOffered?: boolean;
+  /**
+   * The 10% offer (#1398). checking: acknowledged, and the offer or a plain "no" is on its way. issued: sent,
+   * with the full-price quotation it came from. none: there is no discount for this journey.
+   */
+  priceOffer?:
+    | { state: "checking" | "none"; quoteId: string }
+    | { state: "issued"; quoteId: string; url: string; expiresAt: string; originalUrl: string; originalAmountLabel: string };
   /** Quick Quote the fare explanation already went with (#1390): it is sent once for a quotation, never repeated. */
   fareExplainedFor?: string;
   /** The last price was two one-way quotes (the return group needs a different vehicle). */

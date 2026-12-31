@@ -8,12 +8,12 @@
  * Only opacity and transform change, so the browser never lays the page out again.
  */
 .strip {
+  aspect-ratio: 32 / 9;
   /* Off unless the framed photograph is on the page: first quote step only, and a browser that reads :has(). */
   display: none;
   --change: 600ms;
   position: relative;
   z-index: 1;
-  aspect-ratio: 32 / 9;
   overflow: hidden;
   container-type: inline-size;
   pointer-events: none;
@@ -22,7 +22,7 @@
 /* Phones and tablets: straight after the photograph (order 3), pulled back over it by the photograph's own height
    (9/32 of the width) and bottom margin. The two cancel out, so the row adds nothing to the page. */
 @media (max-width: 767.98px) {
-  :global(html[data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside]))) .strip {
+  :global(html[data-mobile-d3] main[data-white-quote] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside]))) .strip {
     display: block;
     order: 3;
     margin: calc(-28.125% - 12px) 0 12px;
@@ -30,7 +30,7 @@
   }
 }
 @media (min-width: 768px) and (max-width: 1199.98px) {
-  :global(html[data-mobile-d3] main[data-home-white] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside]))) .strip {
+  :global(html[data-mobile-d3] main[data-white-quote] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside]))) .strip {
     display: block;
     order: 3;
     margin: calc(-28.125% - 18px) 0 18px;
@@ -39,7 +39,7 @@
 }
 /* Desktop: the same grid cell as the photograph. */
 @media (min-width: 1200px) {
-  :global(html:not([data-mobile-d3]) main[data-home-white] > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside]))) .strip {
+  :global(html:not([data-mobile-d3]) main[data-white-quote] > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside]))) .strip {
     display: block;
     grid-column: 1;
     grid-row: 2;
@@ -49,24 +49,29 @@
   }
 }
 
+.stage,
+.cards {
+  position: absolute;
+  inset: 0;
+}
 .cards {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  height: 100%;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
 }
 .card {
   position: relative;
   min-width: 0;
   overflow: hidden;
 }
-/* The navy ground fades in over the photograph and stays put while one price changes to the next. */
+/* The navy ground fades in over the photograph. --wait holds back the second and third cards. */
 .card::before {
   content: "";
   position: absolute;
   inset: 0;
   background: #071c38;
   opacity: 0;
-  transition: opacity var(--change) ease-in-out;
+  transition: opacity var(--change) ease-in-out var(--wait, 0ms);
 }
 .card:not([data-view="photo"])::before {
   opacity: 1;
@@ -79,7 +84,7 @@
   width: 1px;
   background: rgba(255, 255, 255, 0.22);
   opacity: 0;
-  transition: opacity var(--change) ease-in-out;
+  transition: opacity var(--change) ease-in-out var(--wait, 0ms);
 }
 .card:not([data-view="photo"]) + .card:not([data-view="photo"])::after {
   opacity: 1;
@@ -97,17 +102,74 @@
   color: #ffffff;
   -webkit-text-fill-color: currentColor;
   opacity: 0;
-  transform: translateY(-10px);
-  transition: opacity var(--change) ease-in-out, transform var(--change) ease-in-out;
+  transform: translateY(10px);
+  transition: opacity var(--change) ease-in-out var(--wait, 0ms), transform var(--change) ease-in-out var(--wait, 0ms);
 }
 .price[data-shown] {
   opacity: 1;
   transform: none;
 }
-/* Always rises: a price waiting its turn sits just below, and leaves upwards. */
-.card[data-view="photo"] .price:first-child,
-.card[data-view="to"] .price:not([data-shown]) {
-  transform: translateY(10px);
+
+/* A benefit: the whole frame. Waits out of sight on the right, slides in, and leaves to the left. Going back to
+   wait is not a movement, so it never crosses the frame on the way. */
+.benefit {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(10px, 3.4cqw, 22px);
+  padding: 0 clamp(30px, 7cqw, 46px);
+  background: #071c38;
+  color: #ffffff;
+  -webkit-text-fill-color: currentColor;
+  visibility: hidden;
+  transform: translateX(100%);
+}
+.benefit[data-slide="in"] {
+  visibility: visible;
+  transform: none;
+  transition: transform var(--change) cubic-bezier(0.33, 0, 0.2, 1);
+}
+.benefit[data-slide="out"] {
+  visibility: hidden;
+  transform: translateX(-100%);
+  transition: transform var(--change) cubic-bezier(0.33, 0, 0.2, 1), visibility 0s linear var(--change);
+}
+.icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: clamp(34px, 11cqw, 66px);
+  aspect-ratio: 1;
+  border-radius: 999px;
+  background: #2fbf4a;
+  color: #071c38;
+}
+.icon svg {
+  width: 56%;
+  height: 56%;
+}
+.words {
+  min-width: 0;
+  text-align: center;
+}
+.title {
+  display: block;
+  font-size: clamp(15px, 4.7cqw, 27px);
+  font-weight: 800;
+  line-height: 1.15;
+  letter-spacing: -0.015em;
+  text-wrap: balance;
+}
+.text {
+  display: block;
+  margin-top: clamp(3px, 1cqw, 7px);
+  font-size: clamp(12px, 3.35cqw, 17px);
+  font-weight: 500;
+  line-height: 1.25;
+  color: #bcd6ee;
+  text-wrap: balance;
 }
 
 .route {
@@ -146,6 +208,25 @@
   line-height: 1.15;
   color: #bcd6ee;
 }
+/* One card has the whole frame to itself, so its words are larger. */
+.strip[data-cards="1"] .price {
+  padding: 0 34px;
+}
+.strip[data-cards="1"] .route {
+  font-size: clamp(13px, 3.9cqw, 19px);
+}
+.strip[data-cards="1"] .from {
+  font-size: clamp(12.5px, 3.7cqw, 18px);
+}
+.strip[data-cards="1"] .amount {
+  font-size: clamp(27px, 9cqw, 54px);
+}
+.strip[data-cards="1"] .note {
+  font-size: clamp(11.5px, 3.2cqw, 15px);
+}
+.strip[data-cards="1"] .arrow + .place {
+  display: inline-block;
+}
 /* Small to look at, 44px to touch. */
 .toggle {
   position: absolute;
@@ -181,10 +262,10 @@
 }
 /* Phones: shorter airport names, and the pause button beside the price, where the card has room for it. */
 @container (max-width: 520px) {
-  .full {
+  .strip:not([data-cards="1"]) .full {
     display: none;
   }
-  .short {
+  .strip:not([data-cards="1"]) .short {
     display: inline;
   }
   .toggle {
@@ -193,14 +274,15 @@
   }
 }
 
+/* Movement kept down: stays on the photograph until Play is pressed, and then changes at once, with no slide. */
 @media (prefers-reduced-motion: reduce) {
   .card::before,
   .card + .card::after,
-  .price {
+  .price,
+  .benefit[data-slide] {
     transition: none;
   }
-  .price,
-  .card[data-view] .price {
+  .price {
     transform: none;
   }
 }

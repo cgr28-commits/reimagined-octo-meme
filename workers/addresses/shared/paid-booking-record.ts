@@ -354,6 +354,8 @@ export type PaidBookingRecord = {
   promoCodeDiscountRate?: number;
   promoCodeSavingGbp?: number;
   promoEligibleVehicleFareGbp?: number;
+  /** Booked at a 10% promotional offer price (#1407): what was taken off. */
+  promotionalOffer?: import("./promotional-offer").BookingPromotionalOffer;
   /**
    * Empty Run special price (Phase 0 safety fix): set on bookings paid at the discount, so the
    * owner can see which bookings used it, what the standard fare was, and which booking

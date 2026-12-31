@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import HeroSlideshow from "@/components/HeroSlideshow";
 import { fetchSavedQuoteByToken, type SavedQuotePublicSummary } from "@/lib/saved-quote-api";
 import type { SelectedPlace } from "@/lib/selected-place";
+import { formatOfferPence } from "../../../shared/promotional-offer";
 import { SAVED_QUOTE_ADD_SCHEDULE_COPY, savedQuoteHasSchedule } from "../../../shared/saved-quote";
 export default function SavedQuoteCustomerClient() {
   const [quote,setQuote] = useState<SavedQuotePublicSummary | null>(null);
@@ -20,7 +21,8 @@ export default function SavedQuoteCustomerClient() {
       if (cancelled) return;
       if (result.ok) {
         // A price still held: go straight to the payment page (owner, 13 Nov 2026), keeping a way back.
-        const held = result.quote.heldPrice;
+        // The 10% offer first, while it lasts (#1407): it is what their message shows.
+        const held = result.quote.offer ?? result.quote.heldPrice;
         if (held?.bookingUrl && !editing) {
           try {
             const target = new URL(held.bookingUrl, location.origin);
@@ -51,7 +53,15 @@ export default function SavedQuoteCustomerClient() {
     streetNumber: (pickup ? j.pickupStreetNumber : j.dropoffStreetNumber) || null,
   });
   const summary = <div data-saved-quote-summary className="mx-auto flex max-w-[1400px] flex-col gap-3 rounded-2xl border border-emerald/40 bg-[#0b2a52] p-4 text-left text-white sm:flex-row sm:items-center sm:justify-between sm:gap-5 sm:p-5">
-    {quote.heldPrice ? <>
+    {quote.offer ? <>
+      <div className="min-w-0">
+        <p className="text-base font-bold">Your {quote.offer.percent}% offer · {formatOfferPence(quote.offer.totalPence)} (was {formatOfferPence(quote.offer.originalPence)})</p>
+        <p className="mt-1 text-sm font-bold text-white">Offer valid until {quote.offer.untilLabel} (UK time)</p>
+        <p className="mt-1 text-sm text-white/85">Ref {quote.reference}. Not booked yet.</p>
+        <p className="mt-1 text-xs text-white/70">The offer is for this journey, date and time. If you edit your journey below, it is priced again without the offer.</p>
+      </div>
+      <a className="btn-primary block shrink-0 text-center sm:inline-block" href={quote.offer.bookingUrl} referrerPolicy="no-referrer">Book now at {formatOfferPence(quote.offer.totalPence)}</a>
+    </> : quote.heldPrice ? <>
       <div className="min-w-0">
         <p className="text-base font-bold">Your saved quote · {quote.heldPrice.amountLabel}</p>
         <p className="mt-1 text-sm text-white/85">Ref {quote.reference}. Price held until {quote.heldPrice.heldUntilLabel}. Not booked yet.</p>

@@ -87,8 +87,13 @@ export function fareExplanationAllowedOnWhatsApp(
   phone: string,
   ownerPhone: string | null | undefined,
 ): boolean {
-  if (settings.whatsapp === "on") return true;
-  if (settings.whatsapp !== "owner") return false;
+  return ownerSwitchCovers(settings.whatsapp, phone, ownerPhone);
+}
+
+/** An Off / Owner only / On switch, for one customer's number. */
+export function ownerSwitchCovers(mode: FareExplanationMode, phone: string, ownerPhone: string | null | undefined): boolean {
+  if (mode === "on") return true;
+  if (mode !== "owner") return false;
   const owner = canonicalPhone(ownerPhone);
   return /^[1-9]\d{9,14}$/.test(owner) && canonicalPhone(phone) === owner;
 }

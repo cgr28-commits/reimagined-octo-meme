@@ -77,8 +77,9 @@ if (!playwright) {
 // ---------------------------------------------------------------------------------------------------
 const ENTRY = `
   import { createRoot } from "react-dom/client";
+  import { OwnerBelfastDublinOffer } from "@/components/OwnerBelfastDublinOffer";
   import OwnerWhatsAppMessageCentre from "@/components/OwnerWhatsAppMessageCentre";
-  createRoot(document.getElementById("centre")).render(<OwnerWhatsAppMessageCentre ownerKey="test-owner-key" />);
+  createRoot(document.getElementById("centre")).render(<><OwnerWhatsAppMessageCentre ownerKey="test-owner-key" /><OwnerBelfastDublinOffer ownerKey="test-owner-key" /></>);
 `;
 
 async function publishedSite(): Promise<string> {
@@ -184,6 +185,8 @@ async function standIn(page: Page): Promise<StandIn> {
   const worker: StandIn = {
     saved: {
       "fare-explanation": { whatsapp: "off", email: "off", phone: "off", website: "off", whenAbove: "omit", dublin: "omit", irish: "off", updatedAt: null },
+      "price-offer": { whatsapp: "off", quickReminder: "off", updatedAt: null },
+      "belfast-dublin-offer": { website: "off", whatsapp: "off", percent: 10, updatedAt: null },
       "picture-cards": { mode: "off", kinds: {}, updatedAt: null },
       "save-details": { enabled: false, text: "Save our details for next time." },
     },
@@ -209,8 +212,9 @@ async function standIn(page: Page): Promise<StandIn> {
       settings: worker.saved[name],
       change: "Changed",
       ownerReady: true,
-      runnerReady: true,
+      runnerReady: true, serverReady: true,
       kinds: name === "picture-cards" ? [{ kind: "booking_confirmed", label: "Booking confirmed", urgent: false }, { kind: "driver_arrived", label: "Driver arrived", urgent: true }] : [],
+      whatsappReady: true,
       audit: [],
       history: [],
       totals: { sent: 0, failed: 0 },
@@ -329,6 +333,53 @@ async function main() {
       await says(fare, "Saved. Changed");
       assert.deepEqual([worker.saved["fare-explanation"].email, worker.posts("fare-explanation")], ["on", 2]);
       ok("turning on for customers takes a second tap; the first sends nothing");
+
+      // The 10% price offer (#1398): off when it loads, the same second tap, and readable at each width.
+      const offer = page.locator("[data-price-offer-panel]");
+      const offerMode = (name: string) => offer.locator(`[data-price-offer-mode="${name}"]`);
+      await until("10% price offer unlocks", () => unlocked(offer));
+      assert.ok((await chosen(offerMode("whatsapp-off"))) && (await chosen(offerMode("quickReminder-off"))));
+      await offerMode("whatsapp-on").tap();
+      await saveButton(offer).tap();
+      await until("the second-tap wording", async () => (await saveButton(offer).innerText()).trim() === "Tap again to turn on for customers");
+      assert.equal(worker.posts("price-offer"), 0);
+      await saveButton(offer).tap();
+      await says(offer, "Saved. Changed");
+      assert.deepEqual([worker.saved["price-offer"].whatsapp, worker.posts("price-offer")], ["on", 1]);
+      for (const width of [320, 390, 820]) {
+        await page.setViewportSize({ width, height: 844 });
+        const wide = await offer.evaluate((el) => [el, ...el.querySelectorAll("button, p, span")].filter((n) => n.scrollWidth > n.clientWidth + 1 && getComputedStyle(n).display !== "inline").length);
+        assert.equal(wide, 0, `10% price offer: clipped text at ${width}px`);
+        await offer.screenshot({ path: join(shots, `${ENGINE}-price-offer-${width}.png`) });
+      }
+      await page.setViewportSize({ width: 390, height: 844 });
+      ok("10% price offer: off by default, a second tap to turn on, nothing clipped at 320, 390 and 820 px");
+
+      // The Belfast and Dublin offer (#1419), which sits in Promo Codes: off, his percentage, a live example, a second tap.
+      const route = page.locator("[data-belfast-dublin-offer-panel]");
+      const routeMode = (name: string) => route.locator(`[data-belfast-dublin-offer-mode="${name}"]`);
+      const example = async () => (await route.locator("[data-belfast-dublin-offer-example]").innerText()).replace(/\s+/g, " ");
+      await until("Belfast and Dublin offer unlocks", () => unlocked(route));
+      assert.ok((await chosen(routeMode("website-off"))) && (await chosen(routeMode("whatsapp-off"))));
+      assert.match(await example(), /£250 10% off the £230 vehicle fare −£23 Offer price £227/);
+      await route.locator("[data-belfast-dublin-offer-percent]").selectOption("7");
+      assert.match(await example(), /£250 7% off the £230 vehicle fare −£16\.10 Offer price £233\.90/, "the example follows the percentage");
+      assert.equal(await route.locator("[data-belfast-dublin-offer-percent] option").count(), 10);
+      await routeMode("website-on").tap();
+      await saveButton(route).tap();
+      await until("the second-tap wording", async () => (await saveButton(route).innerText()).trim() === "Tap again to turn on for customers");
+      assert.equal(worker.posts("belfast-dublin-offer"), 0);
+      for (const width of [320, 390, 820, 1280]) {
+        await page.setViewportSize({ width, height: 844 });
+        const wide = await route.evaluate((el) => [el, ...el.querySelectorAll("button, p, span, dt, dd, li, select")].filter((n) => n.scrollWidth > n.clientWidth + 1 && getComputedStyle(n).display !== "inline").length);
+        assert.equal(wide, 0, `Belfast and Dublin offer: clipped text at ${width}px`);
+        await route.screenshot({ path: join(shots, `${ENGINE}-belfast-dublin-offer-${width}.png`) });
+      }
+      await page.setViewportSize({ width: 390, height: 844 });
+      await saveButton(route).tap();
+      await says(route, "Saved. Changed");
+      assert.deepEqual([worker.saved["belfast-dublin-offer"].website, worker.saved["belfast-dublin-offer"].whatsapp, worker.saved["belfast-dublin-offer"].percent, worker.posts("belfast-dublin-offer")], ["on", "off", 7, 1]);
+      ok("Belfast and Dublin offer: off by default, 1 to 10%, a live example, a second tap to turn on, nothing clipped at 320 to 1280 px");
 
       // The reply is lost after the server stored the change.
       worker.save = { stores: true, answer: "no reply" };

@@ -55,54 +55,62 @@ export type WebsiteQuoteFacts = {
   receiptExp: number;
 };
 
+/** The ordinary price of this quote as the quote page shows it. Also what the 10% offer is worked out from (#1407). */
+export function standardWebsitePayable(facts: Pick<WebsiteQuoteFacts, "pricing" | "quote" | "journey" | "airports">) {
+  const { quote, journey, airports, pricing } = facts;
+  // The standard amount payable for this quote, composed as the quote page and the payment step do.
+  // With no optional extras: a customer who adds one has a different total, and no comparison.
+  const access = quoteAirportAccessCharges({
+    ...airports,
+    returnJourney: journey.returnJourney,
+    outboundChoice: "free",
+    returnChoice: "free",
+    fees: pricing.meetGreet,
+    terminalAccessFees: pricing.terminalAccess,
+  });
+  const returnDiscountRate = ownerPricingEngineOptions(pricing).returnDiscountRate ?? RETURN_JOURNEY_DISCOUNT_RATE;
+  const keepsPence =
+    quote.preserveBfsMinimumPence === true ||
+    postcodeFareHasPence({
+      enabled: pricing.saloonFormula?.enabled === true ? false : pricing.postcodePricingEnabled,
+      rules: pricing.postcodeRules,
+      context: {
+        address: airports.fromAirport ? journey.dropoffAddress : journey.pickupAddress,
+        airportCode: airports.airportCode ?? "",
+        fromAirport: airports.fromAirport,
+      },
+      vehicle: quote.vehicleType,
+      estateSupplement: pricing.estate.upliftGbp,
+      returnJourney: journey.returnJourney,
+    });
+  const breakdown = composeWebsiteFareBreakdown({
+    journeyFareBeforeAirportAccessGbp: quote.journeyFareGbp ?? quote.amount,
+    dublinTollsGbp: quote.dublinTollsGbp ?? 0,
+    airportFixedCostsGbp: quote.airportFixedCostsGbp ?? 0,
+    nightWeekendSurchargeGbp: quote.nightWeekendSurchargeGbp ?? 0,
+    airportAccessChargeGbp: access.airportAccessChargeGbp,
+    outboundAirportAccessChargeGbp: access.outboundAirportAccessChargeGbp,
+    returnAirportAccessChargeGbp: access.returnAirportAccessChargeGbp,
+    returnJourney: journey.returnJourney,
+    returnDiscountRate,
+    preserveFixedFarePence: keepsPence,
+  });
+  return { access, returnDiscountRate, keepsPence, breakdown };
+}
+
 export async function websiteFareComparison(
   store: KVNamespace | undefined,
   facts: WebsiteQuoteFacts,
   now: Date = new Date(Date.now()),
 ): Promise<WebsiteFareComparison | null> {
   try {
-    const { quote, journey, airports, pricing } = facts;
+    const { quote, journey, airports } = facts;
     if (!isFestiveQuotation(journey) || isExecutiveVehicle(quote.vehicleType)) return null;
     const settings = await readFareExplanationSettings(store);
     if (settings.website !== "on") return null;
 
-    // The standard amount payable for this quote, composed as the quote page and the payment step do.
-    // With no optional extras: a customer who adds one has a different total, and no comparison.
-    const access = quoteAirportAccessCharges({
-      ...airports,
-      returnJourney: journey.returnJourney,
-      outboundChoice: "free",
-      returnChoice: "free",
-      fees: pricing.meetGreet,
-      terminalAccessFees: pricing.terminalAccess,
-    });
-    const returnDiscountRate = ownerPricingEngineOptions(pricing).returnDiscountRate ?? RETURN_JOURNEY_DISCOUNT_RATE;
-    const keepsPence =
-      quote.preserveBfsMinimumPence === true ||
-      postcodeFareHasPence({
-        enabled: pricing.saloonFormula?.enabled === true ? false : pricing.postcodePricingEnabled,
-        rules: pricing.postcodeRules,
-        context: {
-          address: airports.fromAirport ? journey.dropoffAddress : journey.pickupAddress,
-          airportCode: airports.airportCode ?? "",
-          fromAirport: airports.fromAirport,
-        },
-        vehicle: quote.vehicleType,
-        estateSupplement: pricing.estate.upliftGbp,
-        returnJourney: journey.returnJourney,
-      });
-    const totalGbp = composeWebsiteFareBreakdown({
-      journeyFareBeforeAirportAccessGbp: quote.journeyFareGbp ?? quote.amount,
-      dublinTollsGbp: quote.dublinTollsGbp ?? 0,
-      airportFixedCostsGbp: quote.airportFixedCostsGbp ?? 0,
-      nightWeekendSurchargeGbp: quote.nightWeekendSurchargeGbp ?? 0,
-      airportAccessChargeGbp: access.airportAccessChargeGbp,
-      outboundAirportAccessChargeGbp: access.outboundAirportAccessChargeGbp,
-      returnAirportAccessChargeGbp: access.returnAirportAccessChargeGbp,
-      returnJourney: journey.returnJourney,
-      returnDiscountRate,
-      preserveFixedFarePence: keepsPence,
-    }).finalAmountPayableGbp;
+    const { access, returnDiscountRate, keepsPence, breakdown } = standardWebsitePayable(facts);
+    const totalGbp = breakdown.finalAmountPayableGbp;
 
     const validUntil = new Date(facts.receiptExp * 1000).toISOString();
     const quotation: ExplainableQuotation = {
