@@ -18,6 +18,7 @@ import {
   matchServedAirportCode,
   servedAirportFromPlaceId,
 } from "./served-airports";
+import { addressStatesGreatBritain, isOnIslandOfIreland } from "./ireland-service-area";
 
 export type RoutePoint = { lat: number; lng: number };
 
@@ -54,6 +55,8 @@ export type ResolvePlaceIdCoordinatesFn = (
 export type RouteResolveFailureReason =
   | "missing_endpoint"
   | "place_unresolved"
+  /** An end is outside the island of Ireland (#1451): no automatic price and no online payment. */
+  | "outside_service_area"
   | "provider_unavailable"
   | "routing_unavailable";
 
@@ -244,11 +247,23 @@ export async function resolveTripRouteMetricsOutcome(options: {
   geocode: GeocodeAddressFn;
   resolvePlaceId?: ResolvePlaceIdCoordinatesFn;
   fetchRouteMetrics: FetchTripRouteMetricsFn;
+  /**
+   * Only for measuring a booking that is already confirmed, or a request the owner prices by hand. Everything
+   * that gives an automatic price or takes a payment leaves this out, so both ends must be on the island (#1451).
+   */
+  allowOutsideIreland?: boolean;
 }): Promise<RouteResolveOutcome> {
   const pickupLabel = options.pickupAddress.trim();
   const dropoffLabel = options.dropoffAddress.trim();
   if (!pickupLabel || !dropoffLabel) {
     return { ok: false, reason: "missing_endpoint" };
+  }
+  const outside = (endpoint: "pickup" | "dropoff") =>
+    ({ ok: false, reason: "outside_service_area", endpoint }) as const;
+  if (!options.allowOutsideIreland) {
+    // Stated in the address itself, whatever place id came with it. Checked first, so no lookup is paid for.
+    if (addressStatesGreatBritain(pickupLabel)) return outside("pickup");
+    if (addressStatesGreatBritain(dropoffLabel)) return outside("dropoff");
   }
 
   const [origin, destination] = await Promise.all([
@@ -272,6 +287,10 @@ export async function resolveTripRouteMetricsOutcome(options: {
     }),
   ]);
 
+  if (!options.allowOutsideIreland) {
+    if (origin.point && !isOnIslandOfIreland(origin.point.lat, origin.point.lng)) return outside("pickup");
+    if (destination.point && !isOnIslandOfIreland(destination.point.lat, destination.point.lng)) return outside("dropoff");
+  }
   if (!origin.point && origin.providerError) {
     return { ok: false, reason: "provider_unavailable", endpoint: "pickup" };
   }

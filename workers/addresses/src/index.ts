@@ -1,3 +1,4 @@
+import { isKnownOutsideIreland, OUTSIDE_SERVICE_AREA_MESSAGE, OUTSIDE_SERVICE_AREA_REASON } from "../shared/ireland-service-area";
 import { normalizeQuoteAcquisitionSource, quoteAcquisitionSourceLabel } from "../shared/quote-acquisition-source";
 import { handleOwnerPictureCards } from "./whatsapp-picture-card-settings";
 import { handleOwnerFareExplanation } from "./fare-explanation";
@@ -2903,6 +2904,15 @@ async function preparePaymentRequest(
     // Prefer locked journey from KV for fare; customer contact comes from booking.
     const j = record.journey;
 
+    // A link priced automatically before #1451 can't be paid if it is known to leave the island. No lookup is made.
+    // A price the owner set himself is his decision and stays payable.
+    if (record.pricingSource === "website-pricing-engine" && (
+      isKnownOutsideIreland({ address: j.pickupAddress, lat: j.diaryRoute?.pickupLat, lng: j.diaryRoute?.pickupLng }) ||
+      isKnownOutsideIreland({ address: j.dropoffAddress, lat: j.diaryRoute?.dropoffLat, lng: j.diaryRoute?.dropoffLng })
+    )) {
+      return json({ error: OUTSIDE_SERVICE_AREA_MESSAGE, code: OUTSIDE_SERVICE_AREA_REASON }, 409, origin);
+    }
+
     // Quick Quotes are owner-approved and stored in KV. Use the stored base fare for
     // both website-priced and manual quotes — do not re-run the website engine here
     // (route-less recalculation can return no_fare for valid long-distance links).
@@ -3304,6 +3314,10 @@ async function preparePaymentRequest(
         isAnyCityCentreFareOn(receiptPricing))
         ? await resolvePaymentRoute()
         : null;
+    // The receipt holds the price, not where the journey goes, so an end outside the island is refused here too (#1451).
+    if (receiptCoordinates && !receiptCoordinates.ok && receiptCoordinates.reason === "outside_service_area") {
+      return json(paymentErrorForRouteFailure(receiptCoordinates.reason, receiptCoordinates.endpoint), 409, origin);
+    }
     const routeOutcome = receiptClaims
       ? {
           ok: true as const,

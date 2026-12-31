@@ -18,6 +18,7 @@ import {
 import {
   resolveTripRouteMetricsForAddresses,
   resolveTripRouteMetricsOutcome,
+  type RouteResolveFailureReason,
   type RouteResolveOutcome,
   type RoutePointSource,
   type TripRouteMetricsLike,
@@ -168,6 +169,10 @@ export async function resolveWorkerTripRouteMetrics(options: {
    * caller passed in, or that of a place id the caller supplied: `source` says which.
    */
   onResolvedEnds?: (ends: ResolvedRouteEnds) => void;
+  /** Told why there is no route, so the caller can say so. */
+  onFailure?: (reason: RouteResolveFailureReason) => void;
+  /** See resolveTripRouteMetricsOutcome: never for an automatic price or a payment. */
+  allowOutsideIreland?: boolean;
 }): Promise<TripRouteMetricsLike | null> {
   const apiKey = options.googlePlacesApiKey?.trim() ?? "";
   const geocode = async (address: string) => {
@@ -193,6 +198,7 @@ export async function resolveWorkerTripRouteMetrics(options: {
     geocode,
     resolvePlaceId,
     fetchRouteMetrics: roadRouteMetrics,
+    allowOutsideIreland: options.allowOutsideIreland,
   });
 
   if (outcome.ok) {
@@ -206,6 +212,10 @@ export async function resolveWorkerTripRouteMetrics(options: {
     }
     return outcome.metrics;
   }
+
+  options.onFailure?.(outcome.reason);
+  // Outside the island is an answer, not a lookup that failed: never fall back to the unchecked path (#1451).
+  if (outcome.reason === "outside_service_area") return null;
 
   // Legacy callers that only pass addresses (no place IDs) keep the old path
   // when the outcome-aware resolve failed solely because coords were absent —
@@ -247,6 +257,8 @@ export async function resolveWorkerTripRouteMetricsForPayment(options: {
   dropoffPlaceId?: string | null;
   googlePlacesApiKey?: string;
   getAddressApiKey?: string;
+  /** See resolveTripRouteMetricsOutcome: only to measure a booking that is already confirmed. */
+  allowOutsideIreland?: boolean;
 }): Promise<RouteResolveOutcome> {
   const apiKey = options.googlePlacesApiKey?.trim() ?? "";
   const geocode = async (address: string) => {
@@ -270,5 +282,6 @@ export async function resolveWorkerTripRouteMetricsForPayment(options: {
       getAddressApiKey: options.getAddressApiKey,
     }),
     fetchRouteMetrics: roadRouteMetrics,
+    allowOutsideIreland: options.allowOutsideIreland,
   });
 }

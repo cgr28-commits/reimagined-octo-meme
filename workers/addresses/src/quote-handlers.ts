@@ -92,6 +92,8 @@ import {
   type ResolvedRouteEnds,
 } from "./resolve-route-metrics";
 import { parseClientRouteMetrics } from "./parse-route-metrics";
+import { isKnownOutsideIreland, OUTSIDE_SERVICE_AREA_MESSAGE, OUTSIDE_SERVICE_AREA_REASON } from "../shared/ireland-service-area";
+import { matchServedAirportCode, servedAirportFromPlaceId } from "../shared/served-airports";
 import { resolveAirportTransferIntent } from "../shared/airport-transfer-intent";
 import { resolvePaymentAirportContextFromAddresses } from "../shared/open-website-payment-fares";
 import { calculateAirportToAirportQuote, formatQuote } from "../../../src/lib/quote";
@@ -213,7 +215,12 @@ type CachedQuoteRoute = {
 /** Same addresses, another vehicle: reuse the worker route instead of calling OSRM again. */
 const QUOTE_ROUTE_REUSE_MS = 10 * 60 * 1000;
 const quoteRouteCache = new Map<string, CachedQuoteRoute>();
-const quoteRouteInflight = new Map<string, Promise<CachedQuoteRoute | null>>();
+type QuoteRouteLookup = { route: CachedQuoteRoute | null; outsideIreland: boolean };
+const NO_ROUTE: QuoteRouteLookup = { route: null, outsideIreland: false };
+const quoteRouteInflight = new Map<string, Promise<QuoteRouteLookup>>();
+/** Journeys already found to leave the island, so pricing each vehicle doesn't pay for the lookup again. */
+const quoteOutsideCache = new Map<string, number>();
+const QUOTE_OUTSIDE_CACHE_MAX = 500;
 
 function quoteRouteReuseKey(input: {
   pickupAddress: string;
@@ -240,7 +247,7 @@ type QuoteRouteInput = {
 };
 
 /** Looks up both addresses and the road route now. Doesn't read or fill the shared cache. */
-async function lookUpQuoteRoute(input: QuoteRouteInput): Promise<CachedQuoteRoute | null> {
+async function lookUpQuoteRoute(input: QuoteRouteInput): Promise<QuoteRouteLookup> {
   const outcome = await resolveWorkerTripRouteMetricsForPayment({
     pickupAddress: input.pickupAddress,
     dropoffAddress: input.dropoffAddress,
@@ -249,27 +256,37 @@ async function lookUpQuoteRoute(input: QuoteRouteInput): Promise<CachedQuoteRout
     googlePlacesApiKey: input.googlePlacesApiKey,
     getAddressApiKey: input.getAddressApiKey,
   });
-  if (!outcome.ok) return null;
-  return {
+  if (!outcome.ok) return outcome.reason === OUTSIDE_SERVICE_AREA_REASON ? { route: null, outsideIreland: true } : NO_ROUTE;
+  return { outsideIreland: false, route: {
     metrics: outcome.metrics,
     pickup: outcome.pickup ?? null,
     dropoff: outcome.dropoff ?? null,
     pickupSource: outcome.pickupSource ?? null,
     dropoffSource: outcome.dropoffSource ?? null,
     storedAt: Date.now(),
-  };
+  } };
 }
 
+/** Null when there is no route to price, which includes any journey with an end outside the island (#1451). */
 export async function resolveProtectedQuoteRoute(input: QuoteRouteInput): Promise<CachedQuoteRoute | null> {
+  return (await protectedQuoteRouteLookup(input)).route;
+}
+
+async function protectedQuoteRouteLookup(input: QuoteRouteInput): Promise<QuoteRouteLookup> {
   const key = quoteRouteReuseKey(input);
   const cached = quoteRouteCache.get(key);
-  if (cached && Date.now() - cached.storedAt < QUOTE_ROUTE_REUSE_MS) return cached;
+  if (cached && Date.now() - cached.storedAt < QUOTE_ROUTE_REUSE_MS) return { route: cached, outsideIreland: false };
+  const outsideAt = quoteOutsideCache.get(key);
+  if (outsideAt != null && Date.now() - outsideAt < QUOTE_ROUTE_REUSE_MS) return { route: null, outsideIreland: true };
   const existing = quoteRouteInflight.get(key);
   if (existing) return existing;
   const promise = (async () => {
     const resolved = await lookUpQuoteRoute(input);
-    if (!resolved) return null;
-    quoteRouteCache.set(key, resolved);
+    if (resolved.route) quoteRouteCache.set(key, resolved.route);
+    else if (resolved.outsideIreland) {
+      if (quoteOutsideCache.size >= QUOTE_OUTSIDE_CACHE_MAX) quoteOutsideCache.clear();
+      quoteOutsideCache.set(key, Date.now());
+    }
     return resolved;
   })().finally(() => {
     if (quoteRouteInflight.get(key) === promise) quoteRouteInflight.delete(key);
@@ -412,13 +429,31 @@ export async function handleQuoteCalculateRequest(
     normalizeDerryCorridor(pricingForRoute.derryCorridor).enabled ||
     isAnyCityCentreFareOn(pricingForRoute);
   let routeMetricsSource: "worker" | "client" | "none" = "none";
-  let routeMetrics = serverRouting ? null : clientMetrics;
+  // Both ends must be on the island of Ireland (#1451). Browser metrics are only priced when each end is a served
+  // airport or came with a position on the island. With no position, the server looks the address up itself.
+  const ends = [
+    { address: pickupAddress, placeId: pickupPlaceId, lat: pickupLat, lng: pickupLng },
+    { address: dropoffAddress, placeId: dropoffPlaceId, lat: dropoffLat, lng: dropoffLng },
+  ].map((end) => {
+    const airport = Boolean((end.placeId && servedAirportFromPlaceId(end.placeId)) || matchServedAirportCode(end.address));
+    const position = Number.isFinite(end.lat) && Number.isFinite(end.lng) && !(end.lat === 0 && end.lng === 0);
+    return {
+      position,
+      placed: airport || position,
+      // While the server routes, a browser position decides nothing: only what the address states does.
+      outside: isKnownOutsideIreland({ address: end.address, ...(position && !airport && !serverRouting ? { lat: end.lat, lng: end.lng } : {}) }),
+    };
+  });
+  let outsideIreland = ends.some((end) => end.outside);
+  let routeMetrics = serverRouting || !ends.every((end) => end.placed) ? null : clientMetrics;
   let serverPickup: { lat: number; lng: number } | null = null;
   let serverDropoff: { lat: number; lng: number } | null = null;
   /** The two ends the route was measured between and how each was found. Only read for onResolvedCities. */
   let resolvedEnds: ResolvedRouteEnds | null = null;
   let routeReused = false;
-  if (serverRouting) {
+  if (outsideIreland) {
+    routeMetrics = null;
+  } else if (serverRouting) {
     const routeKey = quoteRouteReuseKey({
       pickupAddress,
       dropoffAddress,
@@ -430,7 +465,7 @@ export async function handleQuoteCalculateRequest(
       !internals?.comparison &&
       (quoteRouteInflight.has(routeKey) ||
         (cachedBefore != null && Date.now() - cachedBefore.storedAt < QUOTE_ROUTE_REUSE_MS));
-    const resolved = await (internals?.comparison ? lookUpQuoteRoute : resolveProtectedQuoteRoute)({
+    const lookup = await (internals?.comparison ? lookUpQuoteRoute : protectedQuoteRouteLookup)({
       pickupAddress,
       dropoffAddress,
       pickupPlaceId,
@@ -438,6 +473,8 @@ export async function handleQuoteCalculateRequest(
       googlePlacesApiKey: env?.GOOGLE_PLACES_API_KEY,
       getAddressApiKey: env?.GETADDRESS_API_KEY,
     });
+    outsideIreland = lookup.outsideIreland;
+    const resolved = lookup.route;
     if (resolved) {
       routeMetrics = resolved.metrics;
       routeMetricsSource = "worker";
@@ -455,13 +492,15 @@ export async function handleQuoteCalculateRequest(
       dropoffAddress,
       pickupPlaceId,
       dropoffPlaceId,
-      pickupLat: Number.isFinite(pickupLat) ? pickupLat : null,
-      pickupLng: Number.isFinite(pickupLng) ? pickupLng : null,
-      dropoffLat: Number.isFinite(dropoffLat) ? dropoffLat : null,
-      dropoffLng: Number.isFinite(dropoffLng) ? dropoffLng : null,
+      // A missing position can arrive as null, which reads as 0: not a place.
+      pickupLat: ends[0]!.position ? pickupLat : null,
+      pickupLng: ends[0]!.position ? pickupLng : null,
+      dropoffLat: ends[1]!.position ? dropoffLat : null,
+      dropoffLng: ends[1]!.position ? dropoffLng : null,
       googlePlacesApiKey: env?.GOOGLE_PLACES_API_KEY,
       getAddressApiKey: env?.GETADDRESS_API_KEY,
       trustClientCoordinates: true,
+      onFailure: (reason) => { outsideIreland = reason === OUTSIDE_SERVICE_AREA_REASON; },
       ...(internals?.onResolvedCities ? { onResolvedEnds: (ends: ResolvedRouteEnds) => { resolvedEnds = ends; } } : {}),
     });
     if (routeMetrics) {
@@ -469,6 +508,10 @@ export async function handleQuoteCalculateRequest(
     }
   }
   const routeReadyAt = Date.now();
+
+  if (outsideIreland) {
+    return json({ ok: false, reason: OUTSIDE_SERVICE_AREA_REASON, message: OUTSIDE_SERVICE_AREA_MESSAGE }, 422, origin);
+  }
 
   if (!routeMetrics) {
     return json(

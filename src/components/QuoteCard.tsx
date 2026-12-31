@@ -2,6 +2,7 @@
 
 import ReturnDiscountBadge from "@/components/ReturnDiscountBadge";
 import { overnightTooSoonBody } from "../../shared/owner-quiet-hours";
+import { OUTSIDE_SERVICE_AREA_MESSAGE, OUTSIDE_SERVICE_AREA_REASON } from "../../shared/ireland-service-area";
 import PaymentMethodLogos from "@/components/PaymentMethodLogos";
 import { isOnSitePaymentUrl } from "@/lib/stripe-pay";
 import { emailTypoSuggestion } from "../../shared/email-typo";
@@ -1285,6 +1286,8 @@ function QuoteCard({
   const [serverFareParts, setServerFareParts] = useState<ServerFarePartyParts | null>(null);
   /** Worker quote finished without a fare — only then may the loaded client engine paint. */
   const [serverQuoteUnavailable, setServerQuoteUnavailable] = useState(false);
+  /** The journey (pickup→drop-off) the server said leaves the island of Ireland (#1451). Any other journey is unaffected. */
+  const [outsideAreaRoute, setOutsideAreaRoute] = useState<string | null>(null);
   const serverQuoteGenRef = useRef(0);
   /** Fare key already given one automatic silent retry (a dropped or raced request must not leave "Price unavailable"). */
   const quoteAutoRetryKeyRef = useRef<string | null>(null);
@@ -3154,7 +3157,10 @@ function QuoteCard({
           return false;
         }
       }
-      if (await retrySelectedFareOnce()) return true;
+      if (!result.ok && result.reason === OUTSIDE_SERVICE_AREA_REASON) {
+        // An answer, not a fault: trying again gives the same one.
+        setOutsideAreaRoute(`${pickup}→${dropoff}`);
+      } else if (await retrySelectedFareOnce()) return true;
       setServerFareParts(null);
       setVehicleFareUpdating(false);
       setServerQuoteUnavailable(true);
@@ -7810,7 +7816,11 @@ function QuoteCard({
     );
   }
 
+  const outsideServiceArea = outsideAreaRoute === `${pickupAddress.trim()}→${dropoffAddress.trim()}`;
+  const quoteUnavailableMessage = outsideServiceArea ? OUTSIDE_SERVICE_AREA_MESSAGE : AUTHORITATIVE_QUOTE_UNAVAILABLE_MESSAGE;
+
   function renderAuthoritativeQuoteRetry() {
+    if (outsideServiceArea) return null;
     return (
       <button
         type="button"
@@ -7864,7 +7874,7 @@ function QuoteCard({
             </p>
             {authoritativeQuoteFailed ? (
               <p className="mt-2 text-sm font-semibold leading-relaxed text-white" data-quote-fare-status="unavailable">
-                {AUTHORITATIVE_QUOTE_UNAVAILABLE_MESSAGE}
+                {quoteUnavailableMessage}
               </p>
             ) : (
             <p className="quote-price-figure mt-2">
@@ -7927,7 +7937,7 @@ function QuoteCard({
             </p>
             {authoritativeQuoteFailed ? (
               <p className="mt-2 text-sm font-semibold leading-relaxed text-white" data-quote-fare-status="unavailable">
-                {AUTHORITATIVE_QUOTE_UNAVAILABLE_MESSAGE}
+                {quoteUnavailableMessage}
               </p>
             ) : (
             <p className="quote-price-figure mt-2">
@@ -10258,7 +10268,7 @@ function QuoteCard({
         ? formatQuote(shownTotal)
         : null;
     const amountLabel = authoritativeQuoteFailed
-      ? AUTHORITATIVE_QUOTE_UNAVAILABLE_MESSAGE
+      ? quoteUnavailableMessage
       : liveLabel
         ? liveLabel
         : "Calculating…";
@@ -10339,6 +10349,7 @@ function QuoteCard({
         }}
         businessClassInclusions={renderBusinessClassInclusions()}
         priceUnavailable={authoritativeQuoteFailed}
+        priceUnavailableMessage={outsideServiceArea ? OUTSIDE_SERVICE_AREA_MESSAGE : undefined}
         onRetryPrice={retryAuthoritativeQuote}
         hasAirportCollection={isFromAirport || (returnJourney && Boolean(isAirportTrip || dropoffAirportCode))}
         layoutBusinessClassInclusions={layoutBusinessClassInclusions}
@@ -11310,7 +11321,7 @@ function QuoteCard({
                 {scheduleUpFront && !scheduleEntered
                   ? QUOTE_PRICE_WAIT_FOR_SCHEDULE
                   : authoritativeQuoteFailed
-                    ? AUTHORITATIVE_QUOTE_UNAVAILABLE_MESSAGE
+                    ? quoteUnavailableMessage
                     : canShowPrice && instantPriceExpected && !mayPaintNumericFare
                     ? "Calculating your transfer price…"
                     : canShowPrice && !liveQuote
