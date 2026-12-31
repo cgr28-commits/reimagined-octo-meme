@@ -130,6 +130,16 @@ try {
             cap.style.whiteSpace = before;
             return [Math.round(room * 10) / 10];
           });
+          // A bracketed name ("(Station Wagon)") is kept on one line, so it can be wider than its column. It must never
+          // sit on top of the price beside it. A sliver of shared line box is not a collision: 4px of height is.
+          const nameOverPrice = [...document.querySelectorAll('[data-vehicle-category]')].filter(visible).flatMap((card) => {
+            const bracket = card.querySelector('[data-vehicle-name-bracket]');
+            const amount = card.querySelector('[data-vehicle-desktop-price] [data-vehicle-price-amount]');
+            if (!visible(bracket) || !visible(amount)) return [];
+            const a = bracket.getBoundingClientRect(), b = amount.getBoundingClientRect();
+            const across = Math.min(a.right, b.right) - Math.max(a.left, b.left), down = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+            return across > 0.5 && down > 4 ? [`${card.querySelector('[data-vehicle-name]').textContent.trim()} over ${amount.textContent.trim()}`] : [];
+          });
           const others = [...document.querySelectorAll('[data-vehicle-category]:not([aria-pressed="true"]) [data-vehicle-price-label]')].filter(visible).map((e) => e.textContent.trim());
           const sticky = pick('[data-d2-sticky]');
           const noteBox = note?.getBoundingClientRect();
@@ -144,6 +154,7 @@ try {
             noteFont: visible(note) ? parseFloat(getComputedStyle(note).fontSize) : null,
             squeezed,
             spare,
+            nameOverPrice,
             shares: [...document.querySelectorAll('[data-event-fare-share]')].filter(visible).map((el) => el.textContent.trim()),
             stickyHeight: sticky ? Math.round(sticky.getBoundingClientRect().height) : null,
             stickyCoversNote: sticky && visible(note) ? false : null,
@@ -155,6 +166,7 @@ try {
         assert.equal(r.overflow, false, `${name2}: horizontal overflow`);
         // No new wrapping compared with the unchanged base build (some lines already wrap on main with real fonts).
         if (expectNote) assert.deepEqual(r.squeezed.filter((t) => !(baseline[name2]?.squeezed ?? []).includes(t)), [], `${name2}: a vehicle card's passenger line wraps that didn't before`);
+        if (expectNote) assert.deepEqual(r.nameOverPrice, [], `${name2}: a vehicle name runs into the price beside it`);
         if (expectNote) {
           assert.equal(r.note, 'Your own vehicle. Your party only.', `${name2}: note`);
           assert.equal(r.noteLines, 1, `${name2}: note on one line`);

@@ -307,7 +307,17 @@ export default function QuoteVehicleCategories({
                   <span data-vehicle-option-copy className="min-w-0">
                     <span data-vehicle-name className="block text-[0.95rem] font-bold leading-tight text-navy tracking-[-0.02em]">
                       {option.title.replace(/ \(.*$/, "")}{" "}
-                      <span className="whitespace-nowrap">{option.title.replace(/^.*? (?=\()/, "")}</span>
+                      {/* The bracketed part stays together, except beside a four-figure price, where it would run into it. */}
+                      <span
+                        data-vehicle-name-bracket
+                        className={
+                          fits && !requestQuoteVehicles.includes(option.vehicle) && (desktopPrices[option.vehicle] ?? "").replace(/\D/g, "").length > 3
+                            ? undefined
+                            : "whitespace-nowrap"
+                        }
+                      >
+                        {option.title.replace(/^.*? (?=\()/, "")}
+                      </span>
                     </span>
                     {fits && requestQuoteVehicles.includes(option.vehicle) ? (
                       <span className="mt-0.5 block text-[0.78rem] font-bold text-navy" data-vehicle-on-request>On request · Request quote</span>

@@ -88,3 +88,9 @@ for (const file of files) readFileSync(file, "utf8").split("\n").forEach((line, 
 });
 assert.deepEqual(old, [], "no 7-seater wording left");
 console.log("OK  no 7-seater wording left");
+
+// The bracketed part of a name stays on one line, except beside a four-figure price, where it would run into it.
+const card = readFileSync("src/components/QuoteVehicleCategories.tsx", "utf8");
+assert.match(card, /data-vehicle-name-bracket[\s\S]{0,260}desktopPrices\[option\.vehicle\] \?\? ""\)\.replace\(\/\\D\/g, ""\)\.length > 3[\s\S]{0,80}"whitespace-nowrap"/, "bracket may wrap beside a four-figure price");
+assert.match(readFileSync("src/components/QuoteCard.tsx", "utf8"), /quoteVehicle === SALOON_VEHICLE \? saloonLabel \+ claimedOfferSavingGbp\(\) : saloonLabel/, "starting prices compare with the ordinary Saloon fare, not a claimed offer price");
+console.log("OK  a bracketed name gives way to a four-figure price; a claimed 10% offer does not change which starting prices show");
