@@ -61,10 +61,20 @@ const showing = (page) => page.evaluate(() => {
   const views = [...new Set([...document.querySelectorAll('[data-price-card]')].map((c) => c.dataset.view))];
   return views.length === 1 ? views[0] : views.join('+');
 });
-/** Stops the page's own clock (Playwright's otherwise runs on), so only `next` moves it. */
-const stopClock = async (page) => page.clock.pauseAt(await page.evaluate(() => Date.now()) + 20);
+/**
+ * For the layout: a page whose own clock is stopped, so only `next` moves it, and whose changes are instant (reduced
+ * motion, then Play), so nothing waits for a slide. The slide itself is watched in real time further down.
+ */
+async function openStill(browser, size, path) {
+  const opened = await open(browser, size, { path, clock: true, reducedMotion: 'reduce' });
+  await opened.page.waitForSelector(STRIP, { state: 'attached', timeout: 10_000 });
+  await opened.page.clock.pauseAt(await opened.page.evaluate(() => Date.now()) + 3000);
+  await opened.page.evaluate(() => document.querySelector('[data-starting-prices] button').click());
+  assert.equal(await showing(opened.page), 'photo');
+  return opened;
+}
 /** Moves a page opened with `clock: true` on to the next thing to show, and lets the change finish. */
-async function next(page, settle = 750) {
+async function next(page) {
   const before = await showing(page);
   for (let i = 0; i < 24; i += 1) {
     await page.clock.runFor(300);
@@ -73,7 +83,7 @@ async function next(page, settle = 750) {
     if (now !== before) {
       // Past the slide's own beat, so that what lies under a benefit has changed too.
       if (now.startsWith('benefit:')) await page.clock.runFor(700);
-      await page.waitForTimeout(settle);
+      await page.waitForTimeout(40);
       return now;
     }
   }
@@ -121,6 +131,12 @@ function drawn(strip) {
   return { strip: box(el.getBoundingClientRect()), frame, button, words, over: over ? box(over.getBoundingClientRect()) : null, sideways: document.documentElement.scrollWidth > innerWidth + 0.5 };
 }
 
+/** A few pages side by side: each has its own window and clock. */
+async function sideBySide(jobs, at = 4) {
+  const left = [...jobs];
+  await Promise.all(Array.from({ length: at }, async () => { while (left.length) await left.shift()(); }));
+}
+
 /** Everything that must hold of a still view. */
 function fits(seen, at, size) {
   for (const side of ['left', 'top', 'right', 'bottom']) {
@@ -150,13 +166,13 @@ const AIRPORT_PAGES = [
 for (const [name, engine] of Object.entries(engines)) {
   const browser = await engine.launch();
   try {
+    const still = [];
     for (const [path, first] of [['/', 'to'], ...AIRPORT_PAGES]) {
       const home = path === '/';
       for (const size of home ? [[320, 640], [360, 740], [390, 844], [430, 932], [768, 1024], [820, 1180], [1199, 800], [1200, 800], [1440, 900]] : [[320, 640], [390, 844], [820, 1180], [1200, 800], [1440, 900]]) {
+        still.push(async () => {
         const at = `${name} ${path} ${size[0]}px`;
-        const { context, page, pictures } = await open(browser, size, { path, clock: true });
-        await page.waitForSelector(STRIP, { state: 'attached', timeout: 10_000 });
-        await stopClock(page);
+        const { context, page, pictures } = await openStill(browser, size, path);
         const picture = await page.evaluate(() => innerWidth < 1200
           ? getComputedStyle(document.querySelector('.homepage-hero-layout'), '::before').backgroundImage
           : document.querySelector('.homepage-hero-media img').currentSrc);
@@ -168,10 +184,7 @@ for (const [name, engine] of Object.entries(engines)) {
         const back = first === 'to' ? 'from' : 'to';
         const seen = [];
         for (const want of [first, 'benefit', back, 'benefit', 'photo']) {
-          // A slow page may already have gone from its photograph to the first price.
-          const early = !seen.length && (await showing(page)) === want;
-          if (early) await page.waitForTimeout(2100);
-          const now = early ? want : await next(page, home && want !== 'benefit' ? 2100 : 750);
+          const now = await next(page);
           assert.equal(now.split(':')[0], want, `${at}: ${want} comes next`);
           seen.push(now);
           if (want === 'photo') continue;
@@ -180,28 +193,29 @@ for (const [name, engine] of Object.entries(engines)) {
         }
         assert.notEqual(seen[1], seen[3], `${at}: two different benefits a round`);
         await context.close();
+        });
       }
     }
     // Every benefit in its list, on the smallest phone and up: whole, and flight and waiting only after a price from an airport.
     for (const path of ['/', '/airports/belfast-international/', '/transfers/belfast-to-dublin-city/']) for (const size of [[320, 640], [390, 844], [768, 1024], [1200, 800]]) {
+      still.push(async () => {
       const at = `${name} ${path} ${size[0]}px`;
-      const { context, page } = await open(browser, size, { path, clock: true });
-      await page.waitForSelector(STRIP, { state: 'attached', timeout: 10_000 });
-      await stopClock(page);
+      const { context, page } = await openStill(browser, size, path);
       const found = new Set();
-      let price = (await showing(page)) === 'photo' ? '' : await showing(page);
+      let price = '';
       for (let i = 0; i < 6 * 5; i += 1) {
-        const now = await next(page, 60);
+        const now = await next(page);
         if (!now.startsWith('benefit:')) { if (now !== 'photo') price = now; continue; }
         const id = now.slice(8);
         found.add(id);
         assert.ok(!['flight', 'waiting'].includes(id) || (price === 'from' && !path.includes('dublin-city')), `${at}: ${id} only for a collection from an airport`);
-        await page.waitForTimeout(650);
         fits(await page.evaluate(drawn, STRIP), `${at} ${now}`, size);
       }
       assert.deepEqual([...found].sort(), path.includes('dublin-city') ? ['cancel', 'door', 'driver', 'early', 'fixed', 'tracking'] : ['cancel', 'door', 'driver', 'early', 'fixed', 'flight', 'tracking', 'waiting'], `${at}: every benefit has its turn`);
       await context.close();
+      });
     }
+    await sideBySide(still);
     // Another town's page never shows prices measured from Belfast.
     {
       const { context, page } = await open(browser, [390, 844], { path: '/transfers/lisburn-to-dublin-airport/' });
