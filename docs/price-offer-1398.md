@@ -33,7 +33,7 @@ Without the table, `SAVED_QUOTE_OFFER_HASH_SECRET` (the offer's own key, shared 
 - **New Year's Eve and New Year's Day are included**, at the normal holiday price. The owner's other promo code exclusion dates
   stay excluded.
 - Greater Belfast and Dublin only by its own switch and percentage (docs/belfast-dublin-offer-1419.md). Never when an end can't be placed.
-- 10% of the vehicle fare only, part-pennies dropped. Never below the owner's minimum fares, or his own floor for offers.
+- 10% of the vehicle fare only, part-pennies dropped. Never below the owner's minimum fares (except on his own Belfast city centre prices, which stand in their place), or his own floor for offers.
 - 30 minutes at most, sooner when the quotation or online booking ends. Under five minutes left: no offer.
 - It must be booked with the WhatsApp number it was sent to, for the date and time quoted.
 - A question, a change, "no thanks", STOP, a team reply or a started payment stops it. "Ok thanks" and reactions do not.

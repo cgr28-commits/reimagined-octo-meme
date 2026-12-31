@@ -498,7 +498,7 @@ async function main() {
     }
   });
 
-  await check("the city centre prices, Belfast City (#1426) and Belfast International (#1432): off and on, day and night, unchanged by the offer and never taken under a minimum", async () => {
+  await check("the city centre prices, Belfast City (#1426) and Belfast International (#1432): off and on, day and night, unchanged by the offer, which is always given on them; with them off, never under a minimum", async () => {
     const centre = "10 Example Street, Belfast BT1 5GS", seen: string[] = [];
     const airports = {
       BHD: { name: "George Best Belfast City Airport (BHD), Belfast, UK", access: 4, price: 29, night: 38, minimums: [0, 37] },
@@ -522,10 +522,13 @@ async function main() {
         const o = with_.body.savedQuoteOffer as WebsiteQuoteOffer | undefined;
         assert.deepEqual([with_.body.amount, with_.body.journeyFareGbp, with_.body.nightWeekendSurchargeGbp], [without.body.amount, without.body.journeyFareGbp, without.body.nightWeekendSurchargeGbp], why);
         if (o) {
-          assert.ok(o.vehicleFarePence - o.savingPence >= Math.max(30, minimum) * 100, `${why}: never under the minimum`);
+          if (!priceOn) assert.ok(o.vehicleFarePence - o.savingPence >= Math.max(30, minimum) * 100, `${why}: never under the minimum`);
           assert.equal(o.savingPence, Math.floor(o.vehicleFarePence / 10), why);
           assert.equal(o.originalPence - o.vehicleFarePence, a.access * 100, `${why}: the airport charge is not reduced`);
         }
+        // Owner, 31 Dec 2026: the offer is allowed on his own city centre prices, whatever his minimum fares are.
+        if (priceOn) assert.ok(o, `${why}: offered on his city centre price`);
+        if (priceOn && time === "12:00") assert.equal(o!.totalPence, code === "BFS" ? 5180 : 2650, why);
         const saved = o ? await claim(on, t, { email: mail(alex) }) : await save(on, t, { email: mail(alex) });
         assert.equal(saved.status, 200, `${why} ${JSON.stringify(saved.body)} ${JSON.stringify(o)}`);
         const full = Math.round(saved.body.heldPrice.amount);
@@ -546,10 +549,69 @@ async function main() {
         if (!back) seen.push(`${why}: £${saved.body.heldPrice.amount}${o ? ` → ${pounds(o.totalPence)}` : ", no offer"}`);
       }
     }
-    assert.ok(seen.some((line) => line.startsWith("BHD on 05:00 minimum 0") && line.includes("→")), "offered where the minimum allows it");
-    assert.ok(seen.some((line) => line.startsWith("BFS on 12:00 minimum 45") && line.includes("→")));
-    assert.ok(seen.every((line) => !line.startsWith("BHD") || !line.includes("minimum 37") || line.includes("no offer")), seen.join("; "));
+    assert.ok(seen.some((line) => / off .*minimum (?:37|50).*no offer/.test(line)), "with the price off, his minimum still refuses it");
     realLog(`    ${seen.join("\n    ")}`);
+  });
+
+  await check("only his city centre prices are let under a minimum: found by position, for that airport, direction and vehicle, and only while switched on", () => {
+    const hall = { lat: 54.5964, lng: -5.9301 }, queens = { lat: 54.5844, lng: -5.9342 }, airport = { lat: 54.6575, lng: -6.2158 };
+    const base = defaultOwnerPricingSettings(), saloon = "Standard Saloon (1–4 passengers)", estate = "Estate Car (1–4 passengers)";
+    const pricing = { ...base, bfsMinimumSaloonFareGbp: 49, bhdMinimumSaloonFareGbp: 37, estate: { ...base.estate, upliftGbp: 9 }, bfsCityCentreFare: { enabled: true, saloonFareGbp: 57, nightExtraGbp: 0 }, cityCentreFare: { enabled: false, saloonFareGbp: 29, nightExtraGbp: 9 } };
+    const floor = (more: { vehicle?: string; code?: string; from?: boolean; pickup?: typeof hall | null; dropoff?: typeof hall | null } = {}) =>
+      offerFareFloorGbp(pricing, more.vehicle ?? saloon, [more.code ?? "BFS"], { airportCode: more.code ?? "BFS", fromAirport: more.from ?? false, ends: { pickup: more.pickup === undefined ? hall : more.pickup, dropoff: more.dropoff === undefined ? airport : more.dropoff } });
+    assert.deepEqual([floor(), floor({ vehicle: estate }), floor({ from: true, pickup: airport, dropoff: hall })], [0, 0, 0]);
+    assert.equal(floor({ pickup: queens }), 49, "outside the centre");
+    assert.equal(floor({ pickup: null }), 49, "not placed by the server");
+    assert.equal(floor({ from: true }), 49, "the centre at the wrong end");
+    assert.equal(floor({ code: "BHD" }), 37, "that airport's price is off");
+    assert.equal(offerFareFloorGbp(pricing, saloon, ["BFS"]), 49, "no positions given");
+  });
+
+  await check("his city centre prices, the edges: an Estate to the penny, his own floor for offers, a price switched off or moved before the claim, two airports, and a landmark with no door number", async () => {
+    const centre = "10 Example Street, Belfast BT1 5GS", estate = "Estate Car (1–4 passengers)";
+    const names = { BHD: "George Best Belfast City Airport (BHD), Belfast, UK", BFS: "Belfast International Airport (BFS), Crumlin, UK" };
+    const prices = async (e: OfferEnv, on = true) => {
+      const owner = await getOwnerPricingSettings(e.TRACKING_STORE);
+      await saveOwnerPricingSettings(e.TRACKING_STORE, {
+        ...owner, terminalAccess: { bfsGbp: 5, bhdGbp: 4, alwaysIncluded: true }, estate: { ...owner.estate, upliftGbp: 9 }, bfsMinimumSaloonFareGbp: 49, bhdMinimumSaloonFareGbp: 37,
+        bfsCityCentreFare: { enabled: on, saloonFareGbp: 57, nightExtraGbp: 0 }, cityCentreFare: { enabled: on, saloonFareGbp: 29, nightExtraGbp: 9 },
+      });
+      clock.shift += 60_000; // past the Worker's short memory of the prices
+      return e;
+    };
+    const to = (code: "BHD" | "BFS", back = false, more: Partial<Trip> = {}) => trip(back ? { from: names[code], to: centre, airport: code, fromAirport: true, ...more } : { from: centre, to: names[code], airport: code, ...more });
+
+    for (const [code, full, lower] of [["BFS", 6600, 5990], ["BHD", 3800, 3460]] as const) for (const back of [false, true]) {
+      const e = await prices(await offerEnv()), t = to(code, back, { vehicle: estate }), why = `Estate ${code} ${back ? "from" : "to"}`;
+      const got = await claim(e, t, { email: mail(alex) });
+      assert.equal(got.status, 200, `${why} ${JSON.stringify(got.body)}`);
+      assert.deepEqual([got.preview.originalPence, got.preview.totalPence], [full, lower], why);
+      checkouts.length = 0;
+      assert.equal((await pay(e, idOf(got.body.offer.bookingUrl), t, person(alex), {}, { vehicle: estate, airportCode: code, isFromAirport: back })).status, 200, why);
+      assert.equal(Math.round(checkouts[0]!.amount * 100), lower, why);
+    }
+
+    // The floor he sets for offers, in the dashboard, still decides which fares can have one: £57 is £52 of vehicle fare.
+    assert.ok(await offered(await prices(await offerEnv({ minimumVehicleFareGbp: 52 })), to("BFS")));
+    assert.equal(await offered(await prices(await offerEnv({ minimumVehicleFareGbp: 53 })), to("BFS")), undefined);
+
+    // Shown, then his price is switched off, or the pickup is somewhere else, before it is claimed: nothing is issued.
+    for (const change of ["switched off", "moved"] as const) {
+      const e = await prices(await offerEnv()), t = to("BFS"), shown = (await offered(e, t))!;
+      assert.equal(shown.totalPence, 5180);
+      if (change === "switched off") await prices(e, false);
+      const got = await save(e, change === "moved" ? { ...t, from: morgan.address } : t, { email: mail(alex) }, { claimOffer: true, offerTotalPence: shown.totalPence });
+      assert.ok(got.status >= 400, `${change} ${JSON.stringify(got.body)}`);
+      assert.equal(rows(e).length, 0, change);
+    }
+
+    // Between his two Belfast airports is not a city centre trip: his minimums still hold there.
+    const both = await prices(await offerEnv()), between = await offered(both, trip({ from: names.BFS, to: names.BHD, airport: "BFS", fromAirport: true }));
+    if (between) assert.ok(between.vehicleFarePence - between.savingPence >= 4900);
+
+    // The price is right, but one offer for an address needs an address: a landmark alone still has none.
+    const hall = (await quote(await prices(await offerEnv()), to("BFS", false, { from: "City Hall, Belfast BT1 5GS, UK" }))).body;
+    assert.deepEqual([hall.savedQuoteOffer, hall.amount], [undefined, 52], "£57 with the £5 airport charge");
   });
 
   await check("a browser can't write an offer onto a booking: the full-price link stays full price, with no offer noted", async () => {
