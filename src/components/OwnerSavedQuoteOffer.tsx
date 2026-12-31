@@ -6,7 +6,7 @@
 import { useEffect, useState } from "react";
 import { OWNER_PANEL_CHECKING, OWNER_PANEL_SAVE_UNKNOWN, type OwnerPanelSave } from "@/lib/owner-panel-fetch";
 import { fetchSavedQuoteOffer, sameSavedQuoteOfferChoices, savedQuoteOfferChoices, saveSavedQuoteOffer, type SavedQuoteOfferReport } from "@/lib/saved-quote-offer-api";
-import { formatOfferPence, PROMOTIONAL_OFFER_MAX_MINUTES, promotionalOfferAmounts, promotionalOfferDurationLabel, readPromotionalOfferChoices, type PromotionalOfferChoices } from "../../shared/promotional-offer";
+import { formatOfferPence, PROMOTIONAL_OFFER_DEFAULT_MINUTES, PROMOTIONAL_OFFER_MAX_MINUTES, promotionalOfferAmounts, promotionalOfferDurationLabel, readPromotionalOfferChoices, type PromotionalOfferChoices } from "../../shared/promotional-offer";
 
 /** Up to the most the rules allow. A length saved before this list existed is shown as well. */
 const LENGTHS = [30, 60, 120, 360, 720, PROMOTIONAL_OFFER_MAX_MINUTES];
@@ -16,7 +16,7 @@ const money = (gbp: number) => `£${gbp.toLocaleString("en-GB", { minimumFractio
 
 export default function OwnerSavedQuoteOffer({ ownerKey }: { ownerKey: string }) {
   const [report, setReport] = useState<SavedQuoteOfferReport | null>(null);
-  const [draft, setDraft] = useState<{ website: "off" | "on"; minutes: string; minimum: string }>({ website: "off", minutes: String(PROMOTIONAL_OFFER_MAX_MINUTES), minimum: "0" });
+  const [draft, setDraft] = useState<{ website: "off" | "on"; minutes: string; minimum: string }>({ website: "off", minutes: String(PROMOTIONAL_OFFER_DEFAULT_MINUTES), minimum: "0" });
   const [reading, setReading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [confirmOn, setConfirmOn] = useState(false);

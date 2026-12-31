@@ -149,6 +149,8 @@ async function offerEnv(settings: Partial<PriceOfferSettings> = { whatsapp: "on"
   for (const file of ["0005_promo_codes", "0010_promotional_offers"]) env.sqlite.exec(readFileSync(`workers/addresses/migrations/driver-db/${file}.sql`, "utf8"));
   env.DRIVER_DB = d1(env.sqlite);
   await savePromoSettings(env.DRIVER_DB, { ...DEFAULT_PROMO_SETTINGS, blackoutDates: CHRISTMASES, journeyBefore: null }, new Date());
+  // The owner has saved 24 hours. The website offer is off, and WhatsApp still follows its length.
+  await savePromotionalOfferSettings(env.DRIVER_DB, { website: "off", minutes: 24 * 60, minimumVehicleFareGbp: 0 }, new Date());
   Object.assign(env, { PROMO_HASH_SECRET: "test-only-pepper", SAVED_QUOTE_OFFER_HASH_SECRET: "test-only-offer-key-0123456789abcdef", QUOTE_RECEIPT_SECRET: "test-only-quote-receipt-secret", RESEND_API_KEY: "test-email", BOOKING_TO_EMAIL: "owner@example.invalid", BOOKING_FROM_EMAIL: "bookings@example.invalid", SHORT_NOTICE_DECISION_COORDINATOR: isolatedShortNoticeCoordinator() });
   if (Object.keys(settings).length) await env.TRACKING_STORE.put(PRICE_OFFER_SETTINGS_KEY, JSON.stringify(settings));
   env.objects = runners(() => env);
@@ -746,6 +748,15 @@ async function main() {
     const inTime = await pay(env, offered);
     assert.equal(inTime.status, 200, JSON.stringify(inTime.body));
     assert.equal(checkouts.get(String(inTime.body.checkoutId))!.amount, offered.quotedAmount);
+
+    // Nothing saved, or nothing that can be read: 30 minutes, never the longest by accident.
+    for (const json of [null, "not json", '{"website":"on"}']) {
+      const unset = await offerEnv();
+      unset.sqlite.exec("DELETE FROM promotional_offer_settings");
+      if (json) unset.sqlite.prepare("INSERT INTO promotional_offer_settings (id, json, updated_at) VALUES (1, ?, '2026-12-31')").run(json);
+      const { offered: short } = await sentOffer(unset);
+      assert.equal(Date.parse(short.expiresAt!) - Date.parse(short.createdAt), 30 * MINUTE, String(json));
+    }
 
     // At 24 hours the full-price quotation ends with it: refused, and the page offers a new quote instead of a dead link.
     const day = await offerEnv();

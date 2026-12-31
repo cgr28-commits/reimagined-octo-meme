@@ -835,7 +835,7 @@ async function main() {
     const e = await offerEnv(null);
     assert.equal((await call(e, "GET", "/owner/saved-quote-offer")).status, 401);
     const read = await call(e, "GET", "/owner/saved-quote-offer", undefined, { "X-Owner-Key": OWNER_KEY });
-    assert.deepEqual([read.body.settings.website, read.body.settings.minutes, read.body.settings.minimumVehicleFareGbp], ["off", 1440, 0]);
+    assert.deepEqual([read.body.settings.website, read.body.settings.minutes, read.body.settings.minimumVehicleFareGbp], ["off", 30, 0]);
     for (const settings of [{ ...ON, minutes: 1441 }, { ...ON, minutes: 4 }, { ...ON, minimumVehicleFareGbp: -1 }, { website: "on" }, null]) {
       assert.equal((await call(e, "POST", "/owner/saved-quote-offer", { settings }, { "X-Owner-Key": OWNER_KEY })).status, 400);
     }

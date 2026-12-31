@@ -198,6 +198,7 @@ import {
 import {
   buildCheckoutReference,
   createSumUpHostedCheckout,
+  earlierPaymentPage,
   getSumUpCheckout,
   isSumUpCheckoutPaid,
 } from "../shared/sumup-checkout";
@@ -684,7 +685,7 @@ import {
   letOfferGo,
   type OfferCheckout,
 } from "./promotional-offer";
-import { OFFER_ENDED_MESSAGE, OFFER_IN_USE_MESSAGE } from "../shared/promotional-offer";
+import { OFFER_CHECK_FAILED_MESSAGE, OFFER_ENDED_MESSAGE, OFFER_IN_USE_MESSAGE } from "../shared/promotional-offer";
 import {
   PROMO_NOT_WITH_RETURN_DISCOUNT_MESSAGE,
   normalizePromoCode,
@@ -3015,20 +3016,34 @@ async function preparePaymentRequest(
     );
     if (quickQuoteBlocked) return quickQuoteBlocked;
 
+    // A 10% offer lasts longer than a payment page. Only when the card provider is certain that its page closed unpaid does
+    // the offer go on a new one. Any doubt stops here: nothing is released, and no second page is made. Every step can be
+    // repeated: a try that fails part way leaves the closed page on the quotation, so the next one finds it again.
+    if (offerQuote && record.checkoutId && record.paymentUrl) {
+      try {
+        const page = await earlierPaymentPage(apiKey, record.checkoutId);
+        if (page === "paid") return json({ error: "This booking is already paid." }, 409, origin);
+        if (page === "unclear") return json({ error: OFFER_CHECK_FAILED_MESSAGE, code: "offer_check_failed" }, 503, origin);
+        if (page === "closed_unpaid") {
+          // The time first, and only what that very page held; then the offer, only if that very page still has it.
+          if (record.checkoutReference) await releaseExpiredCheckout(env as never, { reference: record.checkoutReference, checkoutId: record.checkoutId });
+          await freeOfferFromClosedPage(env, record, record.checkoutId);
+          closedOfferCheckoutId = record.checkoutId;
+        }
+      } catch (error) {
+        console.error("[promotional-offer] earlier payment page not checked", error instanceof Error ? error.message : "");
+        return json({ error: OFFER_CHECK_FAILED_MESSAGE, code: "offer_check_failed" }, 503, origin);
+      }
+    }
+
     // Reuse unpaid checkout when present and amount still matches.
-    if (record.checkoutId && record.paymentUrl) {
+    if (record.checkoutId && record.paymentUrl && !closedOfferCheckoutId) {
       try {
         const existingCheckout = await getSumUpCheckout(apiKey, record.checkoutId);
         if (isSumUpCheckoutPaid(existingCheckout)) {
           return json({ error: "This booking is already paid." }, 409, origin);
         }
-        // A 10% offer lasts longer than a payment page. Once its page has closed unpaid it can never be paid, so the
-        // offer goes on a new one, and the time the old page held is let go.
-        if (offerQuote && existingCheckout.status === "EXPIRED") {
-          await freeOfferFromClosedPage(env, record, record.checkoutId);
-          if (record.checkoutReference) await releaseCheckout(env as never, record.checkoutReference, "payment page closed unpaid: its 10% offer moves to a new page", undefined, { onlyIfHeld: true });
-          closedOfferCheckoutId = record.checkoutId;
-        } else return json(
+        return json(
           {
             ok: true,
             paymentUrl: record.paymentUrl,

@@ -19,6 +19,8 @@ export const PROMOTIONAL_OFFER_PERCENT = 10;
 /** Owner, 31 Dec 2026: an offer lasts 24 hours at most (30 minutes before that), or less when the quotation ends sooner. */
 export const PROMOTIONAL_OFFER_MAX_MINUTES = 24 * 60;
 export const PROMOTIONAL_OFFER_MIN_MINUTES = 5;
+/** Used until the owner saves a length, or when what he saved cannot be read: never the longest by accident. */
+export const PROMOTIONAL_OFFER_DEFAULT_MINUTES = 30;
 
 export type PromotionalOfferSettings = {
   /** The website offer. Off until the owner turns it on. */
@@ -31,7 +33,7 @@ export type PromotionalOfferSettings = {
 
 export const PROMOTIONAL_OFFER_OFF: PromotionalOfferSettings = {
   website: "off",
-  minutes: PROMOTIONAL_OFFER_MAX_MINUTES,
+  minutes: PROMOTIONAL_OFFER_DEFAULT_MINUTES,
   minimumVehicleFareGbp: 0,
   updatedAt: null,
 };

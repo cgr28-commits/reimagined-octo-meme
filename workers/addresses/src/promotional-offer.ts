@@ -420,7 +420,8 @@ export async function keepOfferForPayment(hold: OfferCheckout, toKey: string): P
  */
 export async function freeOfferFromClosedPage(env: OfferEnv, record: QuickQuoteRecord, closedCheckoutId: string): Promise<void> {
   const db = promoDb(env);
-  if (db && record.promotionalOffer) await releasePromotionalOffer(db, { id: record.promotionalOffer.claimId, key: closedCheckoutId });
+  if (!db) throw new Error("no database");
+  if (record.promotionalOffer) await releasePromotionalOffer(db, { id: record.promotionalOffer.claimId, key: closedCheckoutId });
 }
 export async function letOfferGo(hold: OfferCheckout | null): Promise<void> {
   if (hold) await releasePromotionalOffer(hold.db, hold).catch(() => undefined);
