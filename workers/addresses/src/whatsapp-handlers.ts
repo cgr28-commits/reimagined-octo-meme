@@ -99,8 +99,11 @@ import {
   WHATSAPP_QUOTED_BUTTONS,
   WHATSAPP_BOOKING_FORM_INTRO,
   WHATSAPP_BOOKING_NOT_NOW_REPLY,
-  WHATSAPP_BOOKING_QUESTION_BUTTONS,
+  WHATSAPP_BOOKING_STALE_REPLY,
+  WHATSAPP_JOURNEY_QUESTION,
   buildWhatsAppBookingQuestion,
+  buildWhatsAppBookingQuestionButtons,
+  newWhatsAppBookingQuestionTag,
   isWhatsAppNewQuoteRequest,
   parseWhatsAppBookingAnswer,
   whatsAppDraftToQuoteBody,
@@ -929,6 +932,7 @@ async function applySubmittedQuoteForm(store: KVNamespace, phone: string, token?
   conversation.stage = "confirming";
   delete conversation.awaiting;
   delete conversation.addressCheck;
+  delete conversation.bookingAsked;
   delete conversation.lastQuoteUrl;
   delete conversation.lastQuoteAmountLabel;
   delete conversation.splitQuote;
@@ -1090,32 +1094,43 @@ async function handleInboundMessage(
 
   // "Are you looking to make a booking?" (owner, 31 Dec 2026): a new quote starts with that
   // question, not "Where would you like to be picked up from?" and a list of guessed
-  // addresses. Yes sends the quote form, where the customer enters every detail.
-  if (whatsAppQuoteFormEnabled(env, phone) && !stored?.addressCheck) {
+  // addresses. Yes sends the quote form, where the customer enters every detail. A submitted
+  // form is never caught here: it goes straight on to be priced.
+  if (whatsAppQuoteFormEnabled(env, phone) && !fromQuoteForm) {
     const saveConversation = (c: WhatsAppConversation) =>
       store.put(conversationKey(phone), JSON.stringify(c), { expirationTtl: CONVERSATION_TTL_SECONDS });
-    const answer = parseWhatsAppBookingAnswer(message.text, Boolean(stored?.bookingAsked));
+    const answer = parseWhatsAppBookingAnswer(message.text, stored?.bookingAsked);
+    if (answer === "stale") {
+      // A tap on an older booking question: harmless, the chat and any quote stay as they are.
+      logEvent("whatsapp_booking_question_stale_tap", phone);
+      await reply(env, phone, WHATSAPP_BOOKING_STALE_REPLY);
+      return;
+    }
     if (answer) {
-      const conversation: WhatsAppConversation = stored ? { ...stored } : newWhatsAppConversation(new Date());
+      const conversation: WhatsAppConversation = { ...(stored ?? newWhatsAppConversation(new Date())) };
       delete conversation.bookingAsked;
       conversation.updatedAt = nowIso();
-      await saveConversation(conversation);
       logEvent("whatsapp_booking_question_answered", phone, { answer });
       if (answer === "no") {
+        await saveConversation(conversation);
         await reply(env, phone, WHATSAPP_BOOKING_NOT_NOW_REPLY);
         return;
       }
+      await saveConversation(conversation);
       if (await sendWhatsAppQuoteForm(env, store, phone, conversation, WHATSAPP_BOOKING_FORM_INTRO)) return;
-      // The form couldn't be sent: the chat asks for the journey as before.
-      stored = conversation;
-      message = { ...message, text: "menu quote" };
-    } else if (stored?.bookingAsked) {
+      // The form couldn't be sent: ask for the journey in the chat instead.
+      conversation.awaiting = "pickupAddress";
+      await saveConversation(conversation);
+      await reply(env, phone, WHATSAPP_JOURNEY_QUESTION);
+      return;
+    }
+    if (stored?.bookingAsked) {
       // They answered with something else (often the journey itself): carry on as normal.
       const { bookingAsked: _asked, ...rest } = stored;
       stored = rest;
     }
     const menuQuote = parseWhatsAppMenuChoice(message.text) === "quote";
-    if (!answer && (isWhatsAppNewQuoteRequest(message.text) || menuQuote)) {
+    if (isWhatsAppNewQuoteRequest(message.text) || menuQuote) {
       const fresh = newWhatsAppConversation(new Date());
       if (stored?.knownPlaces) fresh.knownPlaces = stored.knownPlaces;
       if (menuQuote) {
@@ -1123,10 +1138,11 @@ async function handleInboundMessage(
         await saveConversation(fresh);
         if (await sendWhatsAppQuoteForm(env, store, phone, fresh, WHATSAPP_BOOKING_FORM_INTRO)) return;
       } else {
-        fresh.bookingAsked = true;
+        const tag = newWhatsAppBookingQuestionTag();
+        fresh.bookingAsked = tag;
         await saveConversation(fresh);
         logEvent("whatsapp_booking_question_asked", phone);
-        await reply(env, phone, buildWhatsAppBookingQuestion(message.profileName), WHATSAPP_BOOKING_QUESTION_BUTTONS);
+        await reply(env, phone, buildWhatsAppBookingQuestion(message.profileName), buildWhatsAppBookingQuestionButtons(tag));
         return;
       }
     }

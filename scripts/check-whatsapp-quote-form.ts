@@ -228,6 +228,11 @@ async function main() {
     await fill("JOURNEY", { pickup: "Boucher", dropoff: "Mercantile" });
     await fill("ADDRESSES", { pickup_choice: "p1", dropoff_choice: "d1" });
     await fill("DETAILS", { date: "2027-05-21", time: "23:00", passengers: "4", suitcases: "0", trip: "one_way" });
+    // "New" asks "Are you looking to make a booking?" before the earlier form is submitted
+    // (owner, 31 Dec 2026): the submission is still priced, never answered with another form.
+    await processWhatsAppWebhook(text("wamid.f2b", "New"), chatEnv as never);
+    assert.match(JSON.stringify(sent.at(-1)), /Are you looking to make a booking/);
+    assert.ok(JSON.parse(kv.get("whatsapp:convo:447377515059")!).bookingAsked, "question waiting");
     const n = sent.length;
     await processWhatsAppWebhook(
       {
@@ -260,6 +265,11 @@ async function main() {
     assert.equal(convo.draft.dropoffPlaceId, "m1");
     assert.ok(!kv.get(quoteFormSessionKey(newToken)), "form used once");
     assert.ok(sent.length > n, "a reply was sent after the form");
+    assert.ok(
+      sent.slice(n).every((m) => (m as { interactive?: { type?: string } }).interactive?.type !== "flow"),
+      "a submitted form is priced, not answered with another form",
+    );
+    assert.equal(convo.bookingAsked, undefined, "the booking question is cleared by the submission");
     const after = sent.slice(n).map((m) => JSON.stringify(m)).join("\n");
     assert.doesNotMatch(after, /expired/);
     console.log("OK  submitted form goes on the quote and is priced in the chat");

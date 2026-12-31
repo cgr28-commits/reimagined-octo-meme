@@ -117,8 +117,11 @@ export type WhatsAppConversation = {
    * Missing means they are asked, as before.
    */
   scheduleUpFront?: boolean;
-  /** "Are you looking to make a booking?" was asked; a yes sends the quote form (owner, 31 Dec 2026). */
-  bookingAsked?: boolean;
+  /**
+   * "Are you looking to make a booking?" is waiting (owner, 31 Dec 2026): the tag of its
+   * buttons. Only a tap with this tag, or a typed yes/no, answers it; a yes sends the quote form.
+   */
+  bookingAsked?: string;
   updatedAt: string;
 };
 
@@ -269,10 +272,21 @@ const GREETING =
  * quote, instead of "Where would you like to be picked up from?" and a list of guessed addresses.
  * Yes sends the WhatsApp quote form, where they enter every detail and pick their addresses.
  */
-export const WHATSAPP_BOOKING_QUESTION_BUTTONS: WhatsAppBotButton[] = [
-  { id: "txt:booking yes", title: "✅ Yes" },
-  { id: "txt:booking no", title: "No, something else" },
-];
+/** A tag for one booking question's buttons: "b" + 4 letters/digits. */
+export function newWhatsAppBookingQuestionTag(random: () => number = Math.random): string {
+  const letters = "abcdefghijkmnpqrstuvwxyz23456789";
+  let out = "b";
+  for (let i = 0; i < 4; i++) out += letters[Math.floor(random() * letters.length)]!;
+  return out;
+}
+
+/** The Yes / No buttons for one booking question, tagged so a tap on an older one is told apart. */
+export function buildWhatsAppBookingQuestionButtons(tag: string): WhatsAppBotButton[] {
+  return [
+    { id: `txt:booking yes ~${tag}`, title: "✅ Yes" },
+    { id: `txt:booking no ~${tag}`, title: "No, something else" },
+  ];
+}
 
 export function buildWhatsAppBookingQuestion(name?: string): string {
   const first = greetingName(name);
@@ -286,15 +300,25 @@ export const WHATSAPP_BOOKING_FORM_INTRO =
 export const WHATSAPP_BOOKING_NOT_NOW_REPLY =
   "No problem. How can we help? Ask me anything, or send your booking reference (it starts with MAT-) if you've already booked.";
 
+/** A tap on a booking question that is no longer waiting: nothing changes. */
+export const WHATSAPP_BOOKING_STALE_REPLY =
+  "That question was from earlier, so nothing has changed. Just carry on here, or type *NEW* to start a new quote.";
+
+/** The chat's own journey question (the welcome menu's "Get a quote", or when the form can't be sent). */
+export const WHATSAPP_JOURNEY_QUESTION =
+  "Lovely 🙂 Where would you like picking up from, and where are you heading? " +
+  "A postcode or full address is perfect — you can send the date, time and number of passengers too if you have them.";
+
 /**
- * The answer to "Are you looking to make a booking?". The buttons ("booking yes" / "booking no")
- * always count; a typed yes or no counts only while the question is waiting (`asked`).
+ * The answer to "Are you looking to make a booking?". A button tap counts only when its tag is
+ * the waiting question's; any other tap is "stale" and changes nothing. A typed yes or no
+ * counts only while a question is waiting.
  */
-export function parseWhatsAppBookingAnswer(text: string, asked: boolean): "yes" | "no" | null {
+export function parseWhatsAppBookingAnswer(text: string, pendingTag?: string): "yes" | "no" | "stale" | null {
+  const tap = text.trim().toLowerCase().match(/^booking (yes|no)(?: ~([a-z0-9]{2,8}))?$/);
+  if (tap) return pendingTag && tap[2] === pendingTag ? (tap[1] as "yes" | "no") : "stale";
+  if (!pendingTag) return null;
   const k = keywordText(text);
-  if (k === "booking yes") return "yes";
-  if (k === "booking no") return "no";
-  if (!asked) return null;
   if (detectWhatsAppIntent(text) === "confirm" || /^(yes|yeah|yep|yes i am|i am|please|yes please)\b/.test(k)) return "yes";
   if (/^(no|nope|nah|no thanks|no thank you|not yet|not now|not really)$/.test(k)) return "no";
   return null;
@@ -1672,9 +1696,7 @@ function decideJourneyReply(
     fresh.awaiting = "pickupAddress";
     return {
       conversation: fresh,
-      reply:
-        "Lovely 🙂 Where would you like picking up from, and where are you heading? " +
-        "A postcode or full address is perfect — you can send the date, time and number of passengers too if you have them.",
+      reply: WHATSAPP_JOURNEY_QUESTION,
       action: "none",
     };
   }
