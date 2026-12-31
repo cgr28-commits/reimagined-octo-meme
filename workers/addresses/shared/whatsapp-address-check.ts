@@ -43,8 +43,8 @@ export function isWhatsAppPostcodeOnlyAddress(address: string): boolean {
 }
 
 /**
- * A typed pickup or destination that is only a postcode (and maybe a house number), and isn't
- * the airport end or already confirmed: the chat asks for the full address before pricing.
+ * A pickup or destination that is only a postcode (and maybe a house number), and isn't the
+ * airport end, even with a place id: the chat asks for the full address before pricing.
  */
 export function whatsAppPostcodeOnlyField(conversation: WhatsAppConversation): WhatsAppAddressField | null {
   const draft = conversation.draft;
@@ -52,7 +52,8 @@ export function whatsAppPostcodeOnlyField(conversation: WhatsAppConversation): W
     const value = draft[field]?.trim();
     if (!value) continue;
     if (draft.airportCode && (field === "pickupAddress") === Boolean(draft.fromAirport)) continue;
-    if (draft[placeIdField(field)]) continue;
+    // A place id doesn't make a postcode a full address: Google has places for postcodes too
+    // (from the quote form or an earlier pick), and they cover a whole street or more.
     if (isWhatsAppPostcodeOnlyAddress(value)) return field;
   }
   return null;
