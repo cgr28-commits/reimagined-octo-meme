@@ -1,12 +1,13 @@
 /**
- * The starting prices and benefits over the home page photograph, and on the airport and Belfast ⇄ Dublin pages
- * (HeroStartingPrices), as Chrome's and Safari's engines draw them.
+ * The starting prices and benefits over the framed photograph (HeroStartingPrices), on the home page and the eleven
+ * airport and Belfast ⇄ Dublin pages, as Chrome's and Safari's engines draw them.
  *
- * At phone, tablet and desktop widths: the cards lie exactly over the photograph and move nothing on the page; no
- * words are cut off, on top of each other or under the pause button; each card goes photograph, price out, price
- * home, benefit; no two cards change together; Pause holds and Play goes on; reduced motion stays on the photograph; a
- * missing price is left out; no answer, or prices gone when the visitor comes back, leaves the photograph alone; and
- * the cards go once quote results show.
+ * At phone, tablet and desktop widths: every page shows the home page's photograph and downloads one picture for it;
+ * the cards lie exactly over it and move nothing on the page; no words are cut off, broken across an amount or a name,
+ * on top of each other or under the pause button. One round is photograph, price, benefit, price back, benefit. Every
+ * benefit fills the whole frame, comes in from the right and leaves to the left, and a price or photograph only changes
+ * under it. Pause holds; reduced motion stays on the photograph and never slides; a missing price is left out; no
+ * answer, or prices gone when the visitor comes back, leaves the photograph alone; all gone once quote results show.
  *
  * Prices here are invented. Outside requests are refused.
  *   TEST_BASE_URL=http://127.0.0.1:3000 node --import tsx scripts/check-hero-starting-prices-browser.mjs
@@ -41,29 +42,50 @@ async function open(browser, size, { fares = FARES, reducedMotion = 'no-preferen
     body: JSON.stringify(answer.fares ? { ok: true, fares: answer.fares } : { ok: false }),
   }));
   const page = await context.newPage();
+  const pictures = new Set();
+  page.on('request', (q) => /images\/hero\//.test(q.url()) && pictures.add(q.url()));
   if (clock) await page.clock.install();
   await page.addInitScript(() => {
     window.__changes = [];
     new MutationObserver((list) => {
-      for (const x of list) window.__changes.push({ card: x.target.dataset.priceCard, view: x.target.dataset.view, at: performance.now() });
-    }).observe(document, { subtree: true, attributes: true, attributeFilter: ['data-view'] });
+      for (const x of list) window.__changes.push({ card: x.target.dataset.priceCard ?? 'benefit', view: x.target.dataset.view ?? x.target.dataset.slide, id: x.target.dataset.benefit, at: performance.now() });
+    }).observe(document, { subtree: true, attributes: true, attributeFilter: ['data-view', 'data-slide'] });
   });
   await page.goto(`${base}${path}`, { waitUntil: 'load' });
-  return { context, page, answer };
+  return { context, page, answer, pictures };
 }
-const all = (page, view) => page.waitForFunction((v) => {
-  const cards = [...document.querySelectorAll('[data-price-card]')];
-  return cards.length > 0 && cards.every((c) => c.dataset.view === v);
-}, view, { timeout: 25_000 });
+/** What shows now: "photo", "to", "from", or "benefit:<name>" when one is over the cards. */
+const showing = (page) => page.evaluate(() => {
+  const over = document.querySelector('[data-starting-prices] [data-slide="in"]');
+  if (over) return `benefit:${over.dataset.benefit}`;
+  const views = [...new Set([...document.querySelectorAll('[data-price-card]')].map((c) => c.dataset.view))];
+  return views.length === 1 ? views[0] : views.join('+');
+});
+/** Stops the page's own clock (Playwright's otherwise runs on), so only `next` moves it. */
+const stopClock = async (page) => page.clock.pauseAt(await page.evaluate(() => Date.now()) + 20);
+/** Moves a page opened with `clock: true` on to the next thing to show, and lets the change finish. */
+async function next(page, settle = 750) {
+  const before = await showing(page);
+  for (let i = 0; i < 24; i += 1) {
+    await page.clock.runFor(300);
+    await page.waitForTimeout(15);
+    const now = await showing(page);
+    if (now !== before) {
+      // Past the slide's own beat, so that what lies under a benefit has changed too.
+      if (now.startsWith('benefit:')) await page.clock.runFor(700);
+      await page.waitForTimeout(settle);
+      return now;
+    }
+  }
+  throw new Error(`nothing followed ${before}`);
+}
 
 /** Runs in the page: the cards against the photograph's own frame, and every word against its card. */
 function drawn(strip) {
   const el = document.querySelector(strip);
   const box = (r) => ({ left: r.left, top: r.top, right: r.right, bottom: r.bottom });
-  const plainFrame = el.dataset.frame === 'plain';
   const quote = () => document.querySelector('#quote > [data-quote-presentation="homepage"]').getBoundingClientRect().top;
   const frame = (() => {
-    if (plainFrame) return { ...box(el.getBoundingClientRect()), plain: 0, withCards: 0 };
     if (innerWidth >= 1200) return box(document.querySelector('.homepage-hero-media').getBoundingClientRect());
     // The phone and tablet photograph is a ::before, which has no box to ask for: put a real element in its place.
     const layout = document.querySelector('.homepage-hero-layout');
@@ -83,73 +105,101 @@ function drawn(strip) {
     return { ...found, plain, withCards: quote() };
   })();
   const button = box(el.querySelector('button').getBoundingClientRect());
-  const words = [...el.querySelectorAll('[data-price-card]')].map((card) => {
+  const over = el.querySelector('[data-slide="in"]');
+  const words = (over ? [over] : [...el.querySelectorAll('[data-price-card]')]).map((card) => {
     const own = box(card.getBoundingClientRect());
     const texts = [];
-    const walk = document.createTreeWalker(card.querySelector('[data-shown]'), NodeFilter.SHOW_TEXT);
+    const walk = document.createTreeWalker(over ?? card.querySelector('[data-shown]'), NodeFilter.SHOW_TEXT);
     while (walk.nextNode()) {
       if (!walk.currentNode.textContent.trim() || !walk.currentNode.parentElement.offsetParent) continue;
       const range = document.createRange();
       range.selectNodeContents(walk.currentNode);
-      for (const r of range.getClientRects()) if (r.width > 0) texts.push({ text: walk.currentNode.textContent, size: parseFloat(getComputedStyle(walk.currentNode.parentElement).fontSize), ...box(r) });
+      for (const r of range.getClientRects()) if (r.width > 0) texts.push({ text: walk.currentNode.textContent, lines: range.getClientRects().length, size: parseFloat(getComputedStyle(walk.currentNode.parentElement).fontSize), ...box(r) });
     }
     return { own, texts };
   });
-  return { strip: box(el.getBoundingClientRect()), frame, button, words, sideways: document.documentElement.scrollWidth > innerWidth + 0.5 };
+  return { strip: box(el.getBoundingClientRect()), frame, button, words, over: over ? box(over.getBoundingClientRect()) : null, sideways: document.documentElement.scrollWidth > innerWidth + 0.5 };
 }
+
+/** Everything that must hold of a still view. */
+function fits(seen, at, size) {
+  for (const side of ['left', 'top', 'right', 'bottom']) {
+    assert.ok(Math.abs(seen.strip[side] - seen.frame[side]) <= 1, `${at}: lies over the photograph (${side} ${seen.strip[side]} vs ${seen.frame[side]})`);
+    if (seen.over) assert.ok(Math.abs(seen.over[side] - seen.strip[side]) <= 0.5, `${at}: the benefit fills the whole frame (${side} ${seen.over[side]} vs ${seen.strip[side]})`);
+  }
+  assert.ok(Math.abs((seen.strip.right - seen.strip.left) / (seen.strip.bottom - seen.strip.top) - 32 / 9) < 0.05, `${at}: the home page's frame shape`);
+  if (size[0] < 1200) assert.ok(Math.abs(seen.frame.plain - seen.frame.withCards) <= 0.5, `${at}: the quote card does not move`);
+  assert.equal(seen.sideways, false, `${at}: no sideways scrolling`);
+  for (const { own, texts } of seen.words) {
+    assert.ok(texts.length >= (seen.over ? 2 : 4), `${at}: route, From, price and note; or a benefit and its line`);
+    for (const t of texts) {
+      assert.ok(t.left >= own.left && t.right <= own.right && t.top >= own.top + 1 && t.bottom <= own.bottom - 1, `${at}: "${t.text}" is inside its frame (${JSON.stringify(t)} in ${JSON.stringify(own)})`);
+      assert.ok(t.size >= 9.9, `${at}: "${t.text}" is ${t.size}px`);
+      if (!seen.over) assert.equal(t.lines, 1, `${at}: "${t.text}" is on one line`);
+      const b = seen.button;
+      assert.ok(t.right <= b.left || t.left >= b.right || t.bottom <= b.top || t.top >= b.bottom, `${at}: the pause button is clear of "${t.text}"`);
+    }
+  }
+}
+const AIRPORT_PAGES = [
+  ['/airports/belfast-international/', 'to'], ['/airports/belfast-city/', 'to'], ['/airports/dublin/', 'to'], ['/airports/city-of-derry/', 'to'],
+  ['/transfers/belfast-to-belfast-international/', 'to'], ['/transfers/belfast-to-belfast-city/', 'to'], ['/transfers/belfast-to-dublin-airport/', 'to'], ['/transfers/belfast-to-city-of-derry/', 'to'],
+  ['/transfers/dublin-airport-to-belfast/', 'from'], ['/transfers/dublin-to-belfast/', 'from'], ['/transfers/belfast-to-dublin-city/', 'to'],
+];
 
 for (const [name, engine] of Object.entries(engines)) {
   const browser = await engine.launch();
   try {
-    for (const size of [[320, 640], [360, 740], [390, 844], [430, 932], [768, 1024], [820, 1180], [1199, 800], [1200, 800], [1440, 900]]) {
-      const at = `${name} ${size[0]}px`;
-      const { context, page } = await open(browser, size);
-      for (const view of ['to', 'from', 'benefit-1']) {
-        await all(page, view);
-        await page.waitForTimeout(700);
-        const seen = await page.evaluate(drawn, STRIP);
-        for (const side of ['left', 'top', 'right', 'bottom']) assert.ok(Math.abs(seen.strip[side] - seen.frame[side]) <= 1, `${at}: the cards lie over the photograph (${side} ${seen.strip[side]} vs ${seen.frame[side]})`);
-        if (size[0] < 1200) assert.ok(Math.abs(seen.frame.plain - seen.frame.withCards) <= 0.5, `${at}: the quote card does not move`);
-        assert.equal(seen.sideways, false, `${at}: no sideways scrolling`);
-        for (const { own, texts } of seen.words) {
-          assert.ok(texts.length >= (view.startsWith('benefit') ? 1 : 4), `${at}: route, From, price and note, or a benefit`);
-          for (const t of texts) {
-            assert.ok(t.left >= own.left && t.right <= own.right && t.top >= own.top - 0.5 && t.bottom <= own.bottom + 0.5, `${at}: "${t.text}" is inside its card`);
-            assert.ok(t.size >= 9.9, `${at}: "${t.text}" is ${t.size}px`);
-            const b = seen.button;
-            assert.ok(t.right <= b.left || t.left >= b.right || t.bottom <= b.top || t.top >= b.bottom, `${at}: the pause button is clear of "${t.text}"`);
-          }
+    for (const [path, first] of [['/', 'to'], ...AIRPORT_PAGES]) {
+      const home = path === '/';
+      for (const size of home ? [[320, 640], [360, 740], [390, 844], [430, 932], [768, 1024], [820, 1180], [1199, 800], [1200, 800], [1440, 900]] : [[320, 640], [390, 844], [820, 1180], [1200, 800], [1440, 900]]) {
+        const at = `${name} ${path} ${size[0]}px`;
+        const { context, page, pictures } = await open(browser, size, { path, clock: true });
+        await page.waitForSelector(STRIP, { state: 'attached', timeout: 10_000 });
+        await stopClock(page);
+        const picture = await page.evaluate(() => innerWidth < 1200
+          ? getComputedStyle(document.querySelector('.homepage-hero-layout'), '::before').backgroundImage
+          : document.querySelector('.homepage-hero-media img').currentSrc);
+        assert.match(picture, /desktop-three-airports-dusk-/, `${at}: the home page's photograph`);
+        // Nothing but that one picture is fetched for the top of the page.
+        const below = await page.evaluate(() => [...document.querySelectorAll('main img')].filter((img) => !img.closest('.homepage-hero')).map((img) => img.currentSrc));
+        const heroes = [...pictures].filter((file) => !below.includes(file));
+        if (!home) assert.ok(heroes.every((file) => /desktop-three-airports-dusk-/.test(file)) && heroes.length === 1, `${at}: one photograph downloaded (${heroes.join(', ')})`);
+        const back = first === 'to' ? 'from' : 'to';
+        const seen = [];
+        for (const want of [first, 'benefit', back, 'benefit', 'photo']) {
+          // A slow page may already have gone from its photograph to the first price.
+          const early = !seen.length && (await showing(page)) === want;
+          if (early) await page.waitForTimeout(2100);
+          const now = early ? want : await next(page, home && want !== 'benefit' ? 2100 : 750);
+          assert.equal(now.split(':')[0], want, `${at}: ${want} comes next`);
+          seen.push(now);
+          if (want === 'photo') continue;
+          fits(await page.evaluate(drawn, STRIP), `${at} ${now}`, size);
+          if ([390, 820, 1440].includes(size[0])) await page.screenshot({ path: `${shots}/starting-prices-${name}-${size[0]}${path.replace(/\//g, '_')}${seen.length}.png` });
         }
-        await page.screenshot({ path: `${shots}/starting-prices-${name}-${size[0]}-${view}.png` });
+        assert.notEqual(seen[1], seen[3], `${at}: two different benefits a round`);
+        await context.close();
       }
-      await context.close();
     }
-
-    // The other pages: one journey each, over their own photograph or in a plain frame.
-    for (const [path, frame, first] of [
-      ['/airports/belfast-international/', 'photo', 'to'], ['/airports/belfast-city/', 'photo', 'to'], ['/airports/dublin/', 'photo', 'to'], ['/airports/city-of-derry/', 'photo', 'to'],
-      ['/transfers/belfast-to-dublin-airport/', 'photo', 'to'], ['/transfers/dublin-airport-to-belfast/', 'photo', 'from'],
-      ['/transfers/dublin-to-belfast/', 'photo', 'from'], ['/transfers/belfast-to-dublin-city/', 'plain', 'to'],
-      ['/transfers/belfast-to-belfast-international/', 'plain', 'to'], ['/transfers/belfast-to-belfast-city/', 'plain', 'to'], ['/transfers/belfast-to-city-of-derry/', 'plain', 'to'],
-    ]) for (const size of [[320, 640], [390, 844], [820, 1180], [1200, 800], [1440, 900]]) {
+    // Every benefit in its list, on the smallest phone and up: whole, and flight and waiting only after a price from an airport.
+    for (const path of ['/', '/airports/belfast-international/', '/transfers/belfast-to-dublin-city/']) for (const size of [[320, 640], [390, 844], [768, 1024], [1200, 800]]) {
       const at = `${name} ${path} ${size[0]}px`;
-      const { context, page } = await open(browser, size, { path });
-      assert.equal(await page.locator(STRIP).getAttribute('data-frame', { timeout: 8000 }), frame, at);
-      for (const view of [first, 'benefit-1']) {
-        await all(page, view);
-        await page.waitForTimeout(700);
-        const seen = await page.evaluate(drawn, STRIP);
-        for (const side of ['left', 'top', 'right', 'bottom']) assert.ok(Math.abs(seen.strip[side] - seen.frame[side]) <= 1, `${at}: over the photograph (${side} ${seen.strip[side]} vs ${seen.frame[side]})`);
-        assert.ok(seen.strip.right - seen.strip.left > 250 && seen.strip.bottom - seen.strip.top > 80, `${at}: the frame has its size`);
-        if (size[0] < 1200) assert.ok(Math.abs(seen.frame.plain - seen.frame.withCards) <= 0.5, `${at}: the quote card does not move`);
-        assert.equal(seen.sideways, false, `${at}: no sideways scrolling`);
-        for (const { own, texts } of seen.words) for (const t of texts) {
-          assert.ok(t.left >= own.left && t.right <= own.right && t.top >= own.top - 0.5 && t.bottom <= own.bottom + 0.5, `${at}: "${t.text}" is inside its card`);
-          const b = seen.button;
-          assert.ok(t.right <= b.left || t.left >= b.right || t.bottom <= b.top || t.top >= b.bottom, `${at}: the pause button is clear of "${t.text}"`);
-        }
-        if (size[0] === 390 || size[0] === 1440) await page.screenshot({ path: `${shots}/starting-prices-${name}-${size[0]}${path.replace(/\//g, '_')}${view}.png` });
+      const { context, page } = await open(browser, size, { path, clock: true });
+      await page.waitForSelector(STRIP, { state: 'attached', timeout: 10_000 });
+      await stopClock(page);
+      const found = new Set();
+      let price = (await showing(page)) === 'photo' ? '' : await showing(page);
+      for (let i = 0; i < 6 * 5; i += 1) {
+        const now = await next(page, 60);
+        if (!now.startsWith('benefit:')) { if (now !== 'photo') price = now; continue; }
+        const id = now.slice(8);
+        found.add(id);
+        assert.ok(!['flight', 'waiting'].includes(id) || (price === 'from' && !path.includes('dublin-city')), `${at}: ${id} only for a collection from an airport`);
+        await page.waitForTimeout(650);
+        fits(await page.evaluate(drawn, STRIP), `${at} ${now}`, size);
       }
+      assert.deepEqual([...found].sort(), path.includes('dublin-city') ? ['cancel', 'door', 'driver', 'early', 'fixed', 'tracking'] : ['cancel', 'door', 'driver', 'early', 'fixed', 'flight', 'tracking', 'waiting'], `${at}: every benefit has its turn`);
       await context.close();
     }
     // Another town's page never shows prices measured from Belfast.
@@ -159,30 +209,45 @@ for (const [name, engine] of Object.entries(engines)) {
       assert.equal(await page.locator(STRIP).count(), 0, `${name}: no Belfast prices on another town's page`);
       await context.close();
     }
-    // A page with no photograph still has its benefits when there are no prices.
+    // No answer on an airport page: the photograph alone, as on the home page.
     {
       const { context, page } = await open(browser, [390, 844], { path: '/transfers/belfast-to-belfast-city/', fares: null });
-      await all(page, 'benefit-1');
-      assert.equal(await page.locator(`${STRIP} li`).count(), 0);
+      await page.waitForTimeout(3000);
+      assert.equal(await page.locator(STRIP).count(), 0, `${name}: no answer on an airport page, photograph only`);
       await context.close();
     }
 
+    // In real time: the order, the pace, and the direction of the slide.
     {
       const { context, page } = await open(browser, [390, 844]);
-      await all(page, 'from');
+      await page.waitForSelector(`${STRIP} [data-slide="in"]`, { state: 'attached', timeout: 25_000 });
+      const across = [];
+      await page.evaluate(() => {
+        const strip = document.querySelector('[data-starting-prices]').getBoundingClientRect();
+        window.__across = [];
+        const panel = document.querySelector('[data-starting-prices] [data-slide="in"]');
+        const look = () => { if (getComputedStyle(panel).visibility === 'visible') window.__across.push(Math.round(panel.getBoundingClientRect().left - strip.left)); requestAnimationFrame(look); };
+        look();
+      });
+      await page.waitForFunction(() => document.querySelectorAll('[data-starting-prices] [data-slide="in"]').length === 0, null, { timeout: 10_000 });
+      await page.waitForTimeout(900);
+      across.push(...await page.evaluate(() => window.__across));
+      assert.ok(across.includes(0) && across.at(-1) < -200, `${name}: covers the frame, then leaves to the left (${across.at(-1)})`);
+      const inAt = across.indexOf(0);
+      assert.ok(across.slice(0, inAt).every((x) => x > 0) && across.slice(inAt).every((x, i, all) => x <= 0 && (!i || x <= all[i - 1])), `${name}: from the right, one way only`);
       await page.waitForFunction(() => window.__changes.filter((c) => c.view === 'photo').length === 3, null, { timeout: 25_000 });
       const changes = await page.evaluate(() => window.__changes);
-      for (const card of ['BFS', 'DUB', 'BHD']) {
-        const own = changes.filter((c) => c.card === card);
-        assert.deepEqual(own.slice(0, 4).map((c) => c.view), ['to', 'from', 'benefit-1', 'photo'], `${name}: ${card} goes out, home, benefit, photograph`);
-        assert.ok(Math.abs(own[1].at - own[0].at - 4600) < 700, `${name}: about four seconds a view`);
-      }
-      const times = changes.map((c) => c.at).sort((a, b) => a - b);
-      assert.ok(times.every((t, i) => !i || t - times[i - 1] > 300), `${name}: no two cards change together`);
+      for (const card of ['BFS', 'DUB', 'BHD']) assert.deepEqual(changes.filter((c) => c.card === card).slice(0, 3).map((c) => c.view), ['to', 'from', 'photo'], `${name}: ${card} goes out, home, photograph`);
+      const panels = changes.filter((c) => c.card === 'benefit' && c.view === 'in');
+      const firstPrice = changes.find((c) => c.view === 'to').at;
+      assert.ok(panels[0].at - firstPrice > 5500 && panels[0].at - firstPrice < 6600, `${name}: every price has its four seconds before the first benefit (${panels[0].at - firstPrice})`);
+      const gone = changes.find((c) => c.card === 'benefit' && c.view === 'out').at;
+      assert.ok(gone - panels[0].at > 4300 && gone - panels[0].at < 5400, `${name}: about four seconds to read a benefit (${gone - panels[0].at})`);
+      for (const c of changes.filter((c) => c.card !== 'benefit' && c.view !== 'to')) assert.ok(panels.some((p) => c.at > p.at + 400 && c.at < p.at + 1500), `${name}: ${c.card} changes to ${c.view} only while a benefit covers it`);
       assert.equal(await page.locator(`${STRIP} li`).count(), 6, `${name}: every price is there to be read out`);
       await page.getByRole('button', { name: 'Pause the changing prices' }).click();
       const held = await page.evaluate(() => window.__changes.length);
-      await page.waitForTimeout(5500);
+      await page.waitForTimeout(6500);
       assert.equal(await page.evaluate(() => window.__changes.length), held, `${name}: Pause holds`);
       await page.getByRole('button', { name: 'Play the changing prices' }).click();
       await page.waitForFunction((n) => window.__changes.length > n, held, { timeout: 8000 });
@@ -190,20 +255,34 @@ for (const [name, engine] of Object.entries(engines)) {
       assert.equal(await page.locator(STRIP).isVisible(), false, `${name}: gone once a quote shows`);
       await context.close();
     }
-
+    // The three prices arrive one after another.
     {
-      const { context, page } = await open(browser, [390, 844], { reducedMotion: 'reduce' });
+      const { context, page } = await open(browser, [390, 844], { clock: true });
+      await page.waitForSelector(STRIP, { state: 'attached' });
+      const waits = await page.evaluate(() => [...document.querySelectorAll('[data-price-card] [class*="price"]')].map((el) => parseFloat(getComputedStyle(el).transitionDelay)));
+      assert.deepEqual([...new Set(waits)], [0, 0.7, 1.4], `${name}: each card 0.7s after the last`);
+      await context.close();
+    }
+
+    for (const path of ['/', '/airports/dublin/']) {
+      const { context, page } = await open(browser, [390, 844], { reducedMotion: 'reduce', path });
       await page.waitForSelector(STRIP, { state: 'attached' });
       await page.waitForTimeout(6000);
       assert.equal(await page.evaluate(() => window.__changes.length), 0, `${name}: reduced motion stays on the photograph`);
       await page.getByRole('button', { name: 'Play the changing prices' }).click();
-      await all(page, 'to');
+      await page.waitForSelector(`${STRIP} [data-slide="in"]`, { state: 'attached', timeout: 12_000 });
+      const still = await page.evaluate(() => {
+        const strip = document.querySelector('[data-starting-prices]');
+        const panel = strip.querySelector('[data-slide="in"]');
+        return { apart: Math.abs(panel.getBoundingClientRect().left - strip.getBoundingClientRect().left), moves: [...strip.querySelectorAll('*')].some((el) => ['', '::before', '::after'].some((part) => getComputedStyle(el, part || null).transitionDuration.split(',').some((d) => parseFloat(d) > 0.001) && getComputedStyle(el, part || null).transitionProperty !== 'none' && el.closest('[data-price-card], [data-slide]'))) };
+      });
+      assert.ok(still.apart <= 0.5 && !still.moves, `${name}: with reduced motion a benefit is simply there, no slide`);
       await context.close();
     }
 
     {
       const { context, page } = await open(browser, [390, 844], { fares: { ...FARES, DUB: { toAirportGbp: 333, fromAirportGbp: null }, BHD: { toAirportGbp: null, fromAirportGbp: null } } });
-      await page.waitForFunction(() => window.__changes.length >= 8, null, { timeout: 25_000 });
+      await page.waitForFunction(() => window.__changes.some((c) => c.card === 'BFS' && c.view === 'photo'), null, { timeout: 35_000 });
       const views = await page.evaluate(() => window.__changes);
       assert.ok(!views.some((c) => c.card === 'BHD') && !views.some((c) => c.card === 'DUB' && c.view === 'from'), `${name}: a missing price has no view`);
       await context.close();
@@ -235,7 +314,7 @@ for (const [name, engine] of Object.entries(engines)) {
       assert.equal(answer.asked, 2, `${at}: asked once more, no oftener`);
       await context.close();
     }
-    console.log(`OK  ${name}: starting prices over the photograph`);
+    console.log(`OK  ${name}: starting prices and benefits over the photograph, home page and ${AIRPORT_PAGES.length} others`);
   } finally {
     await browser.close();
   }

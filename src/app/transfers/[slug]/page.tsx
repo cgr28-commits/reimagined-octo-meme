@@ -19,7 +19,6 @@ import { LandingPageQuoteCta } from "@/components/LandingPageQuoteCta";
 import { LANDING_WHY_BOOK } from "@/lib/landing-why-book";
 import { firstSentence, LANDING_PAGE_MAIN_WITH_QUOTE_HERO_CLASS } from "@/lib/landing-page-layout";
 import { SITE } from "@/lib/data";
-import { AIRPORTS_FRAMED_PHOTO_PRELOAD } from "@/lib/homepage-hero-preload";
 import { DUBLIN_JOURNEY_LINKS } from "@/lib/dublin-journey-links";
 import {
   getTownHubByTownSlug,
@@ -210,17 +209,6 @@ export default async function TransferRoutePage({ params }: Props) {
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: JSON.stringify(faqLd) }}
-        />
-      ) : null}
-      {/* Phones: the home page's hero picture starts with the page, as it does there. */}
-      {identity?.homepageHero ? (
-        <link
-          rel="preload"
-          as="image"
-          href={withBasePath(AIRPORTS_FRAMED_PHOTO_PRELOAD.href)}
-          type={AIRPORTS_FRAMED_PHOTO_PRELOAD.type}
-          media={AIRPORTS_FRAMED_PHOTO_PRELOAD.media}
-          fetchPriority="high"
         />
       ) : null}
       <Header />

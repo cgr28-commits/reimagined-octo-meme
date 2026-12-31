@@ -68,8 +68,6 @@ export type BelfastDublinLandingContent = {
   readonly faqs: readonly LandingFaq[];
   readonly quoteHeading?: string;
   readonly hero?: CreditedPhoto;
-  /** Photo behind the heading and quote tool, shown the way the airport pages show theirs. */
-  readonly design3HeroImageUrl?: string;
   readonly gallery?: readonly CreditedPhoto[];
   readonly galleryTitle?: string;
   readonly extraSections?: readonly { readonly title: string; readonly text: string }[];
@@ -163,9 +161,6 @@ export default function DublinCityTransferLanding({
             benefits="city"
             journeyLinks={DUBLIN_JOURNEY_LINKS["dublin-to-belfast"]}
             startingPrices={{ place: "DUBLIN_CITY", homeFirst: true }}
-            {...(page.design3HeroImageUrl
-              ? { design3TownHero: true, desktopRoomy: true, design3HeroImageUrl: page.design3HeroImageUrl, morePhoto: "day" as const, photoFocus: "0%" }
-              : {})}
           />
         ) : (
           <HeroSlideshow

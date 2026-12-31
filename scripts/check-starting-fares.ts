@@ -209,7 +209,7 @@ async function main() {
     const css = readFileSync("src/components/HeroStartingPrices.module.css", "utf8");
     const photo = readFileSync("src/app/home-white-canvas.css", "utf8");
     assert.doesNotMatch(component + readFileSync("shared/starting-fares.ts", "utf8"), /£\s?\d/);
-    assert.match(component, /const shown = photo \? priced\.length > 0 : true;[\s\S]*if \(!shown\) return null;[\s\S]*\{ready \? places\.map/, "no words are in the page's own HTML, so search engines read the page as before");
+    assert.match(component, /const shown = priced\.length > 0;[\s\S]*if \(!fares \|\| !shown\) return null;[\s\S]*<Slides /, "no words are in the page's own HTML, so search engines read the page as before");
     assert.match(component, /data-nosnippet/);
     assert.match(css, /prefers-reduced-motion: reduce/);
     // The photograph's frame at each size, and the same frame here.
@@ -218,18 +218,14 @@ async function main() {
       assert.ok(css.includes(`margin: calc(-28.125% - ${gap}px) 0 ${gap}px`), "pulled back by exactly the photograph's height (9/32) and margin");
     }
     assert.equal(photo.match(/aspect-ratio: 32 \/ 9/g)?.length, 3);
-    assert.match(css, /--ratio: 32 \/ 9/);
-    // The other pages' photographs: 5:2 on phones, 3:1 on tablets and desktop.
-    const pages = readFileSync("src/app/white-quote-pages.css", "utf8");
-    assert.equal(pages.match(/aspect-ratio: 5 \/ 2 !important/g)?.length, 1);
-    assert.equal(pages.match(/aspect-ratio: 3 \/ 1 !important/g)?.length, 2);
-    assert.match(css, /--ratio: 5 \/ 2;\s*margin: calc\(-40% - 12px\) 0 12px/);
-    assert.match(css, /--ratio: 3 \/ 1;\s*margin: calc\(-33\.3333% - 18px\) 0 18px/);
+    assert.equal(css.match(/aspect-ratio: 32 \/ 9;/g)?.length, 1);
     assert.match(photo, /max-width: 40rem !important;\s*\/\* The same 32:9 frame/);
     assert.match(css, /max-width: 40rem/);
     // Prices only while the photograph is there: gone with quote results and checkout.
-    assert.equal(css.match(/display: block;\n    (order: 3|grid-column: 1)/g)?.length, 6);
-    assert.equal(css.match(/:not\(:has\(\[data-quote-results\], \[data-checkout-aside\]\)\)/g)?.length, 11);
+    assert.equal(css.match(/display: block;\n    (order: 3|grid-column: 1)/g)?.length, 3);
+    assert.equal(css.match(/:not\(:has\(\[data-quote-results\], \[data-checkout-aside\]\)\)/g)?.length, 3);
+    // The same frame, picture and phone preload on the eleven other pages, which HeroSlideshow gives them.
+    assert.equal(photo.match(/main\[data-white-quote\] > \.homepage-hero\[data-page-photo="airports"\]/g)?.length, 2, "phones and tablets");
     // The cards name the airports left to right as the picture shows them.
     assert.match(readFileSync("src/app/page.tsx", "utf8"), /heroBackground=\{THREE_AIRPORTS_HERO\}/, "a new home page picture needs these cards looked at again");
     assert.match(component, /HOME_CARDS = \["BFS", "DUB", "BHD"\]/);
