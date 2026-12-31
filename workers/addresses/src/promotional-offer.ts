@@ -22,6 +22,7 @@ import {
   OFFER_UNAVAILABLE_MESSAGE,
   promotionalOfferEnd,
   promotionalOfferExpiresAt,
+  promotionalOfferMinutesFor,
   promotionalOfferFor,
   readPromotionalOfferChoices,
   type BookingPromotionalOffer,
@@ -153,7 +154,9 @@ export async function websiteQuoteOffer(
       now, minutes: settings.minutes, fullPriceUntil: new Date(now.getTime() + 86_400_000).toISOString(),
       pickupDate: journey.outboundDate, pickupTime: journey.outboundTime, noticeHours: facts.noticeHours,
     })) return null;
-    return { ...offer.amounts, minutes: settings.minutes, whatsapp: await quoteOfferWhatsAppReady(env as WhatsAppTemplateEnv) };
+    // The length said on the quote screen is the one this journey would really get.
+    const minutes = promotionalOfferMinutesFor({ now, minutes: settings.minutes, pickupDate: journey.outboundDate, pickupTime: journey.outboundTime });
+    return { ...offer.amounts, minutes, whatsapp: await quoteOfferWhatsAppReady(env as WhatsAppTemplateEnv) };
   } catch (error) {
     // Before migration 0010, or while the database can't be read, there is no offer.
     console.warn("[promotional-offer] not shown", error instanceof Error ? error.message : error);
