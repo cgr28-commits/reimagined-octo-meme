@@ -356,12 +356,38 @@ export function quoteFormJourneyScreen(session: QuoteFormSession, notice = ""): 
   };
 }
 
-function detailsScreen(now: Date, notice = "", showReturn = false, prefill?: QuoteFormSession["prefill"]): QuoteFormReply {
+/**
+ * Which Flow JSON is published in WhatsApp Manager. 1 = the Flow as published before 31 Dec 2026
+ * (no prefill, no fixed airports); 2 = WHATSAPP_QUOTE_FORM_JSON in this file. Answers must only
+ * use the data the published Flow declares, so the Worker keeps answering in the old shape until
+ * the new Flow is published and WHATSAPP_QUOTE_FORM_SCHEMA is set to "2" at the same moment.
+ */
+export type QuoteFormSchema = 1 | 2;
+
+export function quoteFormSchemaFrom(value: string | undefined): QuoteFormSchema {
+  return value?.trim() === "2" ? 2 : 1;
+}
+
+function detailsScreen(now: Date, notice = "", showReturn = false, prefill?: QuoteFormSession["prefill"], schema: QuoteFormSchema = 2): QuoteFormReply {
   const today = ukToday(now);
+  if (schema === 1) {
+    return {
+      screen: "DETAILS",
+      data: {
+        min_date: today,
+        times: QUOTE_FORM_TIMES,
+        passenger_options: PASSENGERS,
+        suitcase_options: SUITCASES,
+        notice,
+        has_notice: Boolean(notice),
+        show_return: showReturn,
+      },
+    };
+  }
   const date = prefill?.date && /^\d{4}-\d{2}-\d{2}$/.test(prefill.date) && prefill.date >= today ? prefill.date : "";
   const time = prefill?.time && QUOTE_FORM_TIMES.some((t) => t.id === prefill.time) ? prefill.time : "";
-  const passengers = prefill?.passengers && PASSENGERS.some((p) => p.id === String(prefill.passengers)) ? String(prefill.passengers) : "1";
-  const suitcases = prefill?.suitcases != null && SUITCASES.some((p) => p.id === String(prefill.suitcases)) ? String(prefill.suitcases) : "0";
+  const passengers = prefill?.passengers && PASSENGERS.some((p) => p.id === String(prefill.passengers)) ? String(prefill.passengers) : "";
+  const suitcases = prefill?.suitcases != null && SUITCASES.some((p) => p.id === String(prefill.suitcases)) ? String(prefill.suitcases) : "";
   return {
     screen: "DETAILS",
     data: {
@@ -387,7 +413,18 @@ function airportOnly(options: QuoteFormOption[] | undefined, places: Record<stri
   return place?.kind === "airport" ? place : null;
 }
 
-function addressesScreen(session: QuoteFormSession, notice = ""): QuoteFormReply {
+function addressesScreen(session: QuoteFormSession, notice = "", schema: QuoteFormSchema = 2): QuoteFormReply {
+  if (schema === 1) {
+    return {
+      screen: "ADDRESSES",
+      data: {
+        pickup_options: session.pickupOptions ?? [],
+        dropoff_options: session.dropoffOptions ?? [],
+        notice,
+        has_notice: Boolean(notice),
+      },
+    };
+  }
   const pickupAirport = airportOnly(session.pickupOptions, session.places);
   const dropoffAirport = airportOnly(session.dropoffOptions, session.places);
   const fixed = [
@@ -502,6 +539,7 @@ export async function nextQuoteFormScreen(
   data: Record<string, unknown>,
   lookup: QuoteFormLookup,
   now: Date = new Date(),
+  schema: QuoteFormSchema = 2,
 ): Promise<QuoteFormReply> {
   if (screen === "INIT") return quoteFormJourneyScreen(session);
 
@@ -531,28 +569,28 @@ export async function nextQuoteFormScreen(
     // Both ends are airports: nothing to choose, straight on to the details.
     const pickupAirport = airportOnly(session.pickupOptions, session.places);
     const dropoffAirport = airportOnly(session.dropoffOptions, session.places);
-    if (pickupAirport && dropoffAirport) {
+    if (schema === 2 && pickupAirport && dropoffAirport) {
       if (samePlace(pickupAirport, dropoffAirport)) {
         return quoteFormJourneyScreen(session, "The pickup and destination are the same place. Please change one.");
       }
       session.pickup = pickupAirport;
       session.dropoff = dropoffAirport;
-      return detailsScreen(now, "", false, session.prefill);
+      return detailsScreen(now, "", false, session.prefill, schema);
     }
-    return addressesScreen(session);
+    return addressesScreen(session, "", schema);
   }
 
   if (screen === "ADDRESSES") {
     // A named airport has no list to tap: it is taken as given.
     const pickup = session.places[String(data.pickup_choice ?? "")] ?? airportOnly(session.pickupOptions, session.places) ?? undefined;
     const dropoff = session.places[String(data.dropoff_choice ?? "")] ?? airportOnly(session.dropoffOptions, session.places) ?? undefined;
-    if (!pickup || !dropoff) return addressesScreen(session, "Please tap both places.");
+    if (!pickup || !dropoff) return addressesScreen(session, "Please tap both places.", schema);
     if (samePlace(pickup, dropoff)) {
-      return addressesScreen(session, "The pickup and destination are the same place. Please choose again.");
+      return addressesScreen(session, "The pickup and destination are the same place. Please choose again.", schema);
     }
     session.pickup = pickup;
     session.dropoff = dropoff;
-    return detailsScreen(now, "", false, session.prefill);
+    return detailsScreen(now, "", false, session.prefill, schema);
   }
 
   if (screen === "DETAILS") {
@@ -562,9 +600,9 @@ export async function nextQuoteFormScreen(
     const time = String(data.time ?? "");
     const returnDate = formDate(data.return_date);
     const returnTime = String(data.return_time ?? "");
-    if (!date || !/^\d{2}:\d{2}$/.test(time)) return detailsScreen(now, "Please choose the pickup date and time.", returnTrip, session.prefill);
+    if (!date || !/^\d{2}:\d{2}$/.test(time)) return detailsScreen(now, "Please choose the pickup date and time.", returnTrip, session.prefill, schema);
     if (returnTrip && (!returnDate || !/^\d{2}:\d{2}$/.test(returnTime))) {
-      return detailsScreen(now, "For a return trip, please choose the return date and time too.", true, session.prefill);
+      return detailsScreen(now, "For a return trip, please choose the return date and time too.", true, session.prefill, schema);
     }
     const draft = quoteFormDraft(session.pickup, session.dropoff, {
       date,
@@ -578,7 +616,7 @@ export async function nextQuoteFormScreen(
     });
     // The same checks as the chat: not in the past, return after the outward trip, etc.
     const problem = validateWhatsAppDraft(draft, now);
-    if (problem) return detailsScreen(now, plainText(problem.message), returnTrip, session.prefill);
+    if (problem) return detailsScreen(now, plainText(problem.message), returnTrip, session.prefill, schema);
     session.draft = draft;
     return { screen: "SUMMARY", data: { summary: plainText(buildWhatsAppSummary(draft)) } };
   }

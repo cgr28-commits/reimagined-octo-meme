@@ -144,36 +144,97 @@ async function main() {
   assert.equal(saved.draft?.airportCode, undefined, "a Dublin hotel isn't Dublin Airport");
   console.log("OK  screens: addresses picked from a list, journey ready to price");
 
-  // --- A named airport needs no choosing (owner, 31 Dec 2026): its list is hidden.
+  // --- Which Flow is published decides the shape of every answer (Dot, 31 Dec 2026): the Flow
+  // published before 31 Dec only declares these data fields, so until the new Flow is published
+  // (WHATSAPP_QUOTE_FORM_SCHEMA "2"), answers must use these and nothing else.
+  const PUBLISHED_FLOW_DATA: Record<string, string[]> = {
+    JOURNEY: ["pickup_init", "dropoff_init", "notice", "has_notice"],
+    ADDRESSES: ["pickup_options", "dropoff_options", "notice", "has_notice"],
+    DETAILS: ["min_date", "times", "passenger_options", "suitcase_options", "notice", "has_notice", "show_return"],
+    SUMMARY: ["summary"],
+  };
+  const NEW_FLOW_DATA: Record<string, string[]> = Object.fromEntries(
+    (WHATSAPP_QUOTE_FORM_JSON.screens as Array<{ id: string; data?: Record<string, unknown> }>).map((sc) => [sc.id, Object.keys(sc.data ?? {})]),
+  );
+  const fitsFlow = (declared: Record<string, string[]>, reply: { screen: string; data: Record<string, unknown> }, label: string) => {
+    const allowed = declared[reply.screen];
+    assert.ok(allowed, `${label}: ${reply.screen} is a screen of that Flow`);
+    for (const key of Object.keys(reply.data)) assert.ok(allowed!.includes(key), `${label}: ${reply.screen}.${key} is declared by that Flow`);
+    for (const key of allowed!) assert.ok(key in reply.data, `${label}: ${reply.screen}.${key} is sent`);
+  };
+  const env2 = { ...env, WHATSAPP_QUOTE_FORM_SCHEMA: "2" };
+  const at = (e: typeof env, tok: string, screen: string, data: Record<string, unknown>) =>
+    answerQuoteFormRequest(e as never, store, { action: screen === "INIT" ? "INIT" : "data_exchange", screen, data, flow_token: tok }, lookup)
+      .then((x) => x.response as { screen: string; data: Record<string, unknown> });
+  const newSession = (tok: string, prefill?: QuoteFormSession["prefill"]) =>
+    kv.set(quoteFormSessionKey(tok), JSON.stringify({ phone: "447700900101", createdAt: new Date().toISOString(), places: {}, ...(prefill ? { prefill } : {}) } satisfies QuoteFormSession));
+
+  // The Flow published now (no WHATSAPP_QUOTE_FORM_SCHEMA): the answers are as before this change.
   {
-    const s2: QuoteFormSession = { phone: "447700900101", createdAt: new Date().toISOString(), places: {}, prefill: { date: "2027-05-21", time: "09:00", passengers: 3, suitcases: 2 } };
-    kv.set(quoteFormSessionKey("qf_air"), JSON.stringify(s2));
-    const stepAir = (screen: string, data: Record<string, unknown>) =>
-      answerQuoteFormRequest(env as never, store, { action: "data_exchange", screen, data, flow_token: "qf_air" }, lookup);
-    let a = await stepAir("JOURNEY", { pickup: "Belfast International Airport", dropoff: "The Mercantile hotel Dublin" });
-    let res = a.response as { screen: string; data: Record<string, unknown> };
+    newSession("qf_old", { date: "2027-05-21", time: "09:00", passengers: 3, suitcases: 2 });
+    let a = await at(env, "qf_old", "INIT", {});
+    fitsFlow(PUBLISHED_FLOW_DATA, a, "published Flow");
+    a = await at(env, "qf_old", "JOURNEY", { pickup: "Belfast International Airport", dropoff: "The Mercantile hotel Dublin" });
+    assert.equal(a.screen, "ADDRESSES");
+    fitsFlow(PUBLISHED_FLOW_DATA, a, "published Flow");
+    a = await at(env, "qf_old", "ADDRESSES", { pickup_choice: "p1", dropoff_choice: "d1" });
+    assert.equal(a.screen, "DETAILS");
+    fitsFlow(PUBLISHED_FLOW_DATA, a, "published Flow");
+    a = await at(env, "qf_old", "DETAILS", { date: "", time: "" });
+    fitsFlow(PUBLISHED_FLOW_DATA, a, "published Flow (error notice)");
+    a = await at(env, "qf_old", "DETAILS", { date: "2027-05-21", time: "09:00", passengers: "3", suitcases: "2", trip: "one_way" });
+    assert.equal(a.screen, "SUMMARY");
+    fitsFlow(PUBLISHED_FLOW_DATA, a, "published Flow");
+    // Airport to airport: the published Flow can only go JOURNEY → ADDRESSES.
+    a = await at(env, "qf_old", "JOURNEY", { pickup: "Belfast International Airport", dropoff: "Dublin Airport" });
+    assert.equal(a.screen, "ADDRESSES", "the published Flow has no JOURNEY → DETAILS route");
+    fitsFlow(PUBLISHED_FLOW_DATA, a, "published Flow");
+    console.log("OK  until the new Flow is published, every answer fits the published Flow exactly");
+  }
+
+  // --- The new Flow (WHATSAPP_QUOTE_FORM_SCHEMA "2"). A named airport needs no choosing
+  // (owner, 31 Dec 2026): its list is hidden.
+  {
+    newSession("qf_air", { date: "2027-05-21", time: "09:00", passengers: 3, suitcases: 2 });
+    let res = await at(env2, "qf_air", "INIT", {});
+    fitsFlow(NEW_FLOW_DATA, res, "new Flow");
+    res = await at(env2, "qf_air", "JOURNEY", { pickup: "Belfast International Airport", dropoff: "The Mercantile hotel Dublin" });
     assert.equal(res.screen, "ADDRESSES");
+    fitsFlow(NEW_FLOW_DATA, res, "new Flow");
     assert.equal(res.data.pickup_choose, false, "the airport list is hidden");
     assert.equal(res.data.dropoff_choose, true);
     assert.match(String(res.data.fixed_note), /Pickup: Belfast International/);
-    a = await stepAir("ADDRESSES", { dropoff_choice: "d1" });
-    res = a.response as { screen: string; data: Record<string, unknown> };
+    res = await at(env2, "qf_air", "ADDRESSES", { dropoff_choice: "d1" });
     assert.equal(res.screen, "DETAILS", "no airport tap needed");
-    assert.equal(res.data.date_init, "2027-05-21");
-    assert.equal(res.data.time_init, "09:00");
-    assert.equal(res.data.passengers_init, "3");
-    assert.equal(res.data.suitcases_init, "2");
-    // Both ends airports: straight to the details.
-    a = await stepAir("JOURNEY", { pickup: "Belfast International Airport", dropoff: "Dublin Airport" });
-    assert.equal((a.response as { screen: string }).screen, "DETAILS");
-    // Nothing known: the details screen starts empty (1 passenger, no suitcases).
-    const s3: QuoteFormSession = { phone: "447700900101", createdAt: new Date().toISOString(), places: {} };
-    kv.set(quoteFormSessionKey("qf_none"), JSON.stringify(s3));
-    await answerQuoteFormRequest(env as never, store, { action: "data_exchange", screen: "JOURNEY", data: { pickup: "Boucher", dropoff: "Mercantile" }, flow_token: "qf_none" }, lookup);
-    a = await answerQuoteFormRequest(env as never, store, { action: "data_exchange", screen: "ADDRESSES", data: { pickup_choice: "p1", dropoff_choice: "d1" }, flow_token: "qf_none" }, lookup);
-    res = a.response as { screen: string; data: Record<string, unknown> };
-    assert.deepEqual([res.data.date_init, res.data.time_init, res.data.passengers_init, res.data.suitcases_init], ["", "", "1", "0"]);
-    console.log("OK  a named airport needs no tap; date, time and passengers carried into the form");
+    fitsFlow(NEW_FLOW_DATA, res, "new Flow");
+    assert.deepEqual([res.data.date_init, res.data.time_init, res.data.passengers_init, res.data.suitcases_init], ["2027-05-21", "09:00", "3", "2"]);
+    // An error on the details screen keeps the same starting values.
+    res = await at(env2, "qf_air", "DETAILS", { date: "", time: "" });
+    assert.equal(res.screen, "DETAILS");
+    fitsFlow(NEW_FLOW_DATA, res, "new Flow (error notice)");
+    assert.deepEqual([res.data.date_init, res.data.time_init, res.data.passengers_init, res.data.suitcases_init], ["2027-05-21", "09:00", "3", "2"]);
+    // What the customer chose wins over the starting values.
+    res = await at(env2, "qf_air", "DETAILS", { date: "2027-05-22", time: "10:15", passengers: "2", suitcases: "1", trip: "one_way" });
+    assert.equal(res.screen, "SUMMARY");
+    fitsFlow(NEW_FLOW_DATA, res, "new Flow");
+    const air = JSON.parse(kv.get(quoteFormSessionKey("qf_air"))!) as QuoteFormSession;
+    assert.deepEqual([air.draft?.outboundDate, air.draft?.outboundTime, air.draft?.passengers, air.draft?.suitcases], ["2027-05-22", "10:15", 2, 1]);
+    // Both ends airports: straight to the details. The same airport twice is refused.
+    res = await at(env2, "qf_air", "JOURNEY", { pickup: "Belfast International Airport", dropoff: "Dublin Airport" });
+    assert.equal(res.screen, "DETAILS");
+    fitsFlow(NEW_FLOW_DATA, res, "new Flow");
+    res = await at(env2, "qf_air", "JOURNEY", { pickup: "Dublin Airport", dropoff: "Dublin Airport" });
+    assert.equal(res.screen, "JOURNEY", "the same airport at both ends goes back to the first screen");
+    // Nothing known, or values the form can't show (9 passengers, a time between the form's
+    // quarter hours, 12 suitcases, a past date): the customer is asked, nothing is assumed.
+    for (const [tok, prefill] of [["qf_none", undefined], ["qf_odd", { date: "2020-01-01", time: "09:07", passengers: 9, suitcases: 12 }]] as const) {
+      newSession(tok, prefill);
+      await at(env2, tok, "JOURNEY", { pickup: "Boucher", dropoff: "Mercantile" });
+      res = await at(env2, tok, "ADDRESSES", { pickup_choice: "p1", dropoff_choice: "d1" });
+      fitsFlow(NEW_FLOW_DATA, res, "new Flow");
+      assert.deepEqual([res.data.date_init, res.data.time_init, res.data.passengers_init, res.data.suitcases_init], ["", "", "", ""], `${tok}: nothing assumed`);
+    }
+    console.log("OK  new Flow: a named airport needs no tap; known details carried in, changeable; nothing assumed");
   }
 
   // --- A submitted form arrives as an nfm_reply webhook.

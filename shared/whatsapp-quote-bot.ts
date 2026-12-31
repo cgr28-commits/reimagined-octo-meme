@@ -7,7 +7,6 @@
  * Never invents a fare: prices only come from the Worker's authoritative quote.
  */
 
-import { EIGHT_SEATER_STARTING_PRICE_GBP } from "./request-starting-prices";
 import { earliestOvernightPickup } from "./owner-quiet-hours";
 import {
   airportLabel,
@@ -1376,16 +1375,20 @@ export function buildWhatsAppQuoteReply(input: {
 /**
  * A group for the 8-Seater Minibus (more than 4 passengers or suitcases), as on the website: the
  * starting price first, then the exact fare and availability confirmed by the owner (owner,
- * 31 Dec 2026: "Make sure they know the from price").
+ * 31 Dec 2026: "Make sure they know the from price"). The starting price is only named when it is
+ * believable for the journey (#1429 rule: above what a Saloon costs, owner's pricing loaded);
+ * otherwise the line names the vehicle only.
  */
-export function buildWhatsAppLargeGroupFromLine(): string {
-  return `For groups of more than 4, or more than 4 suitcases, we use our 8-Seater Minibus, which starts from *£${EIGHT_SEATER_STARTING_PRICE_GBP}*.`;
+export function buildWhatsAppLargeGroupFromLine(fromGbp: number | null = null): string {
+  return fromGbp
+    ? `For groups of more than 4, or more than 4 suitcases, we use our 8-Seater Minibus, which starts from *£${fromGbp}*.`
+    : "For groups of more than 4, or more than 4 suitcases, we use our 8-Seater Minibus.";
 }
 
 /** The 8-Seater Minibus couldn't be priced online (it's on request): the starting price, then the owner confirms. */
-export function buildWhatsAppLargeGroupRequestReply(): string {
+export function buildWhatsAppLargeGroupRequestReply(fromGbp: number | null = null): string {
   return (
-    `Thanks! ${buildWhatsAppLargeGroupFromLine()} ` +
+    `Thanks! ${buildWhatsAppLargeGroupFromLine(fromGbp)} ` +
     "Your exact price depends on the journey: we'll check availability and send it to you here shortly."
   );
 }

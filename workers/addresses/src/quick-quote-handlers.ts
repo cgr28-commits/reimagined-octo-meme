@@ -341,6 +341,27 @@ export async function createPricedQuickQuote(
   };
 }
 
+/**
+ * What a Saloon costs one way for the journey in this body (no storage), or null when it can't be
+ * priced. Used only to decide whether the 8-Seater "from" price would mislead (#1429 rule).
+ */
+export async function saloonOneWayFareGbp(
+  body: Record<string, unknown>,
+  env: Parameters<typeof priceQuickQuoteBody>[1],
+): Promise<number | null> {
+  try {
+    const priced = await priceQuickQuoteBody(
+      { ...body, vehicleChoice: "Saloon", passengers: 1, suitcases: 0, returnDate: "", returnTime: "" },
+      env,
+      { createdByOwner: false },
+    );
+    const total = priced.ok ? priced.pricing.composed.totalGbp : null;
+    return typeof total === "number" && Number.isFinite(total) && total > 0 ? total : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Pricing only (no storage) — the same calculation createPricedQuickQuote stores. */
 async function priceQuickQuoteBody(
   body: Record<string, unknown>,

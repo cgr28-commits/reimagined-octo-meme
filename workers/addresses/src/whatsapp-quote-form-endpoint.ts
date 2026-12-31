@@ -15,6 +15,7 @@
 import { D360_API_BASE, resolveWhatsAppProvider, whatsAppGraphBase } from "../shared/whatsapp-cloud";
 import {
   nextQuoteFormScreen,
+  quoteFormSchemaFrom,
   type QuoteFormLookup,
   type QuoteFormSession,
 } from "../shared/whatsapp-quote-form";
@@ -229,6 +230,8 @@ export async function answerQuoteFormRequest(
     screen,
     body.data ?? {},
     lookupOverride ?? formLookup(env, store, session.phone),
+    new Date(),
+    quoteFormSchemaFrom(env.WHATSAPP_QUOTE_FORM_SCHEMA),
   );
   await store.put(quoteFormSessionKey(token), JSON.stringify(session), {
     expirationTtl: QUOTE_FORM_SESSION_TTL_SECONDS,

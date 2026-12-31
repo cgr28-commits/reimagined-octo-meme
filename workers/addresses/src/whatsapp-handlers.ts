@@ -128,6 +128,8 @@ import {
 } from "../shared/whatsapp-quote-bot";
 import { quoteNeedsScheduleUpFront } from "../shared/owner-pricing-config";
 import { getOwnerPricingSettings } from "./owner-pricing-store";
+import { loadOwnerPricingOrDefault } from "./owner-pricing-handlers";
+import { requestStartingPrices } from "../shared/request-starting-prices";
 import {
   WHATSAPP_ADDRESS_MAX_OPTIONS,
   buildWhatsAppAddressPrompt,
@@ -161,7 +163,7 @@ import { applyOwnerMorningStart, getBookingSettings } from "./booking-settings-s
 import { fareExplanationEligibility } from "./fare-explanation-eligibility";
 import { evaluateOwnerNoAvailabilityFromStore, shouldForceShortNotice } from "./short-notice-handlers";
 import { enforceCustomerSmartAvailabilityGate } from "./smart-ops-handlers";
-import { createPricedQuickQuote, priceQuickQuoteForOffer } from "./quick-quote-handlers";
+import { createPricedQuickQuote, priceQuickQuoteForOffer, saloonOneWayFareGbp } from "./quick-quote-handlers";
 import { answerWhatsAppQuestion } from "./whatsapp-ai";
 import {
   appendWhatsAppChat,
@@ -288,6 +290,12 @@ export type WhatsAppEnv = WhatsAppCloudEnv & WorkerEmailEnv & {
   WHATSAPP_QUOTE_FORM_ID?: string;
   /** "draft" to send the form before it's published (testing); otherwise published. */
   WHATSAPP_QUOTE_FORM_MODE?: string;
+  /**
+   * Which Flow JSON is published for WHATSAPP_QUOTE_FORM_ID: "2" = the 31 Dec 2026 Flow (prefill,
+   * fixed airports, editing caption); anything else = the Flow published before it. Set it to "2"
+   * only at the moment the new Flow is published (owner approval).
+   */
+  WHATSAPP_QUOTE_FORM_SCHEMA?: string;
   /** The owner's verified mobile: who gets the fare explanation while its switch is "Owner only". */
   OWNER_APPROVAL_WHATSAPP?: string;
 };
@@ -314,6 +322,22 @@ export function whatsAppQuickChoicesEnabled(env: WhatsAppEnv, phone: string): bo
 /** Whether Claude runs this customer's chat (see WHATSAPP_CLAUDE_LED); needs ANTHROPIC_API_KEY. */
 export function whatsAppClaudeLedEnabled(env: WhatsAppEnv, phone: string): boolean {
   return Boolean(env.ANTHROPIC_API_KEY?.trim()) && whatsAppPilotEnabled(env.WHATSAPP_CLAUDE_LED, phone);
+}
+
+/**
+ * The 8-Seater starting price to name for this journey, or null when it would mislead: the #1429
+ * rule (owner's pricing loaded, and above what a Saloon costs one way on this journey).
+ */
+async function largeGroupFromGbp(env: WhatsAppEnv, draft: WhatsAppQuoteDraft): Promise<number | null> {
+  try {
+    const [pricing, saloon] = await Promise.all([
+      loadOwnerPricingOrDefault(env as never),
+      saloonOneWayFareGbp(whatsAppDraftToQuoteBody(draft), env as never),
+    ]);
+    return requestStartingPrices(pricing, saloon).minibus;
+  } catch {
+    return null;
+  }
 }
 
 /** Whether this customer can be sent the quote form (see WHATSAPP_QUOTE_FORM). */
@@ -1193,12 +1217,15 @@ async function handleInboundMessage(
       logEvent("whatsapp_journey_form", phone);
       // A group for the 8-Seater Minibus uses the form like everyone else, and is told its
       // starting price first (owner, 31 Dec 2026).
+      // The addresses aren't confirmed yet, so the starting price waits for the priced reply
+      // (it is only named where it is believable for the journey, #1429 rule).
       const intro = whatsAppNeedsSevenSeater(journey.passengers, journey.suitcases)
         ? `${buildWhatsAppLargeGroupFromLine()}\n\n${WHATSAPP_JOURNEY_FORM_INTRO}`
         : WHATSAPP_JOURNEY_FORM_INTRO;
       if (await sendWhatsAppQuoteForm(env, store, phone, fresh, intro)) return;
-      // The form couldn't be sent: the chat carries on with the journey as before.
-      stored = stored ?? null;
+      // The form couldn't be sent: the chat carries on with this new journey, never an older
+      // quote's draft.
+      stored = fresh;
     }
   }
   let existing = stored;
@@ -1629,7 +1656,7 @@ async function handleInboundMessage(
       } else if (!failed.ok && legs.some((leg) => whatsAppNeedsSevenSeater(leg.draft.passengers, leg.draft.suitcases))) {
         // The 8-Seater Minibus couldn't be priced online (it's on request): the starting price,
         // and the team confirms the fare.
-        text = buildWhatsAppLargeGroupRequestReply();
+        text = buildWhatsAppLargeGroupRequestReply(await largeGroupFromGbp(env, (legs.find((leg) => whatsAppNeedsSevenSeater(leg.draft.passengers, leg.draft.suitcases)) ?? legs[0]!).draft));
         buttons = undefined;
         logEvent("whatsapp_quote_failed", phone, { status: failed.status, reason: failed.reason, split: true, handoff: true });
         if (!isTeamPhone) await notifyOwnerOfHandoff(env, phone, message.profileName, conversation, false);
@@ -1731,7 +1758,7 @@ async function handleInboundMessage(
       } else if (whatsAppNeedsSevenSeater(quoteDraft.passengers, quoteDraft.suitcases)) {
         // The 8-Seater Minibus couldn't be priced online (it's on request): the starting price,
         // and the team confirms the fare.
-        text = buildWhatsAppLargeGroupRequestReply();
+        text = buildWhatsAppLargeGroupRequestReply(await largeGroupFromGbp(env, quoteDraft));
         buttons = undefined;
         logEvent("whatsapp_quote_failed", phone, { status: priced.status, reason: priced.reason, handoff: true });
         if (!isTeamPhone) await notifyOwnerOfHandoff(env, phone, message.profileName, conversation, false);

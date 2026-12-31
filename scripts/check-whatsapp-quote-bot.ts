@@ -1308,6 +1308,22 @@ async function main() {
         const c8 = convo("447700900418");
         assert.deepEqual(c8.draft, {}, "the old journey is not resurrected");
         assert.equal(c8.addressCheck, undefined);
+        // A new journey typed with an older quote in the chat, and the form refused: the chat goes
+        // on with the new journey, never the older quote's draft (Dot, 31 Dec 2026).
+        const oldKey = [...akv.keys()].find((k) => k.includes("conv") && k.includes("447700900418"))!.replace("447700900418", "447700900417");
+        akv.set(oldKey, JSON.stringify({
+          stage: "quoted",
+          draft: { pickupAddress: "12 Example Street, Lisburn BT28 1AA", dropoffAddress: "Dublin Airport", airportCode: "DUB", fromAirport: false, outboundDate: "2027-05-19", outboundTime: "09:00", passengers: 3, suitcases: 2, flightNumber: "EI1234" },
+          lastQuoteUrl: "https://example.invalid/q/old",
+          updatedAt: new Date().toISOString(),
+        }));
+        await processWhatsAppWebhook(said("n22", "From 3 Example Avenue, Bangor to Belfast International Airport on 20 May 2027 at 6am", "447700900417"), formEnv);
+        assert.equal(flows(), flowsBefore, "the form was refused");
+        const c9 = convo("447700900417");
+        assert.notEqual(c9.draft.airportCode, "DUB", "the older Dublin quote is not picked up again");
+        assert.doesNotMatch(String(c9.draft.dropoffAddress ?? ""), /Dublin/);
+        assert.notEqual(c9.draft.passengers, 3, "the older quote's passengers are not carried over");
+        assert.equal(c9.draft.flightNumber, undefined, "the older quote's flight is not carried over");
         assert.equal(c8.awaiting, "pickupAddress");
       } finally {
         globalThis.fetch = okFetch;
@@ -1328,11 +1344,12 @@ async function main() {
       assert.match(jSession.prefill.dropoff, /Dublin Airport/);
       assert.match(jSession.prefill.date ?? "", /^\d{4}-\d{2}-\d{2}$/);
       assert.equal(jSession.prefill.time, "09:00");
-      // A group for the 8-Seater Minibus gets the form too, told the starting price first.
+      // A group for the 8-Seater Minibus gets the form too. Its starting price waits for the priced
+      // reply, where it is only named when believable for the journey (#1429 rule).
       flowsBefore = flows();
       await processWhatsAppWebhook(said("j4", "From 12 Main Street to Dublin Airport tomorrow at 9am, 6 passengers", "447700900424"), formEnv);
       assert.equal(flows(), flowsBefore + 1, "the form for an 8-Seater group too");
-      assert.match(bodyOf(sentMsgs.at(-1)!), /8-Seater Minibus, which starts from \*£70\*[\s\S]*To get your fixed price, tap below/);
+      assert.match(bodyOf(sentMsgs.at(-1)!), /we use our 8-Seater Minibus\.\n\nThanks! To get your fixed price, tap below/);
       const j4Token = sentMsgs.at(-1)!.interactive.action.parameters.flow_token as string;
       assert.equal(JSON.parse(akv.get(`whatsapp:quote-form:session:${j4Token}`)!).prefill.passengers, 6, "the group size carried into the form");
       assert.equal(lookups, lookupsBeforeJourney, "no Google lookup before the form");
