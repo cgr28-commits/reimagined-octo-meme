@@ -11,6 +11,9 @@ import HeroBenefitsRow from "./HeroBenefitsRow";
 import { JourneyBenefitsProvider } from "./JourneyBenefits";
 import type { JourneyLink } from "@/lib/dublin-journey-links";
 import type { JourneyBenefitType } from "@/lib/journey-benefits";
+import { THREE_AIRPORTS_HERO } from "@/lib/homepage-desktop-hero";
+import { HOMEPAGE_FRAMED_PHOTO_PRELOAD } from "@/lib/homepage-hero-preload";
+import { withBasePath } from "@/lib/paths";
 import { HOMEPAGE_INTRO_KEEP } from "@/lib/keep-together";
 import HeroStartingPrices from "./HeroStartingPrices";
 import HomepageHeroSideRails from "./HomepageHeroSideRails";
@@ -21,6 +24,7 @@ import QuoteHelpContact from "./QuoteHelpContact";
 import styles from "./HeroSlideshow.module.css";
 import type { CSSProperties, ReactNode } from "react";
 import type { SelectedPlace, TownGuidePickup } from "@/lib/selected-place";
+import type { StartingFarePlace } from "../../shared/starting-fares";
 import type { SavedQuotePublicSummary } from "@/lib/saved-quote-api";
 
 /** Journey details a landing page hands to the quote tool (the homepage passes none). */
@@ -109,6 +113,11 @@ type Props = {
    * replaces the one already in the journey. Not for event, station, port or city-to-city pages.
    */
   airportQuickPicks?: boolean;
+  /**
+   * Airport and Belfast ⇄ Dublin pages: the journey whose starting prices show. Its page shows the home page's
+   * framed three-airport picture, with the prices over it, instead of a photograph of its own.
+   */
+  startingPrices?: { place: StartingFarePlace; homeFirst?: boolean };
   /** Page-specific quote card title (e.g. "Events & Concerts"). */
   quoteCardTitle?: string;
   /**
@@ -150,7 +159,14 @@ const HOMEPAGE_INTRO =
  * Tablet keeps the Belfast International photograph. Desktop uses a static navy
  * gradient; phones retain their existing navy background.
  */
-export default function HeroSlideshow({ heading, headingSubject, twoWay = false, intro, introFromAirport, introFromValue, journey, eventChoices, navId, restore, belowIntro, homepageQuickPicks = false, airportQuickPicks = false, heroBackground, heroBackgroundFrom = 768, heroImageSrc, design3TownHero = false, design3HeroImageUrl, morePhoto = false, photoFocus, showRotatingCards = false, desktopRoomy = false, quoteCardTitle, benefits, journeyLinks }: Props = {}) {
+export default function HeroSlideshow({ heading, headingSubject, twoWay = false, intro, introFromAirport, introFromValue, journey, eventChoices, navId, restore, belowIntro, homepageQuickPicks = false, airportQuickPicks = false, heroBackground: ownBackground, heroBackgroundFrom: ownBackgroundFrom = 768, heroImageSrc, design3TownHero: ownTownHero = false, design3HeroImageUrl, morePhoto = false, photoFocus, showRotatingCards = false, desktopRoomy: ownRoomy = false, startingPrices, quoteCardTitle, benefits, journeyLinks }: Props = {}) {
+  // Pages with starting prices show the home page's framed picture in place of their own, on every device (owner,
+  // 31 Dec 2026), in the home page's own way: its frame, its files and one picture per device.
+  const airportsPhoto = Boolean(startingPrices);
+  const design3TownHero = ownTownHero && !airportsPhoto;
+  const desktopRoomy = ownRoomy || airportsPhoto;
+  const heroBackground = airportsPhoto ? THREE_AIRPORTS_HERO : ownBackground;
+  const heroBackgroundFrom = airportsPhoto ? 1200 : ownBackgroundFrom;
   const introText = intro ?? HOMEPAGE_INTRO;
   const benefitType: JourneyBenefitType =
     benefits ?? (!journey?.airportCode ? "general" : journey.direction === "from-airport" ? "airport-collection" : "airport-departure");
@@ -172,6 +188,10 @@ export default function HeroSlideshow({ heading, headingSubject, twoWay = false,
       : undefined;
   return (
     <JourneyBenefitsProvider type={benefitType}>
+    {/* Phones: the framed picture starts with the page, as on the home page. */}
+    {airportsPhoto ? (
+      <link rel="preload" as="image" href={withBasePath(HOMEPAGE_FRAMED_PHOTO_PRELOAD.href)} type={HOMEPAGE_FRAMED_PHOTO_PRELOAD.type} media={HOMEPAGE_FRAMED_PHOTO_PRELOAD.media} fetchPriority="high" />
+    ) : null}
     <section
       data-desktop-roomy={desktopRoomy ? "" : undefined}
       // Every page with this hero: two-column quote layout on desktops 1200px+ (desktop-home-twocolumn.css).
@@ -183,8 +203,9 @@ export default function HeroSlideshow({ heading, headingSubject, twoWay = false,
       // The home page's hero under a page's own, longer heading: phones let it wrap (mobile-home-mockup.css).
       data-own-heading={desktopRoomy && !design3TownHero && heading ? "" : undefined}
       // This page has a photograph of its own, for the frame on the white pages (white-quote-pages.css, #1391):
-      // "own" is drawn by the stylesheet, "picture" is the <picture> below. The home page has its own rules.
-      data-page-photo={homepageQuickPicks ? undefined : design3TownHero ? "own" : heroBackground ? "picture" : undefined}
+      // "own" is drawn by the stylesheet, "picture" is the <picture> below, "airports" is the home page's frame.
+      // The home page has its own rules.
+      data-page-photo={homepageQuickPicks ? undefined : airportsPhoto ? "airports" : design3TownHero ? "own" : heroBackground ? "picture" : undefined}
       style={design3ImageStyle}
       className="homepage-hero relative max-w-full overflow-x-clip overflow-y-hidden bg-navy pt-16 md:pt-28"
     >
@@ -226,8 +247,10 @@ export default function HeroSlideshow({ heading, headingSubject, twoWay = false,
           Desktop (lg+): heading, then benefits above a centred quote form. */}
       <div className="homepage-hero-layout desktop-shell relative mx-auto grid w-full min-w-0 max-w-7xl grid-cols-1 gap-1.5 px-4 py-1.5 sm:px-6 md:gap-12 md:px-6 md:py-16 lg:max-w-[1400px] lg:items-start lg:gap-14 lg:px-10 lg:py-14 xl:gap-16 xl:px-12 xl:py-16">
         {showRotatingCards ? <HomepageHeroSideRails /> : null}
-        {/* Homepage only: starting prices laid over the framed photograph (owner, 30 Dec 2026). */}
-        {homepageQuickPicks ? <HeroStartingPrices /> : null}
+        {/* Starting prices and benefits over the framed photograph (owner, 30 Dec 2026). */}
+        {homepageQuickPicks ? <HeroStartingPrices /> : startingPrices ? (
+          <HeroStartingPrices places={[startingPrices.place]} homeFirst={startingPrices.homeFirst} />
+        ) : null}
         <div id="homepage-booking-intro" className="homepage-hero-copy order-1 min-w-0 text-center md:order-2 lg:order-1 lg:pt-2">
           <h1 {...(navId ? { "data-site-nav-heading": navId, tabIndex: -1 } : {})} className="font-sans text-balance text-[1.5625rem] font-semibold leading-[1.15] tracking-tight text-white md:text-[2.7rem] md:leading-[1.08] lg:text-[2.9rem] xl:text-[3.15rem] xl:leading-[1.06]">
             {heading ? (

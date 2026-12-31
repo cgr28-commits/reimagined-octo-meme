@@ -24,7 +24,7 @@ import {
 } from "@/lib/journey-benefits";
 import { detectAirportCodeFromPlace, type SelectedPlace } from "@/lib/selected-place";
 
-const ICONS: Record<JourneyBenefitId, LucideIcon> = {
+export const JOURNEY_BENEFIT_ICONS: Record<JourneyBenefitId, LucideIcon> = {
   fixed: Tag,
   flight: Plane,
   waiting: Clock,
@@ -77,6 +77,6 @@ export function useJourneyBenefits(size: "desktop" | "compact") {
   const type = useContext(JourneyBenefitsContext);
   return JOURNEY_BENEFITS[type][size].map((id) => {
     const { title: label, text } = JOURNEY_BENEFIT_TEXT[id];
-    return { id, icon: ICONS[id], label, text };
+    return { id, icon: JOURNEY_BENEFIT_ICONS[id], label, text };
   });
 }

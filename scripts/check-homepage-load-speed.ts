@@ -76,7 +76,7 @@ const code = (path: string) => read(path).replace(/\/\*[\s\S]*?\*\//g, "").repla
   }
   check(AIRPORTS_FRAMED_PHOTO_PRELOAD.media === "(max-width: 767.98px)", `the preload media is ${AIRPORTS_FRAMED_PHOTO_PRELOAD.media}, not the phone breakpoint`);
   check(existsSync(join(root, "public", AIRPORTS_FRAMED_PHOTO_PRELOAD.href)), `public${AIRPORTS_FRAMED_PHOTO_PRELOAD.href} does not exist`);
-  for (const page of ["src/app/airports/page.tsx", "src/app/transfers/[slug]/page.tsx"]) {
+  for (const page of ["src/app/airports/page.tsx"]) {
     const link = preloadLink(page);
     check(names(link, "AIRPORTS_FRAMED_PHOTO_PRELOAD"), `${page} no longer preloads the photograph it shows on phones, with its type and media`);
     check(link.includes('fetchPriority="high"'), `${page}: the phone hero preload has lost fetchPriority="high"`);
@@ -95,6 +95,10 @@ const code = (path: string) => read(path).replace(/\/\*[\s\S]*?\*\//g, "").repla
   const homeLink = preloadLink("src/app/page.tsx");
   check(names(homeLink, "HOMEPAGE_FRAMED_PHOTO_PRELOAD"), "src/app/page.tsx no longer preloads the phone photograph it shows, with its type and media");
   check(homeLink.includes('fetchPriority="high"'), "the phone hero preload has lost fetchPriority=\"high\"");
+  // The airport and Belfast ⇄ Dublin pages with starting prices show the same frame: HeroSlideshow preloads it for them, and they preload no other.
+  const heroLink = preloadLink("src/components/HeroSlideshow.tsx");
+  check(names(heroLink, "HOMEPAGE_FRAMED_PHOTO_PRELOAD") && heroLink.includes('fetchPriority="high"'), "HeroSlideshow.tsx no longer preloads the framed picture on phones, with its type, media and priority");
+  for (const page of ["src/app/airports/[slug]/page.tsx", "src/app/transfers/[slug]/page.tsx", "src/components/DublinCityTransferLanding.tsx"]) check(!preloadLink(page) && !code(page).includes("FRAMED_PHOTO_PRELOAD"), `${page} preloads a photograph as well as the one HeroSlideshow does`);
   // One photograph only: the home page must not also preload, or draw, the corner picture it no longer shows.
   check(!code("src/app/page.tsx").includes("AIRPORTS_FRAMED_PHOTO_PRELOAD"), "src/app/page.tsx preloads the other pages' picture as well: the home page does not show it, so a phone would download two photographs");
   check(/main\[data-white-quote\] > \.homepage-hero:not\(:has\(\[data-quote-results\], \[data-checkout-aside\]\)\)::before,[^{]*::after\s*\{\s*content: none !important;/.test(read("src/app/home-white-canvas.css")), "home-white-canvas.css no longer switches off the corner picture (::before) on the home page: a phone would download it as well as the framed one");

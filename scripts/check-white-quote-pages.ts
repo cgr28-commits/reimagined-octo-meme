@@ -61,6 +61,13 @@ console.log("=== 1. The stylesheet ===");
   console.log(`OK  ${rules.length} rules: never the home page, first step only, no added words or pictures`);
 }
 
+/** The pages with starting prices over the home page's framed picture (owner, 30 and 31 Dec 2026). */
+const AIRPORT_PRICE_PAGES = [
+  "/airports/belfast-international/", "/airports/belfast-city/", "/airports/dublin/", "/airports/city-of-derry/",
+  "/transfers/belfast-to-belfast-international/", "/transfers/belfast-to-belfast-city/", "/transfers/belfast-to-dublin-airport/", "/transfers/belfast-to-city-of-derry/",
+  "/transfers/dublin-airport-to-belfast/", "/transfers/dublin-to-belfast/", "/transfers/belfast-to-dublin-city/",
+];
+
 console.log("\n=== 2. The pages ===");
 const TEMPLATES = [
   "src/app/airport-transfers-northern-ireland/page.tsx",
@@ -95,7 +102,7 @@ const TEMPLATES = [
     assert.ok(/import "[./a-z]*home-white-canvas\.css";\nimport "[./a-z]*white-quote-pages\.css";/.test(text), `${file}: loads both stylesheets, the shared one first`);
   }
   assert.match(read("src/app/events/page.tsx"), /data-white-quote=\{FORMS \? undefined : ""\}/, "the events page's request-only form keeps its own design");
-  assert.match(read("src/components/HeroSlideshow.tsx"), /data-page-photo=\{homepageQuickPicks \? undefined : design3TownHero \? "own" : heroBackground \? "picture" : undefined\}/, "a frame only for a page with a photograph of its own");
+  assert.match(read("src/components/HeroSlideshow.tsx"), /data-page-photo=\{homepageQuickPicks \? undefined : airportsPhoto \? "airports" : design3TownHero \? "own" : heroBackground \? "picture" : undefined\}/, "a frame only for a page with a photograph of its own");
   console.log(`OK  ${TEMPLATES.length} templates carry the hook`);
 }
 
@@ -153,9 +160,10 @@ console.log("\n=== 4. Built site (when present) ===");
     for (const { url, html } of white) {
       assert.equal(html.match(/<h1\b/g)?.length, 1, `${url}: one H1`);
       assert.equal(/<main[^>]*\sdata-home-white/.test(html), url === "/", `${url}: the home page's own hook is on the home page only`);
-      const photo = /data-page-photo="(own|picture)"/.exec(html)?.[1];
+      const photo = /data-page-photo="(own|picture|airports)"/.exec(html)?.[1];
       if (photo === "own") assert.ok(/--design3-hero-image:/.test(html) || url === "/transfers/belfast-to-derry/", `${url}: has the photograph it frames`);
-      if (photo === "picture") assert.ok(["/airports/", "/transfers/belfast-to-dublin-airport/", "/transfers/dublin-airport-to-belfast/"].includes(url), `${url}: the airports picture is for its three pages`);
+      if (photo === "picture") assert.equal(url, "/airports/", `${url}: the two-airport picture is for the airports hub`);
+      assert.equal(photo === "airports", AIRPORT_PRICE_PAGES.includes(url), `${url}: the home page's framed picture is for the eleven pages with starting prices`);
     }
     console.log(`OK  ${white.length} built pages, ${white.filter((page) => /data-page-photo=/.test(page.html)).length} with a photograph of their own`);
   }
