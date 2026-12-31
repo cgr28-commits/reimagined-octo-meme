@@ -151,6 +151,8 @@ async function offerEnv(settings: Partial<PriceOfferSettings> = { whatsapp: "on"
   for (const file of ["0005_promo_codes", "0010_promotional_offers"]) env.sqlite.exec(readFileSync(`workers/addresses/migrations/driver-db/${file}.sql`, "utf8"));
   env.DRIVER_DB = d1(env.sqlite);
   await savePromoSettings(env.DRIVER_DB, { ...DEFAULT_PROMO_SETTINGS, blackoutDates: CHRISTMASES, journeyBefore: null }, new Date());
+  // The owner has saved 24 hours. The website offer is off, and WhatsApp still follows its length.
+  await savePromotionalOfferSettings(env.DRIVER_DB, { website: "off", minutes: 24 * 60, minimumVehicleFareGbp: 0 }, new Date());
   Object.assign(env, { PROMO_HASH_SECRET: "test-only-pepper", SAVED_QUOTE_OFFER_HASH_SECRET: "test-only-offer-key-0123456789abcdef", QUOTE_RECEIPT_SECRET: "test-only-quote-receipt-secret", RESEND_API_KEY: "test-email", BOOKING_TO_EMAIL: "owner@example.invalid", BOOKING_FROM_EMAIL: "bookings@example.invalid", SHORT_NOTICE_DECISION_COORDINATOR: isolatedShortNoticeCoordinator() });
   if (Object.keys(settings).length) await env.TRACKING_STORE.put(PRICE_OFFER_SETTINGS_KEY, JSON.stringify(settings));
   env.objects = runners(() => env);
@@ -226,7 +228,7 @@ const rows = (env: OfferEnv) => env.sqlite.prepare("SELECT * FROM promotional_of
 let mailTags = 0;
 /** The website's own offer (#1407), through its real quote and saved-quote routes. */
 async function onWebsite(env: OfferEnv, from: string, email: string, date = DAY, time = "09:30", to = BFS) {
-  await savePromotionalOfferSettings(env.DRIVER_DB, { website: "on", minutes: 30, minimumVehicleFareGbp: 0 }, new Date());
+  await savePromotionalOfferSettings(env.DRIVER_DB, { website: "on", minutes: 24 * 60, minimumVehicleFareGbp: 0 }, new Date());
   const call = async (path: string, body: unknown) => {
     const response = await worker.fetch(new Request(`https://worker.invalid${path}`, { method: "POST", headers: { Origin: "https://www.myairporttaxini.co.uk", "Content-Type": "application/json", "CF-Connecting-IP": `192.0.2.${1 + Math.floor(Math.random() * 250)}` }, body: JSON.stringify(body) }), env as never, { waitUntil() {}, passThroughOnException() {} } as never);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -292,10 +294,11 @@ async function main() {
     assert.ok(access > 0);
     assert.equal(amounts[1], Math.floor(pence(original.calculatedAmount!) / 10));
     assert.match(message!.body, /Airport charges and tolls stay the same\. Please book with this mobile number\.$/);
-    // The deadline in the words is the stored one: 30 minutes from issue.
+    // The deadline in the words is the stored one: 24 hours, or when the full-price quotation ends if that is sooner, as here.
     assert.ok(message!.body.includes(`*Offer valid until ${promotionalOfferUntilLabel(offered.expiresAt!).replace(/ /g, "\u00A0")}* (UK\u00A0time)`));
     const life = Date.parse(offered.expiresAt!) - Date.parse(offered.createdAt);
-    assert.equal(life, 30 * MINUTE);
+    assert.equal(offered.expiresAt, original.expiresAt);
+    assert.ok(life > 23 * 60 * MINUTE && life < 24 * 60 * MINUTE, String(life / MINUTE));
     // The full-price quotation is exactly as it was.
     assert.deepEqual(await env.TRACKING_STORE.get(`quick-quote:id:${original.id}`, "json"), original);
     assert.doesNotMatch(outbox.map((m) => m.body).slice(-3).join("\n"), OLD_OFFER);
@@ -868,7 +871,7 @@ async function main() {
     assert.equal(rows(night).length, 1);
     // He switches his price off afterwards: a price already sent is the price that is paid.
     await setCityPrice(night, false);
-    offset += 29 * MINUTE;
+    offset += 23 * 60 * MINUTE;
     assert.equal((await pay(night, offered)).status, 200);
     assert.equal([...checkouts.values()].at(-1)!.amount, 34.6);
 
@@ -882,7 +885,9 @@ async function main() {
     assert.equal(rows(web).length, 1);
 
     // Past its deadline: refused, and the full price is still there.
+    // The length is the owner's one setting, for WhatsApp as for the website.
     const late = await cityEnv(true);
+    await savePromotionalOfferSettings(late.DRIVER_DB, { website: "on", minutes: 30, minimumVehicleFareGbp: 0 }, new Date(clock()));
     const expired = await sentOffer(late, taylor.whatsappId, toBhd("02:30"));
     offset += 30 * MINUTE;
     assert.notEqual((await pay(late, expired.offered)).status, 200);
@@ -1071,7 +1076,7 @@ async function main() {
     whatsAppAnswers.length = 0;
   });
 
-  await check("payment: the server charges the offer to the penny until 30:00, then refuses it, and the full price still works", async () => {
+  await check("payment: the server charges the offer to the penny until it ends, then refuses it, and the full price still works", async () => {
     const env = await offerEnv();
     const { offered, original } = await sentOffer(env);
     const left = Date.parse(offered.expiresAt!) - clock();
@@ -1080,9 +1085,27 @@ async function main() {
     assert.equal(inTime.status, 200, JSON.stringify(inTime.body));
     assert.equal(checkouts.get(String(inTime.body.checkoutId))!.amount, offered.quotedAmount);
 
+    // Nothing saved, or nothing that can be read: 30 minutes, never the longest by accident.
+    for (const json of [null, "not json", '{"website":"on"}']) {
+      const unset = await offerEnv();
+      unset.sqlite.exec("DELETE FROM promotional_offer_settings");
+      if (json) unset.sqlite.prepare("INSERT INTO promotional_offer_settings (id, json, updated_at) VALUES (1, ?, '2026-12-31')").run(json);
+      const { offered: short } = await sentOffer(unset);
+      assert.equal(Date.parse(short.expiresAt!) - Date.parse(short.createdAt), 30 * MINUTE, String(json));
+    }
+
+    // At 24 hours the full-price quotation ends with it: refused, and the page offers a new quote instead of a dead link.
+    const day = await offerEnv();
+    const whole = await sentOffer(day);
+    offset += Date.parse(whole.offered.expiresAt!) - clock();
+    const over = await pay(day, whole.offered);
+    assert.deepEqual([over.status, over.body.offerEnded, over.body.fullPrice], [410, true, undefined], JSON.stringify(over.body));
+
+    // Shorter, when the owner chooses it, and the full price outlives it.
     const late = await offerEnv();
+    await savePromotionalOfferSettings(late.DRIVER_DB, { website: "on", minutes: 30, minimumVehicleFareGbp: 0 }, new Date());
     const second = await sentOffer(late);
-    offset += Date.parse(second.offered.expiresAt!) - clock(); // 30:00 exactly
+    offset += Date.parse(second.offered.expiresAt!) - clock(); // the end exactly
     const count = checkouts.size;
     const after = await pay(late, second.offered);
     assert.equal(after.status, 410, JSON.stringify(after.body));

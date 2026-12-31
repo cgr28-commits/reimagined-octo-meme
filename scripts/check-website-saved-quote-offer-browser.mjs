@@ -572,7 +572,7 @@ try {
         assert.equal(new URL(page.url()).searchParams.get('id'), link.searchParams.get('id'), 'WhatsApp and email lead to the same quotation');
       }
       await settled();
-      clock.shift += 31 * 60000;
+      clock.shift += (24 * 60 + 1) * 60000;
       await page.goto(`${base}${link.pathname}${link.search}`);
       await page.locator('[data-offer-ended]').waitFor();
       assert.deepEqual(await page.evaluate(faultsIn, '[data-offer-ended]'), []);

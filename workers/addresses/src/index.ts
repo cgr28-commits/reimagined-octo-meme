@@ -200,6 +200,7 @@ import {
 import {
   buildCheckoutReference,
   createSumUpHostedCheckout,
+  earlierPaymentPage,
   getSumUpCheckout,
   isSumUpCheckoutPaid,
 } from "../shared/sumup-checkout";
@@ -678,6 +679,7 @@ import {
   bookingOfferFields,
   checkOfferForPayment,
   endedOfferReply,
+  freeOfferFromClosedPage,
   handleOwnerPromotionalOffer,
   holdOfferForPayment,
   isOwnerPromotionalOfferPath,
@@ -685,7 +687,7 @@ import {
   letOfferGo,
   type OfferCheckout,
 } from "./promotional-offer";
-import { OFFER_ENDED_MESSAGE, OFFER_IN_USE_MESSAGE } from "../shared/promotional-offer";
+import { OFFER_CHECK_FAILED_MESSAGE, OFFER_ENDED_MESSAGE, OFFER_IN_USE_MESSAGE } from "../shared/promotional-offer";
 import {
   PROMO_NOT_WITH_RETURN_DISCOUNT_MESSAGE,
   normalizePromoCode,
@@ -2524,6 +2526,7 @@ async function preparePaymentRequest(
   /** A quotation carrying a 10% offer (#1407): held just before a payment page or request is made. */
   let offerQuote: QuickQuoteRecord | null = null;
   let offerHold: OfferCheckout | null = null;
+  let closedOfferCheckoutId: string | undefined;
   /** Set once the code is checked and held for this checkout (see reservePromoForCheckout). */
   let promoReservation: { code: string; key: string } | null = null;
   let promoTerms: PromoTerms | null = null;
@@ -3033,8 +3036,30 @@ async function preparePaymentRequest(
     );
     if (quickQuoteBlocked) return quickQuoteBlocked;
 
+    // A 10% offer lasts longer than a payment page. Only when the card provider is certain that its page closed unpaid does
+    // the offer go on a new one. Any doubt stops here: nothing is released, and no second page is made. Every step can be
+    // repeated: a try that fails part way leaves the closed page on the quotation, so the next one finds it again.
+    if (offerQuote && record.checkoutId && record.paymentUrl) {
+      try {
+        const page = await earlierPaymentPage(apiKey, record.checkoutId);
+        if (page === "paid") return json({ error: "This booking is already paid." }, 409, origin);
+        if (page === "unclear") return json({ error: OFFER_CHECK_FAILED_MESSAGE, code: "offer_check_failed" }, 503, origin);
+        // Open, and only just read: the same page, with no second look that could fail and end in another one.
+        if (page === "open") return json({ ok: true, paymentUrl: record.paymentUrl, checkoutId: record.checkoutId, checkoutReference: record.checkoutReference }, 200, origin);
+        if (page === "closed_unpaid") {
+          // The time first, and only what that very page held; then the offer, only if that very page still has it.
+          if (record.checkoutReference) await releaseExpiredCheckout(env as never, { reference: record.checkoutReference, checkoutId: record.checkoutId });
+          await freeOfferFromClosedPage(env, record, record.checkoutId);
+          closedOfferCheckoutId = record.checkoutId;
+        }
+      } catch (error) {
+        console.error("[promotional-offer] earlier payment page not checked", error instanceof Error ? error.message : "");
+        return json({ error: OFFER_CHECK_FAILED_MESSAGE, code: "offer_check_failed" }, 503, origin);
+      }
+    }
+
     // Reuse unpaid checkout when present and amount still matches.
-    if (record.checkoutId && record.paymentUrl) {
+    if (record.checkoutId && record.paymentUrl && !offerQuote) {
       try {
         const existingCheckout = await getSumUpCheckout(apiKey, record.checkoutId);
         if (isSumUpCheckoutPaid(existingCheckout)) {
@@ -5038,6 +5063,7 @@ async function preparePaymentRequest(
         checkoutId: checkout.checkoutId,
         checkoutReference: checkout.checkoutReference,
         paymentUrl: checkout.paymentUrl,
+        ...(closedOfferCheckoutId ? { replacesClosedCheckoutId: closedOfferCheckoutId } : {}),
       });
     }
 

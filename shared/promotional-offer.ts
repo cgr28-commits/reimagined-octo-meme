@@ -16,9 +16,11 @@ import { parseLondonLocalDateTime } from "./uk-time";
 
 /** Owner, 30 Dec 2026: 10% is the most any promotional offer may take off one journey. */
 export const PROMOTIONAL_OFFER_PERCENT = 10;
-/** Owner, 30 Dec 2026: an offer lasts 30 minutes at most, or less when the quotation ends sooner. */
-export const PROMOTIONAL_OFFER_MAX_MINUTES = 30;
+/** Owner, 31 Dec 2026: an offer lasts 24 hours at most (30 minutes before that), or less when the quotation ends sooner. */
+export const PROMOTIONAL_OFFER_MAX_MINUTES = 24 * 60;
 export const PROMOTIONAL_OFFER_MIN_MINUTES = 5;
+/** Used until the owner saves a length, or when what he saved cannot be read: never the longest by accident. */
+export const PROMOTIONAL_OFFER_DEFAULT_MINUTES = 30;
 
 export type PromotionalOfferSettings = {
   /** The website offer. Off until the owner turns it on. */
@@ -31,7 +33,7 @@ export type PromotionalOfferSettings = {
 
 export const PROMOTIONAL_OFFER_OFF: PromotionalOfferSettings = {
   website: "off",
-  minutes: PROMOTIONAL_OFFER_MAX_MINUTES,
+  minutes: PROMOTIONAL_OFFER_DEFAULT_MINUTES,
   minimumVehicleFareGbp: 0,
   updatedAt: null,
 };
@@ -317,6 +319,12 @@ export function promotionalOfferUntilLabel(iso: string, now: Date = new Date()):
   const year = part(at, { year: "numeric" }, "year");
   const day = `${part(at, { weekday: "long" }, "weekday")} ${part(at, { day: "numeric" }, "day")} ${part(at, { month: "long" }, "month")}`;
   return `${day}${year === part(now, { year: "numeric" }, "year") ? "" : ` ${year}`}, ${hour % 12 || 12}:${minute}${hour < 12 ? "am" : "pm"}`;
+}
+
+/** "30 minutes", "1 hour", "24 hours": how long an offer lasts, for customers and the owner alike. */
+export function promotionalOfferDurationLabel(minutes: number): string {
+  const [count, unit] = minutes >= 60 && minutes % 60 === 0 ? [minutes / 60, "hour"] : [minutes, "minute"];
+  return `${count} ${unit}${count === 1 ? "" : "s"}`;
 }
 
 /** "£103", "£93.60" */

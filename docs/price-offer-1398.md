@@ -34,7 +34,7 @@ Without the table, `SAVED_QUOTE_OFFER_HASH_SECRET` (the offer's own key, shared 
   stay excluded.
 - Greater Belfast and Dublin only by its own switch and percentage (docs/belfast-dublin-offer-1419.md). Never when an end can't be placed.
 - 10% of the vehicle fare only, part-pennies dropped. Never below the owner's minimum fares (except on his own Belfast city centre prices, which stand in their place), or his own floor for offers.
-- 30 minutes at most, sooner when the quotation or online booking ends. Under five minutes left: no offer.
+- 24 hours at most (owner, 31 Dec 2026; 30 minutes before), as set for the website offer. Sooner when the quotation or online booking ends. Under five minutes left: no offer.
 - It must be booked with the WhatsApp number it was sent to, for the date and time quoted.
 - A changed journey, "no thanks", STOP, a team reply or a started payment stops it.
 - **A promised check is always answered (#1455).** "Ok thanks", reactions, "?", "any update?" and confirming the same date or
