@@ -1,4 +1,4 @@
-import { normalizeCityCentreFare, type CityCentrePricing } from "../../shared/city-centre-fare";
+import { cityCentreFareForAirport, type CityCentrePricing } from "../../shared/city-centre-fare";
 import { applyBfsMinimumFare, bfsMinimumHasPence } from "../../shared/bfs-minimum-fare";
 import { ALL_AIRPORTS as AIRPORTS, AREAS, VEHICLE_TYPES } from "./data";
 import { isExecutiveVehicle } from "../../shared/executive-vehicle";
@@ -923,8 +923,8 @@ export function calculateQuote(
     vehicle: fareVehicle, estateSupplement: engine.estatePremiumGbp,
     returnJourney, outboundFixed, returnFixed,
   });
-  // Belfast City only, whatever the caller passes.
-  const cityCentre = airportCode === "BHD" && Number(options.cityCentreSaloonFareGbp) > 0 ? Number(options.cityCentreSaloonFareGbp) : null;
+  // The two Belfast airports only, whatever the caller passes.
+  const cityCentre = (airportCode === "BHD" || airportCode === "BFS") && Number(options.cityCentreSaloonFareGbp) > 0 ? Number(options.cityCentreSaloonFareGbp) : null;
   // The corridor fare already covers the drive to and from Derry.
   const positioningCharge = corridor ? 0 : requestedPositioningCharge;
   // Whole-pound addition only: with the charge OFF (0) fares are byte-identical.
@@ -939,7 +939,7 @@ export function calculateQuote(
     endpoints: schedule.endpoints ?? (fromAirport ? { pickup: airportCode, dropoff: address } : { pickup: address, dropoff: airportCode }),
     outboundFixedPostcode: cityCentre == null && postcode.outbound != null,
     returnFixedPostcode: cityCentre == null && postcode.inbound != null,
-    ...(cityCentre != null ? { nightExtraGbp: normalizeCityCentreFare((pricing as CityCentrePricing | null | undefined)?.cityCentreFare).nightExtraGbp } : {}),
+    ...(cityCentre != null ? { nightExtraGbp: cityCentreFareForAirport(pricing as CityCentrePricing | null | undefined, airportCode)?.nightExtraGbp ?? 0 } : {}),
   };
   const premium = applyTripPremium(
     outboundFare,

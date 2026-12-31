@@ -117,6 +117,15 @@ live by the Worker (`/pricing/starting-fares`) from the owner's pricing settings
 no reliable price the photograph stays alone. No title, meta description, H1, URL, link or structured data changes, and
 `scripts/check-no-public-from-prices.ts` is unchanged: a fixed public price anywhere is still not allowed.
 
+**Airport page starting prices (owner, 31 Dec 2026, PR #1424):** the same limited exception, extended to exactly eleven more
+pages and no others: `/airports/` belfast-international, belfast-city, dublin and city-of-derry; and `/transfers/`
+belfast-to-belfast-international, belfast-to-belfast-city, belfast-to-dublin-airport, belfast-to-city-of-derry,
+dublin-airport-to-belfast, dublin-to-belfast and belfast-to-dublin-city. They show the home page's three-airport photograph in
+place of their own, the live prices for the page's own journey and, there and on the home page, the approved benefits
+(`src/lib/journey-benefits.ts`). No title, meta description, H1, URL, canonical, link or structured data changes. Everything
+else in the freeze stands. The owner accepted that this interrupts the Belfast ⇄ Dublin measurement that began on 27 Dec 2026:
+compare those four pages only from the day this went live.
+
 **Belfast ⇄ Dublin route pages (owner, 26 Dec 2026):** a limited exception for one release on the four Belfast ⇄ Dublin
 pages (`/transfers/belfast-to-dublin-airport/`, `/transfers/dublin-airport-to-belfast/`, `/transfers/belfast-to-dublin-city/`,
 `/transfers/dublin-to-belfast/`). Asked whether to lift the freeze for this one release and build the fixes as a draft pull

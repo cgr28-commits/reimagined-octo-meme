@@ -25,7 +25,7 @@ import {
 import { getBreadcrumbJsonLd, getFaqPageJsonLd, getServiceAreaJsonLd } from "@/lib/structured-data";
 import { withBasePath } from "@/lib/paths";
 import GoogleReviewsBadge from "@/components/GoogleReviewsBadge";
-import { getAirportDesign3Hero, getAirportDesign3HeroImageUrl } from "@/lib/airport-design3-heroes";
+import { getAirportDesign3Hero } from "@/lib/airport-design3-heroes";
 
 type Props = { params: Promise<{ slug: string }> };
 
@@ -132,18 +132,12 @@ export default async function AirportTransferPage({ params }: Props) {
           intro={`Pre-booked, fixed-price transfers to and from ${page.shortName}. ${page.durationNote}`}
           journey={{ airportCode: page.code, direction: "to-airport" }}
           airportQuickPicks
-          {...(design3Hero
-            ? {
-                design3TownHero: true,
-                desktopRoomy: true,
-                design3HeroImageUrl: getAirportDesign3HeroImageUrl(page.slug),
-              }
-            : {})}
+          startingPrices={{ place: page.code }}
         />
         {/* Homepage "Book. Stay informed. Relax." showcase, once per hub, directly under the quote tool
             (owner, 18 Dec 2026; above the photo card since 23 Dec 2026). */}
         <DriverUpdatesShowcase />
-        {/* Design 3: photograph lives in the quote hero — no separate airport photo card. */}
+        {/* The photograph lives in the quote hero — no separate airport photo card. */}
         {!design3Hero ? (
           <div data-d2-airport-photo data-d2-badge={`${page.code} · ${D2_AIRPORT_PLACE[page.code] ?? page.shortName}`}>
             <LandingHeroMedia baseName={page.heroBase} alt={page.heroAlt} variant="airport" />

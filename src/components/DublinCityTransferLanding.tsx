@@ -68,8 +68,6 @@ export type BelfastDublinLandingContent = {
   readonly faqs: readonly LandingFaq[];
   readonly quoteHeading?: string;
   readonly hero?: CreditedPhoto;
-  /** Photo behind the heading and quote tool, shown the way the airport pages show theirs. */
-  readonly design3HeroImageUrl?: string;
   readonly gallery?: readonly CreditedPhoto[];
   readonly galleryTitle?: string;
   readonly extraSections?: readonly { readonly title: string; readonly text: string }[];
@@ -162,9 +160,7 @@ export default function DublinCityTransferLanding({
             quoteCardTitle="Get Your Fixed Price"
             benefits="city"
             journeyLinks={DUBLIN_JOURNEY_LINKS["dublin-to-belfast"]}
-            {...(page.design3HeroImageUrl
-              ? { design3TownHero: true, desktopRoomy: true, design3HeroImageUrl: page.design3HeroImageUrl, morePhoto: "day" as const, photoFocus: "0%" }
-              : {})}
+            startingPrices={{ place: "DUBLIN_CITY", homeFirst: true }}
           />
         ) : (
           <HeroSlideshow
@@ -175,6 +171,7 @@ export default function DublinCityTransferLanding({
             quoteCardTitle="Get Your Fixed Price"
             benefits="city"
             journeyLinks={path === DUBLIN_CITY_TRANSFER_PATH ? DUBLIN_JOURNEY_LINKS["belfast-to-dublin-city"] : undefined}
+            startingPrices={path === DUBLIN_CITY_TRANSFER_PATH ? { place: "DUBLIN_CITY" } : undefined}
           />
         )}
         {/* Homepage "Book. Stay informed. Relax." showcase, once per page, directly under the quote tool (owner, 23 Dec 2026). */}

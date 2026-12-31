@@ -54,6 +54,23 @@ try {
     await page.waitForFunction(() => document.querySelector("#city-centre-fare-enabled")?.getAttribute("aria-checked") === "true" || document.querySelector("#city-centre-fare-enabled")?.checked === true);
     assert.equal(Number(await price.inputValue()), 29);
     assert.equal(Number(await night.inputValue()), 8);
+    // Belfast International: its own box, off at first, £57, and saving it leaves the City Airport box alone.
+    const bfs = page.locator("[data-bfs-city-centre-fare]");
+    const bfsToggle = bfs.locator("#bfs-city-centre-fare-enabled");
+    assert.notEqual(await bfsToggle.getAttribute("aria-checked"), "true");
+    assert.equal(Number(await bfs.getByLabel("Saloon price, one way (weekday daytime)").inputValue()), 57);
+    assert.equal(Number(await bfs.getByLabel("Extra at night").inputValue()), 0);
+    await bfs.getByText("It includes the £5.00 Terminal Access charge").waitFor();
+    await bfsToggle.click();
+    await page.addStyleTag({ content: "[data-pricing-save-bar],.fixed,.sticky{visibility:hidden}" }).then((tag) => bfs.screenshot({ path: `test-results/city-centre-fare/bfs-${width}.png` }).then(() => tag.evaluate((node) => node.remove())));
+    await save.click();
+    assert.match(await dialog.innerText(), /Belfast city centre ↔ Belfast International price/);
+    await dialog.getByRole("button", { name: "Save Pricing", exact: true }).click();
+    await dialog.waitFor({ state: "hidden" });
+    await page.reload({ waitUntil: "load" });
+    await bfs.waitFor({ timeout: 90_000 });
+    await page.waitForFunction(() => document.querySelector("#bfs-city-centre-fare-enabled")?.getAttribute("aria-checked") === "true" || document.querySelector("#bfs-city-centre-fare-enabled")?.checked === true);
+    assert.equal(Number(await night.inputValue()), 8);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     assert.equal(writes, 0);
     console.log(`OK  ${width}px: off at first, bad price refused, switched on, listed before saving, kept after reload`);
