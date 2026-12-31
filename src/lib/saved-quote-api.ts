@@ -6,6 +6,7 @@ import type {
   SavedQuoteHeldPricePublic,
   SavedQuoteJourneySnapshot,
   SavedQuotePricingSnapshot,
+  SavedQuotePromotionalOfferPublic,
   SavedQuotePublicSummary,
 } from "../../shared/saved-quote";
 import type { MeasurementConsentState } from "../../shared/saved-quote-ads-attribution";
@@ -23,6 +24,9 @@ export type SaveQuoteRequest = {
   customerEmail: string;
   journey: SavedQuoteJourneySnapshot;
   pricing: SavedQuotePricingSnapshot;
+  /** Ask for the 10% offer (#1407), with the price the customer was shown. */
+  claimOffer?: true;
+  offerTotalPence?: number;
   /** Optional override — defaults to the current browser consent + attribution. */
   measurementConsent?: MeasurementConsentState;
   attribution?: AdsAttribution;
@@ -49,6 +53,9 @@ export type SaveQuoteResult = {
   /** True when a fixed-price booking link is held (journey had a pickup date and time). */
   priceHeld?: boolean;
   heldPrice?: SavedQuoteHeldPricePublic;
+  /** Present when the 10% offer was given (#1407). */
+  offer?: SavedQuotePromotionalOfferPublic;
+  offerMessage?: "sent" | "not_confirmed";
   quote: SavedQuotePublicSummary;
 };
 

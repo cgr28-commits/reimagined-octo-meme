@@ -8,6 +8,7 @@
 
 import type { AdsAttribution } from "./ads-attribution";
 import type { SavedQuoteAttributionConsent } from "./saved-quote-ads-attribution";
+import { promotionalOfferUntilLabel, type PromotionalOfferAmounts } from "./promotional-offer";
 import { parseLondonLocalDateTime } from "./uk-time";
 
 export const SAVED_QUOTE_VALIDITY_DAYS = 7;
@@ -102,6 +103,17 @@ export type SavedQuoteHeldPrice = {
   heldUntil: string;
 };
 
+/** A 10% offer sent with this saved quote (#1407). The ordinary price stays in `pricing` and `heldPrice`. */
+export type SavedQuotePromotionalOffer = PromotionalOfferAmounts & {
+  quickQuoteId: string;
+  bookingUrl: string;
+  channel: "email" | "whatsapp";
+  /** ISO time the offer ends. Never moved. */
+  expiresAt: string;
+};
+
+export type SavedQuotePromotionalOfferPublic = SavedQuotePromotionalOffer & { untilLabel: string };
+
 export type SavedQuoteHeldPricePublic = SavedQuoteHeldPrice & { heldUntilLabel: string };
 
 export type SavedQuoteRecord = {
@@ -132,6 +144,7 @@ export type SavedQuoteRecord = {
   lastEmailError?: string;
   /** Fixed-price booking link, when the journey had a pickup date and time. */
   heldPrice?: SavedQuoteHeldPrice;
+  promotionalOffer?: SavedQuotePromotionalOffer;
   /**
    * Return discount in force when the quote was saved (0 since the 5% return discount was
    * retired). Missing on older saved quotes, which keep the 5% they were quoted with.
@@ -166,6 +179,8 @@ export type SavedQuotePublicSummary = {
   bookUrl: string;
   /** Present only while the held price is still valid. */
   heldPrice?: SavedQuoteHeldPricePublic;
+  /** Present only until the offer ends. */
+  offer?: SavedQuotePromotionalOfferPublic;
 };
 
 export function savedQuoteTokenKey(token: string): string {
@@ -410,12 +425,22 @@ export function activeSavedQuoteHeldPrice(
   return held;
 }
 
+/** The 10% offer while it can still be booked. */
+export function activeSavedQuotePromotionalOffer(
+  record: Pick<SavedQuoteRecord, "promotionalOffer" | "status">,
+  now = new Date(),
+): SavedQuotePromotionalOffer | undefined {
+  const offer = record.promotionalOffer;
+  return offer && record.status === "saved" && Date.parse(offer.expiresAt) > now.getTime() ? offer : undefined;
+}
+
 export function toSavedQuotePublicSummary(
   record: SavedQuoteRecord,
   origin = "https://www.myairporttaxini.co.uk",
   now = new Date(),
 ): SavedQuotePublicSummary {
   const held = activeSavedQuoteHeldPrice(record, now);
+  const offer = activeSavedQuotePromotionalOffer(record, now);
   return {
     reference: record.reference,
     token: record.token,
@@ -433,6 +458,7 @@ export function toSavedQuotePublicSummary(
     paymentReference: record.paymentReference,
     bookUrl: buildSavedQuoteCustomerUrl(record.token, origin),
     ...(held ? { heldPrice: { ...held, heldUntilLabel: formatSavedQuoteExpiryLabel(held.heldUntil) } } : {}),
+    ...(offer ? { offer: { ...offer, untilLabel: promotionalOfferUntilLabel(offer.expiresAt, now) } } : {}),
   };
 }
 

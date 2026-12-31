@@ -16,6 +16,7 @@ import {
   formatSavedQuoteAmount,
   isSavedQuoteExpired,
   type SavedQuoteHeldPrice,
+  type SavedQuotePromotionalOffer,
   type SavedQuoteJourneySnapshot,
   type SavedQuotePricingSnapshot,
   type SavedQuoteRecord,
@@ -80,6 +81,7 @@ export async function createSavedQuote(
     journey: SavedQuoteJourneySnapshot;
     pricing: SavedQuotePricingSnapshot;
     heldPrice?: SavedQuoteHeldPrice;
+    promotionalOffer?: SavedQuotePromotionalOffer;
     attribution?: AdsAttribution;
     attributionConsent?: SavedQuoteAttributionConsent;
   },
@@ -109,6 +111,7 @@ export async function createSavedQuote(
     createdAt,
     expiresAt: computeSavedQuoteExpiresAt(now, input.validityDays, input.journey),
     ...(input.heldPrice ? { heldPrice: input.heldPrice } : {}),
+    ...(input.promotionalOffer ? { promotionalOffer: input.promotionalOffer } : {}),
     ...(input.attribution ? { attribution: input.attribution } : {}),
     ...(input.attributionConsent ? { attributionConsent: input.attributionConsent } : {}),
   };

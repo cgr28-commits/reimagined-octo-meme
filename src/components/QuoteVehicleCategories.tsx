@@ -126,6 +126,7 @@ export default function QuoteVehicleCategories({
   desktopRequestPrices = {},
   desktopTopNotice,
   selectedFooter,
+  selectedOffer,
   confidenceInclusions = [],
   confidenceWaiting = [],
   benefitsUnderSelected = false,
@@ -155,6 +156,8 @@ export default function QuoteVehicleCategories({
   desktopTopNotice?: ReactNode;
   /** Shown straight under the chosen vehicle (its price) — phones' date-specific booking message. */
   selectedFooter?: ReactNode;
+  /** The optional 10% saved-quote offer (#1407), after the notes above. */
+  selectedOffer?: ReactNode;
   /** Journey inclusions for "Book with confidence" (terminal access, tolls, parking). */
   confidenceInclusions?: readonly ConfidenceInclusionLine[];
   /** Complimentary waiting for this journey's pick-ups (phones), shown first in Book with confidence. */
@@ -409,6 +412,7 @@ export default function QuoteVehicleCategories({
               {isSelected && selectedFooter ? (
                 <div data-vehicle-selected-footer>{selectedFooter}</div>
               ) : null}
+              {isSelected ? selectedOffer : null}
               {benefitsBelow && option.vehicle === anchorVehicle ? (
                 <div data-vehicle-selected-benefits>
                   {confidenceBox}

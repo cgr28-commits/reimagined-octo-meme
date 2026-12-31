@@ -294,6 +294,7 @@ import {
   buildOpenWebsiteFareBreakdown,
 } from "@/components/QuoteFareTrust";
 import { WebsiteFareComparisonPanel } from "@/components/WebsiteFareComparison";
+import { rememberOfferContact, SavedQuoteOfferDialog, SavedQuoteOfferPanel, type ClaimedQuoteOffer } from "@/components/SavedQuoteOffer";
 import { websiteFareComparisonFor } from "../../shared/website-fare-comparison";
 import ShortNoticeRequestReceived from "@/components/ShortNoticeRequestReceived";
 import { customerFacingFareBreakdown } from "../../shared/website-fare-breakdown";
@@ -2833,6 +2834,7 @@ function QuoteCard({
       // can price without a second route lookup.
       routeMetrics: routeMetricsRef.current ?? undefined,
       includeFareComparison: true,
+      includeSavedQuoteOffer: true,
       vehicleType: vehicle,
       vehicleChoice: vehicle.toLowerCase().includes("minibus")
         ? ("Minibus" as const)
@@ -2890,6 +2892,7 @@ function QuoteCard({
               suitcases,
               ...(alternate.quoteReceipt ? { quoteReceipt: alternate.quoteReceipt } : {}),
               ...(alternate.fareComparison ? { fareComparison: { ...alternate.fareComparison, pickup, dropoff } } : {}),
+              ...(alternate.savedQuoteOffer ? { savedQuoteOffer: { ...alternate.savedQuoteOffer, pickup, dropoff } } : {}),
               outboundDate: tripDate.trim(),
               outboundTime: tripTime.trim(),
               returnJourney,
@@ -3003,6 +3006,7 @@ function QuoteCard({
           suitcases: requestedSuitcases,
           ...(result.quoteReceipt ? { quoteReceipt: result.quoteReceipt } : {}),
           ...(result.fareComparison ? { fareComparison: { ...result.fareComparison, pickup, dropoff } } : {}),
+          ...(result.savedQuoteOffer ? { savedQuoteOffer: { ...result.savedQuoteOffer, pickup, dropoff } } : {}),
           ...(result.emptyRunSavingGbp
             ? { emptyRunSavingGbp: result.emptyRunSavingGbp, emptyRunNormalAmountGbp: result.emptyRunNormalAmountGbp }
             : {}),
@@ -3565,6 +3569,19 @@ function QuoteCard({
     const timer = window.setTimeout(() => setFareComparisonClock((n) => n + 1), Math.min(left + 50, 2_000_000_000));
     return () => window.clearTimeout(timer);
   }, [fareComparisonUntil]);
+
+  // The optional 10% offer (#1407): claimed for one exact journey, vehicle and party on this page.
+  const [offerDialogOpen, setOfferDialogOpen] = useState(false);
+  const [claimedOffer, setClaimedOffer] = useState<(ClaimedQuoteOffer & { journeyKey: string }) | null>(null);
+  const [, setClaimedOfferClock] = useState(0);
+  const claimedOfferUntil = claimedOffer?.offer.expiresAt ?? null;
+  useEffect(() => {
+    // The ordinary price comes back by itself the moment the offer ends.
+    const left = Date.parse(claimedOfferUntil ?? "") - Date.now();
+    if (!(left > 0)) return;
+    const timer = window.setTimeout(() => setClaimedOfferClock((n) => n + 1), left + 50);
+    return () => window.clearTimeout(timer);
+  }, [claimedOfferUntil]);
 
   // Smart Journey (Stage 2c): an optional fare offered beside the normal quote. Asked for only
   // with the signed receipt of the quote shown; the normal quote stays selected unless chosen.
@@ -6331,6 +6348,8 @@ function QuoteCard({
     setChildSeatNotesError("");
     setSaveQuoteOpen(false);
     setSaveQuotePrompt("");
+    setOfferDialogOpen(false);
+    setClaimedOffer(null);
     setJourneyIntent(
       resolveLandingJourneyIntent({
         initialJourneyIntent,
@@ -6706,6 +6725,11 @@ function QuoteCard({
     if (quoteStep === 1) {
       if (currentPositioningBlock()) {
         scrollQuoteStage("quote-positioning-blocked");
+        return;
+      }
+      const claimed = currentClaimedOffer();
+      if (claimed) {
+        continueWithClaimedOffer(claimed);
         return;
       }
       // Which fare the customer went on with from the quote screen's Smart Journey offer (null: the normal Book).
@@ -9135,7 +9159,7 @@ function QuoteCard({
     const instantTransferLabel = options?.instantTransferLabel === true;
     const amountLabel =
       paymentAmount != null && Number.isFinite(paymentAmount)
-        ? formatQuote(paymentAmount)
+        ? formatQuote(paymentAmount - claimedOfferSavingGbp())
         : null;
     const showTransferCta =
       instantTransferLabel &&
@@ -9592,8 +9616,20 @@ function QuoteCard({
    */
   function renderFareComparison() {
     const comparison = currentServerFareParts?.fareComparison;
-    if (!comparison || quoteStep !== 1 || !quoteResultsReady || paymentAmount == null) return null;
-    if (comparison.pickup !== pickupAddress.trim() || comparison.dropoff !== dropoffAddress.trim()) return null;
+    const totalGbp = comparison ? ordinaryPriceOnScreen(comparison) : null;
+    // Once the 10% offer is claimed the price is another one, so the comparison steps aside.
+    if (!comparison || totalGbp == null || claimedOfferSavingGbp()) return null;
+    const current = websiteFareComparisonFor(comparison, { totalGbp, now: Date.now() });
+    return current ? <WebsiteFareComparisonPanel comparison={current} fixedFareLabel={formatQuote(totalGbp)} /> : null;
+  }
+
+  /**
+   * The whole amount on screen, only when it is an ordinary instant price that can be booked now for exactly these
+   * addresses. Null for anything else: a promo, Smart Journey or personal price, a request, a price still loading.
+   */
+  function ordinaryPriceOnScreen(route: { pickup: string; dropoff: string }): number | null {
+    if (quoteStep !== 1 || !quoteResultsReady || paymentAmount == null) return null;
+    if (route.pickup !== pickupAddress.trim() || route.dropoff !== dropoffAddress.trim()) return null;
     if (
       !openWebsiteFareBreakdown || testChargeAmount != null || appliedPersonalQuote || appliedPromo || smartJourneyActive ||
       isVehiclePersonalQuote || isEnquiryOnly || showsRequestQuoteFlow || !canPayNowOnline || isAvailabilityRequest || isTooSoonPickup ||
@@ -9603,9 +9639,59 @@ function QuoteCard({
       return null;
     }
     const upgradesGbp = desktopMeetGreetUpgrades().reduce((sum, upgrade) => sum + (upgrade.selected ? upgrade.feeGbp : 0), 0);
-    const totalGbp = Math.round((paymentAmount + upgradesGbp) * 100) / 100;
-    const current = websiteFareComparisonFor(comparison, { totalGbp, now: Date.now() });
-    return current ? <WebsiteFareComparisonPanel comparison={current} fixedFareLabel={formatQuote(totalGbp)} /> : null;
+    return Math.round((paymentAmount + upgradesGbp) * 100) / 100;
+  }
+
+  /** The journey an offer belongs to. Change any of it and the page is back to the ordinary price. */
+  function offerJourneyKey(): string {
+    return JSON.stringify([pickupAddress.trim(), dropoffAddress.trim(), tripDate.trim(), tripTime.trim(), returnJourney, String(quoteVehicle), effectivePassengers ?? passengers, suitcases]);
+  }
+
+  /** The offer this customer has claimed, while it stands and the price beside it is the one it came from. */
+  function currentClaimedOffer(): ClaimedQuoteOffer | null {
+    if (!claimedOffer || claimedOffer.journeyKey !== offerJourneyKey() || !(Date.parse(claimedOffer.offer.expiresAt) > Date.now())) return null;
+    const total = ordinaryPriceOnScreen({ pickup: pickupAddress.trim(), dropoff: dropoffAddress.trim() });
+    return total != null && Math.round(total * 100) === claimedOffer.offer.originalPence ? claimedOffer : null;
+  }
+  const claimedOfferSavingGbp = () => (currentClaimedOffer()?.offer.savingPence ?? 0) / 100;
+
+  /** The offer that can be claimed for the price on screen, or null. Never again for a journey already claimed here. */
+  function openQuoteOffer() {
+    const offer = currentServerFareParts?.savedQuoteOffer;
+    if (!offer || !saveQuoteSettings.enabled || !(saveQuoteSettings.emailEnabled || (saveQuoteSettings.whatsappEnabled && offer.whatsapp))) return null;
+    if (claimedOffer?.journeyKey === offerJourneyKey() || bookingMeetGreetActive || childSeats > 0) return null;
+    const total = ordinaryPriceOnScreen(offer);
+    return total != null && Math.round(total * 100) === offer.originalPence ? offer : null;
+  }
+
+  /** Quote screen only (owner, 30 Dec 2026): under the selected vehicle on phones and tablets, under Continue on desktop. */
+  function renderSavedQuoteOffer() {
+    const claimed = currentClaimedOffer();
+    const offer = claimed ? null : openQuoteOffer();
+    return claimed || offer ? <SavedQuoteOfferPanel offer={offer} claimed={claimed} onOpen={() => setOfferDialogOpen(true)} /> : null;
+  }
+
+  /** On with the claimed price: the booking page for that same quotation, with nothing to type again. */
+  function continueWithClaimedOffer(claimed: ClaimedQuoteOffer) {
+    const target = new URL(claimed.offer.bookingUrl, window.location.origin);
+    window.location.assign(`${window.location.origin}${target.pathname}${target.search}#change=${encodeURIComponent(claimed.token)}`);
+  }
+
+  function renderSavedQuoteOfferDialog() {
+    const offer = offerDialogOpen ? openQuoteOffer() : null;
+    return offer ? (
+      <SavedQuoteOfferDialog
+        offer={offer}
+        settings={saveQuoteSettings}
+        buildPayload={() => buildSaveQuotePayload()}
+        onClose={() => setOfferDialogOpen(false)}
+        onClaimed={(claimed, contact) => {
+          rememberOfferContact(claimed.offer.quickQuoteId, contact);
+          setClaimedOffer({ ...claimed, journeyKey: offerJourneyKey() });
+          setOfferDialogOpen(false);
+        }}
+      />
+    ) : null;
   }
 
   /** Price breakdown lines for the vehicle step (desktop panel and the mobile Price details sheet). */
@@ -9625,7 +9711,8 @@ function QuoteCard({
     const promoSaving = pence(fare.promoCodeSavingGbp ?? 0);
     const vehicleFare = pence(paymentAmount - access - fixed + returnSaving + offerSaving + specialSaving + promoSaving);
     if (!(vehicleFare > 0)) return null;
-    const total = pence(paymentAmount + upgrades.reduce((sum, upgrade) => sum + upgrade.feeGbp, 0));
+    const claimedSaving = claimedOfferSavingGbp();
+    const total = pence(paymentAmount + upgrades.reduce((sum, upgrade) => sum + upgrade.feeGbp, 0) - claimedSaving);
     const vehicleName = vehicleShortLabel(quoteVehicle);
     const rows: Array<[string, string]> = [
       [fare.returnJourney ? `${vehicleName} fare, both journeys` : `${vehicleName} fare`, formatQuote(vehicleFare)],
@@ -9633,6 +9720,7 @@ function QuoteCard({
       ...(returnSaving > 0 ? [["Return discount", `−${formatQuote(returnSaving)}`] as [string, string]] : []),
       ...(offerSaving > 0 ? [["Return journey saving", `−${formatQuote(offerSaving)}`] as [string, string]] : []),
       ...(promoSaving > 0 && fare.promoCode ? [[`Promo code (${fare.promoCode})`, `−${formatQuote(promoSaving)}`] as [string, string]] : []),
+      ...(claimedSaving > 0 ? [["10% offer", `−${formatQuote(claimedSaving)}`] as [string, string]] : []),
       ...(fixed > 0 ? [["Airport charges", `+${formatQuote(fixed)}`] as [string, string]] : []),
       ...(access > 0 ? [["Airport access", `+${formatQuote(access)}`] as [string, string]] : []),
       ...upgrades.map(
@@ -9770,6 +9858,8 @@ function QuoteCard({
     if (presentation !== "homepage" || quoteStep !== 1 || !quoteResultsReady) return null;
     const saveAvailable = saveQuoteSettings.enabled && (saveQuoteSettings.emailEnabled || saveQuoteSettings.whatsappEnabled);
     return (
+      <>
+      {desktopWide ? renderSavedQuoteOffer() : null}
       <div className="hidden" data-results-secondary-actions>
         <div data-results-secondary-row>
           {saveAvailable ? (
@@ -9792,6 +9882,7 @@ function QuoteCard({
           </button>
         ) : null}
       </div>
+      </>
     );
   }
 
@@ -9896,7 +9987,7 @@ function QuoteCard({
     ) {
       return labels;
     }
-    labels[quoteVehicle] = formatQuote(paymentAmount);
+    labels[quoteVehicle] = formatQuote(paymentAmount - claimedOfferSavingGbp());
     if (
       !openWebsiteFareBreakdown ||
       testChargeAmount != null ||
@@ -10058,8 +10149,10 @@ function QuoteCard({
     const miles = quoteRouteMiles ?? (routeMetrics ? routeMetrics.distanceKm * 0.621371 : null);
     if (!publicPricingLoaded || miles == null || isEnquiryOnly) return {};
     const saloonByDistance = calculateUniversalJourneyFareGbp(miles, SALOON_VEHICLE, ownerPricingEngineOptions(publicPricing)).saloonGbp;
-    // The Saloon price on screen can be higher than its distance fare (surcharges, airport minimums).
-    const saloonShown = returnJourney ? 0 : Number(String(desktopVehiclePriceLabels()[SALOON_VEHICLE] ?? "").replace(/[^\d.]/g, "")) || 0;
+    // The Saloon price on screen can be higher than its distance fare (surcharges, airport minimums). A claimed 10%
+    // offer lowers the price on screen, so it is added back: the comparison is with the ordinary Saloon fare.
+    const saloonLabel = returnJourney ? 0 : Number(String(desktopVehiclePriceLabels()[SALOON_VEHICLE] ?? "").replace(/[^\d.]/g, "")) || 0;
+    const saloonShown = saloonLabel > 0 && quoteVehicle === SALOON_VEHICLE ? saloonLabel + claimedOfferSavingGbp() : saloonLabel;
     const prices = requestStartingPrices(publicPricing, Math.max(saloonByDistance, saloonShown));
     return {
       ...(prices.executive == null ? {} : { [EXECUTIVE_VEHICLE]: `£${prices.executive}` }),
@@ -10122,6 +10215,8 @@ function QuoteCard({
           isAirportToAirport: isAirportToAirportJourney,
         }) : []}
         benefitsAfter={benefitsUnderSelected ? renderSeasonalBookingMessage({ hideFreeCancellation: true }) : null}
+        // Phones and tablets: the optional 10% offer (#1407), after the notes above. Nothing at all when there is none.
+        selectedOffer={desktopWide ? null : renderSavedQuoteOffer()}
         selectedFooter={
           design2Home && liveQuote && !isVehiclePersonalQuote && !appliedPersonalQuote && testChargeAmount === null &&
           !authoritativeQuoteFailed && holidayPricingNotices({ outboundDate: tripDate, returnJourney, returnDate }).length ? (
@@ -10178,7 +10273,7 @@ function QuoteCard({
     const shownTotal =
       smartJourneyActive && smartJourneyOffer && authoritativeTotal != null && Number.isFinite(authoritativeTotal)
         ? Math.round((authoritativeTotal - smartJourneyOffer.normalFareGbp + smartJourneyOffer.priceGbp) * 100) / 100
-        : authoritativeTotal;
+        : authoritativeTotal == null ? null : Math.round((authoritativeTotal - claimedOfferSavingGbp()) * 100) / 100;
     const liveLabel =
       shownTotal != null && Number.isFinite(shownTotal)
         ? formatQuote(shownTotal)
@@ -10194,6 +10289,7 @@ function QuoteCard({
       authoritativeTotal != null &&
       !priceUpdating &&
       !appliedPersonalQuote &&
+      !claimedOfferSavingGbp() &&
       !smartJourneyActive &&
       testChargeAmount == null &&
       !isAvailabilityRequest &&
@@ -10602,7 +10698,7 @@ function QuoteCard({
     Number.isFinite(paymentAmount) && mayPaintNumericFare && !vehicleFareUpdating
     ? Math.round((paymentAmount + desktopMeetGreetUpgrades()
         .filter((upgrade) => upgrade.selected)
-        .reduce((sum, upgrade) => sum + upgrade.feeGbp, 0)) * 100) / 100
+        .reduce((sum, upgrade) => sum + upgrade.feeGbp, 0) - claimedOfferSavingGbp()) * 100) / 100
     : null;
   // Sticky bar (phones and tablets): "Save my quote" can be used only beside a price. While it cannot, its
   // row keeps its place, hidden and switched off, so the bar stays one height (owner, 25 Dec 2026).
@@ -11431,6 +11527,7 @@ function QuoteCard({
                             data-d2-sticky
                             // For the stylesheet only: which of its three states the bar is in.
                             data-d2-sticky-state={isVehiclePersonalQuote ? "request" : vehicleStepTotal != null ? "price" : "pending"}
+                            data-sqo-sticky={claimedOfferSavingGbp() ? "" : undefined}
                             role="region"
                             aria-label="Selected vehicle and continue"
                           >
@@ -12084,6 +12181,7 @@ function QuoteCard({
         Original quote: {restoredQuote.amountLabel}. {authoritativeFareReady && pricedFare ?
           Math.abs(pricedFare.totalGbp + (bookingMeetGreetSelected ? bookingMeetGreetPrice : 0) - restoredQuote.amount) >= 0.01 ? `Your current fare has changed to ${formatQuote(pricedFare.totalGbp + (bookingMeetGreetSelected ? bookingMeetGreetPrice : 0))}.` : "Your recalculated fare is unchanged." : !tripDate || !tripTime ? "Choose your pickup date and time to recalculate." : "Recalculating your fare…"}
       </p>}
+      {renderSavedQuoteOfferDialog()}
       <SaveQuoteModal
         initialWhatsAppRequest={initialWhatsAppRequest}
         settings={saveQuoteSettings}
