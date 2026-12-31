@@ -632,6 +632,13 @@ async function main() {
     for (const label of ["Castle Street, Belfast BT1 1HE", "Castle Meadows, Lisburn BT28 1AA", "Station Road, Bangor BT20 4AA", "University Avenue, Belfast BT7 1GX", "Theatre Lane, Newry BT34 1AA", "Museum Gardens, Belfast BT9 5AB", "Belfast City Centre, Belfast BT1 5GS", "Rose Cottage, near the Castle, Comber BT23 5AA", "Newcastle, Co. Down BT33 0AA", "Belfast BT1 5GS", "City Hall, Belfast"]) {
       assert.equal(end(label), null, label);
     }
+    // "Hotels etc don't have door numbers": a building's name stands for its number when its road and postcode are there.
+    for (const [label, name] of [["Culloden Estate and Spa, Bangor Rd, Holywood BT18 0EX, UK", "cullodenestateandspa"], ["Slieve Donard, Downs Rd, Newcastle BT33 0AH, UK", "slievedonard"], ["The Slieve Donard, Downs Road, Newcastle, County Down, BT33 0AH", "slievedonard"], ["Example Restaurant, High St, Holywood BT18 9AA", "examplerestaurant"], ["Rose Cottage, Donegall Square N, Belfast BT1 5GS", "rosecottage"]] as const) {
+      assert.equal(end(label)?.written.split("#")[1], name, label);
+    }
+    for (const label of ["Lough Erne Resort, Belleek Rd, Enniskillen BT93 7ED", "Example Inn, Bushmills BT57 8XX"]) assert.match(end(label)?.written ?? "", /#named$/, label);
+    assert.notDeepEqual(end("Rose Cottage, Main Street, Comber BT23 5AA"), end("Ivy Cottage, Main Street, Comber BT23 5AA"), "neighbours are told apart");
+    for (const label of ["Main Street, Church Road, Lisburn BT28 1AA", "Castle Meadows, Station Road, Lisburn BT28 1AA", "Titanic Quarter, Queens Road, Belfast BT3 9DT", "Belfast, Great Victoria Street, BT2 7AP", "Near the Spar, Main Street, Comber BT23 5AA", "Example Business Park, Airport Road, Belfast BT3 9XX", "Slieve Donard, Newcastle BT33 0AH", "Slieve Donard, Downs Rd, Newcastle", "Donegall Square N, Belfast BT1 5GS"]) assert.equal(end(label), null, label);
     // A door number, where there is one, still says which address it is; so does a flat above a station.
     assert.equal(end("1 Station House, Station, Bangor BT20 4AA")!.written, "bt204aa#1");
     assert.deepEqual(end("City Hall, Belfast BT1 5GS, UK"), end("Belfast City Hall, Donegall Square N, Belfast BT1 5GS"));
