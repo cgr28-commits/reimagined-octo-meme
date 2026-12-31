@@ -495,49 +495,57 @@ async function main() {
     }
   });
 
-  await check("Belfast city centre to Belfast City Airport (#1426): its own price, off and on, day and night, unchanged by the offer and never taken under a minimum", async () => {
-    const BHD = "George Best Belfast City Airport (BHD), Belfast, UK", centre = "10 Example Street, Belfast BT1 5GS", seen: string[] = [];
-    const set = async (e: OfferEnv, cityCentre: boolean, bhdMinimum: number) => {
-      const owner = await getOwnerPricingSettings(e.TRACKING_STORE);
-      await saveOwnerPricingSettings(e.TRACKING_STORE, {
-        ...owner, bhdMinimumSaloonFareGbp: bhdMinimum, terminalAccess: { bfsGbp: 5, bhdGbp: 4, alwaysIncluded: true },
-        night: { ...owner.night, enabled: true, surchargeRate: 0.1, startMinutes: 1320, endMinutes: 600 },
-        cityCentreFare: { enabled: cityCentre, saloonFareGbp: 29, nightExtraGbp: 9 },
-      });
-      return e;
-    };
-    for (const cityCentre of [false, true]) for (const time of ["12:00", "05:00"]) for (const bhdMinimum of [0, 37]) for (const back of [false, true]) {
-      const t = trip(back ? { from: BHD, to: centre, airport: "BHD", fromAirport: true, time } : { from: centre, to: BHD, airport: "BHD", time });
-      const on = await set(await offerEnv(), cityCentre, bhdMinimum), off = await set(await offerEnv(null), cityCentre, bhdMinimum);
-      const [with_, without] = [await quote(on, t), await quote(off, t)];
-      const why = `${cityCentre ? "on" : "off"} ${time} minimum ${bhdMinimum} ${back ? "from" : "to"} the airport`;
-      const { savedQuoteOffer: o, ...rest } = with_.body as { savedQuoteOffer?: WebsiteQuoteOffer; amount: number; journeyFareGbp: number };
-      assert.deepEqual([rest.amount, rest.journeyFareGbp, with_.body.nightWeekendSurchargeGbp], [without.body.amount, without.body.journeyFareGbp, without.body.nightWeekendSurchargeGbp], why);
-      const floor = Math.max(30, bhdMinimum);
-      if (o) {
-        assert.ok(o.vehicleFarePence - o.savingPence >= floor * 100, `${why}: never under the minimum`);
-        assert.equal(o.savingPence, Math.floor(o.vehicleFarePence / 10), why);
-        assert.equal(o.originalPence - o.vehicleFarePence, 400, `${why}: the airport charge is not reduced`);
-      }
-      const saved = o ? await claim(on, t, { email: mail(alex) }) : await save(on, t, { email: mail(alex) });
-      assert.equal(saved.status, 200, why);
-      if (cityCentre) assert.equal(Math.round(saved.body.heldPrice.amount), time === "12:00" ? 29 : 38, `${why}: his price, and £9 more at night`);
-      if (o) assert.equal(Math.round(saved.body.heldPrice.amount * 100), o.originalPence, why);
-      // The full price is charged exactly, and so is the offer.
-      const plain = await save(off, t, { email: mail(casey) });
-      assert.equal(plain.body.heldPrice.amount, saved.body.heldPrice.amount, why);
-      checkouts.length = 0;
-      assert.equal((await pay(off, idOf(plain.body.heldPrice.bookingUrl), t, person(casey), {}, { airportCode: "BHD", isFromAirport: back })).status, 200, why);
-      assert.equal(checkouts[0]!.amount, plain.body.heldPrice.amount, why);
-      if (o) {
+  await check("the city centre prices, Belfast City (#1426) and Belfast International (#1432): off and on, day and night, unchanged by the offer and never taken under a minimum", async () => {
+    const centre = "10 Example Street, Belfast BT1 5GS", seen: string[] = [];
+    const airports = {
+      BHD: { name: "George Best Belfast City Airport (BHD), Belfast, UK", access: 4, price: 29, night: 38, minimums: [0, 37] },
+      BFS: { name: "Belfast International Airport (BFS), Crumlin, UK", access: 5, price: 57, night: null, minimums: [0, 45, 50] },
+    } as const;
+    for (const [code, a] of Object.entries(airports) as [keyof typeof airports, (typeof airports)[keyof typeof airports]][]) {
+      const set = async (e: OfferEnv, on: boolean, minimum: number) => {
+        const owner = await getOwnerPricingSettings(e.TRACKING_STORE);
+        await saveOwnerPricingSettings(e.TRACKING_STORE, {
+          ...owner, terminalAccess: { bfsGbp: 5, bhdGbp: 4, alwaysIncluded: true },
+          ...(code === "BHD" ? { bhdMinimumSaloonFareGbp: minimum, cityCentreFare: { enabled: on, saloonFareGbp: 29, nightExtraGbp: 9 } } : { bfsMinimumSaloonFareGbp: minimum, bfsCityCentreFare: { enabled: on, saloonFareGbp: 57, nightExtraGbp: 0 } }),
+          night: { ...owner.night, enabled: true, surchargeRate: 0.1, startMinutes: 1320, endMinutes: 600 },
+        });
+        return e;
+      };
+      for (const priceOn of [false, true]) for (const time of ["12:00", "05:00"]) for (const minimum of a.minimums) for (const back of [false, true]) {
+        const t = trip(back ? { from: a.name, to: centre, airport: code, fromAirport: true, time } : { from: centre, to: a.name, airport: code, time });
+        const on = await set(await offerEnv(), priceOn, minimum), off = await set(await offerEnv(null), priceOn, minimum);
+        const [with_, without] = [await quote(on, t), await quote(off, t)];
+        const why = `${code} ${priceOn ? "on" : "off"} ${time} minimum ${minimum} ${back ? "from" : "to"} the airport`;
+        const o = with_.body.savedQuoteOffer as WebsiteQuoteOffer | undefined;
+        assert.deepEqual([with_.body.amount, with_.body.journeyFareGbp, with_.body.nightWeekendSurchargeGbp], [without.body.amount, without.body.journeyFareGbp, without.body.nightWeekendSurchargeGbp], why);
+        if (o) {
+          assert.ok(o.vehicleFarePence - o.savingPence >= Math.max(30, minimum) * 100, `${why}: never under the minimum`);
+          assert.equal(o.savingPence, Math.floor(o.vehicleFarePence / 10), why);
+          assert.equal(o.originalPence - o.vehicleFarePence, a.access * 100, `${why}: the airport charge is not reduced`);
+        }
+        const saved = o ? await claim(on, t, { email: mail(alex) }) : await save(on, t, { email: mail(alex) });
+        assert.equal(saved.status, 200, `${why} ${JSON.stringify(saved.body)} ${JSON.stringify(o)}`);
+        const full = Math.round(saved.body.heldPrice.amount);
+        if (priceOn && time === "12:00") assert.equal(full, a.price, `${why}: his price`);
+        if (priceOn && time === "05:00") assert.ok(a.night ? full === a.night : full > a.price, `${why}: and more at night`);
+        if (o) assert.equal(Math.round(saved.body.heldPrice.amount * 100), o.originalPence, why);
+        // The full price is charged exactly, and so is the offer.
+        const plain = await save(off, t, { email: mail(casey) });
+        assert.equal(plain.body.heldPrice.amount, saved.body.heldPrice.amount, why);
         checkouts.length = 0;
-        assert.equal((await pay(on, idOf(saved.body.offer.bookingUrl), t, person(alex), {}, { airportCode: "BHD", isFromAirport: back })).status, 200, why);
-        assert.equal(Math.round(checkouts[0]!.amount * 100), o.totalPence, why);
+        assert.equal((await pay(off, idOf(plain.body.heldPrice.bookingUrl), t, person(casey), {}, { airportCode: code, isFromAirport: back })).status, 200, why);
+        assert.equal(checkouts[0]!.amount, plain.body.heldPrice.amount, why);
+        if (o) {
+          checkouts.length = 0;
+          assert.equal((await pay(on, idOf(saved.body.offer.bookingUrl), t, person(alex), {}, { airportCode: code, isFromAirport: back })).status, 200, why);
+          assert.equal(Math.round(checkouts[0]!.amount * 100), o.totalPence, why);
+        }
+        if (!back) seen.push(`${why}: £${saved.body.heldPrice.amount}${o ? ` → ${pounds(o.totalPence)}` : ", no offer"}`);
       }
-      if (!back) seen.push(`${why}: £${saved.body.heldPrice.amount}${o ? ` → ${pounds(o.totalPence)}` : ", no offer"}`);
     }
-    assert.ok(seen.some((line) => line.startsWith("on 05:00 minimum 0") && line.includes("→")), "offered where the minimum allows it");
-    assert.ok(seen.every((line) => !line.includes("minimum 37") || line.includes("no offer")), seen.join("; "));
+    assert.ok(seen.some((line) => line.startsWith("BHD on 05:00 minimum 0") && line.includes("→")), "offered where the minimum allows it");
+    assert.ok(seen.some((line) => line.startsWith("BFS on 12:00 minimum 45") && line.includes("→")));
+    assert.ok(seen.every((line) => !line.startsWith("BHD") || !line.includes("minimum 37") || line.includes("no offer")), seen.join("; "));
     realLog(`    ${seen.join("\n    ")}`);
   });
 

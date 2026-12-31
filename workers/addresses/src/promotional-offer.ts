@@ -67,6 +67,14 @@ function offerDb(env: OfferEnv): PromoDb | null {
   return secretOf(env) ? promoDb(env) : null;
 }
 
+/**
+ * The vehicle fare the 10% is taken off: the price payable less the airport charges and tolls in it. The quote page and
+ * the claim both use this, after any rounding to whole pounds, so the offer shown is the offer given to the penny.
+ */
+export function offerVehicleFareGbp(totalGbp: number, chargesGbp: readonly (number | null | undefined)[]): number {
+  return Math.round((totalGbp - chargesGbp.reduce<number>((sum, charge) => sum + (charge ?? 0), 0)) * 100) / 100;
+}
+
 /** For the quote page, beside an ordinary price the server has just routed and signed. Null on any doubt. */
 export async function websiteQuoteOffer(
   env: OfferEnv,
@@ -84,7 +92,7 @@ export async function websiteQuoteOffer(
     if (journey.returnJourney) return null;
     const settings = await readPromotionalOfferSettings(db);
     if (settings.website !== "on") return null;
-    const { breakdown } = standardWebsitePayable(facts);
+    const { access, breakdown } = standardWebsitePayable(facts);
     const offer = promotionalOfferFor(
       {
         returnJourney: journey.returnJourney,
@@ -96,7 +104,7 @@ export async function websiteQuoteOffer(
         pickup: { label: journey.pickupAddress, airportCode: airports.pickupAirportCode ?? (airports.fromAirport ? airports.airportCode : null), ...ends.pickup },
         dropoff: { label: journey.dropoffAddress, airportCode: airports.dropoffAirportCode ?? (airports.fromAirport ? null : airports.airportCode), ...ends.dropoff },
         totalGbp: breakdown.finalAmountPayableGbp,
-        vehicleFareGbp: breakdown.promoEligibleVehicleFareGbp,
+        vehicleFareGbp: offerVehicleFareGbp(breakdown.finalAmountPayableGbp, [quote.airportFixedCostsGbp, access.airportAccessChargeGbp, quote.dublinTollsGbp]),
         fareFloorGbp: offerFareFloorGbp(pricing, quote.vehicleType, [airports.airportCode, airports.pickupAirportCode, airports.dropoffAirportCode]),
       },
       settings,
