@@ -140,6 +140,7 @@ export default function OwnerSavedQuoteOffer({ ownerKey }: { ownerKey: string })
         <li>Never on returns, Business Class, 7-seaters, events, Smart Journey or any other reduced price.</li>
         <li>Belfast ⇄ Dublin journeys follow only their own switches and discount, below.</li>
         <li>Not on the dates your promo codes exclude, except New Year’s Eve and New Year’s Day, which are included at your holiday prices.</li>
+        <li>Pickups less than 24 hours away: the offer lasts 30 minutes at most, whatever length you choose.</li>
         <li>One offer per journey, and one per customer in 24 hours. Airport charges and tolls are never reduced, and it never goes under your minimum fares, except on your own Belfast city centre prices.</li>
       </ul>
 

@@ -7,6 +7,8 @@
  * shared offers table (the real migration, in SQLite), the website's own quote and saved-quote routes and the
  * payment endpoint. Stand-ins: storage, the clock, WhatsApp, email, maps and SumUp. Nothing is sent, charged or looked up outside.
  */
+import { saveBookingSettings } from "../workers/addresses/src/booking-settings-store";
+import { parseLondonLocalDateTime } from "../shared/uk-time";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
@@ -1216,6 +1218,17 @@ async function main() {
     assert.deepEqual([shown.settings.whatsapp, shown.settings.quickReminder, shown.serverReady, shown.audit.length], ["owner", "on", true, 1]);
     const noKey = await worker.fetch(new Request("https://worker.invalid/owner/whatsapp-centre/price-offer"), { ...env, OWNER_ACCESS_KEY: "test-owner" } as never, {} as never);
     assert.equal(noKey.status, 401);
+  });
+
+  await check("24 hours is saved, but a pickup less than 24 hours away gets 30 minutes", async () => {
+    const pickup = parseLondonLocalDateTime(NEXT_DAY, "09:30")!.getTime();
+    assert.ok(pickup - 20 * 3_600_000 > Date.now(), "the test's clock only goes forward");
+    offset += pickup - 20 * 3_600_000 - Date.now();
+    const env = await offerEnv();
+    await saveBookingSettings(env.TRACKING_STORE, { minimumBookingNoticeHours: 2 });
+    const { offered } = await sentOffer(env, taylor.whatsappId, toBfs(taylor.address, NEXT_DAY));
+    const life = Date.parse(offered.expiresAt!) - Date.parse(offered.createdAt);
+    assert.ok(life > 29 * MINUTE && life <= 30 * MINUTE + 5_000, String(life / MINUTE));
   });
 
   await check("one offers table: no record of offers is kept anywhere else", () => {

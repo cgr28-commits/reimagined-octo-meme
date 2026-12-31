@@ -22,7 +22,7 @@ offers' switches. Either can be on while the other is off, on each channel.
 
 ## Unchanged
 
-The shared rules in `shared/promotional-offer.ts`: one-way Saloon and Estate, 10% at most, 24 hours at most, one offer per
+The shared rules in `shared/promotional-offer.ts`: one-way Saloon and Estate, 10% at most, 24 hours at most (30 minutes when the pickup is less than 24 hours away), one offer per
 journey from either channel, no stacking, minimum fares, excluded dates (New Year's Eve and Day are included), and a house
 number at each end. An offer already sent keeps its percentage, price and deadline. No fare, booking or payment rule changes.
 

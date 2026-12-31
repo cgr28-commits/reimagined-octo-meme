@@ -21,6 +21,9 @@ export const PROMOTIONAL_OFFER_MAX_MINUTES = 24 * 60;
 export const PROMOTIONAL_OFFER_MIN_MINUTES = 5;
 /** Used until the owner saves a length, or when what he saved cannot be read: never the longest by accident. */
 export const PROMOTIONAL_OFFER_DEFAULT_MINUTES = 30;
+/** Owner, 31 Dec 2026: 24 hours "unless the journey is within 24hrs". A pickup nearer than this keeps 30 minutes at most. */
+export const PROMOTIONAL_OFFER_SOON_HOURS = 24;
+export const PROMOTIONAL_OFFER_SOON_MINUTES = 30;
 
 export type PromotionalOfferSettings = {
   /** The website offer. Off until the owner turns it on. */
@@ -283,8 +286,16 @@ export function promotionalOfferFor(
   return { ok: true, amounts };
 }
 
+/** How long an offer made now may last for this pickup: the owner's length, or 30 minutes at most when it is less than 24 hours away. */
+export function promotionalOfferMinutesFor(input: { now: Date; minutes: number; pickupDate: string; pickupTime: string }): number {
+  const minutes = Math.min(PROMOTIONAL_OFFER_MAX_MINUTES, input.minutes);
+  const pickup = parseLondonLocalDateTime(input.pickupDate, input.pickupTime);
+  const later = pickup && pickup.getTime() - input.now.getTime() >= PROMOTIONAL_OFFER_SOON_HOURS * 3_600_000;
+  return later ? minutes : Math.min(PROMOTIONAL_OFFER_SOON_MINUTES, minutes);
+}
+
 /**
- * When the offer ends: the owner's minutes from now, or sooner when the full-price quotation ends
+ * When the offer ends: the owner's minutes from now (30 at most for a pickup less than 24 hours away), or sooner when the full-price quotation ends
  * or online booking closes for this pickup. Null when too little time is left to be fair to anyone.
  */
 export function promotionalOfferExpiresAt(input: {
@@ -299,7 +310,7 @@ export function promotionalOfferExpiresAt(input: {
   const pickup = parseLondonLocalDateTime(input.pickupDate, input.pickupTime);
   const fullPriceUntil = Date.parse(input.fullPriceUntil);
   if (!pickup || !Number.isFinite(fullPriceUntil)) return null;
-  const minutes = Math.min(PROMOTIONAL_OFFER_MAX_MINUTES, input.minutes);
+  const minutes = promotionalOfferMinutesFor(input);
   const end = Math.min(
     input.now.getTime() + minutes * 60_000,
     fullPriceUntil,

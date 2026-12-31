@@ -6,12 +6,14 @@
  * Runs the Worker's own quote, saved-quote, quotation link and payment routes from the first price to
  * the paid booking, with fictional customers. Nothing is sent, charged or looked up outside.
  */
+import { saveBookingSettings } from "../workers/addresses/src/booking-settings-store";
+import { parseLondonLocalDateTime } from "../shared/uk-time";
 import { readdirSync, readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import assert from "node:assert/strict";
 import {
   isBelfastDublinOfferRoute, parsePromotionalOfferSettings, parseWebsiteQuoteOffer, promotionalOfferAmounts, promotionalOfferDurationLabel,
-  promotionalOfferEnd, promotionalOfferExpiresAt, promotionalOfferFor, promotionalOfferScope, promotionalOfferUntilLabel, type PromotionalOfferFacts, type WebsiteQuoteOffer,
+  promotionalOfferEnd, promotionalOfferExpiresAt, promotionalOfferMinutesFor, promotionalOfferFor, promotionalOfferScope, promotionalOfferUntilLabel, type PromotionalOfferFacts, type WebsiteQuoteOffer,
   bookedPromotionalOffer,
 } from "../shared/promotional-offer";
 import { defaultOwnerPricingSettings } from "../shared/owner-pricing-config";
@@ -166,6 +168,16 @@ async function main() {
     assert.equal(at({ minutes: 1440 }), "2026-12-31T10:00:20.000Z", "24 hours");
     assert.equal(at({ minutes: 5000 }), "2026-12-31T10:00:20.000Z", "never longer than 24 hours");
     assert.equal(at({ minutes: 1440, pickupDate: "2027-01-01", pickupTime: "06:00" }), "2026-12-31T06:00:00.000Z", "a close pickup ends it sooner");
+    // Owner, 31 Dec 2026: "Yes unless the journey is within 24hrs".
+    const soon = { minutes: 1440, noticeHours: 2 };
+    assert.equal(at({ ...soon, pickupDate: "2026-12-31", pickupTime: "10:00" }), "2026-12-30T10:30:20.000Z", "20 seconds under 24 hours away: 30 minutes");
+    assert.equal(at({ ...soon, pickupDate: "2026-12-31", pickupTime: "10:01" }), "2026-12-31T08:01:00.000Z", "over 24 hours away: his length, until online booking closes");
+    assert.equal(at({ ...soon, pickupDate: "2026-12-30", pickupTime: "20:00" }), "2026-12-30T10:30:20.000Z", "tonight");
+    assert.equal(at({ ...soon, pickupDate: "2026-12-30", pickupTime: "12:15" }), "2026-12-30T10:15:00.000Z", "and still sooner when booking closes first");
+    assert.equal(at({ ...soon, minutes: 10, pickupDate: "2026-12-30", pickupTime: "20:00" }), "2026-12-30T10:10:20.000Z", "a shorter length of his stays shorter");
+    assert.equal(promotionalOfferMinutesFor({ now, minutes: 1440, pickupDate: "2027-03-29", pickupTime: "09:00" }), 1440);
+    assert.equal(promotionalOfferMinutesFor({ now: new Date("2027-03-27T12:00:00Z"), minutes: 1440, pickupDate: "2027-03-28", pickupTime: "12:30" }), 30, "UK time, when the clocks change: 23 and a half hours");
+    assert.equal(promotionalOfferMinutesFor({ now, minutes: 1440, pickupDate: "", pickupTime: "" }), 30, "a time that can't be read is never the longest");
     assert.deepEqual([30, 60, 90, 120, 1440].map(promotionalOfferDurationLabel), ["30 minutes", "1 hour", "90 minutes", "2 hours", "24 hours"]);
     assert.equal(at({ fullPriceUntil: "2026-12-30T10:12:00Z" }), "2026-12-30T10:12:00.000Z");
     assert.equal(at({ pickupDate: "2026-12-31", pickupTime: "10:10" }), "2026-12-30T10:10:00.000Z", "online booking closes 24 hours before pickup");
@@ -1025,6 +1037,27 @@ async function main() {
     assert.equal("savedQuoteOffer" in priced.body, false);
     assert.notEqual((await save(e, vague, { email: mail(alex) }, { claimOffer: true, offerTotalPence: 1 })).status, 200);
     assert.equal(rows(e).length, 0);
+  });
+
+  await check("24 hours, unless the pickup is less than 24 hours away: then 30 minutes, on the quote screen, in the claim and on the link", async () => {
+    // As on the live site: he takes online bookings up to 2 hours before pickup.
+    const e = await offerEnv();
+    await saveBookingSettings(e.TRACKING_STORE, { minimumBookingNoticeHours: 2 });
+    const far = trip(), near = trip();
+    const pickup = (t: Trip) => parseLondonLocalDateTime(t.date, "12:00")!.getTime();
+    const later = await claim(e, far, { email: mail(alex) });
+    assert.equal(later.preview.minutes, 1440);
+    assert.ok(Date.parse(later.body.offer.expiresAt) - Date.now() > 1439 * MINUTE);
+    assert.ok(pickup(near) - 20 * 60 * MINUTE > Date.now(), "the test's clock only goes forward");
+    clock.shift += pickup(near) - 20 * 60 * MINUTE - Date.now();
+    const soonEnv = await offerEnv();
+    await saveBookingSettings(soonEnv.TRACKING_STORE, { minimumBookingNoticeHours: 2 });
+    const soon = await claim(soonEnv, near, { email: mail(casey) });
+    assert.equal(soon.status, 200, JSON.stringify(soon.body));
+    assert.equal(soon.preview.minutes, 30, "the quote screen says 30 minutes");
+    const left = Date.parse(soon.body.offer.expiresAt) - Date.now();
+    assert.ok(left > 29 * MINUTE && left <= 30 * MINUTE, String(left / MINUTE));
+    assert.equal((await getQuickQuote(soonEnv.TRACKING_STORE, idOf(soon.body.offer.bookingUrl)))!.expiresAt, soon.body.offer.expiresAt);
   });
 
   realLog(`\nWebsite saved-quote offer: all ${groups} groups passed.`);
