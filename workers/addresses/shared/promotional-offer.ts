@@ -140,12 +140,13 @@ const ROAD_END = /\b(?:road|rd|street|st|lane|ln|avenue|ave|drive|dr|way|terrace
 const NOT_A_BUILDING = /\b(?:meadows?|heights|view|village|estate|cottages|quarter|(?:city|town|village) centre)$|^(?:belfast|dublin|lisburn|newry|derry|londonderry|armagh|bangor|newtownabbey|holywood|antrim|ballymena|coleraine|omagh|enniskillen)$|^(?:near|beside|behind|opposite|outside|corner of|junction of)\b/i;
 /**
  * A building with a name in place of a number (owner, 31 Dec 2026: "Hotels etc don't have door numbers they advertise"):
- * its name first, then the road it is on, then its full postcode, as the address search writes them. Its name is its door.
+ * its name first, then the road it is on, then its full postcode, as the address search writes them. The name only shows
+ * that there is one: words are no proof, so every named building at a postcode counts as the same address, and another
+ * name, real or made up, never earns a second offer there.
  */
-function namedBuilding(label: string): string {
+function isNamedBuilding(label: string): boolean {
   const [name = "", ...rest] = label.replace(UK_POSTCODE, " ").split(",").map((part) => part.trim()).filter(Boolean);
-  if (/\d/.test(name) || ROAD_END.test(name) || NOT_A_BUILDING.test(name) || !rest.some((part) => ROAD_END.test(part))) return "";
-  return name.toLowerCase().replace(/^the\s+/, "").replace(/[^a-z0-9]+/g, "");
+  return Boolean(name) && !/\d/.test(name) && !ROAD_END.test(name) && !NOT_A_BUILDING.test(name) && rest.some((part) => ROAD_END.test(part));
 }
 /** The flat and house numbers in an address, however they are ordered. "" when it has none. */
 function doorOf(label: string): string {
@@ -169,7 +170,7 @@ export function promotionalOfferEnd(end: End): { written: string; placed: string
   const position = typeof end.lat === "number" && typeof end.lng === "number" ? `${end.lat.toFixed(3)},${end.lng.toFixed(3)}` : null;
   const postcode = end.label.match(UK_POSTCODE)?.[0], eircode = postcode ? undefined : end.label.match(EIRCODE)?.[0];
   const number = NAMED_PLACE.test(end.label) ? "named" : doorOf(end.label);
-  const door = number || (postcode && PUBLIC_PLACE.test(end.label.replace(UK_POSTCODE, " ").trim()) ? "named" : postcode ? namedBuilding(end.label) : "");
+  const door = number || (postcode && (PUBLIC_PLACE.test(end.label.replace(UK_POSTCODE, " ").trim()) || isNamedBuilding(end.label)) ? "named" : "");
   const placed = position && door ? `${position}#${door}` : null;
   if (eircode) return { written: plain(eircode), placed };
   if (!door || !(postcode || position)) return null;

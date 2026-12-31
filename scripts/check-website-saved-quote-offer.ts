@@ -618,6 +618,11 @@ async function main() {
     assert.equal(checkouts[0]!.amount, 51.8);
     const again = await claim(e, { ...hall, from: CITY_HALL }, { email: mail(casey) });
     assert.deepEqual([again.status, again.body.code], [409, "offer_used"], "written another way, it is the same place");
+    // A made-up building at the same postcode earns nothing either, and the full price can still be booked.
+    const invented = { ...hall, from: "Made Up House, Donegall Square N, Belfast BT1 5GS" }, refused = await claim(e, invented, { email: mail(robin) });
+    assert.deepEqual([refused.status, refused.body.code, rows(e).length], [409, "offer_used", 1]);
+    const plain = await save(e, invented, { email: mail(robin) });
+    assert.deepEqual([plain.status, plain.body.heldPrice.amount], [200, 57]);
     // A street, a town or a postcode on its own is still nobody's address.
     for (const from of ["Castle Street, Belfast BT1 1HE", "Donegall Square North, Belfast BT1 5GS", "Belfast City Centre, Belfast BT1 5GS", "Belfast BT1 5GS", "BT1 5GS", "City Hall, Belfast"]) {
       assert.equal(await offered(await prices(await offerEnv()), to("BFS", false, { from })), undefined, from);
@@ -633,11 +638,14 @@ async function main() {
       assert.equal(end(label), null, label);
     }
     // "Hotels etc don't have door numbers": a building's name stands for its number when its road and postcode are there.
-    for (const [label, name] of [["Culloden Estate and Spa, Bangor Rd, Holywood BT18 0EX, UK", "cullodenestateandspa"], ["Slieve Donard, Downs Rd, Newcastle BT33 0AH, UK", "slievedonard"], ["The Slieve Donard, Downs Road, Newcastle, County Down, BT33 0AH", "slievedonard"], ["Example Restaurant, High St, Holywood BT18 9AA", "examplerestaurant"], ["Rose Cottage, Donegall Square N, Belfast BT1 5GS", "rosecottage"]] as const) {
-      assert.equal(end(label)?.written.split("#")[1], name, label);
-    }
+    for (const label of ["Culloden Estate and Spa, Bangor Rd, Holywood BT18 0EX, UK", "Slieve Donard, Downs Rd, Newcastle BT33 0AH, UK", "Example Restaurant, High St, Holywood BT18 9AA", "Rose Cottage, Main Street, Comber BT23 5AA"]) assert.match(end(label)?.written ?? "", /^bt[0-9a-z]+#named$/, label);
     for (const label of ["Lough Erne Resort, Belleek Rd, Enniskillen BT93 7ED", "Example Inn, Bushmills BT57 8XX"]) assert.match(end(label)?.written ?? "", /#named$/, label);
-    assert.notDeepEqual(end("Rose Cottage, Main Street, Comber BT23 5AA"), end("Ivy Cottage, Main Street, Comber BT23 5AA"), "neighbours are told apart");
+    // Words are no proof of a building, so another spelling, road or name at the postcode, real or made up, is the same address.
+    for (const alias of ["The Slieve Donard, Downs Road, Newcastle, County Down, BT33 0AH", "SLIEVE DONARD RESORT & SPA, Downs Rd., Newcastle, bt330ah", "Made Up House, Downs Rd, Newcastle BT33 0AH", "Made Up House, Other Street, Newcastle BT33 0AH"]) {
+      assert.equal(end(alias)?.written, end("Slieve Donard, Downs Rd, Newcastle BT33 0AH")!.written, alias);
+    }
+    const at = { lat: 54.2107, lng: -5.8847 };
+    assert.equal(promotionalOfferEnd({ label: "Made Up House, Downs Rd, Newcastle BT33 0AZ", ...at })!.placed, promotionalOfferEnd({ label: "Slieve Donard, Downs Rd, Newcastle BT33 0AH", ...at })!.placed, "nor does another postcode at the same position");
     for (const label of ["Main Street, Church Road, Lisburn BT28 1AA", "Castle Meadows, Station Road, Lisburn BT28 1AA", "Titanic Quarter, Queens Road, Belfast BT3 9DT", "Belfast, Great Victoria Street, BT2 7AP", "Near the Spar, Main Street, Comber BT23 5AA", "Example Business Park, Airport Road, Belfast BT3 9XX", "Slieve Donard, Newcastle BT33 0AH", "Slieve Donard, Downs Rd, Newcastle", "Donegall Square N, Belfast BT1 5GS"]) assert.equal(end(label), null, label);
     // A door number, where there is one, still says which address it is; so does a flat above a station.
     assert.equal(end("1 Station House, Station, Bangor BT20 4AA")!.written, "bt204aa#1");
