@@ -905,7 +905,7 @@ export default function OwnerPricingPanel({ ownerKey, isolated = false, aboveMob
                 {" "}Covers addresses within 0.8 miles of City Hall, including Grand Central Station. At £0 extra
                 your night percentage applies; any other amount is used instead when it comes to more. Evening, weekend and special-date rates still
                 apply; the higher one is charged, never both. The Estate supplement and return discount apply as usual. Other areas, Business
-                Class and the 7-seater keep their usual prices.
+                Class and the 8-seater keep their usual prices.
               </p>
             </div>
             <div className="mt-4 rounded-xl border border-white/10 p-3" data-derry-corridor>
