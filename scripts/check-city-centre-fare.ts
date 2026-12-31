@@ -1,5 +1,5 @@
 /**
- * Belfast city centre ↔ Belfast City Airport price (owner, 30 Dec 2026).
+ * Belfast city centre ↔ Belfast City Airport price (owner, 30 Dec 2026), and Belfast International (owner, 31 Dec 2026).
  *
  *   npm run test:safe -- scripts/check-city-centre-fare.ts
  *
@@ -7,7 +7,7 @@
  * stand-in maps and payments. Fictional customer, public landmarks. Nothing is sent, charged or looked up outside.
  */
 import assert from "node:assert/strict";
-import { DEFAULT_CITY_CENTRE_FARE, isBelfastCityCentre, normalizeCityCentreFare, validateCityCentreFareInput } from "../shared/city-centre-fare";
+import { DEFAULT_BFS_CITY_CENTRE_FARE, DEFAULT_CITY_CENTRE_FARE, isBelfastCityCentre, normalizeCityCentreFare, validateCityCentreFareInput } from "../shared/city-centre-fare";
 import { quoteAirportAccessCharges } from "../shared/meet-greet";
 import { defaultOwnerPricingSettings, diffOwnerPricingSettings, normalizeOwnerPricingSettings, toPublicOwnerPricingConfig, validateOwnerPricingInput } from "../shared/owner-pricing-config";
 import { SERVED_AIRPORTS } from "../shared/served-airports";
@@ -51,6 +51,10 @@ function settings(fare?: number, enabled = true, nightExtraGbp = 9) {
   if (fare != null) s.cityCentreFare = { enabled, saloonFareGbp: fare, nightExtraGbp };
   return s;
 }
+/** Belfast International switched on, with the City Airport price as he has it live. */
+function bfs(fare = 57, enabled = true, nightExtraGbp = 0) {
+  return { ...settings(29), bfsCityCentreFare: { enabled, saloonFareGbp: fare, nightExtraGbp } };
+}
 type Settings = ReturnType<typeof settings>;
 type Spot = typeof HALL;
 
@@ -63,7 +67,7 @@ function pays(s: Settings, o: { spot?: Spot; code?: "BHD" | "BFS" | "DUB"; from?
     destinationLat: from ? spot.lat : air.lat, destinationLng: from ? spot.lng : air.lng,
     corridorEndpoints: pinned ? (from ? { pickup: air, dropoff: spot } : { pickup: spot, dropoff: air }) : undefined,
     returnJourney: back, ...when, returnDate: back ? "2026-11-20" : undefined, returnTime: back ? "12:00" : undefined,
-    passengers: 1, suitcases: 1, vehicleType: vehicle as typeof SALOON_VEHICLE, routeMetrics: { distanceKm: code === "DUB" ? 158 : spot.km, durationMinutes: 15 }, positioningChargeGbp: 2, pricing: s,
+    passengers: 1, suitcases: 1, vehicleType: vehicle as typeof SALOON_VEHICLE, routeMetrics: { distanceKm: code === "DUB" ? 158 : code === "BFS" ? 29 : spot.km, durationMinutes: 15 }, positioningChargeGbp: 2, pricing: s,
   });
   assert.ok(quote.ok, JSON.stringify(quote));
   const access = quoteAirportAccessCharges({ airportCode: code, fromAirport: from, returnJourney: back, outboundChoice: "free", returnChoice: "free", fees: s.meetGreet, terminalAccessFees: s.terminalAccess });
@@ -185,21 +189,61 @@ async function main() {
     }
   });
 
+  await check("Belfast International: off by default and changes nothing; on at £57 it is £57 both ways, £5 access inside", async () => {
+    assert.deepEqual(DEFAULT_BFS_CITY_CENTRE_FARE, { enabled: false, saloonFareGbp: 57, nightExtraGbp: 0 });
+    assert.equal(normalizeOwnerPricingSettings({ ...settings(), bfsCityCentreFare: undefined }).bfsCityCentreFare?.enabled, false);
+    const spots = [HALL, QUEENS, BANGOR], codes = ["BHD", "BFS", "DUB"] as const;
+    for (const spot of spots) for (const code of codes) for (const from of [false, true]) for (const when of [WEEKDAY, SATURDAY, NIGHT]) for (const vehicle of [SALOON_VEHICLE, ESTATE_VEHICLE, EXECUTIVE]) for (const back of [false, true]) {
+      const o = { spot, code, from, when, vehicle, back };
+      assert.deepEqual(pays(bfs(57, false), o), pays(settings(29), o), "off");
+      if (code !== "BFS" || spot !== HALL || vehicle === EXECUTIVE) assert.deepEqual(pays(bfs(), o), pays(settings(29), o), `on, other journey ${code} ${spot.address}`);
+    }
+    for (const from of [false, true]) {
+      const o = { code: "BFS" as const, from };
+      assert.equal(total(bfs(), o), 57);
+      assert.equal(pays(bfs(), o).quote.journeyFareGbp, 52);
+      assert.equal(total(bfs(), { ...o, vehicle: ESTATE_VEHICLE }), 66);
+      for (const when of [SATURDAY, NIGHT, { outboundDate: "2026-11-13", outboundTime: "19:00" }]) {
+        assert.equal(pays(bfs(), { ...o, when }).quote.nightWeekendSurchargeGbp, 5.2, "the ordinary 10%, once");
+        assert.equal(total(bfs(), { ...o, when }), 62);
+      }
+      assert.equal(total(bfs(57, true, 9), { ...o, when: NIGHT }), 66, "his own night extra, if he sets one");
+      assert.equal(total(bfs(50), o), 50, "below the airport minimum: the price he sets is the price");
+      assert.equal(total(bfs(), { ...o, pinned: false }), total(settings(29), o), "an address the server has not placed");
+    }
+    assert.equal(pays(bfs(), { code: "BFS", back: true }).quote.journeyFareGbp, 98.8, "2 × £52 less 5%");
+    assert.equal(validateOwnerPricingInput({ ...settings(), bfsCityCentreFare: { enabled: true, saloonFareGbp: 5 } }).ok, false);
+    assert.match(validateCityCentreFareInput({ saloonFareGbp: 5 }, "Belfast International")[0]!, /Belfast International price/);
+    assert.deepEqual(diffOwnerPricingSettings(bfs(57, false), bfs(59)).map((c) => [c.oldValue, c.newValue]), [["OFF", "ON"], ["£57.00", "£59.00"]]);
+    const store = memory(bfs());
+    const { bfsCityCentreFare: _unknownToIt, ...older } = await getOwnerPricingSettings(store);
+    void _unknownToIt;
+    await saveOwnerPricingSettings(store, older);
+    assert.deepEqual((await getOwnerPricingSettings(store)).bfsCityCentreFare, { enabled: true, saloonFareGbp: 57, nightExtraGbp: 0 });
+    for (const vehicleType of [SALOON_VEHICLE, ESTATE_VEHICLE]) for (const when of [WEEKDAY, SATURDAY, NIGHT]) {
+      const { quote } = pays(bfs(), { code: "BFS", vehicle: vehicleType, when });
+      const b = buildOwnerFareBreakdown({ pricing: bfs(), vehicleType, distanceKm: 29, airportCode: "BFS", fromAirport: false, returnJourney: false, schedule: when, positioningChargeGbp: 2, finalAmountGbp: quote.amount, airportFixedCostsGbp: quote.airportFixedCostsGbp, cityCentreSaloonFareGbp: quote.cityCentreSaloonFareGbp });
+      assert.deepEqual(b.otherAdjustments, []);
+      assert.ok(b.notes.some((n) => n.startsWith("Belfast city centre ↔ Belfast International price")));
+    }
+  });
+
   await check("the home page card, the quote page, a saved quote and the payment all give the same price", async () => {
     const realFetch = globalThis.fetch;
     const RealDate = Date;
-    const now = RealDate.parse("2026-10-22T12:00:00Z");
+    let now = RealDate.parse("2026-10-22T12:00:00Z");
     globalThis.Date = class extends RealDate {
       constructor(...a: unknown[]) { if (a.length) super(...(a as [string])); else super(now); }
       static now() { return now; }
     } as DateConstructor;
     const quiet = { log: console.log, warn: console.warn, error: console.error };
     let charged = 0;
+    let longTrip = false;
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const request = new Request(input, init);
       const url = new URL(request.url);
       if (url.hostname === "places.googleapis.com") return Response.json({ id: "test-hall", formattedAddress: HALL.address, displayName: { text: "Belfast City Hall" }, types: ["premise"], location: { latitude: HALL.lat, longitude: HALL.lng }, addressComponents: [{ longText: "BT1 5GS", types: ["postal_code"] }, { longText: "United Kingdom", shortText: "GB", types: ["country"] }] });
-      if (url.pathname.includes("/route/v1/")) return Response.json({ code: "Ok", routes: [{ distance: 7000, duration: 720 }] });
+      if (url.pathname.includes("/route/v1/")) return Response.json({ code: "Ok", routes: [{ distance: longTrip ? 29000 : 7000, duration: 720 }] });
       if (url.hostname === "api.sumup.com" && request.method === "POST") {
         const body = (await request.json()) as { amount: number; checkout_reference: string };
         charged = body.amount;
@@ -213,22 +257,26 @@ async function main() {
       console.warn = () => {};
       console.error = () => {};
       const origin = "https://www.myairporttaxini.co.uk";
-      const air = at("BHD");
-      for (const signed of [true, false]) for (const from of [false, true]) for (const when of [WEEKDAY, SATURDAY, NIGHT]) for (const vehicle of [SALOON_VEHICLE, ESTATE_VEHICLE]) {
-        const s = settings(29);
+      for (const code of ["BHD", "BFS"] as const) for (const signed of [true, false]) for (const from of [false, true]) for (const when of [WEEKDAY, SATURDAY, NIGHT]) for (const vehicle of [SALOON_VEHICLE, ESTATE_VEHICLE]) {
+        const air = at(code);
+        // A new airport is a new set of settings: move the clock past the Worker's short settings cache.
+        if (longTrip !== (code === "BFS")) now += 60 * 60_000;
+        longTrip = code === "BFS";
+        // Belfast International with the City Airport price off, so its own switch is what gets the route placed.
+        const s = code === "BFS" ? { ...bfs(), cityCentreFare: { ...DEFAULT_CITY_CENTRE_FARE } } : settings(29);
         const env = { TRACKING_STORE: memory(s), GOOGLE_PLACES_API_KEY: "test", SUMUP_API_KEY: "test", SUMUP_MERCHANT_CODE: "test", PUBLIC_SITE_ORIGIN: origin, ...(signed ? { QUOTE_RECEIPT_SECRET: "test-secret" } : {}) };
         const ends = from ? { pickupAddress: air.formattedAddress, dropoffAddress: HALL.address, pickupPlaceId: air.placeId, dropoffPlaceId: "test-hall" } : { pickupAddress: HALL.address, dropoffAddress: air.formattedAddress, pickupPlaceId: "test-hall", dropoffPlaceId: air.placeId };
-        const reply = await handleQuoteCalculateRequest(new Request(`${origin}/quote/calculate`, { method: "POST", body: JSON.stringify({ ...ends, airportCode: "BHD", fromAirport: from, returnJourney: false, journeyMode: "one-way", ...when, passengers: 1, suitcases: 1, vehicleType: vehicle, quoteProtocol: "optional-terminal-access-v4" }) }), origin, env as never);
+        const reply = await handleQuoteCalculateRequest(new Request(`${origin}/quote/calculate`, { method: "POST", body: JSON.stringify({ ...ends, airportCode: code, fromAirport: from, returnJourney: false, journeyMode: "one-way", ...when, passengers: 1, suitcases: 1, vehicleType: vehicle, quoteProtocol: "optional-terminal-access-v4" }) }), origin, env as never);
         const quote = (await reply.json()) as { ok: true; amount: number; journeyFareGbp: number; airportFixedCostsGbp: number; nightWeekendSurchargeGbp: number; quoteReceipt?: string };
         assert.equal(quote.ok, true, JSON.stringify(quote));
         assert.equal(Boolean(quote.quoteReceipt), signed);
         assert.equal("cityCentreSaloonFareGbp" in quote, false, "how the price is made up is not told to customers");
-        const expected = total(s, { from, when, vehicle });
-        if (when === WEEKDAY) assert.equal(expected, vehicle === SALOON_VEHICLE ? 29 : 38);
-        const payable = composeWebsiteFareBreakdown({ journeyFareBeforeAirportAccessGbp: quote.journeyFareGbp, airportFixedCostsGbp: quote.airportFixedCostsGbp, nightWeekendSurchargeGbp: quote.nightWeekendSurchargeGbp, airportAccessChargeGbp: 4, returnJourney: false }).finalAmountPayableGbp;
+        const expected = total(s, { code, from, when, vehicle });
+        if (when === WEEKDAY) assert.equal(expected, (code === "BFS" ? 57 : 29) + (vehicle === SALOON_VEHICLE ? 0 : 9));
+        const payable = composeWebsiteFareBreakdown({ journeyFareBeforeAirportAccessGbp: quote.journeyFareGbp, airportFixedCostsGbp: quote.airportFixedCostsGbp, nightWeekendSurchargeGbp: quote.nightWeekendSurchargeGbp, airportAccessChargeGbp: code === "BFS" ? 5 : 4, returnJourney: false }).finalAmountPayableGbp;
         assert.equal(payable, expected);
 
-        const booking = { estimatedPrice: `£${payable}`, customerName: "Isolated Test", customerEmail: "test@example.invalid", mobileNumber: "07700900123", pickupLabel: ends.pickupAddress, dropoffLabel: ends.dropoffAddress, tripLabel: "Airport", tripDate: when.outboundDate, tripTime: when.outboundTime, returnJourney: false, passengers: 1, suitcases: 1, vehicle, isAirportTrip: true, isFromAirport: from, airportCode: "BHD", flightNumber: "BA1234", termsAcceptedAt: new Date().toISOString() };
+        const booking = { estimatedPrice: `£${payable}`, customerName: "Isolated Test", customerEmail: "test@example.invalid", mobileNumber: "07700900123", pickupLabel: ends.pickupAddress, dropoffLabel: ends.dropoffAddress, tripLabel: "Airport", tripDate: when.outboundDate, tripTime: when.outboundTime, returnJourney: false, passengers: 1, suitcases: 1, vehicle, isAirportTrip: true, isFromAirport: from, airportCode: code, flightNumber: "BA1234", termsAcceptedAt: new Date().toISOString() };
         const pay = (accepted: number) => worker.fetch(new Request(`${origin}/payments`, { method: "POST", headers: { Origin: origin, "Content-Type": "application/json" }, body: JSON.stringify({ booking, pickupPlaceId: ends.pickupPlaceId, dropoffPlaceId: ends.dropoffPlaceId, quoteProtocol: "optional-terminal-access-v4", quoteReceipt: quote.quoteReceipt, amount: quote.amount, acceptedFinalAmountGbp: accepted, journeyFareGbp: quote.journeyFareGbp, airportFixedCostsGbp: quote.airportFixedCostsGbp, description: "Isolated test", redirectUrl: `${origin}/booking-confirmed/` }) }), env as never);
         charged = 0;
         assert.notEqual((await pay(5)).status, 200, "a made-up price is refused");
@@ -237,7 +285,7 @@ async function main() {
         assert.ok(paid.ok, `${paid.status} ${await paid.clone().text()}`);
         assert.equal(charged, payable, "the card is charged exactly the price shown");
 
-        const saved = await buildAuthoritativeSavedQuotePricing({ journey: { pickupLabel: ends.pickupAddress, dropoffLabel: ends.dropoffAddress, pickupPlaceId: ends.pickupPlaceId, dropoffPlaceId: ends.dropoffPlaceId, airportCode: "BHD", isAirportTrip: true, isFromAirport: from, returnJourney: false, tripDate: when.outboundDate, tripTime: when.outboundTime, passengers: 1, suitcases: 1, vehicle } as never, googlePlacesApiKey: "test", pricing: s as never });
+        const saved = await buildAuthoritativeSavedQuotePricing({ journey: { pickupLabel: ends.pickupAddress, dropoffLabel: ends.dropoffAddress, pickupPlaceId: ends.pickupPlaceId, dropoffPlaceId: ends.dropoffPlaceId, airportCode: code, isAirportTrip: true, isFromAirport: from, returnJourney: false, tripDate: when.outboundDate, tripTime: when.outboundTime, passengers: 1, suitcases: 1, vehicle } as never, googlePlacesApiKey: "test", pricing: s as never });
         assert.ok(saved.ok, JSON.stringify(saved));
         assert.equal(saved.quote.journeyFareGbp, quote.journeyFareGbp);
       }
@@ -246,6 +294,9 @@ async function main() {
       assert.deepEqual(card!.BHD, { toAirportGbp: 29, fromAirportGbp: 29 });
       assert.deepEqual(before!.BHD, { toAirportGbp: 43, fromAirportGbp: 43 });
       assert.deepEqual({ ...card!, BHD: null }, { ...before!, BHD: null }, "the other cards do not move");
+      const both = await currentStartingFares({ TRACKING_STORE: memory({ ...bfs(), version: 466 }) }, new RealDate("2027-01-10T12:00:00Z"));
+      assert.deepEqual(both!.BFS, { toAirportGbp: 57, fromAirportGbp: 57 });
+      assert.deepEqual({ ...both!, BFS: null }, { ...card!, BFS: null });
     } finally {
       globalThis.fetch = realFetch;
       globalThis.Date = RealDate;
