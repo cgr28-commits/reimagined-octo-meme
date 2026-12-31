@@ -17,7 +17,7 @@
  * ask for it. Never render it on a customer surface.
  */
 
-import { normalizeCityCentreFare } from "../../shared/city-centre-fare";
+import { cityCentreFareForAirport } from "../../shared/city-centre-fare";
 import { applyBfsMinimumFare } from "../../shared/bfs-minimum-fare";
 import { getAirportLegFixedCosts } from "../../shared/airport-fixed-costs";
 import { isExecutiveVehicle } from "../../shared/executive-vehicle";
@@ -172,7 +172,7 @@ export function buildOwnerFareBreakdown(input: {
   profitabilityProtectionApplied?: boolean;
   /** Derry corridor Saloon fare the engine used instead of mileage + drive charge. */
   corridorSaloonFareGbp?: number | null;
-  /** Belfast city centre ↔ Belfast City Airport fare the engine used instead of mileage, minimum and drive charge. */
+  /** Belfast city centre ↔ Belfast airport fare the engine used instead of mileage, minimum and drive charge. */
   cityCentreSaloonFareGbp?: number | null;
 }): OwnerFareBreakdown {
   const engine = ownerPricingEngineOptions(input.pricing ?? undefined);
@@ -223,7 +223,7 @@ export function buildOwnerFareBreakdown(input: {
     const legVehicleFare = roundGbp(surchargeBase + estateSupplement);
     const schedule = {
       ...legSchedule(input.schedule, leg === "return"),
-      ...(cityCentre ? { nightExtraGbp: normalizeCityCentreFare(input.pricing?.cityCentreFare).nightExtraGbp } : {}),
+      ...(cityCentre ? { nightExtraGbp: cityCentreFareForAirport(input.pricing, airport)?.nightExtraGbp ?? 0 } : {}),
     };
     const surcharge = applyTripPremium(
       surchargeBase,
@@ -299,7 +299,7 @@ export function buildOwnerFareBreakdown(input: {
 
   if (corridorSaloon != null) {
     notes.push(cityCentre
-      ? `Belfast city centre ↔ Belfast City Airport price used instead of the mileage fare, airport minimum and drive-to-pickup charge.`
+      ? `Belfast city centre ↔ ${airport === "BFS" ? "Belfast International" : "Belfast City Airport"} price used instead of the mileage fare, airport minimum and drive-to-pickup charge.`
       : `Derry corridor fare £${corridorSaloon} used instead of the mileage fare and drive-to-pickup charge.`);
   }
   if (journeyType === "address-to-address" && positioning > 0) {
