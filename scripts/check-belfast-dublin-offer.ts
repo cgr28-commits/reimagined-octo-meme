@@ -296,7 +296,9 @@ async function main() {
     assert.deepEqual([forced.status, forced.body.code], [409, "offer_unavailable"]);
     assert.equal(await shown(on, { ...SOUTH, returnDate: LATER }), undefined, "a return keeps its own 5%");
     assert.equal(await shown(on, { ...SOUTH, vehicle: "Executive" }), undefined);
-    assert.equal(await shown(on, { from: CITY_HALL, to: DUB }), undefined, "no house number: the shared rule for every offer (#1398)");
+    // The shared address rule: a public building by name, with its postcode (owner, 31 Dec 2026), but not a street with no number.
+    assert.equal((await shown(on, { from: CITY_HALL, to: DUB }))!.percent, 4);
+    assert.equal(await shown(on, { from: "Donegall Square North, Belfast BT1 5GS", to: DUB }), undefined);
     // New Year's Eve and New Year's Day are in (owner, 30 Dec, 16:53); his other dates are not.
     for (const [date, time, included] of [[`${YEAR}-12-30`, "23:59", false], [`${YEAR}-12-31`, "00:00", true], [`${YEAR}-12-31`, "23:59", true], [`${YEAR + 1}-01-01`, "00:00", true], [`${YEAR + 1}-01-01`, "23:59", true], [`${YEAR + 1}-01-02`, "00:00", false], [`${YEAR}-12-25`, "12:00", false]] as const) {
       for (const t of [SOUTH, NORTH]) assert.equal((await shown(on, { ...t, date, time }))?.percent, included ? 4 : undefined, `${date} ${time}`);
