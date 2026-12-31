@@ -18,6 +18,7 @@ import { installLineReader } from './lib/line-reader.mjs';
 import { whenLive } from './lib/house-prompt.mjs';
 import { skipCookieConsent } from './playwright-cookie-consent.mjs';
 import { setQuoteCount } from './playwright-quote-count.mjs';
+import { DEFAULT_PROMO_SETTINGS } from '../shared/promo-code';
 import { standardFareTestDate } from './lib/standard-fare-date';
 import { saveBelfastDublinOfferSettings } from '../workers/addresses/src/belfast-dublin-offer';
 import { getOwnerPricingSettings, saveOwnerPricingSettings } from '../workers/addresses/src/owner-pricing-store';
@@ -63,8 +64,8 @@ function faultsIn(selector) {
   return faults;
 }
 
-async function start(browser, env, { width, scale = 1, url = '/', date = nextDate(), from = HOME, to = 'BFS', place: where = { lat: 54.66, lng: -5.67, countryCode: 'GB', postalCode: 'BT20 3AA' } }) {
-  const context = await browser.newContext({ viewport: { width, height: width < 768 ? 844 : width < 1200 ? 1180 : 900 }, deviceScaleFactor: width < 768 ? 2 : 1, isMobile: width < 768, hasTouch: width < 1200, reducedMotion: 'reduce', locale: 'en-GB', timezoneId: 'Europe/London', serviceWorkers: 'block' });
+async function start(browser, env, { width, height = width < 768 ? 844 : width < 1200 ? 1180 : 900, scale = 1, url = '/', date = nextDate(), from = HOME, to = 'BFS', place: where = { lat: 54.66, lng: -5.67, countryCode: 'GB', postalCode: 'BT20 3AA' } }) {
+  const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: width < 768 ? 2 : 1, isMobile: width < 768, hasTouch: width < 1200, reducedMotion: 'reduce', locale: 'en-GB', timezoneId: 'Europe/London', serviceWorkers: 'block' });
   await skipCookieConsent(context);
   const errors = [], posts = [], lookups = [];
   const answer = async (route) => {
@@ -92,6 +93,20 @@ async function start(browser, env, { width, scale = 1, url = '/', date = nextDat
   };
   await context.route('**/*', answer);
   const page = await context.newPage();
+  // Leaving a page while it is still asking the server something cuts that request off, and Safari reports it as a page
+  // error. So a test that leaves waits until nothing is outstanding. No error is ignored.
+  const open = new Set(), cutOff = [];
+  const toServer = (request) => /\.workers\.dev$/.test(new URL(request.url()).hostname);
+  page.on('request', (request) => { if (toServer(request)) open.add(request); });
+  page.on('requestfinished', (request) => open.delete(request));
+  page.on('requestfailed', (request) => { open.delete(request); if (toServer(request) && /abort|cancel/i.test(request.failure()?.errorText ?? '')) cutOff.push(new URL(request.url()).pathname); });
+  const settled = async () => {
+    for (let quiet = 0, waited = 0; quiet < 400; waited += 50) {
+      if (waited > 15000) throw new Error(`still waiting for ${[...open].map((request) => new URL(request.url()).pathname).join(', ')}`);
+      quiet = open.size ? 0 : quiet + 50;
+      await page.waitForTimeout(50);
+    }
+  };
   // Safari reports a link's early load that a page change cut short. Nothing was asked of it, so it is not a fault.
   page.on('pageerror', (error) => { if (!(engine === 'webkit' && /\/index\.txt\?_rsc=\S* due to access control checks/.test(error.message))) errors.push(error.message); });
   await page.addInitScript((size) => {
@@ -116,10 +131,12 @@ async function start(browser, env, { width, scale = 1, url = '/', date = nextDat
   if (width >= 1200) { await setQuoteCount(page, 'passengers', 2); await setQuoteCount(page, 'suitcases', 1); }
   await page.locator('#date').fill(date, { force: true });
   await page.locator('#time').fill('12:00', { force: true });
+  // As a customer does on a short laptop screen: scroll only until the button can be pressed, not half the page past it.
+  if (width >= 1200) await page.getByRole('button', { name: /Get My Fixed Price/ }).last().evaluate((el) => window.scrollTo(0, Math.max(0, el.getBoundingClientRect().bottom + scrollY - innerHeight + 10)));
   await page.getByRole('button', { name: /Get My Fixed Price/ }).last().click();
   await page.locator('[data-quote-fare-status="ready"]').waitFor({ state: 'attached' });
   await page.waitForTimeout(900);
-  return { page, context, posts, lookups, done: async () => { assert.deepEqual(errors, [], 'no page errors'); await context.close(); } };
+  return { page, context, posts, lookups, settled, cutOff, done: async () => { assert.deepEqual(errors, [], 'no page errors'); await context.close(); } };
 }
 const box = '[data-saved-quote-offer]';
 const shot = async (page, name, selector = box) => {
@@ -203,6 +220,80 @@ try {
       await done();
     });
   }
+  // Seen without scrolling (#1435). 664px and 548px: what Safari leaves of an iPhone's screen, and of a small one. The emailed
+  // code is off, as it is on the site.
+  for (const [width, height] of [[320, 548], [360, 640], [390, 664], [430, 740], [820, 1100], [1024, 700], [1280, 650], [1440, 800]].filter(([w]) => !only || only.includes(w))) {
+    await check(`${width}×${height}: the offer is on the first screen, with the price, and above everything else`, async () => {
+      const env = await offerEnv({}, { promoSettings: { ...DEFAULT_PROMO_SETTINGS, enabled: false, blackoutDates: [], journeyBefore: null } });
+      const { page, done } = await start(browser, env, { width, height });
+      const seen = () => page.evaluate(() => {
+        const shown = (q) => [...document.querySelectorAll(q)].filter((el) => el.getClientRects().length);
+        const [offer] = shown('[data-saved-quote-offer]'), r = offer.getBoundingClientRect(), item = offer.closest('[role="listitem"]');
+        const uncovered = [...offer.querySelectorAll('strong, button, p')].every((el) => { const b = el.getBoundingClientRect(); return [b.top + 2, b.bottom - 2].every((y) => { const top = document.elementFromPoint(b.left + b.width / 2, y); return top && offer.contains(top); }); });
+        const button = offer.querySelector('button').getBoundingClientRect();
+        const go = shown('#quote-book-now-button')[0]?.getBoundingClientRect();
+        return {
+          count: shown('[data-saved-quote-offer]').length, uncovered, target: Math.round(button.height),
+          onScreen: r.top >= 0 && r.bottom <= innerHeight, continueOnScreen: Boolean(go) && go.top >= 0 && go.bottom <= innerHeight,
+          vehicle: item?.querySelector('[data-vehicle-category][aria-pressed="true"]')?.getAttribute('data-vehicle-category') ?? null,
+          aboveBenefits: shown('[data-vehicle-selected-benefits]').every((el) => r.bottom <= el.getBoundingClientRect().top + 1 || item !== el.closest('[role="listitem"]')),
+        };
+      });
+      const now = await seen();
+      assert.ok(now.target >= 44, `the button is ${now.target}px tall`);
+      delete now.target;
+      assert.deepEqual(now, { count: 1, uncovered: true, onScreen: true, continueOnScreen: true, vehicle: 'saloon', aboveBenefits: true });
+      assert.deepEqual(await page.evaluate(faultsIn, box), []);
+      await page.screenshot({ path: `${SHOTS}/${engine}-first-screen-${width}.png` });
+      // It goes with the vehicle that is chosen.
+      const saloon = await priceOf(page);
+      await page.locator('[data-vehicle-category="estate"]').click();
+      await page.waitForFunction((was) => document.querySelector('[data-quote-fare-status="ready"]')?.textContent.trim() !== was, saloon);
+      await page.locator(`${box}:visible`).waitFor();
+      const estate = await seen();
+      assert.deepEqual([estate.count, estate.vehicle], [1, 'estate']);
+      assert.deepEqual(await page.evaluate(faultsIn, box), [], 'read as easily with Estate');
+      await shot(page, `first-screen-estate-${width}`);
+      await done();
+    });
+  }
+  // The longest things that can be shown: a four-figure price, on the dearer vehicle, and a long email address once claimed.
+  for (const width of [320, 390, 1440].filter((w) => !only || only.includes(w))) {
+    await check(`${width}px: a price over £1,000 and a long email address, claimed, with nothing cut or covered`, async () => {
+      const env = await offerEnv();
+      const pricing = await getOwnerPricingSettings(env.TRACKING_STORE);
+      await saveOwnerPricingSettings(env.TRACKING_STORE, { ...pricing, saloonFormula: { enabled: true, startingChargeGbp: 500, ratePerMileGbp: 22, minimumFareGbp: 30 } });
+      clock.shift += 60000;
+      const { page, done } = await start(browser, env, { width });
+      const saloon = await priceOf(page);
+      await page.locator('[data-vehicle-category="estate"]').click();
+      await page.waitForFunction((was) => document.querySelector('[data-quote-fare-status="ready"]')?.textContent.trim() !== was, saloon);
+      await page.locator(`${box}:visible`).waitFor();
+      const [offerPrice, was] = amounts(await page.locator(`${box}:visible [data-sqo="prices"]`).textContent());
+      assert.ok(Number(was.replace(/[£,]/g, '')) >= 1000, was);
+      assert.deepEqual(await page.evaluate(faultsIn, box), [], 'the offer');
+      await shot(page, `long-1-offer-${width}`);
+      const long = 'alexandria.example-with-a-very-long-name.and-another@a-long-company-name.example.com';
+      await page.locator('[data-sqo-open]:visible').click();
+      await page.locator('[data-saved-quote-offer-dialog] input').fill(long);
+      await page.locator('[data-offer-send]').click();
+      await page.locator('[data-saved-quote-offer="claimed"]:visible').waitFor();
+      assert.ok((await page.locator('[data-saved-quote-offer="claimed"]:visible').textContent()).includes(long));
+      assert.equal(await priceOf(page), offerPrice);
+      assert.deepEqual(await page.evaluate(faultsIn, box), [], 'the claimed offer');
+      await shot(page, `long-2-claimed-${width}`);
+      const clear = await page.evaluate(() => {
+        const go = [...document.querySelectorAll('#quote-book-now-button')].find((el) => el.getClientRects().length), r = go.getBoundingClientRect();
+        const price = document.querySelector('[data-d2-sticky-price] strong');
+        const p = price?.getClientRects().length ? price.getBoundingClientRect() : null;
+        return { pressable: go.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)), priceClear: !p || p.right <= r.left || p.bottom <= r.top || p.top >= r.bottom };
+      });
+      if (width < 1200) assert.deepEqual(clear, { pressable: true, priceClear: true }, 'Continue and the price in the bottom bar');
+      await continueButton(page).click();
+      await page.waitForURL(/\/book-quote\/\?id=/);
+      await done();
+    });
+  }
   // Between Dublin Airport and Belfast International, both ways (#1438): shown at one price, then refused when it was asked for.
   for (const width of [390, 1440].filter((w) => !only || only.includes(w))) {
     const twoAirports = async () => {
@@ -262,6 +353,8 @@ try {
       await done();
       const fresh = await start(browser, env, { width, ...dublin });
       assert.equal(await fresh.page.locator(`${box}:visible`).count(), 0, 'not shown');
+      await continueButton(fresh.page).click();
+      await fresh.page.locator('input[autocomplete="email"]:visible, #book-email:visible, input[type="email"]:visible').first().waitFor();
       await fresh.done();
     });
   }
@@ -340,7 +433,7 @@ try {
     });
     await check(`${width}px: the message's own link, then the end of the offer`, async () => {
       const env = await offerEnv();
-      const { page, lookups, done } = await start(browser, env, { width });
+      const { page, lookups, settled, cutOff, done } = await start(browser, env, { width });
       await page.locator('[data-sqo-open]:visible').click();
       await page.locator('[data-saved-quote-offer-dialog] input').fill(casey.email);
       await page.locator('[data-offer-send]').click();
@@ -349,6 +442,7 @@ try {
       const saved = [...env.TRACKING_STORE.data.keys()].find((k) => k.startsWith('saved-quote:token:')).split(':').pop();
       // Opened several times: this is the link in the customer's message, so once is not enough.
       for (let visit = 1; visit <= 4; visit += 1) {
+        await settled();
         await page.goto('about:blank');
         await page.goto(`${base}/quote/#t=${saved}`);
         await page.waitForURL(/\/book-quote\/\?id=/).catch(async (error) => {
@@ -357,15 +451,19 @@ try {
         });
         assert.equal(new URL(page.url()).searchParams.get('id'), link.searchParams.get('id'), 'WhatsApp and email lead to the same quotation');
       }
+      await settled();
       clock.shift += 31 * 60000;
       await page.goto(`${base}${link.pathname}${link.search}`);
       await page.locator('[data-offer-ended]').waitFor();
       assert.deepEqual(await page.evaluate(faultsIn, '[data-offer-ended]'), []);
       await shot(page, `ended-${width}`, '[data-offer-ended]');
+      await settled();
       const fullLink = await page.locator('[data-offer-ended] a').getAttribute('href');
       await page.goto(`${base}${new URL(fullLink).pathname}${new URL(fullLink).search}`);
       await page.getByRole('button', { name: /Confirm Booking & Pay/ }).waitFor();
       assert.equal(await page.locator('[data-offer-summary]').count(), 0, 'the full price still books');
+      await settled();
+      assert.deepEqual(cutOff, [], 'no page was left while it was still loading');
       await done();
     });
   }
