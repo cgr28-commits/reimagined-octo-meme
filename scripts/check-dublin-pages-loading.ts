@@ -14,8 +14,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { getLandingIdentity } from "../src/lib/landing-identity";
 import { isLightLoadingPath } from "../src/lib/light-loading-pages";
-import { HOMEPAGE_DESKTOP_HERO } from "../src/lib/homepage-desktop-hero";
-import { AIRPORTS_FRAMED_PHOTO_PRELOAD } from "../src/lib/homepage-hero-preload";
+import { THREE_AIRPORTS_HERO } from "../src/lib/homepage-desktop-hero";
+import { HOMEPAGE_FRAMED_PHOTO_PRELOAD } from "../src/lib/homepage-hero-preload";
 
 const root = join(__dirname, "..");
 const read = (path: string) => readFileSync(join(root, path), "utf8");
@@ -24,7 +24,7 @@ const SLUGS = ["belfast-to-dublin-airport", "dublin-airport-to-belfast"];
 for (const slug of SLUGS) {
   const identity = getLandingIdentity(slug);
   assert.equal(identity?.homepageHero, true, `${slug}: uses the home page's hero`);
-  assert.equal(identity?.heroBackground, HOMEPAGE_DESKTOP_HERO, `${slug}: desktop photo`);
+  assert.equal(identity?.heroBackground, THREE_AIRPORTS_HERO, `${slug}: desktop photo`);
   assert.equal(identity?.design3HeroImageUrl, undefined, `${slug}: no picture of its own as well`);
   assert.ok(identity?.photoCaption, `${slug}: the caption's words stay on the page`);
   for (const path of [`/transfers/${slug}`, `/transfers/${slug}/`]) assert.equal(isLightLoadingPath(path), true, path);
@@ -48,13 +48,13 @@ for (const slug of SLUGS) {
   const file = join(root, "out/transfers", slug, "index.html");
   if (!existsSync(file)) continue;
   const html = readFileSync(file, "utf8").replace(/<script\b[\s\S]*?<\/script>/g, "");
-  assert.ok(html.includes(`${HOMEPAGE_DESKTOP_HERO.baseName}-1280.avif`), `${slug}: desktop photo in the page`);
+  assert.ok(html.includes(`${THREE_AIRPORTS_HERO.baseName}-1280.avif`), `${slug}: desktop photo in the page`);
   assert.doesNotMatch(html, /<img\b[^>]*\/images\/hero\//, `${slug}: no hero photo that every device fetches`);
   const sources = html.match(/<source\b[^>]*\/images\/hero\/[^>]*>/g) ?? [];
   assert.ok(sources.length > 0 && sources.every((tag) => tag.includes('media="(min-width: 1200px)"')), `${slug}: hero photo on desktops only`);
   const preloads = (html.match(/<link\b[^>]*rel="preload"[^>]*>/g) ?? []).filter((tag) => tag.includes("/images/hero/"));
   assert.equal(preloads.length, 1, `${slug}: one hero preload`);
-  assert.ok(preloads[0].includes(AIRPORTS_FRAMED_PHOTO_PRELOAD.href) && preloads[0].includes(AIRPORTS_FRAMED_PHOTO_PRELOAD.media));
+  assert.ok(preloads[0].includes(HOMEPAGE_FRAMED_PHOTO_PRELOAD.href) && preloads[0].includes(HOMEPAGE_FRAMED_PHOTO_PRELOAD.media));
   console.log(`OK  built page checked: ${slug}`);
 }
 console.log("Dublin pages loading checks passed.");
