@@ -68,6 +68,8 @@ import {
 } from "../workers/addresses/src/whatsapp-handlers";
 import {
   buildWhatsAppAddressPrompt,
+  buildWhatsAppFullAddressRequest,
+  isWhatsAppPostcodeOnlyAddress,
   hasFullPostcode,
   parseWhatsAppAddressReply,
   whatsAppAddressFieldToCheck,
@@ -871,7 +873,7 @@ async function main() {
     });
     try {
       // Journey with everything but passengers: the reply asking for them carries the list.
-      const journey = "From BT9 6AA to Belfast International Airport tomorrow at 9am one way";
+      const journey = "From 12 Example Street, Lisburn BT28 1AA to Belfast International Airport tomorrow at 9am one way";
 
       // Switch unset (the default): plain question, exactly as before.
       await processWhatsAppWebhook(msgIn("q0", journey, "447700900320"), listEnv);
@@ -998,6 +1000,16 @@ async function main() {
     const bookingButtons = buildWhatsAppBookingQuestionButtons("bab3d");
     assert.deepEqual(bookingButtons.map((b) => b.id), ["txt:booking yes ~bab3d", "txt:booking no ~bab3d"]);
     for (const b of bookingButtons) assert.ok(b.title.length <= 20, b.title);
+    // Only a postcode and house number (owner, 31 Dec 2026): asked for the full address.
+    assert.equal(isWhatsAppPostcodeOnlyAddress("12 BT28 1AA"), true);
+    assert.equal(isWhatsAppPostcodeOnlyAddress("BT28 1AA"), true);
+    assert.equal(isWhatsAppPostcodeOnlyAddress("12a, BT28 1AA, UK"), true);
+    assert.equal(isWhatsAppPostcodeOnlyAddress("No. 12 BT281AA Northern Ireland"), true);
+    assert.equal(isWhatsAppPostcodeOnlyAddress("12 Example Street, Lisburn BT28 1AA"), false);
+    assert.equal(isWhatsAppPostcodeOnlyAddress("12 Lisburn BT28 1AA"), false, "a town is enough to look up");
+    assert.equal(isWhatsAppPostcodeOnlyAddress("D02 EF83"), false, "an Eircode is one address");
+    assert.equal(isWhatsAppPostcodeOnlyAddress("12 Example Street"), false, "no postcode: the usual check");
+    assert.match(buildWhatsAppFullAddressRequest("dropoffAddress", "12 BT28 1AA"), /full destination address for "12 BT28 1AA"[\s\S]*house number, street name and town/);
 
     assert.equal(whatsAppDraftToQuoteBody({ pickupAddress: "x", pickupPlaceId: "p1" } as never).pickupPlaceId, "p1");
     assert.equal("pickupPlaceId" in whatsAppDraftToQuoteBody({ pickupAddress: "x" } as never), false);
@@ -1369,6 +1381,28 @@ async function main() {
       // Form switched off: "New" works as before (no booking question).
       await processWhatsAppWebhook(said("n8", "New", "447700900413"), aenv);
       assert.doesNotMatch(bodyOf(sentMsgs.at(-1)!), /Are you looking to make a booking/);
+      // Only a postcode and house number for the destination, from the website's prefilled
+      // request style or typed: the full address is asked for, and nothing is priced
+      // (owner, 31 Dec 2026). The airport end is never asked.
+      for (const env of [aenv, { ...aenv, WHATSAPP_ADDRESS_CHECK: undefined }]) {
+        const who = env === aenv ? "447700900420" : "447700900421";
+        const sentBefore = sentMsgs.length;
+        await processWhatsAppWebhook(said(`pc1${who}`, "From Belfast International Airport to 12 BT28 1AA tomorrow at 9am, 1 passenger", who), env);
+        assert.equal(sentMsgs.length, sentBefore + 1);
+        assert.match(bodyOf(sentMsgs.at(-1)!), /full destination address for "12 BT28 1AA"/);
+        const cp = convo(who);
+        assert.equal(cp.stage, "collecting");
+        assert.equal(cp.awaiting, "dropoffAddress");
+        assert.equal(cp.lastQuoteUrl, undefined, "no price");
+        // "yes" can't price it either.
+        await processWhatsAppWebhook(said(`pc2${who}`, "yes", who), env);
+        assert.doesNotMatch(bodyOf(sentMsgs.at(-1)!), /£\d/);
+        assert.equal(convo(who).lastQuoteUrl, undefined);
+      }
+      // The full address sent: the chat carries on with it.
+      await processWhatsAppWebhook(said("pc3", "12 Example Street, Lisburn BT28 1AA", "447700900421"), { ...aenv, WHATSAPP_ADDRESS_CHECK: undefined });
+      assert.doesNotMatch(bodyOf(sentMsgs.at(-1)!), /full destination address/);
+      assert.match(convo("447700900421").draft.dropoffAddress ?? "", /Example Street/);
 
       // Switch off (default): no lookups at all.
       const offBefore = lookups;

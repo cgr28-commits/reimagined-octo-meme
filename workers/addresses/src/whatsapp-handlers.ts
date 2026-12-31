@@ -135,7 +135,9 @@ import {
   buildWhatsAppAddressPrompt,
   buildWhatsAppAddressRetry,
   clearStaleWhatsAppPlaces,
+  buildWhatsAppFullAddressRequest,
   hasFullPostcode,
+  whatsAppPostcodeOnlyField,
   parseWhatsAppAddressReply,
   whatsAppAddressFieldToCheck,
   whatsAppAddressNotFoundReply,
@@ -1323,6 +1325,25 @@ async function handleInboundMessage(
         decision.quoteFormIntro || decision.reply || WHATSAPP_QUOTE_FORM_INTRO,
       )
     ) {
+      return;
+    }
+  }
+
+  // Only a postcode (and maybe a house number) for an address, e.g. "12 BT28 1AA": ask for
+  // the full address with street and town before any price. A postcode covers a whole street
+  // or more, so it can't be confirmed as the customer's door, and it's never priced as it is
+  // (owner, 31 Dec 2026). The website's prefilled request is caught here too.
+  if (decision.action === "answer" || decision.action === "none" || decision.action === "quote") {
+    const field = whatsAppPostcodeOnlyField(conversation);
+    if (field) {
+      const typed = conversation.draft[field]!.trim();
+      conversation.stage = "collecting";
+      conversation.awaiting = field;
+      await store.put(conversationKey(phone), JSON.stringify(conversation), {
+        expirationTtl: CONVERSATION_TTL_SECONDS,
+      });
+      logEvent("whatsapp_address_postcode_only", phone, { field });
+      await reply(env, phone, buildWhatsAppFullAddressRequest(field, typed));
       return;
     }
   }

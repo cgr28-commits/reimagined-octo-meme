@@ -66,6 +66,7 @@ jobs:
       - run: node --import tsx scripts/check-whatsapp-claude-led.ts
       - run: node --import tsx scripts/check-whatsapp-quote-form.ts
       - run: node --import tsx scripts/check-whatsapp-large-group.ts
+      - run: node --import tsx scripts/check-whatsapp-postcode-only.ts
       - run: node --import tsx scripts/check-whatsapp-airport-address.ts
       - run: node --import tsx scripts/check-whatsapp-templates.ts
       - run: node --import tsx scripts/check-whatsapp-pickup-info.ts
