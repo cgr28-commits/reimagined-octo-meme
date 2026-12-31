@@ -12,6 +12,9 @@ export const PRICE_OFFER_DELAY_MS = 3 * 60 * 1000;
 export const PRICE_OFFER_LATEST_MS = 10 * 60 * 1000;
 /** They asked something else while it was checked: the answer waits for this long a quiet spell, so it never talks over them. */
 export const PRICE_OFFER_QUIET_MS = 5 * 60 * 1000;
+/** WhatsApp certainly refused the answer: tried again this long after, this many times. Never after an unclear result. */
+export const PRICE_OFFER_RESEND_MS = 60 * 1000;
+export const PRICE_OFFER_RESENDS = 2;
 
 // ---------------------------------------------------------------------------
 // What a customer's messages after the objection mean for the offer
@@ -48,37 +51,74 @@ const CHASE = new RegExp(
   ].join("|")})(?: |$))+$`,
 );
 
-const DECLINED = /^(?:no thanks?|no thank you|stop|unsubscribe|leave it|forget it|forget about it|never mind|nevermind|cancel)\b|\b(?:booked (?:elsewhere|already|with someone else)|already booked|found (?:a|another) (?:taxi|driver|company)|not (?:interested|needed|required))\b/;
+/** Anywhere in the message, so "too expensive, no thanks" is a refusal. The bare commands count at the start of any part of it. */
+const DECLINED = /(?:^|[,.;:!?-] *|\b(?:so|and|just|please|ok|then) )(?:stop|unsubscribe|leave it|forget it|forget about it|never mind|nevermind|cancel)\b(?! (?:at|by|off|in|for))|\b(?:no thanks?|no thank you|no longer (?:need|want)|do(?:n't| not) (?:need|want) (?:it|this|a taxi|the taxi|one))\b|\b(?:booked (?:elsewhere|already|with someone else)|already booked|found (?:a|another) (?:taxi|driver|company)|not (?:interested|needed|required))\b/;
 
 const NOT_CHANGED = /\b(?:(?:has|have|is|are)(?:n't| not) (?:changed|changing|different)|not changed|unchanged|no changes?|(?:the )?same|correct|(?:that's |that is |all )right|confirmed?)\b/g;
-const DETAIL = /\b(?:\d{1,2}(?::|\.)\d{2}(?: ?[ap]m)?|\d{1,2} ?[ap]m|\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?|\d{1,2}(?:st|nd|rd|th)?|20\d{2}|(?:mon|tues?|wed(?:nes)?|thur?s?|fri|sat(?:ur)?|sun)(?:day)?|jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|today|tonight|tomorrow)\b/g;
+/** Said about the journey, whether or not the rest was understood: "make it 11", "half ten instead", "20 minutes later". */
+const CHANGE = /\b(?:instead|actually|make (?:it|that)(?! (?:any |a bit |a little )?(?:cheaper|less|lower))|move (?:it|that)|change|changed|changing|swap|switch(?: to)?|(?:different|another|wrong|new) (?:date|day|time|address|place|airport|pick ?up)|earlier (?:than|time|pick ?up)|later (?:than|time|pick ?up)|(?:minutes?|mins?|hours?|hrs?|days?|weeks?) (?:later|earlier|before|after)|(?:day|week) (?:after|before)|next (?:day|week|month)|not (?:on )?(?:the )?\d)\b/;
+/** Amounts of money, percentages, distances and lengths of time say nothing about the journey booked. */
+const NOT_A_DETAIL = /[£€$] ?\d+(?:\.\d+)?|\b\d+(?:\.\d+)? ?(?:%|percent|quid|pounds?|euros?|minutes?|mins?|hours?|hrs?|miles?|km)\b/g;
+const MONTHS = ["jan(?:uary)?", "feb(?:ruary)?", "mar(?:ch)?", "apr(?:il)?", "may", "june?", "july?", "aug(?:ust)?", "sept?(?:ember)?", "oct(?:ober)?", "nov(?:ember)?", "dec(?:ember)?"];
+const DAYS = ["sun(?:day)?", "mon(?:day)?", "tues?(?:day)?", "wed(?:nesday|s)?", "thu(?:rs?(?:day)?)?", "fri(?:day)?", "sat(?:urday)?"];
+/** Any date, time or number still in the message is one we could not match to the quotation. */
+const ANY_DETAIL = new RegExp(`\\d|\\b(?:${[...MONTHS, ...DAYS].join("|")}|today|tonight|tomorrow|noon|midday|midnight|morning|afternoon|evening|half|quarter|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|couple|one (?:of us|adult|person|passenger|bag|case|suitcase))\\b`);
+
+/** The message without the details that are exactly the quoted ones. Each is read by what it is: "2 bags" never matches a time or a date. */
+function withoutQuotedDetails(words: string, draft: WhatsAppQuoteDraft): string {
+  const count = (n: number | undefined, what: string) => (n == null ? [] : [`${n} (?:${what})`]);
+  const own: string[] = [...count(draft.passengers, "adults?|people|passengers?|of us"), ...count(draft.suitcases, "bags?|cases?|suitcases?")];
+  const [year, month, day] = (draft.outboundDate ?? "").split("-").map(Number);
+  if (year && month && day) {
+    const d = `0?${day}(?:st|nd|rd|th)?`, m = MONTHS[month - 1], y = `(?:,? ${year})?`;
+    own.push(`${d} (?:of )?${m}${y}`, `${m} (?:the )?${d}${y}`, `0?${day}[/-]0?${month}(?:[/-](?:20)?${year % 100})?`, `0?${day}(?:st|nd|rd|th)`, DAYS[new Date(Date.UTC(year, month - 1, day)).getUTCDay()]!);
+  }
+  const [hour, minute] = (draft.outboundTime ?? "").split(":").map(Number);
+  if (hour != null && minute != null && Number.isFinite(hour) && Number.isFinite(minute)) {
+    const mm = String(minute).padStart(2, "0"), half = hour < 12 ? "am" : "pm", h12 = hour % 12 || 12;
+    own.push(`0?${h12}[:.]${mm} ?${half}`, `0?${hour}[:.]${mm}(?! ?[ap]m)`, ...(minute === 0 ? [`0?${h12} ?${half}`] : []));
+  }
+  return own.length ? words.replace(new RegExp(`(?<![\\d:./-])\\b(?:${own.join("|")})\\b(?![:/-]?\\d)`, "g"), " ") : words;
+}
+
 const FILLER = /\b(?:yes|yep|yeah|aye|ok(?:ay)?|please|thanks|thank you|it'?s?|that'?s?|this|is|are|still|the|a|on|at|for|of|and|as|before|all|both|everything|details?|date|day|time|pick ?up|journey|trip|adults?|people|passengers?|bags?|cases?|suitcases?)\b/g;
 
-/** Only repeats what they were quoted ("yes, 14 January", "same time"): the journey reads exactly as it did. */
-function repeatsTheJourney(words: string, draft: WhatsAppQuoteDraft, now: Date): boolean {
-  if (words.includes("?")) return false;
-  const bare = words.replace(NOT_CHANGED, " ").replace(DETAIL, " ");
-  // Something was confirmed or repeated, and nothing else was said.
-  if (bare === words || /[\p{L}\p{N}]/u.test(bare.replace(FILLER, " "))) return false;
+/** The rules' own reading of the message would alter the journey. */
+function altersTheJourney(words: string, draft: WhatsAppQuoteDraft, now: Date): boolean {
   const copy: WhatsAppConversation = { stage: "quoted", draft: { ...draft }, updatedAt: now.toISOString() };
-  const before = JSON.stringify(copy.draft);
+  // "How long does it take to get to the airport?" names a place without changing one. If the chat does take it as a new address,
+  // the quotation is let go there.
+  const read = () => {
+    const { pickupAddress, dropoffAddress, pickupPlaceId, dropoffPlaceId, airportCode, fromAirport, ...rest } = copy.draft;
+    return JSON.stringify(words.includes("?") ? rest : { ...rest, pickupAddress, dropoffAddress, pickupPlaceId, dropoffPlaceId, airportCode, fromAirport });
+  };
+  const before = read();
   applyCustomerMessage(copy, words, now);
-  return JSON.stringify(copy.draft) === before;
+  return read() !== before;
 }
 
 /**
- * What a customer's message means for a promised check (#1455):
- * chase: they want the answer. unchanged: they only confirmed the journey they were quoted. standing: "ok thanks",
- * a thumbs up, "still too dear". declined: they no longer want it. other: a question or a change.
+ * What a customer's message means for a promised check (#1455). A refusal comes first, then a changed journey, whatever else is said.
+ * declined: they no longer want it. change: about another date, time or party, understood or not. chase: they want the answer.
+ * unchanged: they only confirmed the journey they were quoted. standing: "ok thanks", a thumbs up, "still too dear". other: a question.
  */
-export function priceCheckMessage(text: string, draft: WhatsAppQuoteDraft, now: Date): "chase" | "unchanged" | "standing" | "declined" | "other" {
-  if (leavesPriceOfferStanding(text)) return "standing";
+export function priceCheckMessage(text: string, draft: WhatsAppQuoteDraft, now: Date): "declined" | "change" | "chase" | "unchanged" | "standing" | "other" {
   const words = text.toLowerCase().replace(/[’‘]/g, "'").replace(/[\p{Extended_Pictographic}\u{1F3FB}-\u{1F3FF}\u{FE0F}\u{200D}]/gu, "").replace(/\s+/g, " ").trim();
-  if (/^[?!. ]*\?[?!. ]*$/.test(words)) return "chase";
   if (DECLINED.test(words) || isWhatsAppNotNeeded(text)) return "declined";
-  if (words.length > 120 || detectWhatsAppIntent(text) === "reset" || detectWhatsAppIntent(text) === "agent") return "other";
+  if (/^\[/.test(words)) return leavesPriceOfferStanding(text) ? "standing" : "other";
+  // A person, or a fresh start: neither is a wait for this answer.
+  const intent = detectWhatsAppIntent(text);
+  if (intent === "agent" || intent === "reset" || /\b(?:human|agent|(?:a|real|actual) person|someone|manager|owner)\b/.test(words)) return intent === "reset" ? "change" : "other";
+  const affirmed = words.replace(NOT_CHANGED, " ");
+  const rest = withoutQuotedDetails(affirmed, draft);
+  // Every date, time and number has to be the quoted one. Anything else is for the ordinary chat to clear up.
+  if (CHANGE.test(rest) || ANY_DETAIL.test(rest.replace(NOT_A_DETAIL, " ")) || altersTheJourney(words, draft, now)) return "change";
+  if (leavesPriceOfferStanding(text)) return "standing";
+  if (/^[?!. ]*\?[?!. ]*$/.test(words)) return "chase";
+  if (words.length > 120) return "other";
   if (CHASE.test(words.replace(/[?!.,]+/g, " ").replace(/\s+/g, " ").trim())) return "chase";
-  return repeatsTheJourney(words, draft, now) ? "unchanged" : "other";
+  // Something was confirmed or repeated, and nothing else was said.
+  return !words.includes("?") && rest !== words && !/[\p{L}\p{N}]/u.test(rest.replace(FILLER, " ")) ? "unchanged" : "other";
 }
 
 /** The check this chat is waiting on, if any. owed: it was due and could not be answered then. */

@@ -39,6 +39,11 @@ Without the table, `SAVED_QUOTE_OFFER_HASH_SECRET` (the offer's own key, shared 
 - A changed journey, "no thanks", STOP, a team reply or a started payment stops it.
 - **A promised check is always answered (#1455).** "Ok thanks", reactions, "?", "any update?" and confirming the same date or
   time never stop it, put it back or bring it forward. A chase before it is due is told once that it is still being checked.
+- **A refusal or another detail wins over anything else in the message.** "Too expensive, no thanks" is a refusal. A date, time or
+  number that is not exactly the quoted one ("same day, half ten") ends the check, understood or not, until they confirm the
+  quoted journey or object again.
+- **WhatsApp refuses the answer:** still owed, tried twice more a minute apart, then given on their next message. Never resent
+  after an unclear result.
 - **Another question** ("is wifi included?") is answered first. The promised answer waits for five quiet minutes, or goes as
   soon as they chase it.
 - **No discount after all:** they are told so once. The full price is named only while it can still be booked.

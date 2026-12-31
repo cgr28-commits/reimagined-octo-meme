@@ -4,10 +4,9 @@
  * Extra lines for the green "Book with confidence" box on the quote screen, saying what this
  * journey's fixed price already includes at the airport and on the road:
  * - Belfast International / Belfast City: the closest terminal pick-up or drop-off point, only
- *   while the owner switch "Always include Belfast airport access charges" is on. A Business
+ *   only while the owner switch "Always include Belfast airport access charges" is on. A Business
  *   Class pickup says Meet & Greet in Arrivals instead (already part of its fare).
- * - Dublin Airport: meet in Arrivals, closest permitted terminal points by direction, M1 tolls
- *   (always in Dublin Airport fares) and pick-up parking. Other
+ * - Dublin Airport: M1 tolls (always in Dublin Airport fares) and pick-up parking. Other
  *   cross-border journeys: road tolls, only when the quote carries a tolls amount.
  *
  * Wording only. Never changes a price. Request-only vehicles (7 Seater, Business Class on
@@ -86,26 +85,17 @@ export function quoteConfidenceInclusionLines(input: {
     const terminalPickup = pickup && !meetGreet;
     const terminalDropoff = dropoff;
     if (terminalPickup && terminalDropoff) {
-      lines.push({ icon: "dropoff", text: `Drop-off and pick-up at the closest permitted point to the ${name} terminal, included in your price` });
+      lines.push({ icon: "dropoff", text: `Drop-off and pick-up at the closest point to the ${name} terminal, included in your price` });
     } else if (terminalPickup) {
-      lines.push({ icon: "pickup", text: `Picked up at the closest permitted point to the ${name} terminal, included in your price` });
+      lines.push({ icon: "pickup", text: `Picked up at the closest point to the ${name} terminal, included in your price` });
     } else if (terminalDropoff) {
-      lines.push({ icon: "dropoff", text: `Dropped off at the closest permitted point to the ${name} terminal, included in your price` });
+      lines.push({ icon: "dropoff", text: `Dropped off at the closest point to the ${name} terminal, included in your price` });
     }
   }
 
   // Dublin Airport and other cross-border journeys: parking and tolls already in the fare.
   const dublin = input.visits.filter((visit) => visit.airportCode === "DUB");
   const dublinPickup = dublin.some((visit) => visit.service === "pick-up");
-  const dublinDropoff = dublin.some((visit) => visit.service === "drop-off");
-  if (dublinPickup) {
-    lines.push(input.executive
-      ? { icon: "meet-greet", text: "Meet & Greet in Arrivals at Dublin Airport, included with Business Class" }
-      : { icon: "pickup", text: "Picked up at the closest permitted point to your Dublin Airport terminal; met in Arrivals" });
-  }
-  if (dublinDropoff) {
-    lines.push({ icon: "dropoff", text: "Dropped off at the closest permitted point to your Dublin Airport terminal" });
-  }
   const tolls = input.tollsGbp > 0;
   // Dublin Airport fares always include the M1 toll allowance (both directions) and, on pick-ups,
   // the Dublin Airport pick-up parking charge, so these lines don't depend on a separate tolls figure.

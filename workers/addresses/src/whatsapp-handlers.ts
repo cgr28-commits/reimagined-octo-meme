@@ -38,6 +38,8 @@ import {
   buildNoPriceOfferText,
   buildPriceOfferText,
   PRICE_OFFER_QUIET_MS,
+  PRICE_OFFER_RESENDS,
+  PRICE_OFFER_RESEND_MS,
   PRICE_OFFER_STILL_CHECKING,
   pendingPriceCheck,
   priceCheckMessage,
@@ -1532,6 +1534,13 @@ async function handleInboundMessage(
     }
   }
 
+  // "Too expensive, no thanks" or "too expensive, make it 11": a refusal or another journey, not a price check to promise on
+  // this one (#1455). Where the 10% offer is on, the ordinary chat answers it.
+  if (decision.action === "discount" && ["declined", "change"].includes(priceCheckMessage(message.text, conversation.draft, new Date())) && anyOffer(await whatsAppOfferPermission({ ...env, TRACKING_STORE: store }, phone))) {
+    decision = { ...decision, action: "answer", ai: {} };
+    text = decision.reply || buildWhatsAppPriceValueReply(conversation.draft);
+  }
+
   // "Any discount?", "cheaper elsewhere": not the 5% offer's trigger, so the fare is explained without one.
   if (decision.action === "answer" && decision.ai?.priceObjection) {
     explainedReply = await explainQuotedFare(env, store, conversation, await fareExplanationFor(env, store, phone));
@@ -2105,6 +2114,15 @@ export async function sendPriceOfferNow(env: WhatsAppEnv, job: PriceOfferJob, no
     return { sent: false, reason };
   };
 
+  /** Certainly not delivered, so nothing can be doubled: still owed, and tried again a couple of times. After that, their next message gets it. */
+  const refused = async () => {
+    const refusals = (job.refusals ?? 0) + 1;
+    if (refusals <= PRICE_OFFER_RESENDS) {
+      await schedulePriceOffer(env, { ...job, refusals, attempts: 0, firstDueAt: job.firstDueAt ?? job.dueAt, dueAt: new Date(now.getTime() + PRICE_OFFER_RESEND_MS).toISOString() });
+    }
+    return stop("refused_by_whatsapp", true);
+  };
+
   if (!conversation || !mine) return stop("chat_moved_on");
   if (env.WHATSAPP_BOT_ENABLED?.trim().toLowerCase() === "false") return stop("bot_off", true);
   if (await whatsAppAutomaticMessagesHeld(env as never)) return stop("emergency_stop_or_unknown", true);
@@ -2119,6 +2137,10 @@ export async function sendPriceOfferNow(env: WhatsAppEnv, job: PriceOfferJob, no
   if (since.some((m) => m.from === "team")) return stop("owner_replied");
   const said = since.filter((m) => m.from === "customer").map((m) => ({ at: Date.parse(m.at), kind: priceCheckMessage(m.text, conversation.draft, now) }));
   if (said.some((m) => m.kind === "declined")) return stop("declined");
+  // Another date, time or party was raised, even if the chat could not make it out: never an offer for the old journey, unless
+  // they have since confirmed that one.
+  const confirmed = said.reduce((last, m, i) => (m.kind === "unchanged" ? i : last), -1);
+  if (said.slice(confirmed + 1).some((m) => m.kind === "change")) return stop("journey_change_raised");
   if (!options.asked) {
     // Anything asked before their last chase has had its reply, and they were waiting for this again.
     const chased = said.reduce((last, m, i) => (m.kind === "chase" || m.kind === "unchanged" ? i : last), -1);
@@ -2165,8 +2187,7 @@ export async function sendPriceOfferNow(env: WhatsAppEnv, job: PriceOfferJob, no
       conversation.lastQuoteUrl = original.url;
       conversation.lastQuoteAmountLabel = original.amountLabel;
       conversation.priceOffer = { state: "checking", quoteId: job.quoteId };
-      // Still owed: their next message gets the answer.
-      return stop("refused_by_whatsapp", true);
+      return refused();
     }
     await settleWhatsAppPriceOffer({ ...env, TRACKING_STORE: store } as OfferEnv, offered, outcome === "accepted" ? "accepted" : "uncertain");
     logEvent("whatsapp_price_offer_sent", phone, { idSuffix: offered.id.slice(-6), outcome, savingPence: check.amounts.savingPence });
@@ -2178,8 +2199,6 @@ export async function sendPriceOfferNow(env: WhatsAppEnv, job: PriceOfferJob, no
   conversation.discountOffered = true;
   delete conversation.priceCheckOwed;
   await save();
-  // This message has the full price and its button: the reminder would only repeat it.
-  await cancelWhatsAppFollowUp(store, phone);
   logEvent("whatsapp_price_offer_none", phone, { idSuffix, reason });
   // "Still available" is said only when the payment step would take it now.
   const standing = record && (await fareExplanationEligibility(env, store, record, now)).ok ? record : null;
@@ -2187,7 +2206,10 @@ export async function sendPriceOfferNow(env: WhatsAppEnv, job: PriceOfferJob, no
     body: buildNoPriceOfferText(standing && { amountLabel: standing.quotedAmountLabel, expiresAt: standing.expiresAt }, late),
     ...(standing ? { bookingUrl: conversation.lastQuoteUrl, expiresAt: standing.expiresAt, footer } : {}),
   });
-  return { sent: false, answered: outcome !== "refused", reason };
+  if (outcome === "refused") return refused();
+  // They have the full price and its button, or may have: the reminder would only repeat it.
+  await cancelWhatsAppFollowUp(store, phone);
+  return { sent: false, answered: true, reason };
 }
 
 /**

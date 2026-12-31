@@ -17,6 +17,8 @@ export type PriceOfferJob = {
   firstDueAt?: string;
   /** Times the customer's runner could not be reached. */
   attempts?: number;
+  /** Times WhatsApp certainly refused the answer. */
+  refusals?: number;
 };
 /** Not handed over: tried again this soon, this many times. After that, the customer's next message or the quote reminder answers it. */
 const RETRY_MS = 30_000;

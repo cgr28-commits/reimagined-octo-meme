@@ -28,7 +28,7 @@ import { claudeLedClient } from "../workers/addresses/src/whatsapp-claude-led";
 import { processWhatsAppFollowUps, processWhatsAppWebhook, sendWhatsAppFollowUpNow } from "../workers/addresses/src/whatsapp-handlers";
 import {
   BFS, casey, channelEnv, conversationOf, customerSays, DUB, firstQuotation, installOutsideStandIns, OWNER_PHONE, outbox, quoteRecordFor,
-  robin, taylor, whatsAppAnswers, type ChannelEnv,
+  robin, taylor, whatsAppAnswers, whatsAppRequests, type ChannelEnv,
 } from "./lib/fare-explanation-harness";
 import { quoteFormSessionKey } from "../workers/addresses/src/whatsapp-quote-form-endpoint";
 import { isolatedShortNoticeCoordinator } from "./fixtures/payment-coordinator";
@@ -485,6 +485,10 @@ async function main() {
     await silent("asks for a person", (env) => says(env, taylor.whatsappId, "can I speak to a person"));
     await silent("owner paused", (env) => env.TRACKING_STORE.put(`whatsapp:paused:${taylor.whatsappId}`, "owner"));
     await silent("paying", (env, original) => pay(env, original));
+    for (const text of ["too expensive, no thanks", "too expensive, already booked elsewhere", "too dear, stop", "yes but half ten", "same date, five of us", "same day at 1000", "yes 3 bags", "too expensive, make it 11"]) {
+      await silent(text, (env) => says(env, taylor.whatsappId, text));
+      await silent(`${text}, then ?`, async (env) => { await says(env, taylor.whatsappId, text); offset += 4 * MINUTE; await says(env, taylor.whatsappId, "?"); });
+    }
     await silent("another date", (env) => says(env, taylor.whatsappId, new Date(`${NEXT_DAY}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "long", timeZone: "UTC" })));
   });
 
@@ -503,6 +507,56 @@ async function main() {
     whatsAppAnswers.length = 0;
     assert.equal((await says(unclear, taylor.whatsappId, "?")).filter((m) => NEW_OFFER.test(m.body)).length, 0);
     assert.equal(rows(unclear).length, 1);
+  });
+
+  await check("#1455: the plain no is refused: still owed, tried again twice at most, or given when they chase; unclear: never again", async () => {
+    const no = async () => {
+      const env = await offerEnv({ whatsapp: "on", quickReminder: "off" });
+      const { original } = await quoteAndObject(env);
+      await saveQuickQuote(env.TRACKING_STORE, { ...original, calculatedAmount: original.calculatedAmount! + 1, quotedAmount: original.quotedAmount + 1 });
+      return env;
+    };
+    const plainNo = (list: { body: string }[]) => list.filter((m) => /I can't reduce the fare/.test(m.body)).length;
+    const again = await no();
+    whatsAppAnswers.push(400, 400);
+    assert.deepEqual(await pass(again, 3 * MINUTE), []);
+    assert.ok((await conversationOf(again, taylor.whatsappId)).priceCheckOwed);
+    assert.ok(await getWhatsAppFollowUp(again.TRACKING_STORE, taylor.whatsappId), "the reminder is not used up by an answer that never arrived");
+    assert.equal(plainNo(await pass(again, MINUTE)), 1);
+    assert.deepEqual(await pass(again, 60 * MINUTE), []);
+    assert.equal(await getWhatsAppFollowUp(again.TRACKING_STORE, taylor.whatsappId), null);
+    const always = await no();
+    const before = whatsAppRequests.length;
+    whatsAppAnswers.push(...Array(20).fill(400));
+    for (let i = 0; i < 12; i += 1) await pass(always, 3 * MINUTE);
+    whatsAppAnswers.length = 0;
+    assert.equal(whatsAppRequests.length - before, 6, "three tries, each in its two forms");
+    assert.equal(plainNo(await says(always, taylor.whatsappId, "?")), 1, "and the chase still gets it");
+    assert.deepEqual(await pass(always, 60 * MINUTE), []);
+    const unclear = await no();
+    whatsAppAnswers.push("network");
+    const sentBefore = outbox.length;
+    for (let i = 0; i < 5; i += 1) await pass(unclear, 3 * MINUTE);
+    whatsAppAnswers.length = 0;
+    assert.equal(outbox.length, sentBefore);
+    assert.equal(plainNo(await says(unclear, taylor.whatsappId, "?")), 0);
+  });
+
+  await check("#1455: a first objection that is also a refusal or a change promises no check, and a plain one later still can", async () => {
+    for (const text of ["too expensive, no thanks", "too expensive, already booked elsewhere", "too expensive, make it 11"]) {
+      const env = await offerEnv();
+      await firstQuotation(env, taylor.whatsappId, NEWRY);
+      offset += 5_000;
+      const reply = await says(env, taylor.whatsappId, text);
+      assert.equal(reply.length, 1, text);
+      assert.doesNotMatch(reply[0]!.body, /flexibility|checking|% off/, text);
+      assert.deepEqual((await pass(env, 20 * MINUTE)).filter((m) => /% off|can't reduce/.test(m.body)), [], text);
+    }
+    const env = await offerEnv();
+    await firstQuotation(env, taylor.whatsappId, NEWRY);
+    await says(env, taylor.whatsappId, "too expensive, no thanks");
+    offset += MINUTE;
+    assert.equal((await says(env, taylor.whatsappId, TOO_DEAR))[0]!.body, PRICE_OFFER_ACKNOWLEDGEMENT);
   });
 
   await check("#1455: two chases at once when it is due, with the timer: one offer", async () => {
@@ -611,8 +665,13 @@ async function main() {
     for (const t of ["?", "hello??", "are you still there?", "any joy with the discount?", "did you check?", "how long will it take?"]) assert.equal(kind(t), "chase", t);
     for (const t of ["no change", "same date and time", "yes that's correct", "2 passengers"]) assert.equal(kind(t), "unchanged", t);
     for (const t of ["ok", "👍", "still too dear"]) assert.equal(kind(t), "standing", t);
-    for (const t of ["no thanks", "stop", "I've booked elsewhere", "leave it"]) assert.equal(kind(t), "declined", t);
-    for (const t of ["is wifi included?", "4 passengers", "10:30", "can we go at 10 instead", "any update on my booking?", "[Voice note]", "how long will it take to get to the airport?", "do you check bags?"]) assert.equal(kind(t), "other", t);
+    for (const t of ["no thanks", "stop", "I've booked elsewhere", "leave it", "too expensive, no thanks", "too expensive, already booked elsewhere", "too dear, leave it", "ok stop", "too expensive. STOP", "too expensive, I don't need it"]) assert.equal(kind(t), "declined", t);
+    for (const t of ["is wifi included?", "too dear, can I speak to a person", "will it take 45 minutes?", "is wifi included for 2 people?", "any update on my booking?", "[Voice note]", "how long will it take to get to the airport?", "do you check bags?"]) assert.equal(kind(t), "other", t);
+    // Any other detail, in words the rules read or not, is never taken for a confirmation.
+    const [, , day] = DAY.split("-").map(Number), other = day! > 20 ? day! - 9 : day! + 5;
+    for (const t of ["4 passengers", "10:30", "can we go at 10 instead", "too expensive for 4 people", `yes the ${other}th`, `yes same day ${other}`, "yes 9.45", "same, half ten", "same day at 1000", "same time quarter past nine", "same date, five of us", "yes 3", "yes 4 of us same date", "same date 3 bags", "yes, three suitcases", "same but 20 minutes later", "yes but the day after", "yes 9:30pm", "same time, make it an estate", "yes same time tomorrow", "too expensive, make it 11"]) assert.equal(kind(t), "change", t);
+    for (const t of ["yes 9:30am, 2 people, 2 bags", "same date 9.30"]) assert.equal(kind(t), "unchanged", t);
+    for (const t of ["£45 is too dear", "too expensive, make it a bit cheaper"]) assert.equal(kind(t), "standing", t);
   });
 
   await check("a chat that moved on still has its one offer for a later objection", async () => {
