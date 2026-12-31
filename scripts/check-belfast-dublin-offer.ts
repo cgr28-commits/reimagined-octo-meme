@@ -124,7 +124,7 @@ async function envWith(route: BelfastDublinOfferChoices | undefined, channels: {
   if (route) await saveBelfastDublinOfferSettings(env.TRACKING_STORE, route);
   env.timers = runners(() => env);
   return Object.assign(env, {
-    PROMO_HASH_SECRET: "test-only-pepper", QUOTE_RECEIPT_SECRET: "test-only-quote-receipt-secret", RESEND_API_KEY: "test-email", BOOKING_TO_EMAIL: "owner@example.invalid", BOOKING_FROM_EMAIL: "bookings@example.invalid",
+    PROMO_HASH_SECRET: "test-only-pepper", SAVED_QUOTE_OFFER_HASH_SECRET: "test-only-offer-key-0123456789-0123456789", QUOTE_RECEIPT_SECRET: "test-only-quote-receipt-secret", RESEND_API_KEY: "test-email", BOOKING_TO_EMAIL: "owner@example.invalid", BOOKING_FROM_EMAIL: "bookings@example.invalid",
     SHORT_NOTICE_DECISION_COORDINATOR: isolatedShortNoticeCoordinator(), WHATSAPP_REPLY_RUNNER: env.timers.namespace, SUMUP_API_KEY: "test-card", SUMUP_MERCHANT_CODE: "TESTCODE", OWNER_ACCESS_KEY: "test-owner-key",
   });
 }

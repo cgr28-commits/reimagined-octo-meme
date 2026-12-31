@@ -15,7 +15,8 @@ import {
   type BelfastDublinOfferChoices,
   type BelfastDublinOfferSettings,
 } from "../shared/belfast-dublin-offer";
-import { promoDb, type PromoEnv } from "./promo-store";
+import type { PromoEnv } from "./promo-store";
+import { offerDb } from "./promotional-offer";
 import { readPromotionalOfferSettings } from "./promotional-offer-store";
 
 export const BELFAST_DUBLIN_OFFER_AUDIT_KEY = "belfast-dublin-offer:audit";
@@ -70,7 +71,7 @@ export async function handleOwnerBelfastDublinOffer(request: Request, env: { TRA
     return Response.json({ ok: true, settings: saved.settings, change: saved.change }, { headers });
   }
   if (request.method !== "GET") return Response.json({ error: "Method not allowed" }, { status: 405, headers });
-  const db = env.PROMO_HASH_SECRET?.trim() ? promoDb(env) : null;
+  const db = offerDb(env);
   const [settings, audit, tables] = await Promise.all([
     readBelfastDublinOfferSettings(store),
     readAudit(store),
