@@ -1043,6 +1043,17 @@ async function handleInboundMessage(
     await replyToNonTextMessage(env, store, message, isTeamPhone);
     return;
   }
+  // A waiting "Are you looking to make a booking?" is answered only by its own Yes/No (or a
+  // typed yes/no). Any other message drops it here, before the routes below that reply and
+  // return (promo code, "form", driver, "My booking", pickup info, booking reference), so an
+  // old Yes can't bring it back later (review of #1440).
+  if (!fromQuoteForm) {
+    const waiting = await store.get<WhatsAppConversation>(conversationKey(phone), "json");
+    if (waiting?.bookingAsked && parseWhatsAppBookingAnswer(message.text, waiting.bookingAsked) === null) {
+      const { bookingAsked: _dropped, ...rest } = waiting;
+      await store.put(conversationKey(phone), JSON.stringify(rest), { expirationTtl: CONVERSATION_TTL_SECONDS });
+    }
+  }
   // "Can I have the promo code?": asks for their email and sends their code (deterministic, no AI).
   {
     const promoReply = await handleWhatsAppPromoMessage(env as WhatsAppPromoEnv, phone, message.text);
@@ -1134,9 +1145,14 @@ async function handleInboundMessage(
       const fresh = newWhatsAppConversation(new Date());
       if (stored?.knownPlaces) fresh.knownPlaces = stored.knownPlaces;
       if (menuQuote) {
-        // "Get a quote" on the welcome menu already says yes: the form straight away.
+        // "Get a quote" on the welcome menu already says yes: the form straight away. If it can't
+        // be sent, the chat asks for the new journey; an older quote is never picked up again.
         await saveConversation(fresh);
         if (await sendWhatsAppQuoteForm(env, store, phone, fresh, WHATSAPP_BOOKING_FORM_INTRO)) return;
+        fresh.awaiting = "pickupAddress";
+        await saveConversation(fresh);
+        await reply(env, phone, WHATSAPP_JOURNEY_QUESTION);
+        return;
       } else {
         const tag = newWhatsAppBookingQuestionTag();
         fresh.bookingAsked = tag;

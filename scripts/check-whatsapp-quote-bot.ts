@@ -1226,11 +1226,27 @@ async function main() {
       assert.ok(c4.bookingAsked);
       assert.match(bodyOf(sentMsgs.at(-1)!), /Are you looking to make a booking\?/);
 
-      // A booking reference while the question waits: looked up as usual, no form.
+      // A booking reference while the question waits: looked up as usual, no form, and the
+      // question is dropped, so its old Yes afterwards changes nothing.
+      const tagRef = convo("447700900414").bookingAsked!;
       flowsBefore = flows();
       await processWhatsAppWebhook(said("n13", "MAT-0101", "447700900414"), formEnv);
       assert.equal(flows(), flowsBefore);
       assert.doesNotMatch(bodyOf(sentMsgs.at(-1)!), /Are you looking to make a booking/);
+      assert.equal(convo("447700900414").bookingAsked, undefined, "booking reference drops the question");
+      await processWhatsAppWebhook(tapped("n13b", `txt:booking yes ~${tagRef}`, "447700900414"), formEnv);
+      assert.equal(flows(), flowsBefore, "old Yes after a booking check: no form");
+      assert.match(bodyOf(sentMsgs.at(-1)!), /from earlier, so nothing has changed/);
+
+      // "Send me the form" while the question waits: one form, the question dropped, its old Yes stale.
+      await processWhatsAppWebhook(said("n13c", "New", "447700900417"), formEnv);
+      const tagForm = convo("447700900417").bookingAsked!;
+      flowsBefore = flows();
+      await processWhatsAppWebhook(said("n13d", "form", "447700900417"), formEnv);
+      assert.equal(flows(), flowsBefore + 1, "the form asked for");
+      assert.equal(convo("447700900417").bookingAsked, undefined);
+      await processWhatsAppWebhook(tapped("n13e", `txt:booking yes ~${tagForm}`, "447700900417"), formEnv);
+      assert.equal(flows(), flowsBefore + 1, "old Yes after a direct form: no second form");
 
       // Paused for the owner: a tap is not answered and nothing is sent.
       await processWhatsAppWebhook(said("n14", "New", "447700900415"), formEnv);
@@ -1263,6 +1279,18 @@ async function main() {
         assert.equal(flows(), flowsBefore);
         assert.match(bodyOf(sentMsgs.at(-1)!), /Where would you like picking up from/);
         assert.equal(convo("447700900416").awaiting, "pickupAddress");
+
+        // "Get a quote" on the menu with an older quote in the chat, and the form refused: a new
+        // journey is asked for and the old quote is not picked up again.
+        await processWhatsAppWebhook(said("n19", "From 12 Main Street to Dublin Airport tomorrow at 9am", "447700900418"), aenv);
+        assert.equal(convo("447700900418").draft.airportCode, "DUB", "an older quote is in the chat");
+        await processWhatsAppWebhook(tapped("n20", "txt:menu quote", "447700900418"), formEnv);
+        assert.equal(flows(), flowsBefore);
+        assert.match(bodyOf(sentMsgs.at(-1)!), /Where would you like picking up from/);
+        const c8 = convo("447700900418");
+        assert.deepEqual(c8.draft, {}, "the old journey is not resurrected");
+        assert.equal(c8.addressCheck, undefined);
+        assert.equal(c8.awaiting, "pickupAddress");
       } finally {
         globalThis.fetch = okFetch;
       }
