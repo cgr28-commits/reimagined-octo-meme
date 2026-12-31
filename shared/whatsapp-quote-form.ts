@@ -310,6 +310,9 @@ export const WHATSAPP_QUOTE_FORM_JSON = {
         children: [
           { type: "TextBody", text: "${data.summary}" },
           { type: "TextBody", text: "Tap below and your fixed price will arrive in the chat." },
+          // Everything stays changeable (owner, 31 Dec 2026): the back arrow returns to each screen,
+          // with what was entered still there.
+          { type: "TextCaption", text: "Need to change something? Tap the back arrow at the top to go back and edit any detail." },
           {
             type: "Footer",
             label: "Get my price",
