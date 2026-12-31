@@ -24,7 +24,7 @@ const SWITCHES: { key: keyof Draft; label: string; help: string; modes: { mode: 
   {
     key: "whatsapp",
     label: "10% offer when a customer says it’s too expensive",
-    help: "They’re told straight away that the fare is being checked. Three minutes later, if the journey qualifies, they get one 10% offer that ends within 30 minutes. While this is on it replaces your instant 5% offer, so nobody gets both.",
+    help: "They’re told straight away that the fare is being checked. Three minutes later, if the journey qualifies, they get one 10% offer that ends within 24 hours, or sooner when their quote does. While this is on it replaces your instant 5% offer, so nobody gets both.",
     modes: [
       { mode: "off", label: "Off" },
       { mode: "owner", label: "Owner only" },

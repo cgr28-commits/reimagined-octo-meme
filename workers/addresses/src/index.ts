@@ -676,6 +676,7 @@ import {
   bookingOfferFields,
   checkOfferForPayment,
   endedOfferReply,
+  freeOfferFromClosedPage,
   handleOwnerPromotionalOffer,
   holdOfferForPayment,
   isOwnerPromotionalOfferPath,
@@ -2522,6 +2523,7 @@ async function preparePaymentRequest(
   /** A quotation carrying a 10% offer (#1407): held just before a payment page or request is made. */
   let offerQuote: QuickQuoteRecord | null = null;
   let offerHold: OfferCheckout | null = null;
+  let closedOfferCheckoutId: string | undefined;
   /** Set once the code is checked and held for this checkout (see reservePromoForCheckout). */
   let promoReservation: { code: string; key: string } | null = null;
   let promoTerms: PromoTerms | null = null;
@@ -3020,7 +3022,13 @@ async function preparePaymentRequest(
         if (isSumUpCheckoutPaid(existingCheckout)) {
           return json({ error: "This booking is already paid." }, 409, origin);
         }
-        return json(
+        // A 10% offer lasts longer than a payment page. Once its page has closed unpaid it can never be paid, so the
+        // offer goes on a new one, and the time the old page held is let go.
+        if (offerQuote && existingCheckout.status === "EXPIRED") {
+          await freeOfferFromClosedPage(env, record, record.checkoutId);
+          if (record.checkoutReference) await releaseCheckout(env as never, record.checkoutReference, "payment page closed unpaid: its 10% offer moves to a new page", undefined, { onlyIfHeld: true });
+          closedOfferCheckoutId = record.checkoutId;
+        } else return json(
           {
             ok: true,
             paymentUrl: record.paymentUrl,
@@ -4998,6 +5006,7 @@ async function preparePaymentRequest(
         checkoutId: checkout.checkoutId,
         checkoutReference: checkout.checkoutReference,
         paymentUrl: checkout.paymentUrl,
+        ...(closedOfferCheckoutId ? { replacesClosedCheckoutId: closedOfferCheckoutId } : {}),
       });
     }
 

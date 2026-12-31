@@ -6,15 +6,17 @@
 import { useEffect, useState } from "react";
 import { OWNER_PANEL_CHECKING, OWNER_PANEL_SAVE_UNKNOWN, type OwnerPanelSave } from "@/lib/owner-panel-fetch";
 import { fetchSavedQuoteOffer, sameSavedQuoteOfferChoices, savedQuoteOfferChoices, saveSavedQuoteOffer, type SavedQuoteOfferReport } from "@/lib/saved-quote-offer-api";
-import { formatOfferPence, promotionalOfferAmounts, readPromotionalOfferChoices, type PromotionalOfferChoices } from "../../shared/promotional-offer";
+import { formatOfferPence, PROMOTIONAL_OFFER_MAX_MINUTES, promotionalOfferAmounts, promotionalOfferDurationLabel, readPromotionalOfferChoices, type PromotionalOfferChoices } from "../../shared/promotional-offer";
 
+/** Up to the most the rules allow. A length saved before this list existed is shown as well. */
+const LENGTHS = [30, 60, 120, 360, 720, PROMOTIONAL_OFFER_MAX_MINUTES];
 /** A made-up Newry to Dublin Airport fare: £205 for the vehicle and £4 airport charges. */
 const EXAMPLE = promotionalOfferAmounts(209, 205)!;
 const money = (gbp: number) => `£${gbp.toLocaleString("en-GB", { minimumFractionDigits: gbp % 1 ? 2 : 0, maximumFractionDigits: 2 })}`;
 
 export default function OwnerSavedQuoteOffer({ ownerKey }: { ownerKey: string }) {
   const [report, setReport] = useState<SavedQuoteOfferReport | null>(null);
-  const [draft, setDraft] = useState<{ website: "off" | "on"; minutes: string; minimum: string }>({ website: "off", minutes: "30", minimum: "0" });
+  const [draft, setDraft] = useState<{ website: "off" | "on"; minutes: string; minimum: string }>({ website: "off", minutes: String(PROMOTIONAL_OFFER_MAX_MINUTES), minimum: "0" });
   const [reading, setReading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [confirmOn, setConfirmOn] = useState(false);
@@ -53,7 +55,7 @@ export default function OwnerSavedQuoteOffer({ ownerKey }: { ownerKey: string })
   async function save() {
     if (!report) return;
     if (!choices) {
-      setStatus("Not saved. Use 5 to 30 minutes, and a minimum fare from £0 to £1,000 in whole pounds.");
+      setStatus("Not saved. Choose how long it lasts, and a minimum fare from £0 to £1,000 in whole pounds.");
       return;
     }
     if (choices.website === "on" && report.settings.website !== "on" && !confirmOn) {
@@ -106,8 +108,12 @@ export default function OwnerSavedQuoteOffer({ ownerKey }: { ownerKey: string })
       </div>
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="block text-sm text-white">
-          <span className="mb-1 block font-semibold">Lasts (minutes, up to 30)</span>
-          <input inputMode="numeric" data-offer-minutes value={draft.minutes} disabled={locked} onChange={(event) => change({ minutes: event.target.value })} className={field} />
+          <span className="mb-1 block font-semibold">Lasts up to</span>
+          <select data-offer-minutes value={draft.minutes} disabled={locked} onChange={(event) => change({ minutes: event.target.value })} className={`${field} !bg-[#071C38]`}>
+            {[...new Set([...LENGTHS, Number(draft.minutes)])].sort((a, b) => a - b).map((minutes) => (
+              <option key={minutes} value={String(minutes)}>{promotionalOfferDurationLabel(minutes)}</option>
+            ))}
+          </select>
         </label>
         <label className="block text-sm text-white">
           <span className="mb-1 block font-semibold">Smallest vehicle fare (£, 0 for none)</span>
@@ -129,6 +135,7 @@ export default function OwnerSavedQuoteOffer({ ownerKey }: { ownerKey: string })
         </p>
       ) : null}
       <ul className="list-disc space-y-1 pl-5 text-sm text-white/80">
+        <li>The WhatsApp 10% offer lasts the same time. Both end sooner when the quote or online booking does.</li>
         <li>Only one-way Saloon and Estate prices that can be booked straight away.</li>
         <li>Never on returns, Business Class, 7-seaters, events, Smart Journey or any other reduced price.</li>
         <li>Belfast ⇄ Dublin journeys follow only their own switches and discount, below.</li>

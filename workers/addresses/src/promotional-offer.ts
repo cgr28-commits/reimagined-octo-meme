@@ -185,7 +185,7 @@ export async function promotionalOfferContactHash(channel: "email" | "whatsapp",
 /**
  * The offer's own key, for both channels: with it the contacts and journeys in the table can't be worked back to a
  * person. Used for nothing else, and never swapped for the promo code or quote receipt key: a missing or short key
- * means no offer. Keep it for good. If it ever has to change, switch the offers off, wait 30 minutes for open ones
+ * means no offer. Keep it for good. If it ever has to change, switch the offers off, wait 24 hours for open ones
  * to end, change it, then switch them on: offers sent before are no longer recognised, so a journey or customer
  * from before could be offered once more. Bookings already paid keep their own note of the offer.
  */
@@ -414,6 +414,14 @@ export async function holdOfferForPayment(env: OfferEnv, record: QuickQuoteRecor
 export async function keepOfferForPayment(hold: OfferCheckout, toKey: string): Promise<boolean> {
   return attachPromotionalOffer(hold.db, { id: hold.id, key: hold.key, toKey }).catch(() => false);
 }
+/**
+ * Their payment page closed unpaid (each is open for about half an hour) while the offer still has time: it can go on
+ * a new page. Only that exact page's claim is freed, so one already on a newer page, or used, is left alone.
+ */
+export async function freeOfferFromClosedPage(env: OfferEnv, record: QuickQuoteRecord, closedCheckoutId: string): Promise<void> {
+  const db = promoDb(env);
+  if (db && record.promotionalOffer) await releasePromotionalOffer(db, { id: record.promotionalOffer.claimId, key: closedCheckoutId });
+}
 export async function letOfferGo(hold: OfferCheckout | null): Promise<void> {
   if (hold) await releasePromotionalOffer(hold.db, hold).catch(() => undefined);
 }
@@ -485,7 +493,7 @@ export async function handleOwnerPromotionalOffer(request: Request, env: OfferEn
     if (request.method === "POST") {
       const body = (await request.json().catch(() => null)) as { settings?: unknown } | null;
       const choices = readPromotionalOfferChoices(body?.settings);
-      if (!choices) return Response.json({ error: "Choose on or off, 5 to 30 minutes, and a minimum fare from £0 to £1,000" }, { status: 400, headers });
+      if (!choices) return Response.json({ error: "Choose on or off, 5 minutes to 24 hours, and a minimum fare from £0 to £1,000" }, { status: 400, headers });
       return Response.json({ ok: true, settings: await savePromotionalOfferSettings(db, choices, now) }, { headers });
     }
     if (request.method !== "GET") return Response.json({ error: "Method not allowed" }, { status: 405, headers });

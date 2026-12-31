@@ -14,7 +14,7 @@ import type { BuildSaveQuotePayloadResult } from "@/lib/save-quote-payload";
 import { saveQuote, type SaveQuoteResult } from "@/lib/saved-quote-api";
 import type { SaveQuoteSettings } from "../../shared/save-quote-settings";
 import type { SavedQuotePromotionalOfferPublic } from "../../shared/saved-quote";
-import { formatOfferPence, promotionalOfferScope, type WebsiteQuoteOffer } from "../../shared/promotional-offer";
+import { formatOfferPence, promotionalOfferDurationLabel, promotionalOfferScope, type WebsiteQuoteOffer } from "../../shared/promotional-offer";
 
 export type ClaimedQuoteOffer = {
   offer: SavedQuotePromotionalOfferPublic;
@@ -58,7 +58,7 @@ export function SavedQuoteOfferPanel({ offer, claimed, onOpen }: {
     <section data-saved-quote-offer="open" aria-label="Optional offer">
       <p data-sqo="prices"><strong>{formatOfferPence(offer.totalPence)}</strong> <span>instead of {formatOfferPence(offer.originalPence)}</span></p>
       <button type="button" data-sqo-open aria-haspopup="dialog" onClick={onOpen}>Save {offer.percent}% — send me my quote</button>
-      <p data-sqo="small">{promotionalOfferScope(offer)} Optional, and lasts up to {offer.minutes} minutes.</p>
+      <p data-sqo="small">{promotionalOfferScope(offer)} Optional, and lasts up to {promotionalOfferDurationLabel(offer.minutes)}.</p>
     </section>
   );
 }
@@ -111,7 +111,7 @@ export function SavedQuoteOfferDialog({ offer, settings, buildPayload, onClose, 
     <QuoteActionDialog title={`Save ${offer.percent}%: send me my quote`} onClose={() => { if (!busy) onClose(); }} closeDisabled={busy}>
       <form className="space-y-4 text-sm text-white" data-saved-quote-offer-dialog onSubmit={(event) => { event.preventDefault(); void send(); }}>
         <p>
-          We’ll send this quote once, at <strong>{formatOfferPence(offer.totalPence)}</strong> instead of {formatOfferPence(offer.originalPence)}. The offer lasts up to {offer.minutes} minutes.
+          We’ll send this quote once, at <strong>{formatOfferPence(offer.totalPence)}</strong> instead of {formatOfferPence(offer.originalPence)}. The offer lasts up to {promotionalOfferDurationLabel(offer.minutes)}.
         </p>
         {both ? (
           <div role="radiogroup" aria-label="How should we send it?" className="flex flex-wrap gap-2">
