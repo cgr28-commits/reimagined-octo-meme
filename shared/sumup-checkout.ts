@@ -161,9 +161,10 @@ export async function getSumUpCheckout(
 export function isStripeSessionClosedUnpaid(session: StripeCheckoutSession): boolean {
   if (session.status !== "expired" || session.payment_status !== "unpaid") return false;
   const payment = session.payment_intent;
-  if (!payment) return true;
+  // Stripe says null when no payment was started. Missing or malformed proves nothing.
+  if (payment === null) return true;
   // Both amounts must be there and be nothing: a reply without them proves nothing.
-  return typeof payment === "object" && payment.amount_received === 0 && payment.amount_capturable === 0 &&
+  return typeof payment === "object" && payment?.amount_received === 0 && payment.amount_capturable === 0 &&
     (payment.status === "requires_payment_method" || payment.status === "canceled");
 }
 

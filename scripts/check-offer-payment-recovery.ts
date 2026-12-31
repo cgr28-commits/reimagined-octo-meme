@@ -161,6 +161,8 @@ async function main() {
       { payment_intent: intent("canceled", { amount_received: 100 }) }, { payment_intent: intent("canceled", { amount_capturable: 100 }) },
       ...[undefined, null, "0", NaN].flatMap((bad) => [{ payment_intent: intent("canceled", { amount_received: bad }) }, { payment_intent: intent("requires_payment_method", { amount_capturable: bad }) }]),
       { payment_intent: {} }, { payment_status: undefined },
+      // Only Stripe saying outright that there is no payment (null) will do: missing or malformed is not certain.
+      ...[undefined, "", 0, false].map((bad) => ({ payment_intent: bad })),
     ]) assert.equal(closed(no), false, JSON.stringify(no));
   });
 
