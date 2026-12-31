@@ -7,6 +7,7 @@
  * - Optional discretionary discount AFTER the canonical fare is calculated
  */
 
+import { promotionalOfferUntilLabel, type PublicPromotionalOffer, type QuotationPromotionalOffer } from "./promotional-offer";
 import {
   INSTANT_QUOTE_MAX_PASSENGERS,
   OWNER_QUICK_QUOTE_MAX_PASSENGERS,
@@ -175,6 +176,11 @@ export type QuickQuoteRecord = {
    * the calculator made. Never sent to the browser and never an input to a price.
    */
   fareParts?: QuickQuoteFareParts;
+  /**
+   * A 10% promotional offer (#1407): this quotation is the offer, with the saving already taken off.
+   * Payment also checks the claim it belongs to. The ordinary quotation is a separate one.
+   */
+  promotionalOffer?: QuotationPromotionalOffer;
 };
 
 /** The calculator's own figures for a Quick Quote. A figure it did not give is left out, never zero. */
@@ -223,6 +229,8 @@ export type QuickQuotePublicSummary = {
   pricingSource?: QuickQuotePriceSource;
   /** The price is no longer the one first quoted, and why. Shown to the customer before they pay. */
   priceChange?: { reason: "special_price_ended"; previousAmountLabel: string };
+  /** The 10% offer inside this price, for the booking page (#1407). */
+  offer?: PublicPromotionalOffer;
 };
 
 export function quickQuoteKey(id: string): string {
@@ -355,6 +363,16 @@ export function toQuickQuotePublicSummary(record: QuickQuoteRecord): QuickQuoteP
           priceChange: {
             reason: "special_price_ended" as const,
             previousAmountLabel: record.specialPriceEnded.previousAmountLabel,
+          },
+        }
+      : {}),
+    ...(record.promotionalOffer && record.expiresAt
+      ? {
+          offer: {
+            ...record.promotionalOffer.amounts,
+            channel: record.promotionalOffer.channel,
+            expiresAt: record.expiresAt,
+            untilLabel: promotionalOfferUntilLabel(record.expiresAt),
           },
         }
       : {}),

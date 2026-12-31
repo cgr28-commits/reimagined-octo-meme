@@ -102,7 +102,12 @@ const PROTECTED: Array<[string, string]> = [
   // box under the selected vehicle. The card asks the quote service for it, keeps it with the fare it came with and
   // shows it only beside that exact total. Display only, off by default; no price, tracking, attribution, conversion,
   // payment, Save My Quote or golf change; scripts/check-website-fare-comparison.ts and its browser check assert it.
-  ["src/components/QuoteCard.tsx", "e4cea859a54934e6b3ac7c2b819af7524e440e0bcd0a61bed677e085b30488bb"],
+  // #1407, 30 Dec 2026 (draft; merging needs the owner's separate approval): the optional 10% saved-quote offer, off by
+  // default. The card asks the quote service for it, shows it only beside that exact ordinary price, opens its own
+  // email / WhatsApp picker, and once claimed shows the server's offer price on this screen and sends Continue to that
+  // quotation's own booking page. The card works out no price and its payment step is unchanged. No tracking,
+  // attribution, conversion or golf change; scripts/check-website-saved-quote-offer.ts and its browser check assert it.
+  ["src/components/QuoteCard.tsx", "c0f27d3fbca445f55e2c256fbdb3f125b58fd21f21565eb5135e1dbeb026bfc4"],
   // Email migration stage 3 (owner order, 8 Dec 2026: branded paid confirmations): one routing hook
   // around the existing customer confirmation send, plus two imports. No tracking, pricing,
   // payment or Ads code changed; scripts/check-paid-confirmation.ts asserts the hook.

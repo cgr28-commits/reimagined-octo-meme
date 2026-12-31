@@ -1,0 +1,30 @@
+/* The optional 10% saved-quote offer on the quote screen (#1407). Its own box, so it reads the same on the white
+   vehicle list and in the navy price panel, and never looks like the main button: the green Continue button stays the
+   one solid action. Sizes are rem and nothing is clipped at 320px or with larger text. As with the fare comparison,
+   ids and !important are needed against the quote pages' own text colours, and Safari paints -webkit-text-fill-color. */
+[data-saved-quote-offer] { --sqo: #071c38; margin: .75rem 0 0; padding: .9rem 1rem 1rem; background: #f3fbf5; border: 1.5px dashed #2f9e48; border-radius: 1rem; text-align: left; }
+[data-saved-quote-offer="claimed"] { background: #e9f8ed; border-style: solid; }
+:is(html, #quote-results-summary) section[data-saved-quote-offer] :is(p, strong, span) { margin: 0; max-width: none; letter-spacing: normal; text-transform: none; text-align: left !important; color: var(--sqo) !important; -webkit-text-fill-color: var(--sqo) !important; }
+[data-saved-quote-offer] [data-sqo="title"] { --sqo: #14612f; font-size: 1rem !important; line-height: 1.3 !important; font-weight: 800 !important; }
+[data-saved-quote-offer] [data-sqo="prices"] { display: flex; flex-wrap: wrap; align-items: baseline; gap: .1rem .6rem; margin-top: .3rem !important; }
+[data-saved-quote-offer] [data-sqo="prices"] strong { font-size: 1.6rem !important; line-height: 1.2 !important; font-weight: 800 !important; white-space: nowrap; font-variant-numeric: tabular-nums; }
+[data-saved-quote-offer] [data-sqo="prices"] span { --sqo: #334155; font-size: .95rem !important; font-weight: 600 !important; white-space: nowrap; }
+[data-saved-quote-offer] [data-sqo="deadline"] { margin-top: .4rem !important; font-size: .95rem !important; line-height: 1.4 !important; font-weight: 800 !important; }
+/* inline-block: otherwise Safari counts the space after a kept piece as sticking out of its line. */
+[data-sqo-kept] { display: inline-block; white-space: nowrap; }
+[data-saved-quote-offer] [data-sqo="text"] { --sqo: #24364f; margin-top: .4rem !important; font-size: .875rem !important; line-height: 1.45 !important; font-weight: 500 !important; overflow-wrap: anywhere; text-wrap: pretty; }
+[data-saved-quote-offer] [data-sqo="small"] { --sqo: #475569; margin-top: .55rem !important; font-size: .8125rem !important; line-height: 1.4 !important; font-weight: 500 !important; text-wrap: pretty; }
+html [data-saved-quote-offer] button[data-sqo-open] { display: block; width: 100%; min-height: 3rem; margin: .75rem 0 0; padding: .6rem .9rem; background: #fff !important; border: 2px solid #16803c !important; border-radius: .75rem; font-size: 1rem !important; line-height: 1.3 !important; font-weight: 700 !important; text-align: center; text-wrap: balance; text-transform: none; color: #14612f !important; -webkit-text-fill-color: #14612f !important; cursor: pointer; }
+html [data-saved-quote-offer] button[data-sqo-open]:hover { background: #e9f8ed !important; }
+html [data-saved-quote-offer] button[data-sqo-open]:focus-visible { outline: 3px solid #071c38; outline-offset: 2px; }
+/* The picker opens on navy or white, by page: a problem is said in its own box, readable on both. */
+html form[data-saved-quote-offer-dialog] p[data-sqo-error] { padding: .7rem .85rem; background: #fdecec; border: 1px solid #e7a8a2; border-radius: .75rem; font-weight: 600; color: #8f1d14 !important; -webkit-text-fill-color: #8f1d14 !important; }
+/* On the booking page they take the colour of the line they are in, not the page's green for spans. */
+html [data-offer-summary] p [data-sqo-kept] { color: inherit !important; -webkit-text-fill-color: inherit !important; }
+/* An offer price has pence, so it is longer than the usual one. When large text squeezes the phone bar its two buttons
+   stop at 48% of the screen, clear of the price. At ordinary text sizes they are already narrower, so nothing moves. In
+   the base layer because the bar's own rules are, and there an !important rule outside a layer loses. */
+@layer base {
+  html:root:root:root:root:root:root:root:root:root:root:root:root[data-mobile-d3] [data-d2-sticky][data-sqo-sticky] > #quote-book-now-button,
+  html:root:root:root:root:root:root:root:root:root:root:root:root[data-mobile-d3] [data-d2-sticky][data-sqo-sticky] > [data-d3-sticky-save-quote] > button[data-d3-sticky-send-quote] { max-width: 48vw !important; flex-shrink: 1 !important; }
+}

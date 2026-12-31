@@ -80,6 +80,8 @@ import type { CityEnd } from "../shared/belfast-dublin-ends";
 import { quickQuoteFareParts, readFareExplanationSettings } from "./fare-explanation";
 import { fareExplanationEligibility } from "./fare-explanation-eligibility";
 import { withQuoteInternals } from "./quote-handlers";
+import { endedOfferReply } from "./promotional-offer";
+import { OFFER_FIXED_TIME_MESSAGE } from "../shared/promotional-offer";
 
 /**
  * Whole-pound vehicle fare, as the public quote tool charges it (after any discount).
@@ -681,6 +683,9 @@ export async function handlePublicQuickQuoteLookup(
     return json({ error: "This quote link is invalid or no longer available." }, 404, origin);
   }
   if (isQuickQuoteExpired(record) || record.status === "expired") {
+    // A 10% offer that has ended still leads to the same journey at the full price (#1407).
+    const endedOffer = await endedOfferReply(env, record);
+    if (endedOffer) return json(endedOffer, 410, origin);
     return json(
       {
         error: "This quote link has expired. Please contact My Airport Taxi NI for a new quote.",
@@ -988,6 +993,8 @@ export async function handlePublicQuickQuoteReschedule(
   if (!quickQuoteScheduleChanged(record.journey, next)) {
     return json({ ok: true, quote: toQuickQuotePublicSummary(record) }, 200, origin);
   }
+  // The offer is for the quoted date and time: a changed journey is a new quote at its own price.
+  if (record.promotionalOffer) return json({ error: OFFER_FIXED_TIME_MESSAGE, code: "offer_fixed_time" }, 409, origin);
   if ((await consumeQuickQuoteCreateQuota(store, `reschedule:${id}`, 30)) === "limited") {
     return json({ error: "Too many changes to this quote. Please try again later." }, 429, origin);
   }
