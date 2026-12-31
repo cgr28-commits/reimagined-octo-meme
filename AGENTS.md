@@ -126,6 +126,11 @@ place of their own, the live prices for the page's own journey and, there and on
 else in the freeze stands. The owner accepted that this interrupts the Belfast ⇄ Dublin measurement that began on 27 Dec 2026:
 compare those four pages only from the day this went live.
 
+**No prices in the animations (owner, 31 Dec 2026):** "I need the prices removed from all the animations as a priority". The
+home page and the eleven pages above show the photograph and benefits only (`src/components/HeroBenefits.tsx`): no price, no
+discount, and no request for one. `HeroStartingPrices` and the Worker's prices stay, unused, for a dashboard switch he may
+want later; do not put them back without his approval. No title, meta description, H1, URL, link or structured data changes.
+
 **Belfast ⇄ Dublin route pages (owner, 26 Dec 2026):** a limited exception for one release on the four Belfast ⇄ Dublin
 pages (`/transfers/belfast-to-dublin-airport/`, `/transfers/dublin-airport-to-belfast/`, `/transfers/belfast-to-dublin-city/`,
 `/transfers/dublin-to-belfast/`). Asked whether to lift the freeze for this one release and build the fixes as a draft pull
