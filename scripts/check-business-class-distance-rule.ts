@@ -3,6 +3,7 @@
  * 50 miles or more; under 50 miles it's a request (personal quote).
  * Run: npx tsx scripts/check-business-class-distance-rule.ts
  */
+import { knownToTheServer } from "./lib/known-address";
 import assert from "node:assert/strict";
 import {
   DEFAULT_BUSINESS_CLASS_INSTANT_FROM_MILES,
@@ -36,6 +37,7 @@ let passed = 0;
 const ok = (name: string) => { passed++; console.log(`  ✓ ${name}`); };
 
 async function quote(store: MemoryKV, vehicle: string, miles: number) {
+  await knownToTheServer("Belfast City Hall, Belfast BT1 5GS"); // A route from the browser is only priced once the server knows both addresses (#1451).
   const response = await handleQuoteCalculateRequest(
     new Request("https://example.com/quote/calculate", {
       method: "POST",

@@ -94,8 +94,12 @@ export type WhatsAppConversation = {
    * with the full-price quotation it came from. none: there is no discount for this journey.
    */
   priceOffer?:
-    | { state: "checking" | "none"; quoteId: string }
+    | { state: "none"; quoteId: string }
+    /** objectionAt: when the check was promised (missing on one promised before #1455). told: they chased, and were told it is still being checked. */
+    | { state: "checking"; quoteId: string; objectionAt?: string; told?: true }
     | { state: "issued"; quoteId: string; url: string; expiresAt: string; originalUrl: string; originalAmountLabel: string };
+  /** A promised price check that could not be answered when it was due (#1455): still owed for this quotation, and nothing has been offered. */
+  priceCheckOwed?: { quoteId: string; objectionAt: string };
   /** Quick Quote the fare explanation already went with (#1390): it is sent once for a quotation, never repeated. */
   fareExplainedFor?: string;
   /** The last price was two one-way quotes (the return group needs a different vehicle). */

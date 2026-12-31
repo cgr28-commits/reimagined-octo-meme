@@ -1,3 +1,4 @@
+import { knownToTheServer } from "./lib/known-address";
 import assert from "node:assert/strict";
 import { defaultOwnerPricingSettings, validateOwnerPricingInput, toPublicOwnerPricingConfig } from "../shared/owner-pricing-config";
 import { defaultSpecialDateFares } from "../shared/special-date-fares";
@@ -165,6 +166,7 @@ async function checkSavedRules() {
   await saveOwnerPricingSettings(store, { ...settings, specialDateFares: [] });
   assert.deepEqual((await getOwnerPricingSettings(store)).specialDateFares, []);
   await saveOwnerPricingSettings(store, settings);
+  await knownToTheServer(venue); // A route from the browser is only priced once the server knows both addresses (#1451).
   for (const [date, expected, label] of [
     ["2027-05-21", concert.amount, "Garth Brooks 25% surcharge"],
     ["2026-12-31", dub("2026-12-31").amount, "New Year 50% surcharge"],
