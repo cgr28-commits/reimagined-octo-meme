@@ -188,8 +188,8 @@ export function OwnerPriceOffer({ ownerKey }: { ownerKey: string }) {
         <summary className="min-h-11 cursor-pointer py-3 text-sm font-semibold text-white">Who never gets the offer</summary>
         <ul className="list-disc space-y-1 pb-3 pl-4">
           <li>Your promo code exclusion dates, except New Year’s Eve and New Year’s Day, which are included</li>
-          <li>Anyone who has already had a 10% offer for that journey, here or on the website</li>
-          <li>Belfast ⇄ Dublin journeys, which will have their own switch</li>
+          <li>Anyone who has already had an offer for that journey, here or on the website</li>
+          <li>Belfast ⇄ Dublin journeys, which have their own switches and discount (Promo Codes → Belfast ⇄ Dublin offer)</li>
           <li>Returns, 8-Seater Minibus, Business Class, events and prices you set yourself</li>
           <li>Smart Journey prices and anything already discounted</li>
           <li>Addresses without a house number, unless it’s an airport or hotel</li>

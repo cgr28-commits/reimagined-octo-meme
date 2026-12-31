@@ -25,6 +25,8 @@ import {
   promotionalOfferFor,
   readPromotionalOfferChoices,
   type BookingPromotionalOffer,
+  type PromotionalOfferPermission,
+  type PromotionalOfferSettings,
   type WebsiteQuoteOffer,
 } from "../shared/promotional-offer";
 import { applyBfsMinimumFare } from "../shared/bfs-minimum-fare";
@@ -35,6 +37,7 @@ import type { SavedQuoteJourneySnapshot, SavedQuotePromotionalOffer } from "../s
 import { matchServedAirportCode } from "../shared/served-airports";
 import { fareExplanationEligibility } from "./fare-explanation-eligibility";
 import { promoExcludedRanges } from "../shared/promo-code";
+import { readBelfastDublinOfferSettings } from "./belfast-dublin-offer";
 import { getPromoSettings, promoDb, sha256Hex, type PromoDb, type PromoEnv } from "./promo-store";
 import {
   attachPromotionalOffer,
@@ -67,6 +70,19 @@ export function offerDb(env: OfferEnv): PromoDb | null {
   return secretOf(env) ? promoDb(env) : null;
 }
 
+/** The road distance behind a price this server worked out, or null. */
+export function quoteRouteKm(quote: object): number | null {
+  const km = (quote as { diagnostics?: { distanceKm?: unknown } }).diagnostics?.distanceKm;
+  return typeof km === "number" && Number.isFinite(km) && km > 0 ? km : null;
+}
+
+/** What the owner has on for the website: the general 10% offer, and Belfast ⇄ Dublin's own. Neither turns the other on. */
+async function websitePermission(env: OfferEnv, settings: PromotionalOfferSettings): Promise<PromotionalOfferPermission> {
+  const route = await readBelfastDublinOfferSettings(env.TRACKING_STORE);
+  return { general: settings.website === "on", belfastDublinPercent: route.website === "on" ? route.percent : null };
+}
+export const anyOffer = (permission: PromotionalOfferPermission): boolean => permission.general || permission.belfastDublinPercent !== null;
+
 /**
  * The vehicle fare the 10% is taken off: the price payable less the airport charges and tolls in it. The quote page and
  * the claim both use this, after any rounding to whole pounds, so the offer shown is the offer given to the penny.
@@ -91,7 +107,8 @@ export async function websiteQuoteOffer(
     // The cheap reasons first: most quotes then cost no read at all.
     if (journey.returnJourney) return null;
     const settings = await readPromotionalOfferSettings(db);
-    if (settings.website !== "on") return null;
+    const permission = await websitePermission(env, settings);
+    if (!anyOffer(permission)) return null;
     const { access, breakdown } = standardWebsitePayable(facts);
     const offer = promotionalOfferFor(
       {
@@ -103,11 +120,13 @@ export async function websiteQuoteOffer(
         excludedDates: promoExcludedRanges(await getPromoSettings(db)),
         pickup: { label: journey.pickupAddress, airportCode: airports.pickupAirportCode ?? (airports.fromAirport ? airports.airportCode : null), ...ends.pickup },
         dropoff: { label: journey.dropoffAddress, airportCode: airports.dropoffAirportCode ?? (airports.fromAirport ? null : airports.airportCode), ...ends.dropoff },
+        routeKm: quoteRouteKm(quote),
         totalGbp: breakdown.finalAmountPayableGbp,
         vehicleFareGbp: offerVehicleFareGbp(breakdown.finalAmountPayableGbp, [quote.airportFixedCostsGbp, access.airportAccessChargeGbp, quote.dublinTollsGbp]),
         fareFloorGbp: offerFareFloorGbp(pricing, quote.vehicleType, [airports.airportCode, airports.pickupAirportCode, airports.dropoffAirportCode]),
       },
       settings,
+      permission,
     );
     if (!offer.ok) return null;
     const now = facts.now ?? new Date(Date.now());
@@ -171,7 +190,7 @@ export async function websiteOfferOpen(env: OfferEnv, channel: "email" | "whatsa
   const db = offerDb(env);
   if (!db) return refuse("offer_unavailable", OFFER_UNAVAILABLE_MESSAGE, "no_database");
   try {
-    if ((await readPromotionalOfferSettings(db)).website !== "on") return refuse("offer_unavailable", OFFER_UNAVAILABLE_MESSAGE, "switched_off");
+    if (!anyOffer(await websitePermission(env, await readPromotionalOfferSettings(db)))) return refuse("offer_unavailable", OFFER_UNAVAILABLE_MESSAGE, "switched_off");
     if (channel === "whatsapp" && !(await quoteOfferWhatsAppReady(env as WhatsAppTemplateEnv))) return refuse("offer_unavailable", OFFER_NO_WHATSAPP_MESSAGE, "no_approved_message");
     return true;
   } catch (error) {
@@ -193,6 +212,8 @@ export async function issueWebsiteOffer(
     journey: SavedQuoteJourneySnapshot;
     /** Where the server placed the two ends. The positions in `journey` are the browser's, so they decide nothing here. */
     ends: { pickup: { lat: number; lng: number } | null; dropoff: { lat: number; lng: number } | null };
+    /** The passenger's journey by road, as this server measured it for this price. */
+    routeKm: number | null;
     vehicleFareGbp: number;
     totalGbp: number;
     heldAtMinimum: boolean;
@@ -209,7 +230,8 @@ export async function issueWebsiteOffer(
   if (!db) return refuse("offer_unavailable", OFFER_UNAVAILABLE_MESSAGE, "no_database");
   try {
     const settings = await readPromotionalOfferSettings(db);
-    if (settings.website !== "on") return refuse("offer_unavailable", OFFER_UNAVAILABLE_MESSAGE, "switched_off");
+    const permission = await websitePermission(env, settings);
+    if (!anyOffer(permission)) return refuse("offer_unavailable", OFFER_UNAVAILABLE_MESSAGE, "switched_off");
     const { journey, now } = input;
     const full = input.fullPriceQuoteId ? await getQuickQuote(env.TRACKING_STORE, input.fullPriceQuoteId) : null;
     if (!full?.expiresAt) return refuse("offer_unavailable", OFFER_UNAVAILABLE_MESSAGE, "no_fixed_price");
@@ -225,11 +247,13 @@ export async function issueWebsiteOffer(
         excludedDates: promoExcludedRanges(await getPromoSettings(db)),
         pickup: { label: full.journey.pickupAddress, airportCode: fromAirport ? full.journey.airportCode : null, ...input.ends.pickup },
         dropoff: { label: full.journey.dropoffAddress, airportCode: fromAirport ? null : full.journey.airportCode, ...input.ends.dropoff },
+        routeKm: input.routeKm,
         totalGbp: input.totalGbp,
         vehicleFareGbp: input.vehicleFareGbp,
         fareFloorGbp: offerFareFloorGbp(input.pricing, String(full.journey.vehicleType ?? ""), [full.journey.airportCode, matchServedAirportCode(full.journey.pickupAddress), matchServedAirportCode(full.journey.dropoffAddress)]),
       },
       settings,
+      permission,
     );
     if (!decided.ok) return refuse("offer_unavailable", OFFER_UNAVAILABLE_MESSAGE, decided.reason);
     const { amounts } = decided;
@@ -391,8 +415,8 @@ export async function redeemOfferForBooking(
   if (!input.offer?.claimId) return "none";
   const tell = (what: string) =>
     input.alertOwner(
-      `10% offer needs a look: ${input.bookingReference}`,
-      `Booking ${input.bookingReference} was paid at its 10% offer price, and the booking stands.\n\n${what}\n\nNothing needs refunding. The offer totals in your dashboard may be out by one.`,
+      `Offer needs a look: ${input.bookingReference}`,
+      `Booking ${input.bookingReference} was paid at its ${input.offer!.percent}% offer price, and the booking stands.\n\n${what}\n\nNothing needs refunding. The offer totals in your dashboard may be out by one.`,
     ).catch(() => undefined);
   const db = promoDb(env);
   try {

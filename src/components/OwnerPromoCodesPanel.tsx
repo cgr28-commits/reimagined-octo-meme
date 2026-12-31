@@ -10,6 +10,7 @@ import { CHRISTMAS_WELCOME } from "@/lib/seasonal";
 import { useCallback, useEffect, useState } from "react";
 import { resolveWorkerBaseUrl } from "@/lib/worker-api";
 import OwnerPromoCustomerSend from "@/components/OwnerPromoCustomerSend";
+import { OwnerBelfastDublinOffer } from "@/components/OwnerBelfastDublinOffer";
 import OwnerSavedQuoteOffer from "@/components/OwnerSavedQuoteOffer";
 import {
   formatBlackoutRange,
@@ -305,6 +306,8 @@ export default function OwnerPromoCodesPanel({ ownerKey }: { ownerKey: string })
       </section>
 
       <OwnerSavedQuoteOffer ownerKey={ownerKey} />
+
+      <OwnerBelfastDublinOffer ownerKey={ownerKey} />
 
       <OwnerPromoCustomerSend ownerKey={ownerKey} onSent={() => void load()} />
 

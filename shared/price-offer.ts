@@ -3,7 +3,7 @@
  * and its words. Whether a journey may have an offer, how much and until when are the shared rules in
  * promotional-offer.ts, which the website's offer (#1407) uses too.
  */
-import { PROMOTIONAL_OFFER_PERCENT, formatOfferPence, promotionalOfferScope, promotionalOfferUntilLabel, type PromotionalOfferAmounts } from "./promotional-offer";
+import { formatOfferPence, promotionalOfferScope, promotionalOfferUntilLabel, type PromotionalOfferAmounts } from "./promotional-offer";
 import { isWhatsAppPriceObjection, type WhatsAppConversation } from "./whatsapp-quote-bot";
 
 /** How long after the objection the offer goes. */
@@ -40,7 +40,7 @@ const until = (expiresAt: string) => `${promotionalOfferUntilLabel(expiresAt).re
 /** The offer first, each amount on its own line, then the deadline. One Book now button goes with it. */
 export function buildPriceOfferText(amounts: PromotionalOfferAmounts, expiresAt: string): string {
   return [
-    `If you're happy to book your journey now, I can offer you *${PROMOTIONAL_OFFER_PERCENT}% off your vehicle fare*.`,
+    `If you're happy to book your journey now, I can offer you *${amounts.percent}% off your vehicle fare*.`,
     [`Original price: ${formatOfferPence(amounts.originalPence)}`, `You save: ${formatOfferPence(amounts.savingPence)}`, `New price: *${formatOfferPence(amounts.totalPence)}*`].join("\n"),
     `*Offer valid until ${until(expiresAt)}`,
     `${amounts.originalPence > amounts.vehicleFarePence ? `${promotionalOfferScope(amounts)} ` : ""}Please book with this mobile number.`,
@@ -63,7 +63,7 @@ export function whatsAppPriceOfferNote(offer: NonNullable<WhatsAppConversation["
     return "They said the price is too high and the system is checking the fare; it will message them itself in a few minutes. Never say what the outcome will be, never offer, promise or hint at a discount, and never send another price.";
   }
   if (offer.state === "issued") {
-    return `They have already been sent a one-time 10% offer with its own Book now button (shown in the chat above), valid until ${promotionalOfferUntilLabel(offer.expiresAt)} UK time. Point them to that message. No further discount is available and the deadline can't be extended.`;
+    return `They have already been sent a one-time discount offer with its own Book now button (shown in the chat above), valid until ${promotionalOfferUntilLabel(offer.expiresAt)} UK time. Point them to that message. No further discount is available and the deadline can't be extended.`;
   }
   return "No discount is available for this journey. Never offer, promise or hint at one; stay friendly and point them to their fixed price above.";
 }

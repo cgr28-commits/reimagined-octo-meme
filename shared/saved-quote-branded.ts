@@ -100,7 +100,7 @@ export function buildSavedQuoteOfferBrandedEmail(
   const until = promotionalOfferUntilLabel(offer.expiresAt, options.now ?? new Date());
   const price = formatOfferPence(offer.totalPence), original = formatOfferPence(offer.originalPence), saving = formatOfferPence(offer.savingPence);
   return renderBrandedEmail({
-    subject: "Your quote with 10% off: My Airport Taxi NI",
+    subject: `Your quote with ${offer.percent}% off: My Airport Taxi NI`,
     preheader: `Offer valid until ${until} (UK time). Your journey has not yet been booked.`,
     eyebrow: "Your quote",
     headline: `Your price with ${offer.percent}% off is ${price}`,

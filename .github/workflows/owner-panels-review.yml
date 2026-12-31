@@ -14,6 +14,8 @@ on:
       - 'src/lib/fare-explanation-api.ts'
       - 'src/lib/price-offer-api.ts'
       - 'src/components/OwnerPriceOffer.tsx'
+      - 'src/lib/belfast-dublin-offer-api.ts'
+      - 'src/components/OwnerBelfastDublinOffer.tsx'
       - 'src/lib/whatsapp-picture-cards-api.ts'
       - 'src/lib/whatsapp-centre-api.ts'
       - 'src/lib/whatsapp-message-centre-api.ts'

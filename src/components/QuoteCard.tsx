@@ -9720,7 +9720,7 @@ function QuoteCard({
       ...(returnSaving > 0 ? [["Return discount", `−${formatQuote(returnSaving)}`] as [string, string]] : []),
       ...(offerSaving > 0 ? [["Return journey saving", `−${formatQuote(offerSaving)}`] as [string, string]] : []),
       ...(promoSaving > 0 && fare.promoCode ? [[`Promo code (${fare.promoCode})`, `−${formatQuote(promoSaving)}`] as [string, string]] : []),
-      ...(claimedSaving > 0 ? [["10% offer", `−${formatQuote(claimedSaving)}`] as [string, string]] : []),
+      ...(claimedSaving > 0 ? [[`${claimedOffer!.offer.percent}% offer`, `−${formatQuote(claimedSaving)}`] as [string, string]] : []),
       ...(fixed > 0 ? [["Airport charges", `+${formatQuote(fixed)}`] as [string, string]] : []),
       ...(access > 0 ? [["Airport access", `+${formatQuote(access)}`] as [string, string]] : []),
       ...upgrades.map(
@@ -10149,7 +10149,7 @@ function QuoteCard({
     const miles = quoteRouteMiles ?? (routeMetrics ? routeMetrics.distanceKm * 0.621371 : null);
     if (!publicPricingLoaded || miles == null || isEnquiryOnly) return {};
     const saloonByDistance = calculateUniversalJourneyFareGbp(miles, SALOON_VEHICLE, ownerPricingEngineOptions(publicPricing)).saloonGbp;
-    // The Saloon price on screen can be higher than its distance fare (surcharges, airport minimums). A claimed 10%
+    // The Saloon price on screen can be higher than its distance fare (surcharges, airport minimums). A claimed
     // offer lowers the price on screen, so it is added back: the comparison is with the ordinary Saloon fare.
     const saloonLabel = returnJourney ? 0 : Number(String(desktopVehiclePriceLabels()[SALOON_VEHICLE] ?? "").replace(/[^\d.]/g, "")) || 0;
     const saloonShown = saloonLabel > 0 && quoteVehicle === SALOON_VEHICLE ? saloonLabel + claimedOfferSavingGbp() : saloonLabel;

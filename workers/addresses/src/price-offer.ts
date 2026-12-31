@@ -9,6 +9,7 @@
  * Owner key only (checked in index.ts). Saving never sends anything and never changes an offer
  * already sent. Settings that cannot be read count as off.
  */
+import { ownerSwitchCovers } from "../shared/fare-explanation-settings";
 import { promoExcludedRanges } from "../shared/promo-code";
 import { PRICE_OFFER_OFF, PRICE_OFFER_SETTINGS_KEY, parsePriceOfferSettings, type PriceOfferSettings } from "../shared/price-offer-settings";
 import {
@@ -16,11 +17,13 @@ import {
   promotionalOfferExpiresAt,
   promotionalOfferFor,
   type PromotionalOfferAmounts,
+  type PromotionalOfferPermission,
   type PromotionalOfferRefusal,
 } from "../shared/promotional-offer";
 import { formatQuickQuoteAmount, generateQuickQuoteId, quickQuoteCalculatedAmount, quickQuoteStandsAt, type QuickQuoteRecord } from "../shared/quick-quote";
 import { matchServedAirportCode } from "../shared/served-airports";
 import { sameCustomerPhone } from "../shared/whatsapp-pickup-info";
+import { readBelfastDublinOfferSettings } from "./belfast-dublin-offer";
 import { fareExplanationEligibility, type FareExplanationEligibility } from "./fare-explanation-eligibility";
 import { listUpcomingPaidBookings } from "./paid-booking-store";
 import { listRecentPendingCheckouts } from "./pending-checkout-store";
@@ -107,7 +110,14 @@ export async function handleOwnerPriceOffer(request: Request, env: { TRACKING_ST
 // Eligibility
 // ---------------------------------------------------------------------------
 
-type OfferEnv = PromoEnv & { TRACKING_STORE: KVNamespace };
+type OfferEnv = PromoEnv & { TRACKING_STORE: KVNamespace; OWNER_APPROVAL_WHATSAPP?: string };
+
+/** What the owner has on for this customer on WhatsApp: the general 10% offer, and Belfast ⇄ Dublin's own. Neither turns the other on. */
+export async function whatsAppOfferPermission(env: { TRACKING_STORE?: KVNamespace; OWNER_APPROVAL_WHATSAPP?: string }, phone: string): Promise<PromotionalOfferPermission> {
+  const [general, route] = await Promise.all([readPriceOfferSettings(env.TRACKING_STORE), readBelfastDublinOfferSettings(env.TRACKING_STORE)]);
+  const covers = (mode: "off" | "owner" | "on") => ownerSwitchCovers(mode, phone, env.OWNER_APPROVAL_WHATSAPP);
+  return { general: covers(general.whatsapp), belfastDublinPercent: covers(route.whatsapp) ? route.percent : null };
+}
 type Identity = Pick<PromotionalOfferClaim, "journeyKey" | "placeKey" | "pickupDate" | "contactHash">;
 
 export type PriceOfferCheck =
@@ -169,11 +179,13 @@ export async function checkPriceOffer(env: OfferEnv, record: QuickQuoteRecord, q
         excludedDates: promoExcludedRanges(promo),
         pickup,
         dropoff,
+        routeKm: fresh.routeKm,
         totalGbp: record.quotedAmount,
         vehicleFareGbp: (pence(calculated) - pence(fresh.fixedChargesGbp)) / 100,
         fareFloorGbp: offerFareFloorGbp(fresh.ownerPricing, vehicleType, [j.airportCode, matchServedAirportCode(j.pickupAddress), matchServedAirportCode(j.dropoffAddress)]),
       },
       settings,
+      await whatsAppOfferPermission(env, phone),
     );
     if (!offer.ok) return no(offer.reason);
 
@@ -234,7 +246,7 @@ export async function issueWhatsAppPriceOffer(env: OfferEnv, full: QuickQuoteRec
     status: "open",
     quotedAmount: total,
     quotedAmountLabel: formatQuickQuoteAmount(total),
-    // A fixed amount: 10% of the vehicle fare only, so the charges in the fare are never discounted.
+    // A fixed amount: a percentage of the vehicle fare only, so the charges in the fare are never discounted.
     discountType: "fixed",
     discountValue: saving,
     discountAmount: saving,

@@ -40,7 +40,7 @@ export function SavedQuoteOfferPanel({ offer, claimed, onOpen }: {
   if (claimed) {
     const o = claimed.offer;
     return (
-      <section data-saved-quote-offer="claimed" aria-label="Your 10% offer" role="status">
+      <section data-saved-quote-offer="claimed" aria-label="Your offer" role="status">
         <p data-sqo="title">{o.percent}% off added</p>
         <p data-sqo="prices"><strong>{formatOfferPence(o.totalPence)}</strong> <span>was {formatOfferPence(o.originalPence)}</span></p>
         <p data-sqo="deadline"><OfferDeadline label={o.untilLabel} /></p>
@@ -55,7 +55,7 @@ export function SavedQuoteOfferPanel({ offer, claimed, onOpen }: {
   }
   if (!offer) return null;
   return (
-    <section data-saved-quote-offer="open" aria-label="Optional 10% offer">
+    <section data-saved-quote-offer="open" aria-label="Optional offer">
       <p data-sqo="title">Save {offer.percent}% on this journey</p>
       <p data-sqo="prices"><strong>{formatOfferPence(offer.totalPence)}</strong> <span>instead of {formatOfferPence(offer.originalPence)}</span></p>
       <p data-sqo="text">Ask us to send you this quote and get {promotionalOfferScope(offer)}</p>

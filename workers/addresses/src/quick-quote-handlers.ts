@@ -573,6 +573,7 @@ export async function priceQuickQuoteForOffer(body: Record<string, unknown>, env
     calculatedFareGbp: discounted.calculatedFare,
     specialPrice: emptyRunSnapshot != null,
     fixedChargesGbp: fareParts?.outboundFixedGbp,
+    routeKm: fareParts?.routeDistanceKm,
     ends: facts.ends ?? { pickup: null, dropoff: null },
     // Not known counts as held: only a fare that is certainly above its floors may be reduced.
     heldAtMinimum: facts.heldAtMinimum !== false || facts.profitProtected !== false,
