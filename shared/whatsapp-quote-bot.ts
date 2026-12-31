@@ -300,6 +300,24 @@ export const WHATSAPP_BOOKING_FORM_INTRO =
 export const WHATSAPP_BOOKING_NOT_NOW_REPLY =
   "No problem. How can we help? Ask me anything, or send your booking reference (it starts with MAT-) if you've already booked.";
 
+/** Sent with the quote form when a customer sends their journey in the chat (owner, 31 Dec 2026). */
+export const WHATSAPP_JOURNEY_FORM_INTRO =
+  "Thanks! To get your fixed price, tap below and enter your journey: pick your pickup and destination from a list, then the date, time, passengers and luggage. Your price will come straight back here.";
+
+/**
+ * A message that asks for a journey to be priced (owner, 31 Dec 2026: every journey request gets
+ * the quote form). The website's prefilled request, or a message that names where from and where
+ * to, or one end and a date. A question about one place ("Do you go to Dublin Airport?") is not.
+ * Returns what was read from it, to prefill the form, or null.
+ */
+export function whatsAppJourneyRequestDraft(text: string, now = new Date()): WhatsAppQuoteDraft | null {
+  const draft = decideWhatsAppReply(null, text, { now }).conversation.draft;
+  const from = Boolean(draft.pickupAddress || (draft.airportCode && draft.fromAirport));
+  const to = Boolean(draft.dropoffAddress || (draft.airportCode && !draft.fromAirport));
+  if (isWhatsAppSendQuoteMessage(text) || (from && to) || ((from || to) && Boolean(draft.outboundDate))) return draft;
+  return null;
+}
+
 /** A tap on a booking question that is no longer waiting: nothing changes. */
 export const WHATSAPP_BOOKING_STALE_REPLY =
   "That question was from earlier, so nothing has changed. Just carry on here, or type *NEW* to start a new quote.";

@@ -50,7 +50,7 @@ import { recordWhatsAppOptOutMessage, whatsAppCustomerOptedOut } from "./tap-wif
 import { recordCentreStatus, whatsAppAutomaticMessagesHeld } from "./whatsapp-centre-store";
 import { handleReviewWhatsAppReply, recordReviewWhatsAppStatus } from "./review-sequence";
 import { emailCentreDeps } from "./email-centre-wiring";
-import { applyWhatsAppGolfRule } from "../shared/whatsapp-golf";
+import { applyWhatsAppGolfRule, mentionsGolfEquipment } from "../shared/whatsapp-golf";
 import { handleWhatsAppPromoMessage, type WhatsAppPromoEnv } from "./whatsapp-promo";
 import {
   D360_WEBHOOK_SECRET_HEADER,
@@ -101,6 +101,8 @@ import {
   WHATSAPP_BOOKING_NOT_NOW_REPLY,
   WHATSAPP_BOOKING_STALE_REPLY,
   WHATSAPP_JOURNEY_QUESTION,
+  WHATSAPP_JOURNEY_FORM_INTRO,
+  whatsAppJourneyRequestDraft,
   buildWhatsAppBookingQuestion,
   buildWhatsAppBookingQuestionButtons,
   newWhatsAppBookingQuestionTag,
@@ -1161,6 +1163,24 @@ async function handleInboundMessage(
         await reply(env, phone, buildWhatsAppBookingQuestion(message.profileName), buildWhatsAppBookingQuestionButtons(tag));
         return;
       }
+    }
+    // Every journey request gets the quote form (owner, 31 Dec 2026): the customer enters the
+    // addresses (picked from a list), date, time, passengers and luggage there, and the price
+    // comes back here. The form opens with the addresses they typed. Not while a journey is
+    // already being put together in the chat, or an address question is waiting.
+    const midQuote = Boolean(stored?.addressCheck) || (stored?.stage === "collecting" && Object.keys(stored.draft ?? {}).length > 0) || stored?.stage === "confirming";
+    // Golf bags are never priced automatically (the owner checks luggage and vehicle): those
+    // journeys go on to the golf rule as before.
+    const journey = mentionsGolfEquipment(message.text) ? null : whatsAppJourneyRequestDraft(message.text);
+    if (journey && (!midQuote || isWhatsAppSendQuoteMessage(message.text))) {
+      const fresh = newWhatsAppConversation(new Date());
+      if (stored?.knownPlaces) fresh.knownPlaces = stored.knownPlaces;
+      fresh.draft = { ...journey };
+      await saveConversation(fresh);
+      logEvent("whatsapp_journey_form", phone);
+      if (await sendWhatsAppQuoteForm(env, store, phone, fresh, WHATSAPP_JOURNEY_FORM_INTRO)) return;
+      // The form couldn't be sent: the chat carries on with the journey as before.
+      stored = stored ?? null;
     }
   }
   let existing = stored;
