@@ -9,7 +9,7 @@ import { readFileSync } from "node:fs";
 import { standardFareTestDate } from "./lib/standard-fare-date";
 import { fictionalCustomer } from "./fixtures/fictional-customers";
 import { isolatedPaymentCoordinator } from "./fixtures/payment-coordinator";
-import { addressStatesGreatBritain, isKnownOutsideIreland, isOnIslandOfIreland, OUTSIDE_SERVICE_AREA_MESSAGE } from "../shared/ireland-service-area";
+import { addressStatesGreatBritain, addressStatesIreland, isKnownOutsideIreland, isOnIslandOfIreland, OUTSIDE_SERVICE_AREA_MESSAGE } from "../shared/ireland-service-area";
 import { isAddressAllowedForAirport } from "../shared/address-validation";
 import { resolveTripRouteMetricsOutcome } from "../shared/route-metrics-resolver";
 import { paymentErrorForRouteFailure } from "../shared/route-reconfirmation";
@@ -161,6 +161,8 @@ async function main() {
     for (const text of ["London Road, Lisburn", "Bristol Avenue, Belfast BT15 1AA", "Example Street, Bangor", "Scotland Street, Belfast", "Block B2 1st Floor, Example Street, Belfast", "Apt A1 2nd Floor, Example Quay, Galway", "Example Street, Dublin, D02 X285, Ireland", "Newcastle, Co. Down", LISBURN, ...SERVED_AIRPORTS.map((a) => a.formattedAddress)])
       assert.ok(!addressStatesGreatBritain(text), text);
     assert.ok(!isKnownOutsideIreland({ address: ENGLAND }), "nothing known yet: needs a lookup");
+    for (const text of [LISBURN, "Example Quarter, Belfast BT3", "Example Street, Galway, Ireland", "Example Street, Dublin D02 X285"]) assert.ok(addressStatesIreland(text), text);
+    for (const text of [ENGLAND, "3 Sample Road, Newcastle", "Bangor", "1 Example Street, Sampleton M1 1AA, UK"]) assert.ok(!addressStatesIreland(text), text);
   });
   await check("choosing an address: position beats a shared town name", () => {
     assert.equal(isAddressAllowedForAirport("BFS", { town: "Newcastle", country: "United Kingdom", displayName: "Example Street, Newcastle", lat: 54.978, lng: -1.617 }), false);
@@ -203,6 +205,11 @@ async function main() {
       await priced(serverRouting, fromBfs(dub.formattedAddress, { dropoffPlaceId: dub.placeId }));
     });
   }
+  await check("browser routing: an address that states a BT postcode is priced from the page's own route, with no paid lookup", async () => {
+    const before = lookups;
+    await priced(false, toBfs(LISBURN, forged));
+    assert.equal(lookups, before);
+  });
   await check("server routing ignores a false position from the browser", async () => {
     await refused(true, toBfs(ENGLAND, { pickupPlaceId: "place-england", pickupLat: 54.512, pickupLng: -6.045, ...forged }));
     await priced(true, toBfs(LISBURN, { pickupPlaceId: "place-lisburn", pickupLat: 0, pickupLng: 0 }));

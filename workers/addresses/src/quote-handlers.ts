@@ -92,7 +92,7 @@ import {
   type ResolvedRouteEnds,
 } from "./resolve-route-metrics";
 import { parseClientRouteMetrics } from "./parse-route-metrics";
-import { isKnownOutsideIreland, OUTSIDE_SERVICE_AREA_MESSAGE, OUTSIDE_SERVICE_AREA_REASON } from "../shared/ireland-service-area";
+import { addressStatesIreland, isKnownOutsideIreland, OUTSIDE_SERVICE_AREA_MESSAGE, OUTSIDE_SERVICE_AREA_REASON } from "../shared/ireland-service-area";
 import { matchServedAirportCode, servedAirportFromPlaceId } from "../shared/served-airports";
 import { resolveAirportTransferIntent } from "../shared/airport-transfer-intent";
 import { resolvePaymentAirportContextFromAddresses } from "../shared/open-website-payment-fares";
@@ -430,7 +430,7 @@ export async function handleQuoteCalculateRequest(
     isAnyCityCentreFareOn(pricingForRoute);
   let routeMetricsSource: "worker" | "client" | "none" = "none";
   // Both ends must be on the island of Ireland (#1451). Browser metrics are only priced when each end is a served
-  // airport or came with a position on the island. With no position, the server looks the address up itself.
+  // airport, came with a position on the island, says it is in Ireland, or is one of the owner's event venues. Otherwise the server looks the address up.
   const ends = [
     { address: pickupAddress, placeId: pickupPlaceId, lat: pickupLat, lng: pickupLng },
     { address: dropoffAddress, placeId: dropoffPlaceId, lat: dropoffLat, lng: dropoffLng },
@@ -439,7 +439,7 @@ export async function handleQuoteCalculateRequest(
     const position = Number.isFinite(end.lat) && Number.isFinite(end.lng) && !(end.lat === 0 && end.lng === 0);
     return {
       position,
-      placed: airport || position,
+      placed: airport || position || addressStatesIreland(end.address) || isPublishedPickupPlace(pricingForRoute.eventVenuePickups, end.address),
       // While the server routes, a browser position decides nothing: only what the address states does.
       outside: isKnownOutsideIreland({ address: end.address, ...(position && !airport && !serverRouting ? { lat: end.lat, lng: end.lng } : {}) }),
     };

@@ -65,6 +65,12 @@ export function addressStatesGreatBritain(address: string): boolean {
   return MAINLAND_POSTCODE.test(text);
 }
 
+/** The address itself says Northern Ireland or the Republic: a BT postcode or district, an Eircode, or "Ireland". */
+export function addressStatesIreland(address: string): boolean {
+  if (addressStatesGreatBritain(address)) return false;
+  return /\bBT\d{1,2}\b/i.test(address) || NI_POSTCODE.test(address) || /\bireland\b/i.test(address) || /\b(?:[AC-FHKNPRTV-Y]\d{2}|D6W)\s?[0-9AC-FHKNPRTV-Y]{4}\b/i.test(address);
+}
+
 /** Known to be outside the island. An end with no position and nothing stated is not "known": it needs a lookup. */
 export function isKnownOutsideIreland(end: { address?: string | null; lat?: number | null; lng?: number | null }): boolean {
   if (addressStatesGreatBritain(String(end.address ?? ""))) return true;
