@@ -122,7 +122,7 @@ async function main() {
     }
     assert.equal(promotionalOfferAmounts(100, 120), null);
     const facts: PromotionalOfferFacts = { returnJourney: false, vehicleType: "Standard Saloon (1–4 passengers)", alreadyDiscounted: false, heldAtMinimum: false, pickupDate: "2027-02-10", excludedDates: [CHRISTMAS], pickup: { label: taylor.address }, dropoff: { label: DUB, airportCode: "DUB" }, totalGbp: 200, vehicleFareGbp: 191, fareFloorGbp: 30 };
-    const says = (more: Partial<PromotionalOfferFacts>, min = 100) => { const r = promotionalOfferFor({ ...facts, ...more }, { minimumVehicleFareGbp: min }); return r.ok ? "ok" : r.reason; };
+    const says = (more: Partial<PromotionalOfferFacts>, min = 100) => { const r = promotionalOfferFor({ ...facts, ...more }, { minimumVehicleFareGbp: min }, { general: true, belfastDublinPercent: null }); return r.ok ? "ok" : r.reason; };
     assert.equal(says({}), "ok");
     assert.equal(says({ vehicleType: "Estate" }), "ok");
     assert.equal(says({ returnJourney: true }), "return");
@@ -280,7 +280,7 @@ async function main() {
     // The same customer can't collect a second one for another journey while the first is waiting.
     const other = await claim(env, trip({ from: casey.address, to: taylor.address, airport: null }), { email: mail(alex).toUpperCase() });
     assert.equal(other.body.code, "offer_used");
-    assert.match(other.body.error, /already sent you a 10% offer/);
+    assert.match(other.body.error, /already sent you an offer/);
     assert.equal(emails.filter((e) => /10%/.test(e.subject)).length, 0, "nothing more was sent");
     assert.equal(rows(env).length, 1);
     assert.equal(rows(env)[0]!.expires_at, before.expires_at);
@@ -350,7 +350,7 @@ async function main() {
     const o = got.body.offer;
     assert.equal(whatsApps.length, 1);
     assert.equal(whatsApps[0]!.template, "mat_quote_offer", "its own marketing message, never the utility one");
-    assert.deepEqual(whatsApps[0]!.params.slice(2), [pounds(o.totalPence), pounds(o.originalPence), pounds(o.savingPence), o.untilLabel]);
+    assert.deepEqual(whatsApps[0]!.params.filter((_, i) => i === 0 || i > 2), ["10%", pounds(o.totalPence), pounds(o.originalPence), pounds(o.savingPence), o.untilLabel]);
     assert.equal(whatsApps[0]!.button, got.body.token);
     assert.equal(emails.filter((e) => /10% off/.test(e.subject)).length, 0, "and no email as well");
     const opened = await call(wa, "GET", `/saved-quotes/by-token?t=${got.body.token}`);

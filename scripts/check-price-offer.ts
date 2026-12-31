@@ -819,7 +819,7 @@ async function main() {
 
   await check("the assistant is told the truth about the offer, and never a 5% one that was not made", async () => {
     const issued = whatsAppPriceOfferNote({ state: "issued", quoteId: "q", url: "u", expiresAt: "2026-12-30T17:25:40.000Z", originalUrl: "o", originalAmountLabel: "£70" });
-    assert.match(issued, /10% offer.*Wednesday 30 December( 2026)?, 5:25pm UK time.*can't be extended/);
+    assert.match(issued, /one-time discount offer.*Wednesday 30 December( 2026)?, 5:25pm UK time.*can't be extended/);
     for (const state of ["checking", "none"] as const) assert.match(whatsAppPriceOfferNote({ state, quoteId: "q" }), /[Nn]ever .*offer, promise or hint/);
     for (const note of [issued, whatsAppPriceOfferNote({ state: "none", quoteId: "q" })]) assert.doesNotMatch(note, /5%/);
   });

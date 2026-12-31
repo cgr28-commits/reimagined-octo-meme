@@ -55,7 +55,7 @@ export default function SavedQuoteCustomerClient() {
   const summary = <div data-saved-quote-summary className="mx-auto flex max-w-[1400px] flex-col gap-3 rounded-2xl border border-emerald/40 bg-[#0b2a52] p-4 text-left text-white sm:flex-row sm:items-center sm:justify-between sm:gap-5 sm:p-5">
     {quote.offer ? <>
       <div className="min-w-0">
-        <p className="text-base font-bold">Your 10% offer · {formatOfferPence(quote.offer.totalPence)} (was {formatOfferPence(quote.offer.originalPence)})</p>
+        <p className="text-base font-bold">Your {quote.offer.percent}% offer · {formatOfferPence(quote.offer.totalPence)} (was {formatOfferPence(quote.offer.originalPence)})</p>
         <p className="mt-1 text-sm font-bold text-white">Offer valid until {quote.offer.untilLabel} (UK time)</p>
         <p className="mt-1 text-sm text-white/85">Ref {quote.reference}. Not booked yet.</p>
         <p className="mt-1 text-xs text-white/70">The offer is for this journey, date and time. If you edit your journey below, it is priced again without the offer.</p>

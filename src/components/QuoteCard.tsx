@@ -9714,7 +9714,7 @@ function QuoteCard({
       ...(returnSaving > 0 ? [["Return discount", `−${formatQuote(returnSaving)}`] as [string, string]] : []),
       ...(offerSaving > 0 ? [["Return journey saving", `−${formatQuote(offerSaving)}`] as [string, string]] : []),
       ...(promoSaving > 0 && fare.promoCode ? [[`Promo code (${fare.promoCode})`, `−${formatQuote(promoSaving)}`] as [string, string]] : []),
-      ...(claimedSaving > 0 ? [["10% offer", `−${formatQuote(claimedSaving)}`] as [string, string]] : []),
+      ...(claimedSaving > 0 ? [[`${claimedOffer!.offer.percent}% offer`, `−${formatQuote(claimedSaving)}`] as [string, string]] : []),
       ...(fixed > 0 ? [["Airport charges", `+${formatQuote(fixed)}`] as [string, string]] : []),
       ...(access > 0 ? [["Airport access", `+${formatQuote(access)}`] as [string, string]] : []),
       ...upgrades.map(

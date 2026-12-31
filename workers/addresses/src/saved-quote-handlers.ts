@@ -256,6 +256,8 @@ export async function buildAuthoritativeSavedQuotePricing(input: {
       quote: Extract<QuoteServiceResult, { ok: true }>;
       /** Where the server itself placed the two ends, for the 10% offer. Never the browser's positions. */
       ends: { pickup: { lat: number; lng: number } | null; dropoff: { lat: number; lng: number } | null };
+      /** The passenger's journey by road as this server measured it, or null. */
+      routeKm: number | null;
     }
   | { ok: false; message: string; reason: string }
 > {
@@ -353,6 +355,8 @@ export async function buildAuthoritativeSavedQuotePricing(input: {
   // Single source of truth: the website's own quote tool prices the journey.
   let quote: typeof localQuote = localQuote;
   let ends: { pickup: { lat: number; lng: number } | null; dropoff: { lat: number; lng: number } | null } = { pickup: null, dropoff: null };
+  /** Only a distance this server measured itself. */
+  let routeKm: number | null = null;
   if (input.env) {
     const main = await priceWithMainQuoteTool(
       mainQuoteRequestBody({
@@ -387,6 +391,7 @@ export async function buildAuthoritativeSavedQuotePricing(input: {
         airportCode: airportCode ?? null,
       }),
     );
+    routeKm = mainDiagnostics.routeMetricsSource === "worker" && Number(mainDiagnostics.distanceKm) > 0 ? Number(mainDiagnostics.distanceKm) : null;
     quote = {
       ...localQuote,
       amount: main.amount,
@@ -471,7 +476,7 @@ export async function buildAuthoritativeSavedQuotePricing(input: {
     Math.max(0, (quote.journeyFareGbp ?? quote.amount) - (quote.nightWeekendSurchargeGbp ?? 0)),
     ownerPricingEngineOptions(input.pricing).returnDiscountRate,
   ) : 0;
-  return { ok: true, pricing, quote, ends };
+  return { ok: true, pricing, quote, ends, routeKm };
 }
 
 /**
@@ -839,6 +844,7 @@ export async function handleCreateSavedQuote(
     const issued = await issueWebsiteOffer(env, {
       journey,
       ends: priced.ends,
+      routeKm: priced.routeKm,
       totalGbp: pricing.totalAmount,
       vehicleFareGbp: offerVehicleFareGbp(pricing.totalAmount, [pricing.airportChargesGbp, priced.quote.dublinTollsGbp]),
       heldAtMinimum: priced.quote.preserveBfsMinimumPence === true,
@@ -955,6 +961,7 @@ export async function handleCreateSavedQuote(
             originalLabel: formatOfferPence(offer.saved.originalPence),
             savingLabel: formatOfferPence(offer.saved.savingPence),
             untilLabel: promotionalOfferUntilLabel(offer.saved.expiresAt),
+            percentLabel: `${offer.saved.percent}%`,
           })
         : await sendWebQuoteLinkWhatsApp(env as unknown as WhatsAppTemplateEnv, {
             savedQuoteToken: record.token,
@@ -1404,7 +1411,7 @@ export function buildOwnerSavedQuoteAlert(
     `Vehicle: ${j.vehicle}`,
     `Saved price: ${amount}`,
     ...(record.promotionalOffer
-      ? [`10% offer sent: ${formatOfferPence(record.promotionalOffer.totalPence)} (saving ${formatOfferPence(record.promotionalOffer.savingPence)}), valid until ${promotionalOfferUntilLabel(record.promotionalOffer.expiresAt)}`]
+      ? [`${record.promotionalOffer.percent}% offer sent: ${formatOfferPence(record.promotionalOffer.totalPence)} (saving ${formatOfferPence(record.promotionalOffer.savingPence)}), valid until ${promotionalOfferUntilLabel(record.promotionalOffer.expiresAt)}`]
       : []),
     ...(j.journeyDistance ? [`Journey: ${j.journeyDistance}${j.journeyDuration ? ` · ${j.journeyDuration}` : ""}`] : []),
     "",
