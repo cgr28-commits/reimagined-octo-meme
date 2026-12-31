@@ -11489,6 +11489,13 @@ function QuoteCard({
                         </div>
                       </div>
                     ) : null}
+                    {/* #1451: phones and tablets show no price panel here, so the reason goes first. Desktop has it in the panel. */}
+                    {outsideServiceArea && authoritativeQuoteFailed ? (
+                      <p role="alert" data-outside-service-area
+                        className="mb-3 rounded-xl border border-amber-500/60 bg-amber-50 px-4 py-3 text-sm font-semibold leading-snug text-navy min-[1200px]:hidden">
+                        {OUTSIDE_SERVICE_AREA_MESSAGE}
+                      </p>
+                    ) : null}
                     {renderQuoteVehicleChoice()}
                     {promoConfig?.enabled && openWebsiteFareBreakdown && !appliedPersonalQuote && !promoUnavailableReason() && !promoBlackoutNotice() ? (
                       <PromoQuoteBanner config={promoConfig} className="mt-3" />

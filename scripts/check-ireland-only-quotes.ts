@@ -300,6 +300,7 @@ async function main() {
   await check("the quote page gives the reason and offers no pointless retry", () => {
     const card = readFileSync("src/components/QuoteCard.tsx", "utf8");
     assert.match(card, /result\.reason === OUTSIDE_SERVICE_AREA_REASON\) \{[\s\S]{0,200}setOutsideAreaRoute[\s\S]{0,80}else if \(await retrySelectedFareOnce/);
+    assert.match(card, /outsideServiceArea && authoritativeQuoteFailed \? \(\s*<p role="alert" data-outside-service-area/, "shown on phones too");
     assert.match(readFileSync("src/components/QuoteResultShowcase.tsx", "utf8"), /onRetryPrice && !priceUnavailableMessage/);
   });
 

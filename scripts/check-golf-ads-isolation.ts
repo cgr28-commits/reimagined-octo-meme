@@ -112,7 +112,7 @@ const PROTECTED: Array<[string, string]> = [
   // the island of Ireland, the card shows that reason in place of "couldn't load your price" and offers no retry for
   // that journey. No price, tracking, attribution, conversion, payment, Save My Quote or golf change;
   // scripts/check-ireland-only-quotes.ts asserts it.
-  ["src/components/QuoteCard.tsx", "492da8305fe033fcab78e8a0bd939ab748da22c4eba885816944b7d9d6165eac"],
+  ["src/components/QuoteCard.tsx", "4ec067cf735d2a7c3a1e3026bfd807ec97abcf6bbea4fabb47e7c17984da2f1f"],
   // Email migration stage 3 (owner order, 8 Dec 2026: branded paid confirmations): one routing hook
   // around the existing customer confirmation send, plus two imports. No tracking, pricing,
   // payment or Ads code changed; scripts/check-paid-confirmation.ts asserts the hook.
