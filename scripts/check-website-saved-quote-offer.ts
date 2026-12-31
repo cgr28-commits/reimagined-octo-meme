@@ -567,6 +567,53 @@ async function main() {
     assert.equal(offerFareFloorGbp(pricing, saloon, ["BFS"]), 49, "no positions given");
   });
 
+  await check("his city centre prices, the edges: an Estate to the penny, his own floor for offers, a price switched off or moved before the claim, two airports, and a landmark with no door number", async () => {
+    const centre = "10 Example Street, Belfast BT1 5GS", estate = "Estate Car (1–4 passengers)";
+    const names = { BHD: "George Best Belfast City Airport (BHD), Belfast, UK", BFS: "Belfast International Airport (BFS), Crumlin, UK" };
+    const prices = async (e: OfferEnv, on = true) => {
+      const owner = await getOwnerPricingSettings(e.TRACKING_STORE);
+      await saveOwnerPricingSettings(e.TRACKING_STORE, {
+        ...owner, terminalAccess: { bfsGbp: 5, bhdGbp: 4, alwaysIncluded: true }, estate: { ...owner.estate, upliftGbp: 9 }, bfsMinimumSaloonFareGbp: 49, bhdMinimumSaloonFareGbp: 37,
+        bfsCityCentreFare: { enabled: on, saloonFareGbp: 57, nightExtraGbp: 0 }, cityCentreFare: { enabled: on, saloonFareGbp: 29, nightExtraGbp: 9 },
+      });
+      clock.shift += 60_000; // past the Worker's short memory of the prices
+      return e;
+    };
+    const to = (code: "BHD" | "BFS", back = false, more: Partial<Trip> = {}) => trip(back ? { from: names[code], to: centre, airport: code, fromAirport: true, ...more } : { from: centre, to: names[code], airport: code, ...more });
+
+    for (const [code, full, lower] of [["BFS", 6600, 5990], ["BHD", 3800, 3460]] as const) for (const back of [false, true]) {
+      const e = await prices(await offerEnv()), t = to(code, back, { vehicle: estate }), why = `Estate ${code} ${back ? "from" : "to"}`;
+      const got = await claim(e, t, { email: mail(alex) });
+      assert.equal(got.status, 200, `${why} ${JSON.stringify(got.body)}`);
+      assert.deepEqual([got.preview.originalPence, got.preview.totalPence], [full, lower], why);
+      checkouts.length = 0;
+      assert.equal((await pay(e, idOf(got.body.offer.bookingUrl), t, person(alex), {}, { vehicle: estate, airportCode: code, isFromAirport: back })).status, 200, why);
+      assert.equal(Math.round(checkouts[0]!.amount * 100), lower, why);
+    }
+
+    // The floor he sets for offers, in the dashboard, still decides which fares can have one: £57 is £52 of vehicle fare.
+    assert.ok(await offered(await prices(await offerEnv({ minimumVehicleFareGbp: 52 })), to("BFS")));
+    assert.equal(await offered(await prices(await offerEnv({ minimumVehicleFareGbp: 53 })), to("BFS")), undefined);
+
+    // Shown, then his price is switched off, or the pickup is somewhere else, before it is claimed: nothing is issued.
+    for (const change of ["switched off", "moved"] as const) {
+      const e = await prices(await offerEnv()), t = to("BFS"), shown = (await offered(e, t))!;
+      assert.equal(shown.totalPence, 5180);
+      if (change === "switched off") await prices(e, false);
+      const got = await save(e, change === "moved" ? { ...t, from: morgan.address } : t, { email: mail(alex) }, { claimOffer: true, offerTotalPence: shown.totalPence });
+      assert.ok(got.status >= 400, `${change} ${JSON.stringify(got.body)}`);
+      assert.equal(rows(e).length, 0, change);
+    }
+
+    // Between his two Belfast airports is not a city centre trip: his minimums still hold there.
+    const both = await prices(await offerEnv()), between = await offered(both, trip({ from: names.BFS, to: names.BHD, airport: "BFS", fromAirport: true }));
+    if (between) assert.ok(between.vehicleFarePence - between.savingPence >= 4900);
+
+    // The price is right, but one offer for an address needs an address: a landmark alone still has none.
+    const hall = (await quote(await prices(await offerEnv()), to("BFS", false, { from: "City Hall, Belfast BT1 5GS, UK" }))).body;
+    assert.deepEqual([hall.savedQuoteOffer, hall.amount], [undefined, 52], "£57 with the £5 airport charge");
+  });
+
   await check("a browser can't write an offer onto a booking: the full-price link stays full price, with no offer noted", async () => {
     const e = await offerEnv(), t = trip();
     const got = await claim(e, t, { email: mail(alex) });
