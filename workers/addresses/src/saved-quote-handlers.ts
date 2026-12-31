@@ -49,6 +49,7 @@ import { readFareExplanationSettings } from "./fare-explanation";
 import { fareExplanationEligibility } from "./fare-explanation-eligibility";
 import { getQuickQuote, saveQuickQuote } from "./quick-quote-store";
 import { withQuoteInternals } from "./quote-handlers";
+import { resolvePaymentAirportContextFromAddresses } from "../shared/open-website-payment-fares";
 import { mainQuoteRequestBody, priceWithMainQuoteTool, type MainQuoteEnv } from "./main-quote-pricing";
 import {
   buildSavedQuoteFinalReminderEmail,
@@ -249,6 +250,13 @@ export async function buildAuthoritativeSavedQuotePricing(input: {
    * never price differently from the website. Omitted only by offline unit tests.
    */
   env?: MainQuoteEnv;
+  /**
+   * Price a journey between two served airports with the website's own quote tool alone, and count the access
+   * charge at both of them (#1438). The older calculation below only knows one airport and an address: it refuses
+   * some of these journeys and leaves out one airport's charge. Saved quotes set this. Booking changes don't, so
+   * their rules stay as they were.
+   */
+  airportToAirport?: boolean;
 }): Promise<
   | {
       ok: true;
@@ -258,10 +266,15 @@ export async function buildAuthoritativeSavedQuotePricing(input: {
       ends: { pickup: { lat: number; lng: number } | null; dropoff: { lat: number; lng: number } | null };
       /** The passenger's journey by road as this server measured it, or null. */
       routeKm: number | null;
+      /** Set only between two airports: the Belfast access charges in the price, at both of them. */
+      twoAirportAccessGbp?: number;
     }
   | { ok: false; message: string; reason: string }
 > {
-  const journey = input.journey;
+  // Which airports these are comes from the addresses, as on the quote page, never from the browser's flags.
+  const named = input.airportToAirport && input.env ? resolvePaymentAirportContextFromAddresses(input.journey.pickupLabel, input.journey.dropoffLabel) : null;
+  const twoAirports = named?.ok && named.context.isAirportToAirport ? named.context : null;
+  const journey = twoAirports ? { ...input.journey, airportCode: twoAirports.pickupAirportCode ?? undefined, isAirportTrip: true, isFromAirport: true } : input.journey;
   const airportCode = parseAirportCode(journey.airportCode);
   const isAirportTrip = Boolean(airportCode || journey.isAirportTrip);
 
@@ -325,7 +338,7 @@ export async function buildAuthoritativeSavedQuotePricing(input: {
         returnTime: journey.returnTime,
       });
 
-  const localQuote = calculateAuthoritativeWebsiteQuote({
+  const olderQuote = twoAirports ? null : calculateAuthoritativeWebsiteQuote({
     positioningChargeGbp: positioning.chargeGbp,
     corridorEndpoints: {
       pickup: paymentRoute?.ok ? paymentRoute.pickup ?? null : null,
@@ -348,12 +361,13 @@ export async function buildAuthoritativeSavedQuotePricing(input: {
     pricing: input.pricing,
   });
 
-  if (!localQuote.ok) {
-    return { ok: false, message: localQuote.message, reason: localQuote.reason };
+  if (olderQuote && !olderQuote.ok) {
+    return { ok: false, message: olderQuote.message, reason: olderQuote.reason };
   }
+  const localQuote = olderQuote?.ok ? olderQuote : null;
 
   // Single source of truth: the website's own quote tool prices the journey.
-  let quote: typeof localQuote = localQuote;
+  let quote: Extract<QuoteServiceResult, { ok: true }> | null = localQuote;
   let ends: { pickup: { lat: number; lng: number } | null; dropoff: { lat: number; lng: number } | null } = { pickup: null, dropoff: null };
   /** Only a distance this server measured itself. */
   let routeKm: number | null = null;
@@ -383,8 +397,8 @@ export async function buildAuthoritativeSavedQuotePricing(input: {
       JSON.stringify({
         event: "saved_quote_pricing_compare",
         websiteToolAmount: main.amount,
-        savedQuoteEngineAmount: localQuote.amount,
-        differs: Math.abs(main.amount - localQuote.amount) >= 0.005,
+        savedQuoteEngineAmount: localQuote?.amount ?? null,
+        differs: localQuote ? Math.abs(main.amount - localQuote.amount) >= 0.005 : false,
         websiteToolKm: mainDiagnostics.distanceKm ?? null,
         websiteToolRouteSource: mainDiagnostics.routeMetricsSource ?? null,
         savedQuoteEngineKm: routeMetrics ? Math.round(routeMetrics.distanceKm * 100) / 100 : null,
@@ -393,9 +407,16 @@ export async function buildAuthoritativeSavedQuotePricing(input: {
     );
     routeKm = mainDiagnostics.routeMetricsSource === "worker" && Number(mainDiagnostics.distanceKm) > 0 ? Number(mainDiagnostics.distanceKm) : null;
     quote = {
-      ...localQuote,
+      ...(localQuote ?? {
+        ok: true,
+        amountLabel: String(main.payload.amountLabel ?? ""),
+        currency: "GBP",
+        premiumApplied: main.payload.premiumApplied === true,
+        source: "website-pricing-engine",
+        needsLuggageCapacityConfirmation: main.payload.needsLuggageCapacityConfirmation === true,
+      }),
       amount: main.amount,
-      vehicleType: (main.vehicleType || localQuote.vehicleType) as typeof localQuote.vehicleType,
+      vehicleType: (main.vehicleType || localQuote?.vehicleType || journey.vehicle) as VehicleType,
       returnJourney: main.returnJourney,
       journeyFareGbp: main.journeyFareGbp ?? main.amount,
       nightWeekendSurchargeGbp: main.nightWeekendSurchargeGbp,
@@ -405,6 +426,8 @@ export async function buildAuthoritativeSavedQuotePricing(input: {
       preserveBfsMinimumPence: main.preserveBfsMinimumPence === true,
     };
   }
+
+  if (!quote) return { ok: false, message: "We could not calculate a price for that journey.", reason: "quote_unavailable" };
 
   let serverAmount = quote.amount;
   let airportAccessChargeGbp = 0;
@@ -422,6 +445,7 @@ export async function buildAuthoritativeSavedQuotePricing(input: {
       expressLegs: express.legs,
       airportCode: airportCode ?? null,
       fromAirport: Boolean(journey.isFromAirport),
+      ...(twoAirports ? { isAirportToAirport: true, pickupAirportCode: twoAirports.pickupAirportCode, dropoffAirportCode: twoAirports.dropoffAirportCode } : {}),
       returnJourney: Boolean(journey.returnJourney),
       fees: input.pricing?.meetGreet ?? defaultMeetGreetFees(),
       meetGreetIncluded: isExecutiveVehicle(quote.vehicleType),
@@ -476,7 +500,7 @@ export async function buildAuthoritativeSavedQuotePricing(input: {
     Math.max(0, (quote.journeyFareGbp ?? quote.amount) - (quote.nightWeekendSurchargeGbp ?? 0)),
     ownerPricingEngineOptions(input.pricing).returnDiscountRate,
   ) : 0;
-  return { ok: true, pricing, quote, ends, routeKm };
+  return { ok: true, pricing, quote, ends, routeKm, ...(twoAirports ? { twoAirportAccessGbp: airportAccessChargeGbp } : {}) };
 }
 
 /**
@@ -539,12 +563,14 @@ export const SAVED_QUOTE_HOLD_ALIGN_MAX_GBP = 1;
 export function alignQuickQuoteToSavedPrice(
   record: QuickQuoteRecord,
   savedTotalGbp: number,
+  /** Between two airports: an access charge in the saved price that a quotation, which has one airport, can't hold as a fee. */
+  secondAirportAccessGbp = 0,
 ): QuickQuoteRecord | null {
   const target = roundQuickQuoteGbp(savedTotalGbp);
   const quoted = roundQuickQuoteGbp(record.quotedAmount);
-  const gap = Math.abs(target - quoted);
+  const gap = Math.abs(target - quoted - secondAirportAccessGbp);
   if (!Number.isFinite(gap) || gap >= SAVED_QUOTE_HOLD_ALIGN_MAX_GBP) return null;
-  if (gap < 0.005) return record;
+  if (gap < 0.005 && secondAirportAccessGbp === 0) return record;
   if ((record.discountType ?? "none") !== "none") return null;
   const calculated = typeof record.calculatedAmount === "number" ? record.calculatedAmount : quoted;
   const extras = roundQuickQuoteGbp(quoted - calculated);
@@ -570,6 +596,7 @@ export async function createSavedQuoteHeldPrice(
   pricing: SavedQuotePricingSnapshot,
   validityDays: number,
   now = new Date(),
+  twoAirportAccessGbp?: number,
 ): Promise<SavedQuoteHeldPrice | undefined> {
   const ttlSeconds = computeSavedQuoteHoldSeconds({ ...journey, validityDays, now });
   if (ttlSeconds == null || !savedQuoteHoldEligible(journey)) return undefined;
@@ -590,7 +617,10 @@ export async function createSavedQuoteHeldPrice(
       console.log(JSON.stringify({ event: "saved_quote_special_price_not_held", quickQuoteId: priced.record.id }));
       return undefined;
     }
-    const aligned = alignQuickQuoteToSavedPrice(priced.record, pricing.totalAmount);
+    // The quotation charges access at its own airport only. The other airport's goes into its fare, so the link,
+    // the booking page and payment all ask for the price the customer was shown.
+    const secondAirportAccess = twoAirportAccessGbp == null ? 0 : roundQuickQuoteGbp(Math.max(0, twoAirportAccessGbp - (priced.record.journey.expressDropOffFee ?? 0)));
+    const aligned = alignQuickQuoteToSavedPrice(priced.record, pricing.totalAmount, secondAirportAccess);
     if (!aligned || !aligned.expiresAt) {
       console.warn(
         JSON.stringify({
@@ -820,6 +850,7 @@ export async function handleCreateSavedQuote(
     getAddressApiKey: env.GETADDRESS_API_KEY,
     pricing: ownerPricing,
     env,
+    airportToAirport: true,
   });
   if (!priced.ok) {
     return jsonResponse(
@@ -838,7 +869,7 @@ export async function handleCreateSavedQuote(
     ...(priced.quote.vehicleType ? { vehicle: priced.quote.vehicleType } : {}),
   };
 
-  const heldPrice = await createSavedQuoteHeldPrice(env, journey, pricing, settings.validityDays);
+  const heldPrice = await createSavedQuoteHeldPrice(env, journey, pricing, settings.validityDays, undefined, priced.twoAirportAccessGbp);
   let offer: IssuedWebsiteOffer | null = null;
   if (claimingOffer) {
     const issued = await issueWebsiteOffer(env, {

@@ -32,6 +32,8 @@ import { resumeLink } from "../workers/addresses/src/unfinished-payment";
 import { alex, casey, CITY_HALL, DUB, DUBLIN_CITY, morgan, robin, taylor } from "./lib/fare-explanation-harness";
 import { CHRISTMAS, whatsAppOffer, cardAnswers, checkouts, clock, emailAnswers, emails, installOfferStandIns, offerEnv, ON, OWNER_KEY, paidIds, whatsAppAnswers, whatsApps, type OfferEnv } from "./lib/offer-harness";
 import { standardFareTestDate } from "./lib/standard-fare-date";
+import { placeDisplayText, quickSelectToPlace } from "../src/lib/selected-place";
+import { saveBelfastDublinOfferSettings } from "../workers/addresses/src/belfast-dublin-offer";
 
 installOfferStandIns();
 const realLog = console.log;
@@ -749,6 +751,87 @@ async function main() {
     await claimPromotionalOffer(db, { id: "e", source: "website", channel: "email", journeyKey: "e", contactHash: "hash-e", placeKey: null, pickupDate: "2099-01-01", amounts, expiresAt: old.toISOString() }, old);
     await runPromotionalOfferRetention(db, new Date());
     assert.deepEqual(rows(e).map((r) => [r.id, r.contact_hash]).sort(), [["b", "hash-b"], ["c", ""], ["e", "hash-e"]]);
+  });
+
+  await check("between two airports (#1438): whatever is shown can be claimed and paid at that exact price, however the airport is written", async () => {
+    const label = (code: "BFS" | "BHD" | "DUB" | "LDY") => placeDisplayText(quickSelectToPlace(code));
+    const airports = { BFS: label("BFS"), BHD: label("BHD"), DUB: label("DUB"), LDY: label("LDY"), "BFS by name": "Belfast International Airport", "BHD by name": "George Best Belfast City Airport" };
+    type Name = keyof typeof airports;
+    const runs: [Name, Name][] = [["DUB", "BFS by name"], ["DUB", "BFS"], ["BFS", "DUB"], ["BFS by name", "DUB"], ["DUB", "BHD"], ["DUB", "BHD by name"], ["BHD", "DUB"], ["LDY", "DUB"], ["DUB", "LDY"], ["BFS", "BHD"]];
+    for (const alwaysIncluded of [false, true]) {
+      const e = await offerEnv();
+      await saveBelfastDublinOfferSettings(e.TRACKING_STORE, { website: "on", whatsapp: "off", percent: 10 }, new Date());
+      const pricing = await getOwnerPricingSettings(e.TRACKING_STORE);
+      await saveOwnerPricingSettings(e.TRACKING_STORE, { ...pricing, terminalAccess: { ...pricing.terminalAccess, bfsGbp: 5, bhdGbp: 4, alwaysIncluded } });
+      clock.shift += 60_000; // past the Worker's short memory of the prices
+      for (const [n, [from, to]] of runs.entries()) {
+        const why = `${from} to ${to}, access ${alwaysIncluded ? "included" : "not included"}`;
+        const code = from.slice(0, 3), t = trip({ from: airports[from], to: airports[to], airport: code, fromAirport: true });
+        const who = { ...person(alex), email: `traveller${n}@example.com` };
+        const shown = await quote(e, t);
+        const o = shown.body.savedQuoteOffer as WebsiteQuoteOffer;
+        assert.ok(o, why);
+        const access = alwaysIncluded ? [from, to].reduce((sum, end) => sum + (end.startsWith("BFS") ? 5 : end.startsWith("BHD") ? 4 : 0), 0) : 0;
+        assert.equal(o.originalPence, Math.round((shown.body.amount + access) * 100), `${why}: the price with the access charge at both ends`);
+        assert.equal(o.savingPence, Math.floor(o.vehicleFarePence / 10));
+        assert.equal(o.originalPence - o.vehicleFarePence, Math.round(((shown.body.airportFixedCostsGbp ?? 0) + access) * 100), `${why}: no charge is discounted`);
+        const got = await save(e, t, { email: who.email }, { claimOffer: true, offerTotalPence: o.totalPence });
+        assert.equal(got.status, 200, `${why}: ${JSON.stringify(got.body)}`);
+        assert.deepEqual([got.body.offer.originalPence, got.body.offer.savingPence, got.body.offer.totalPence], [o.originalPence, o.savingPence, o.totalPence], why);
+        assert.equal(Math.round(got.body.heldPrice.amount * 100), o.originalPence, `${why}: the full price beside it`);
+        const trueEnd = Date.parse(got.body.offer.expiresAt) - Date.now();
+        assert.ok(trueEnd > 29 * MINUTE && trueEnd <= 30 * MINUTE, why);
+        const at = { airportCode: code, isFromAirport: true, flightNumber: "EI123" };
+        for (const [url, pence] of [[got.body.offer.bookingUrl, o.totalPence], [got.body.heldPrice.bookingUrl, o.originalPence]] as const) {
+          checkouts.length = 0;
+          const paid = await pay(e, idOf(url), t, who, {}, at);
+          assert.equal(paid.status, 200, `${why}: ${JSON.stringify(paid.body)}`);
+          assert.equal(Math.round(checkouts[0]!.amount * 100), pence, `${why}: charged exactly what was shown`);
+        }
+        // The ordinary saved quote for the same journey, opened again from its own link.
+        const again = await call(e, "POST", "/saved-quotes/requote", { token: got.body.token });
+        assert.equal(again.status, 200, why);
+        assert.equal(Math.round(again.body.amount * 100), o.originalPence, why);
+        clock.shift += 3_600_000;
+      }
+    }
+  });
+
+  await check("between two airports, the other rules still hold: its own switch, minimum fares, returns, and a stale price", async () => {
+    const dub = placeDisplayText(quickSelectToPlace("DUB")), bfs = placeDisplayText(quickSelectToPlace("BFS")), bhd = placeDisplayText(quickSelectToPlace("BHD"));
+    const e = await offerEnv(), t = trip({ from: dub, to: bfs, airport: "DUB", fromAirport: true });
+    assert.equal(await offered(e, t), undefined, "Belfast and Dublin switch off");
+    assert.equal((await save(e, t, { email: mail(alex) }, { claimOffer: true, offerTotalPence: 1 })).body.code, "offer_unavailable");
+    await saveBelfastDublinOfferSettings(e.TRACKING_STORE, { website: "on", whatsapp: "off", percent: 5 }, new Date());
+    const five = (await offered(e, t))!;
+    assert.equal(five.savingPence, Math.floor(five.vehicleFarePence / 20), "the route's own percentage");
+    assert.equal((await save(e, t, { email: mail(alex) }, { claimOffer: true, offerTotalPence: five.totalPence - 1 })).body.code, "offer_price_changed");
+    const back = { ...t, returnDate: standardFareTestDate(230, "12:00") };
+    assert.equal(await offered(e, back), undefined, "a return");
+    assert.equal((await save(e, back, { email: mail(alex) }, { claimOffer: true, offerTotalPence: five.totalPence })).status, 409);
+    const floor = await offerEnv({ minimumVehicleFareGbp: 500 }), short = trip({ from: bfs, to: bhd, airport: "BFS", fromAirport: true });
+    assert.equal(await offered(floor, short), undefined, "the owner's floor");
+    assert.equal((await save(floor, short, { email: mail(alex) }, { claimOffer: true, offerTotalPence: 1 })).body.code, "offer_unavailable");
+    assert.equal(rows(e).length + rows(floor).length, 0, "nothing was claimed");
+  });
+
+  await check("an airport pickup outside the area is still refused, and is never offered what a claim would refuse", async () => {
+    const e = await offerEnv();
+    await saveBelfastDublinOfferSettings(e.TRACKING_STORE, { website: "on", whatsapp: "off", percent: 10 }, new Date());
+    const outside = trip({ from: DUB, to: DUBLIN_CITY, fromAirport: true });
+    const reply = await quote(e, outside);
+    assert.equal(reply.body.ok, false);
+    assert.equal("savedQuoteOffer" in reply.body, false);
+    const refused = await save(e, outside, { email: mail(alex) }, { claimOffer: true, offerTotalPence: 1 });
+    assert.equal(refused.status, 422);
+    assert.equal(refused.body.reason, "unsupported");
+    // The browser's position alone puts this one in the area: it keeps its price, with no offer that couldn't be claimed.
+    const vague = trip({ from: DUB, to: "Example Lodge Hotel, 5 Example Road", fromAirport: true });
+    const priced = await quote(e, vague, { dropoffLat: 54.1751, dropoffLng: -6.3402 });
+    assert.equal(priced.body.ok, true, JSON.stringify(priced.body));
+    assert.equal("savedQuoteOffer" in priced.body, false);
+    assert.notEqual((await save(e, vague, { email: mail(alex) }, { claimOffer: true, offerTotalPence: 1 })).status, 200);
+    assert.equal(rows(e).length, 0);
   });
 
   realLog(`\nWebsite saved-quote offer: all ${groups} groups passed.`);
