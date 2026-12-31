@@ -162,7 +162,8 @@ export function isStripeSessionClosedUnpaid(session: StripeCheckoutSession): boo
   if (session.status !== "expired" || session.payment_status !== "unpaid") return false;
   const payment = session.payment_intent;
   if (!payment) return true;
-  return typeof payment === "object" && !(payment.amount_received > 0) && !(payment.amount_capturable > 0) &&
+  // Both amounts must be there and be nothing: a reply without them proves nothing.
+  return typeof payment === "object" && payment.amount_received === 0 && payment.amount_capturable === 0 &&
     (payment.status === "requires_payment_method" || payment.status === "canceled");
 }
 

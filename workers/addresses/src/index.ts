@@ -3024,6 +3024,8 @@ async function preparePaymentRequest(
         const page = await earlierPaymentPage(apiKey, record.checkoutId);
         if (page === "paid") return json({ error: "This booking is already paid." }, 409, origin);
         if (page === "unclear") return json({ error: OFFER_CHECK_FAILED_MESSAGE, code: "offer_check_failed" }, 503, origin);
+        // Open, and only just read: the same page, with no second look that could fail and end in another one.
+        if (page === "open") return json({ ok: true, paymentUrl: record.paymentUrl, checkoutId: record.checkoutId, checkoutReference: record.checkoutReference }, 200, origin);
         if (page === "closed_unpaid") {
           // The time first, and only what that very page held; then the offer, only if that very page still has it.
           if (record.checkoutReference) await releaseExpiredCheckout(env as never, { reference: record.checkoutReference, checkoutId: record.checkoutId });
@@ -3037,7 +3039,7 @@ async function preparePaymentRequest(
     }
 
     // Reuse unpaid checkout when present and amount still matches.
-    if (record.checkoutId && record.paymentUrl && !closedOfferCheckoutId) {
+    if (record.checkoutId && record.paymentUrl && !offerQuote) {
       try {
         const existingCheckout = await getSumUpCheckout(apiKey, record.checkoutId);
         if (isSumUpCheckoutPaid(existingCheckout)) {

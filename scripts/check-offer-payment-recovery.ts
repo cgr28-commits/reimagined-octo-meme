@@ -7,6 +7,7 @@
  * that answers exactly what each check says: nothing is charged or sent. Fictional customers only.
  */
 import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
 import { alex, casey, DUB, taylor } from "./lib/fare-explanation-harness";
 import { clock, installOfferStandIns, offerEnv, ON, OWNER_KEY, type OfferEnv } from "./lib/offer-harness";
 import { standardFareTestDate } from "./lib/standard-fare-date";
@@ -157,7 +158,9 @@ async function main() {
     for (const no of [
       { status: "open" }, { status: "complete" }, { status: null }, { payment_status: "paid" }, { payment_status: "no_payment_required" }, { payment_intent: "pi_not_expanded" },
       ...["requires_capture", "processing", "succeeded", "requires_action", "requires_confirmation", "something_new"].map((s) => ({ payment_intent: intent(s) })),
-      { payment_intent: intent("canceled", { amount_received: 100 }) },
+      { payment_intent: intent("canceled", { amount_received: 100 }) }, { payment_intent: intent("canceled", { amount_capturable: 100 }) },
+      ...[undefined, null, "0", NaN].flatMap((bad) => [{ payment_intent: intent("canceled", { amount_received: bad }) }, { payment_intent: intent("requires_payment_method", { amount_capturable: bad }) }]),
+      { payment_intent: {} }, { payment_status: undefined },
     ]) assert.equal(closed(no), false, JSON.stringify(no));
   });
 
@@ -204,6 +207,38 @@ async function main() {
       assert.deepEqual(await c.live(), heldBefore, `${name}: the hold is untouched`);
       assert.equal((await getQuickQuote(c.env.TRACKING_STORE, c.id))!.checkoutId, c.page.id, name);
     }
+  });
+
+  await check("an open page is handed back after one look: a provider that fails next can't lead to a second page", async () => {
+    const c = await opened(), before = row(c.env), held = await c.live();
+    lookups.push(0, "network", 500);
+    const r = await c.pay();
+    assert.deepEqual([r.status, r.body.checkoutId, pages.length], [200, c.page.id, 1], JSON.stringify(r.body));
+    assert.equal(lookups.length, 2, "Stripe was asked once");
+    assert.deepEqual([row(c.env), await c.live()], [before, held]);
+    assert.equal((await c.pay()).status, 503);
+    assert.deepEqual([pages.length, row(c.env)], [1, before]);
+  });
+
+  await check("Stripe's own signed message about the first page, late, after the offer moved: nothing of the new page is touched", async () => {
+    const c = await opened();
+    close(c.page);
+    assert.equal((await c.pay()).status, 200);
+    const before = row(c.env), held = await c.live();
+    assert.deepEqual(held, [pages[1]!.id]);
+    const tell = async (type: string, session: Session, secret = "whsec_test_only") => {
+      const payload = JSON.stringify({ id: "evt_1", object: "event", type, livemode: true, created: Math.floor(Date.now() / 1000), data: { object: session } }), t = Math.floor(Date.now() / 1000);
+      const signature = createHmac("sha256", secret).update(`${t}.${payload}`).digest("hex");
+      return worker.fetch(new Request("https://internal.invalid/payments/stripe-webhook", { method: "POST", headers: { "Stripe-Signature": `t=${t},v1=${signature}`, "Content-Type": "application/json" }, body: payload }), Object.assign(c.env, { STRIPE_WEBHOOK_SECRET: "whsec_test_only" }) as never, { waitUntil: () => {}, passThroughOnException: () => {} } as never);
+    };
+    assert.equal((await tell("checkout.session.expired", c.page, "wrong")).status, 400, "a signature that isn't Stripe's is refused");
+    for (let twice = 0; twice < 2; twice += 1) {
+      const answer = await tell("checkout.session.expired", c.page), said = await answer.text();
+      assert.equal(answer.status, 200, said);
+      assert.doesNotMatch(said, /ignored/);
+      assert.deepEqual([row(c.env), await c.live(), pages.length], [before, held, 2]);
+    }
+    assert.equal((await c.pay()).body.checkoutId, pages[1]!.id, "and the new page still opens");
   });
 
   await check("a failure part way can be tried again: the closed page stays on the quotation until a new one replaces it", async () => {
