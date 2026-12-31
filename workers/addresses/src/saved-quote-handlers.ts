@@ -1,5 +1,5 @@
 import { eventFareShareLabel } from "../shared/event-fare-share";
-import { normalizeCityCentreFare } from "../shared/city-centre-fare";
+import { isAnyCityCentreFareOn } from "../shared/city-centre-fare";
 import { normalizeDerryCorridor } from "../shared/corridor-fares";
 import { getBookingSettings } from "./booking-settings-store";
 import { sendWebQuoteLinkWhatsApp, tripWhen, whatsAppRecipient, type WhatsAppTemplateEnv } from "./whatsapp-templates";
@@ -262,7 +262,7 @@ export async function buildAuthoritativeSavedQuotePricing(input: {
   // The Derry corridor fare is matched on the same server-resolved coordinates.
   const paymentRoute = isPositioningChargeActive(ownerProfitability) ||
     normalizeDerryCorridor(input.pricing?.derryCorridor).enabled ||
-    normalizeCityCentreFare(input.pricing?.cityCentreFare).enabled
+    isAnyCityCentreFareOn(input.pricing)
     ? await resolveWorkerTripRouteMetricsForPayment({
         pickupAddress: journey.pickupLabel,
         dropoffAddress: journey.dropoffLabel,
