@@ -1328,11 +1328,13 @@ async function main() {
       assert.match(jSession.prefill.dropoff, /Dublin Airport/);
       assert.match(jSession.prefill.date ?? "", /^\d{4}-\d{2}-\d{2}$/);
       assert.equal(jSession.prefill.time, "09:00");
-      // A group for the 8 Seater: asked to complete the request online, no form.
+      // A group for the 8-Seater Minibus gets the form too, told the starting price first.
       flowsBefore = flows();
       await processWhatsAppWebhook(said("j4", "From 12 Main Street to Dublin Airport tomorrow at 9am, 6 passengers", "447700900424"), formEnv);
-      assert.equal(flows(), flowsBefore, "no form for an 8 Seater group");
-      assert.match(bodyOf(sentMsgs.at(-1)!), /8 Seater[\s\S]*complete your request online[\s\S]*\/#quote/);
+      assert.equal(flows(), flowsBefore + 1, "the form for an 8-Seater group too");
+      assert.match(bodyOf(sentMsgs.at(-1)!), /8-Seater Minibus, which starts from \*£70\*[\s\S]*To get your fixed price, tap below/);
+      const j4Token = sentMsgs.at(-1)!.interactive.action.parameters.flow_token as string;
+      assert.equal(JSON.parse(akv.get(`whatsapp:quote-form:session:${j4Token}`)!).prefill.passengers, 6, "the group size carried into the form");
       assert.equal(lookups, lookupsBeforeJourney, "no Google lookup before the form");
       assert.equal(convo("447700900419").addressCheck, undefined);
       // A question about one place is answered as before, no form.
