@@ -481,15 +481,17 @@ try {
       assert.match(page.url(), /\/book-quote\/\?id=/, 'the second try takes them there');
       assert.equal(first, 1);
       await settled();
-      // A slow answer, longer than the wait for the second try: still one booking page, and nothing is asked to pay.
+      // A slow first answer, longer than the wait for the second try: still one booking page, and nothing is asked to pay.
       let slow = 0;
-      const late = async (route) => { if (!route.request().isNavigationRequest()) return route.fallback(); slow += 1; await new Promise((r) => setTimeout(r, 4000)); return route.fallback().catch(() => {}); };
+      const late = async (route) => { if (!route.request().isNavigationRequest()) return route.fallback(); slow += 1; if (slow === 1) await new Promise((r) => setTimeout(r, 4000)); return route.fallback().catch(() => {}); };
       await context.route('**/book-quote/**', late);
       await page.goto('about:blank');
       await page.goto(`${base}/quote/#t=${saved}`);
       for (let i = 0; i < 100 && !/\/book-quote\/\?id=/.test(page.url()); i += 1) await page.waitForTimeout(200);
       await page.locator('[data-offer-summary]').waitFor();
-      assert.ok(slow <= 2, `${slow} moves`);
+      await page.waitForTimeout(4000);
+      assert.equal(slow, 2, 'the late first answer starts nothing more');
+      assert.match(page.url(), /\/book-quote\/\?id=/);
       await context.unroute('**/book-quote/**', late);
       await settled();
       assert.deepEqual(posts.filter((post) => /payment|checkout/.test(post.path)), [], 'nothing was paid or started');
