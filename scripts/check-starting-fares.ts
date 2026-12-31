@@ -16,7 +16,7 @@ import { tripSurchargeRate } from "../src/lib/point-to-point-premium";
 import { getOwnerPricingSettings, saveOwnerPricingSettings } from "../workers/addresses/src/owner-pricing-store";
 import { OPERATING_BASE } from "../workers/addresses/src/operating-base";
 import { handleQuoteCalculateRequest } from "../workers/addresses/src/quote-handlers";
-import { BASE_TO_REFERENCE, BELFAST_REFERENCE, currentStartingFares, handleStartingFares, isStartingFaresPath, REFERENCE_ROUTES, standardFareMoment } from "../workers/addresses/src/starting-fares";
+import { BASE_TO_DUBLIN, BASE_TO_REFERENCE, BELFAST_REFERENCE, DUBLIN_REFERENCE, currentStartingFares, handleStartingFares, isStartingFaresPath, REFERENCE_ROUTES, standardFareMoment } from "../workers/addresses/src/starting-fares";
 import { channelEnv, installOutsideStandIns } from "./lib/fare-explanation-harness";
 
 installOutsideStandIns();
@@ -41,6 +41,9 @@ globalThis.fetch = (async (...args: Parameters<typeof fetch>) => {
       const leg = hall(a!) && near(b!, airport.lat, airport.lng) ? REFERENCE_ROUTES[code].to : hall(b!) && near(a!, airport.lat, airport.lng) ? REFERENCE_ROUTES[code].from : null;
       if (leg) return Response.json({ code: "Ok", routes: [{ distance: leg.distanceKm * 1000, duration: leg.durationMinutes * 60 }] });
     }
+    const spire = (p: number[]) => near(p, DUBLIN_REFERENCE.lat, DUBLIN_REFERENCE.lng);
+    const city = hall(a!) && spire(b!) ? REFERENCE_ROUTES.DUBLIN_CITY.to : spire(a!) && hall(b!) ? REFERENCE_ROUTES.DUBLIN_CITY.from : near(a!, OPERATING_BASE.lat, OPERATING_BASE.lng) && spire(b!) ? BASE_TO_DUBLIN : null;
+    if (city) return Response.json({ code: "Ok", routes: [{ distance: city.distanceKm * 1000, duration: city.durationMinutes * 60 }] });
     if (near(a!, OPERATING_BASE.lat, OPERATING_BASE.lng) && hall(b!)) return Response.json({ code: "Ok", routes: [{ distance: BASE_TO_REFERENCE.distanceKm * 1000, duration: BASE_TO_REFERENCE.durationMinutes * 60 }] });
   }
   return standIn(...args);
@@ -57,7 +60,7 @@ async function fares(env: Env, now?: Date): Promise<StartingFares> {
   return found;
 }
 /** What the public quote card is told for the same journey, with the airport charge it adds. */
-async function asCustomer(env: Env, code: "BFS" | "DUB" | "BHD", fromAirport: boolean, moment: { date: string; time: string }): Promise<number> {
+async function asCustomer(env: Env, code: (typeof STARTING_FARE_AIRPORTS)[number], fromAirport: boolean, moment: { date: string; time: string }): Promise<number> {
   const airport = SERVED_AIRPORTS.find((a) => a.code === code)!.formattedAddress;
   const response = await handleQuoteCalculateRequest(new Request("https://internal.invalid/quote/calculate", {
     method: "POST",
@@ -85,6 +88,27 @@ async function main() {
     for (const code of STARTING_FARE_AIRPORTS) for (const from of [false, true])
       assert.equal(found[code][from ? "fromAirportGbp" : "toAirportGbp"], await asCustomer(env, code, from, moment), `${code} ${from}`);
     assert.ok(found.DUB.fromAirportGbp! > found.DUB.toAirportGbp!, "Dublin Airport's collection charge is in the price home");
+  });
+
+  await check("Dublin city: the quote page's own price at some hour of that day, drive charge and tolls included, both ways", async () => {
+    const env = await channelEnv({}, { driveCharge: true });
+    const moment = standardFareMoment(await getOwnerPricingSettings(env.TRACKING_STORE), new Date())!;
+    const found = await fares(env);
+    for (const back of [false, true]) {
+      const [pickupAddress, dropoffAddress] = back ? [DUBLIN_REFERENCE.address, BELFAST_REFERENCE.address] : [BELFAST_REFERENCE.address, DUBLIN_REFERENCE.address];
+      const quoted: number[] = [];
+      for (const outboundTime of moment.times) {
+        const response = await handleQuoteCalculateRequest(new Request("https://internal.invalid/quote/calculate", {
+          method: "POST",
+          body: JSON.stringify({ pickupAddress, dropoffAddress, returnJourney: false, journeyMode: "one-way", outboundDate: moment.date, outboundTime, passengers: 1, suitcases: 1, vehicleType: "Standard Saloon (1–4 passengers)", quoteProtocol: "optional-terminal-access-v4" }),
+        }), null, env as never);
+        const reply = (await response.json()) as { ok: boolean; amount: number };
+        assert.equal(reply.ok, true, JSON.stringify(reply).slice(0, 300));
+        quoted.push(Math.round(reply.amount));
+      }
+      quoted.sort((a, b) => a - b);
+      assert.equal(found.DUBLIN_CITY[back ? "fromAirportGbp" : "toAirportGbp"], quoted[2], `${back} ${quoted}`);
+    }
   });
 
   await check("no request ever leaves the Worker or writes to storage: many at once, after a change, and with storage failing", async () => {
@@ -185,7 +209,7 @@ async function main() {
     const css = readFileSync("src/components/HeroStartingPrices.module.css", "utf8");
     const photo = readFileSync("src/app/home-white-canvas.css", "utf8");
     assert.doesNotMatch(component + readFileSync("shared/starting-fares.ts", "utf8"), /£\s?\d/);
-    assert.match(component, /if \(!fares \|\| !shown\) return null;/, "nothing is in the page's own HTML, so search engines read the page as before");
+    assert.match(component, /const shown = priced\.length > 0;[\s\S]*if \(!fares \|\| !shown\) return null;[\s\S]*<Slides /, "no words are in the page's own HTML, so search engines read the page as before");
     assert.match(component, /data-nosnippet/);
     assert.match(css, /prefers-reduced-motion: reduce/);
     // The photograph's frame at each size, and the same frame here.
@@ -194,15 +218,17 @@ async function main() {
       assert.ok(css.includes(`margin: calc(-28.125% - ${gap}px) 0 ${gap}px`), "pulled back by exactly the photograph's height (9/32) and margin");
     }
     assert.equal(photo.match(/aspect-ratio: 32 \/ 9/g)?.length, 3);
-    assert.match(css, /aspect-ratio: 32 \/ 9/);
+    assert.equal(css.match(/aspect-ratio: 32 \/ 9;/g)?.length, 1);
     assert.match(photo, /max-width: 40rem !important;\s*\/\* The same 32:9 frame/);
     assert.match(css, /max-width: 40rem/);
     // Prices only while the photograph is there: gone with quote results and checkout.
     assert.equal(css.match(/display: block;\n    (order: 3|grid-column: 1)/g)?.length, 3);
     assert.equal(css.match(/:not\(:has\(\[data-quote-results\], \[data-checkout-aside\]\)\)/g)?.length, 3);
+    // The same frame, picture and phone preload on the eleven other pages, which HeroSlideshow gives them.
+    assert.equal(photo.match(/main\[data-white-quote\] > \.homepage-hero\[data-page-photo="airports"\]/g)?.length, 2, "phones and tablets");
     // The cards name the airports left to right as the picture shows them.
     assert.match(readFileSync("src/app/page.tsx", "utf8"), /heroBackground=\{THREE_AIRPORTS_HERO\}/, "a new home page picture needs these cards looked at again");
-    assert.deepEqual([...component.matchAll(/code: "([A-Z]{3})"/g)].map((m) => m[1]), ["BFS", "DUB", "BHD"]);
+    assert.match(component, /HOME_CARDS = \["BFS", "DUB", "BHD"\]/);
   });
 
   await check("a reply that makes no sense shows no price", () => {

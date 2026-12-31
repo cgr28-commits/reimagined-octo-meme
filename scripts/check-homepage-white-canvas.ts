@@ -199,6 +199,8 @@ console.log("\n=== 2. Every rule: from the hook, first step only, right screen s
   assert.ok(narrow[0].selectors.every((s) => s.endsWith(":is(#pickup, #dropoff)::placeholder")), "and it is the address hint's size, nothing else");
   for (const { media, selector } of selectors) {
     const photograph = (media === PHONE || media === TABLET) && selector.endsWith(" .homepage-hero-layout::before");
+    // The one other place for that photograph: the pages with starting prices (owner, 31 Dec 2026), by their own hook.
+    if (photograph && selector.startsWith(`[data-mobile-d3] ${HOOK} > .homepage-hero[data-page-photo="airports"]${FIRST_STEP}`)) continue;
     assert.ok(selector.includes(photograph ? HOME_HOOK : HOOK), `starts from ${photograph ? "the home page's own hook" : "the shared hook"}: ${short(selector)}`);
     assert.equal(selector.includes(HOME_HOOK), photograph, `only the photograph is the home page's own: ${short(selector)}`);
     assert.ok(selector.includes(FIRST_STEP), `first quote step only: ${short(selector)}`);

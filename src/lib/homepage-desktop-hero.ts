@@ -2,8 +2,8 @@
  * The desktop home page photograph: Belfast International with Dublin Airport Terminal 2
  * (owner, 25 Dec 2026: "It should be desktop also", after the phone and tablet picture of the same two airports).
  *
- * The airports hub hands it to HeroSlideshow as `heroBackground`, and the Belfast to Dublin Airport and Dublin
- * Airport to Belfast pages show it too (owner, 25 Dec 2026), through src/lib/landing-identity.ts. The home page
+ * The airports hub hands it to HeroSlideshow as `heroBackground`, and since 31 Dec 2026 it is the only page that
+ * shows it (the Belfast to Dublin Airport and Dublin Airport to Belfast pages did until then). The home page
  * itself showed it until the white home page preview (#1386), which uses THREE_AIRPORTS_HERO below. Every other
  * page that passes no picture of its own keeps the shared default (belfast-international-homepage).
  *
@@ -29,8 +29,8 @@ export const HOMEPAGE_DESKTOP_HERO = {
  * The home page's photograph on the white home page (preview, #1386, owner 29 Dec 2026): Belfast International,
  * Dublin Airport Terminal 2 and Belfast City side by side ("to the right beside Dublin airport").
  *
- * Only the home page uses it. The airports hub and the two Belfast and Dublin Airport pages keep
- * HOMEPAGE_DESKTOP_HERO above until the owner says otherwise.
+ * The home page, and the eleven airport and Belfast ⇄ Dublin pages with starting prices (owner, 31 Dec 2026), which
+ * HeroSlideshow gives it to. The airports hub keeps HOMEPAGE_DESKTOP_HERO above until the owner says otherwise.
  *
  * Same shape, widths and width hint as the picture above, so it takes its place in the hero's <picture> unchanged.
  * Files: public/images/hero/optimized/{baseName}-{width}.{avif,webp,jpg}; master public/images/hero/{baseName}.jpg,

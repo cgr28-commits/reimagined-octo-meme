@@ -136,7 +136,7 @@ function runners(env: () => object) {
   };
 }
 
-type OfferEnv = ChannelEnv & { WHATSAPP_REPLY_RUNNER: DurableObjectNamespace; SUMUP_API_KEY: string; SUMUP_MERCHANT_CODE: string; DRIVER_DB: ReturnType<typeof d1>; PROMO_HASH_SECRET: string; sqlite: DatabaseSync; objects: ReturnType<typeof runners> };
+type OfferEnv = ChannelEnv & { WHATSAPP_REPLY_RUNNER: DurableObjectNamespace; SUMUP_API_KEY: string; SUMUP_MERCHANT_CODE: string; DRIVER_DB: ReturnType<typeof d1>; PROMO_HASH_SECRET: string; SAVED_QUOTE_OFFER_HASH_SECRET: string; sqlite: DatabaseSync; objects: ReturnType<typeof runners> };
 async function offerEnv(settings: Partial<PriceOfferSettings> = { whatsapp: "on" }, options: Parameters<typeof channelEnv>[1] = {}, explain: Parameters<typeof channelEnv>[0] = {}): Promise<OfferEnv> {
   offset += 11_000;
   const env = (await channelEnv(explain, { driveCharge: true, liveHolidays: true, ...options })) as OfferEnv;
@@ -149,7 +149,7 @@ async function offerEnv(settings: Partial<PriceOfferSettings> = { whatsapp: "on"
   for (const file of ["0005_promo_codes", "0010_promotional_offers"]) env.sqlite.exec(readFileSync(`workers/addresses/migrations/driver-db/${file}.sql`, "utf8"));
   env.DRIVER_DB = d1(env.sqlite);
   await savePromoSettings(env.DRIVER_DB, { ...DEFAULT_PROMO_SETTINGS, blackoutDates: CHRISTMASES, journeyBefore: null }, new Date());
-  Object.assign(env, { PROMO_HASH_SECRET: "test-only-pepper", QUOTE_RECEIPT_SECRET: "test-only-quote-receipt-secret", RESEND_API_KEY: "test-email", BOOKING_TO_EMAIL: "owner@example.invalid", BOOKING_FROM_EMAIL: "bookings@example.invalid", SHORT_NOTICE_DECISION_COORDINATOR: isolatedShortNoticeCoordinator() });
+  Object.assign(env, { PROMO_HASH_SECRET: "test-only-pepper", SAVED_QUOTE_OFFER_HASH_SECRET: "test-only-offer-key-0123456789abcdef", QUOTE_RECEIPT_SECRET: "test-only-quote-receipt-secret", RESEND_API_KEY: "test-email", BOOKING_TO_EMAIL: "owner@example.invalid", BOOKING_FROM_EMAIL: "bookings@example.invalid", SHORT_NOTICE_DECISION_COORDINATOR: isolatedShortNoticeCoordinator() });
   if (Object.keys(settings).length) await env.TRACKING_STORE.put(PRICE_OFFER_SETTINGS_KEY, JSON.stringify(settings));
   env.objects = runners(() => env);
   env.WHATSAPP_REPLY_RUNNER = env.objects.namespace;
@@ -573,11 +573,37 @@ async function main() {
     }
   });
 
+  await check("the owner's £57 city centre ↔ Belfast International price (#1432): the same offer on both channels, to the penny, and at payment", async () => {
+    const bfsEnv = async (minimum: number) => {
+      const env = await offerEnv();
+      const pricing = JSON.parse(JSON.stringify(await getOwnerPricingSettings(env.TRACKING_STORE)));
+      await saveOwnerPricingSettings(env.TRACKING_STORE, { ...pricing, bfsMinimumSaloonFareGbp: minimum, bfsCityCentreFare: { enabled: true, saloonFareGbp: 57, nightExtraGbp: 0 } });
+      return env;
+    };
+    const app = await bfsEnv(45), web = await bfsEnv(45);
+    const { original, offered } = await sentOffer(app, taylor.whatsappId, toBfs(CENTRE));
+    assert.equal(original.quotedAmount, 57);
+    assert.equal((await onWebsite(web, CENTRE, casey.email)).status, 200);
+    const money = (env: OfferEnv) => [rows(env)[0]!.original_pence, rows(env)[0]!.saving_pence, rows(env)[0]!.total_pence];
+    assert.deepEqual(money(app), money(web));
+    assert.equal(rows(app)[0]!.total_pence, pence(offered.quotedAmount));
+    assert.equal((await pay(app, offered)).status, 200);
+    assert.equal([...checkouts.values()].at(-1)!.amount, offered.quotedAmount);
+    console.log(`    £57 with a £45 minimum: £${offered.quotedAmount.toFixed(2)} on both channels`);
+
+    const held = await bfsEnv(50); // 10% off would go below £50
+    const { reply } = await quoteAndObject(held, taylor.whatsappId, toBfs(CENTRE));
+    assert.doesNotMatch(reply[0]!.body, /% off|flexibility/);
+    assert.deepEqual(await pass(held, 4 * MINUTE), []);
+    await assert.rejects(onWebsite(held, CENTRE, casey.email), /the website shows its offer/);
+  });
+
   await check("no table, no key or no answer from it: no offer, no promise, and never the 5% one", async () => {
-    for (const broken of ["table", "key", "database"] as const) {
+    for (const broken of ["table", "key", "short key", "database"] as const) {
       const env = await offerEnv();
       if (broken === "table") env.sqlite.exec("DROP TABLE promotional_offers");
-      if (broken === "key") env.PROMO_HASH_SECRET = "";
+      if (broken === "key") env.SAVED_QUOTE_OFFER_HASH_SECRET = "";
+      if (broken === "short key") env.SAVED_QUOTE_OFFER_HASH_SECRET = "too-short";
       if (broken === "database") (env as { DRIVER_DB?: unknown }).DRIVER_DB = undefined;
       const { reply } = await quoteAndObject(env);
       assert.doesNotMatch(reply[0]!.body, /% off|flexibility/, broken);
@@ -585,6 +611,17 @@ async function main() {
       const shown = (await (await handleOwnerPriceOffer(new Request("https://x/owner/whatsapp-centre/price-offer"), env as never)).json()) as { serverReady: boolean };
       assert.equal(shown.serverReady, false, broken);
     }
+    // The key lost after an offer has gone: that price can't be paid, the full one can.
+    const lost = await offerEnv();
+    const { original, offered } = await sentOffer(lost);
+    lost.SAVED_QUOTE_OFFER_HASH_SECRET = "";
+    assert.notEqual((await pay(lost, offered)).status, 200);
+    assert.equal((await pay(lost, original)).status, 200);
+    // The promo code key is not the offer's: changing it does nothing to an offer already sent.
+    const other = await offerEnv();
+    const sent = await sentOffer(other);
+    other.PROMO_HASH_SECRET = "";
+    assert.equal((await pay(other, sent.offered)).status, 200);
     errors.length = 0; // each of these is logged, as it should be
   });
 

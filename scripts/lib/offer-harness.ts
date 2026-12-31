@@ -114,7 +114,7 @@ export async function offerEnv(settings: Partial<PromotionalOfferChoices> | null
     DRIVER_DB: db,
     SHORT_NOTICE_DECISION_COORDINATOR: isolatedShortNoticeCoordinator(),
     QUOTE_RECEIPT_SECRET: "test-only-quote-receipt-secret",
-    PROMO_HASH_SECRET: options.secret ?? "test-only-pepper",
+    SAVED_QUOTE_OFFER_HASH_SECRET: options.secret ?? "test-only-offer-key-0123456789-0123456789",
     OWNER_ACCESS_KEY: OWNER_KEY,
     WHATSAPP_PROVIDER: "360dialog",
     RESEND_API_KEY: "test-email",

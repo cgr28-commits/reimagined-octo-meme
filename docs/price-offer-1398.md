@@ -24,7 +24,7 @@ hours or for the same day, and one payment page. The rules, amounts, deadline, j
 What is WhatsApp's own: `price-offer.ts` (switches, checks, issuing), `price-offer-timer.ts` (the three-minute wait, nothing
 else) and `shared/price-offer.ts` (timing and words).
 
-Without the table, `PROMO_HASH_SECRET` or the timer, there is no offer and no promise, even with the switch on.
+Without the table, `SAVED_QUOTE_OFFER_HASH_SECRET` (the offer's own key, shared with the website offer) or the timer, there is no offer and no promise, even with the switch on.
 
 ## Rules
 

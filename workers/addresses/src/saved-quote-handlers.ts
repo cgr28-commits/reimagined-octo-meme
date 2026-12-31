@@ -1,5 +1,5 @@
 import { eventFareShareLabel } from "../shared/event-fare-share";
-import { normalizeCityCentreFare } from "../shared/city-centre-fare";
+import { isAnyCityCentreFareOn } from "../shared/city-centre-fare";
 import { normalizeDerryCorridor } from "../shared/corridor-fares";
 import { getBookingSettings } from "./booking-settings-store";
 import { sendQuoteOfferWhatsApp, sendWebQuoteLinkWhatsApp, tripWhen, whatsAppRecipient, type WhatsAppTemplateEnv } from "./whatsapp-templates";
@@ -99,7 +99,7 @@ import {
 } from "../shared/quote-reminders-branded";
 import { buildSavedQuoteInitialBrandedEmail, buildSavedQuoteOfferBrandedEmail, SAVED_QUOTE_EMAIL_TYPE } from "../shared/saved-quote-branded";
 import { formatOfferPence, OFFER_NOT_SENT_MESSAGE, promotionalOfferUntilLabel } from "../shared/promotional-offer";
-import { issueWebsiteOffer, settleWebsiteOffer, websiteOfferOpen, type IssuedWebsiteOffer } from "./promotional-offer";
+import { issueWebsiteOffer, settleWebsiteOffer, websiteOfferOpen, type IssuedWebsiteOffer, offerVehicleFareGbp } from "./promotional-offer";
 
 export type SavedQuoteEnv = WorkerEmailEnv & NonNullable<MainQuoteEnv> & {
   TRACKING_STORE: KVNamespace;
@@ -274,7 +274,7 @@ export async function buildAuthoritativeSavedQuotePricing(input: {
   // The Derry corridor fare is matched on the same server-resolved coordinates.
   const paymentRoute = isPositioningChargeActive(ownerProfitability) ||
     normalizeDerryCorridor(input.pricing?.derryCorridor).enabled ||
-    normalizeCityCentreFare(input.pricing?.cityCentreFare).enabled
+    isAnyCityCentreFareOn(input.pricing)
     ? await resolveWorkerTripRouteMetricsForPayment({
         pickupAddress: journey.pickupLabel,
         dropoffAddress: journey.dropoffLabel,
@@ -846,7 +846,7 @@ export async function handleCreateSavedQuote(
       ends: priced.ends,
       routeKm: priced.routeKm,
       totalGbp: pricing.totalAmount,
-      vehicleFareGbp: Math.round((pricing.totalAmount - (pricing.airportChargesGbp ?? 0) - (priced.quote.dublinTollsGbp ?? 0)) * 100) / 100,
+      vehicleFareGbp: offerVehicleFareGbp(pricing.totalAmount, [pricing.airportChargesGbp, priced.quote.dublinTollsGbp]),
       heldAtMinimum: priced.quote.preserveBfsMinimumPence === true,
       pricing: ownerPricing,
       fullPriceQuoteId: heldPrice?.quickQuoteId,

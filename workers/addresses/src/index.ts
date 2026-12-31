@@ -14,7 +14,7 @@ import { sendGuestWifiEmailViaCentre, sendGuestWifiTestEmail } from "./tap-wifi-
 import { GUEST_WIFI_EMAIL_TYPE } from "../shared/tap-wifi-email";
 import { getTrackingJob as getTrackingJobForTapWifi } from "./tracking-store";
 import { getPaidBookingRecord as getPaidBookingRecordForTapWifi } from "./paid-booking-store";
-import { normalizeCityCentreFare } from "../shared/city-centre-fare";
+import { isAnyCityCentreFareOn } from "../shared/city-centre-fare";
 import { normalizeDerryCorridor } from "../shared/corridor-fares";
 import {
   handleQuoteFormRequest,
@@ -838,6 +838,8 @@ type Env = {
   DRIVER_DB?: D1Like;
   /** Optional pepper for hashed emails / IPs in the promo-code tables. Set once; never change. */
   PROMO_HASH_SECRET?: string;
+  /** The 10% offers' own key (#1407, #1398), and theirs only. Without it there is no offer. See promotional-offer.ts. */
+  SAVED_QUOTE_OFFER_HASH_SECRET?: string;
   /** Optional GPS audit retention override (seconds, min 30 days). */
   TRACKING_GPS_HISTORY_TTL_SECONDS?: string;
   /** Per-booking refund serialization (Durable Object). */
@@ -3167,7 +3169,7 @@ async function preparePaymentRequest(
       isProfitabilityProtectionActive(receiptPricing.profitability) ||
       isPositioningChargeActive(receiptPricing.profitability) ||
       normalizeDerryCorridor(receiptPricing.derryCorridor).enabled ||
-      normalizeCityCentreFare(receiptPricing.cityCentreFare).enabled ||
+      isAnyCityCentreFareOn(receiptPricing) ||
       body.quoteReceipt != null
     ) {
       const receiptSecret = env.QUOTE_RECEIPT_SECRET?.trim() ?? "";
@@ -3298,7 +3300,7 @@ async function preparePaymentRequest(
       receiptClaims &&
       (isPositioningChargeActive(receiptPricing.profitability) ||
         normalizeDerryCorridor(receiptPricing.derryCorridor).enabled ||
-        normalizeCityCentreFare(receiptPricing.cityCentreFare).enabled)
+        isAnyCityCentreFareOn(receiptPricing))
         ? await resolvePaymentRoute()
         : null;
     const routeOutcome = receiptClaims

@@ -25,6 +25,7 @@ import worker from "../workers/addresses/src/index";
 import { getPaidBookingRecord } from "../workers/addresses/src/paid-booking-store";
 import { getPendingCheckout } from "../workers/addresses/src/pending-checkout-store";
 import { claimPromotionalOffer, holdPromotionalOffer, runPromotionalOfferRetention } from "../workers/addresses/src/promotional-offer-store";
+import { promoEmailHash } from "../workers/addresses/src/promo-store";
 import { getOwnerPricingSettings, saveOwnerPricingSettings } from "../workers/addresses/src/owner-pricing-store";
 import { getQuickQuote } from "../workers/addresses/src/quick-quote-store";
 import { resumeLink } from "../workers/addresses/src/unfinished-payment";
@@ -494,49 +495,57 @@ async function main() {
     }
   });
 
-  await check("Belfast city centre to Belfast City Airport (#1426): its own price, off and on, day and night, unchanged by the offer and never taken under a minimum", async () => {
-    const BHD = "George Best Belfast City Airport (BHD), Belfast, UK", centre = "10 Example Street, Belfast BT1 5GS", seen: string[] = [];
-    const set = async (e: OfferEnv, cityCentre: boolean, bhdMinimum: number) => {
-      const owner = await getOwnerPricingSettings(e.TRACKING_STORE);
-      await saveOwnerPricingSettings(e.TRACKING_STORE, {
-        ...owner, bhdMinimumSaloonFareGbp: bhdMinimum, terminalAccess: { bfsGbp: 5, bhdGbp: 4, alwaysIncluded: true },
-        night: { ...owner.night, enabled: true, surchargeRate: 0.1, startMinutes: 1320, endMinutes: 600 },
-        cityCentreFare: { enabled: cityCentre, saloonFareGbp: 29, nightExtraGbp: 9 },
-      });
-      return e;
-    };
-    for (const cityCentre of [false, true]) for (const time of ["12:00", "05:00"]) for (const bhdMinimum of [0, 37]) for (const back of [false, true]) {
-      const t = trip(back ? { from: BHD, to: centre, airport: "BHD", fromAirport: true, time } : { from: centre, to: BHD, airport: "BHD", time });
-      const on = await set(await offerEnv(), cityCentre, bhdMinimum), off = await set(await offerEnv(null), cityCentre, bhdMinimum);
-      const [with_, without] = [await quote(on, t), await quote(off, t)];
-      const why = `${cityCentre ? "on" : "off"} ${time} minimum ${bhdMinimum} ${back ? "from" : "to"} the airport`;
-      const { savedQuoteOffer: o, ...rest } = with_.body as { savedQuoteOffer?: WebsiteQuoteOffer; amount: number; journeyFareGbp: number };
-      assert.deepEqual([rest.amount, rest.journeyFareGbp, with_.body.nightWeekendSurchargeGbp], [without.body.amount, without.body.journeyFareGbp, without.body.nightWeekendSurchargeGbp], why);
-      const floor = Math.max(30, bhdMinimum);
-      if (o) {
-        assert.ok(o.vehicleFarePence - o.savingPence >= floor * 100, `${why}: never under the minimum`);
-        assert.equal(o.savingPence, Math.floor(o.vehicleFarePence / 10), why);
-        assert.equal(o.originalPence - o.vehicleFarePence, 400, `${why}: the airport charge is not reduced`);
-      }
-      const saved = o ? await claim(on, t, { email: mail(alex) }) : await save(on, t, { email: mail(alex) });
-      assert.equal(saved.status, 200, why);
-      if (cityCentre) assert.equal(Math.round(saved.body.heldPrice.amount), time === "12:00" ? 29 : 38, `${why}: his price, and £9 more at night`);
-      if (o) assert.equal(Math.round(saved.body.heldPrice.amount * 100), o.originalPence, why);
-      // The full price is charged exactly, and so is the offer.
-      const plain = await save(off, t, { email: mail(casey) });
-      assert.equal(plain.body.heldPrice.amount, saved.body.heldPrice.amount, why);
-      checkouts.length = 0;
-      assert.equal((await pay(off, idOf(plain.body.heldPrice.bookingUrl), t, person(casey), {}, { airportCode: "BHD", isFromAirport: back })).status, 200, why);
-      assert.equal(checkouts[0]!.amount, plain.body.heldPrice.amount, why);
-      if (o) {
+  await check("the city centre prices, Belfast City (#1426) and Belfast International (#1432): off and on, day and night, unchanged by the offer and never taken under a minimum", async () => {
+    const centre = "10 Example Street, Belfast BT1 5GS", seen: string[] = [];
+    const airports = {
+      BHD: { name: "George Best Belfast City Airport (BHD), Belfast, UK", access: 4, price: 29, night: 38, minimums: [0, 37] },
+      BFS: { name: "Belfast International Airport (BFS), Crumlin, UK", access: 5, price: 57, night: null, minimums: [0, 45, 50] },
+    } as const;
+    for (const [code, a] of Object.entries(airports) as [keyof typeof airports, (typeof airports)[keyof typeof airports]][]) {
+      const set = async (e: OfferEnv, on: boolean, minimum: number) => {
+        const owner = await getOwnerPricingSettings(e.TRACKING_STORE);
+        await saveOwnerPricingSettings(e.TRACKING_STORE, {
+          ...owner, terminalAccess: { bfsGbp: 5, bhdGbp: 4, alwaysIncluded: true },
+          ...(code === "BHD" ? { bhdMinimumSaloonFareGbp: minimum, cityCentreFare: { enabled: on, saloonFareGbp: 29, nightExtraGbp: 9 } } : { bfsMinimumSaloonFareGbp: minimum, bfsCityCentreFare: { enabled: on, saloonFareGbp: 57, nightExtraGbp: 0 } }),
+          night: { ...owner.night, enabled: true, surchargeRate: 0.1, startMinutes: 1320, endMinutes: 600 },
+        });
+        return e;
+      };
+      for (const priceOn of [false, true]) for (const time of ["12:00", "05:00"]) for (const minimum of a.minimums) for (const back of [false, true]) {
+        const t = trip(back ? { from: a.name, to: centre, airport: code, fromAirport: true, time } : { from: centre, to: a.name, airport: code, time });
+        const on = await set(await offerEnv(), priceOn, minimum), off = await set(await offerEnv(null), priceOn, minimum);
+        const [with_, without] = [await quote(on, t), await quote(off, t)];
+        const why = `${code} ${priceOn ? "on" : "off"} ${time} minimum ${minimum} ${back ? "from" : "to"} the airport`;
+        const o = with_.body.savedQuoteOffer as WebsiteQuoteOffer | undefined;
+        assert.deepEqual([with_.body.amount, with_.body.journeyFareGbp, with_.body.nightWeekendSurchargeGbp], [without.body.amount, without.body.journeyFareGbp, without.body.nightWeekendSurchargeGbp], why);
+        if (o) {
+          assert.ok(o.vehicleFarePence - o.savingPence >= Math.max(30, minimum) * 100, `${why}: never under the minimum`);
+          assert.equal(o.savingPence, Math.floor(o.vehicleFarePence / 10), why);
+          assert.equal(o.originalPence - o.vehicleFarePence, a.access * 100, `${why}: the airport charge is not reduced`);
+        }
+        const saved = o ? await claim(on, t, { email: mail(alex) }) : await save(on, t, { email: mail(alex) });
+        assert.equal(saved.status, 200, `${why} ${JSON.stringify(saved.body)} ${JSON.stringify(o)}`);
+        const full = Math.round(saved.body.heldPrice.amount);
+        if (priceOn && time === "12:00") assert.equal(full, a.price, `${why}: his price`);
+        if (priceOn && time === "05:00") assert.ok(a.night ? full === a.night : full > a.price, `${why}: and more at night`);
+        if (o) assert.equal(Math.round(saved.body.heldPrice.amount * 100), o.originalPence, why);
+        // The full price is charged exactly, and so is the offer.
+        const plain = await save(off, t, { email: mail(casey) });
+        assert.equal(plain.body.heldPrice.amount, saved.body.heldPrice.amount, why);
         checkouts.length = 0;
-        assert.equal((await pay(on, idOf(saved.body.offer.bookingUrl), t, person(alex), {}, { airportCode: "BHD", isFromAirport: back })).status, 200, why);
-        assert.equal(Math.round(checkouts[0]!.amount * 100), o.totalPence, why);
+        assert.equal((await pay(off, idOf(plain.body.heldPrice.bookingUrl), t, person(casey), {}, { airportCode: code, isFromAirport: back })).status, 200, why);
+        assert.equal(checkouts[0]!.amount, plain.body.heldPrice.amount, why);
+        if (o) {
+          checkouts.length = 0;
+          assert.equal((await pay(on, idOf(saved.body.offer.bookingUrl), t, person(alex), {}, { airportCode: code, isFromAirport: back })).status, 200, why);
+          assert.equal(Math.round(checkouts[0]!.amount * 100), o.totalPence, why);
+        }
+        if (!back) seen.push(`${why}: £${saved.body.heldPrice.amount}${o ? ` → ${pounds(o.totalPence)}` : ", no offer"}`);
       }
-      if (!back) seen.push(`${why}: £${saved.body.heldPrice.amount}${o ? ` → ${pounds(o.totalPence)}` : ", no offer"}`);
     }
-    assert.ok(seen.some((line) => line.startsWith("on 05:00 minimum 0") && line.includes("→")), "offered where the minimum allows it");
-    assert.ok(seen.every((line) => !line.includes("minimum 37") || line.includes("no offer")), seen.join("; "));
+    assert.ok(seen.some((line) => line.startsWith("BHD on 05:00 minimum 0") && line.includes("→")), "offered where the minimum allows it");
+    assert.ok(seen.some((line) => line.startsWith("BFS on 12:00 minimum 45") && line.includes("→")));
+    assert.ok(seen.every((line) => !line.startsWith("BHD") || !line.includes("minimum 37") || line.includes("no offer")), seen.join("; "));
     realLog(`    ${seen.join("\n    ")}`);
   });
 
@@ -636,12 +645,69 @@ async function main() {
     assert.equal(whatsAppTemplateDefinitions().some((d) => d.name === "mat_quote_offer"), false, "never submitted with the others");
   });
 
-  await check("without the key that keeps details unreadable there is no offer at all", async () => {
-    const bare = await offerEnv({}, { secret: "" }), t = trip();
-    assert.equal(await offered(bare, t), undefined);
-    assert.equal((await save(bare, t, { email: mail(alex) }, { claimOffer: true, offerTotalPence: 100 })).body.code, "offer_unavailable");
-    assert.equal((await call(bare, "GET", "/owner/saved-quote-offer", undefined, { "X-Owner-Key": OWNER_KEY })).status, 503);
-    assert.equal(rows(bare).length, 0);
+  await check("the offer's own key: without it no offer is made or paid, and no other key stands in for it", async () => {
+    for (const secret of ["", "   ", "too-short"]) {
+      const bare = Object.assign(await offerEnv({}, { secret }), { PROMO_HASH_SECRET: "p".repeat(44) }), t = trip();
+      assert.equal(await offered(bare, t), undefined);
+      assert.equal((await save(bare, t, { email: mail(alex) }, { claimOffer: true, offerTotalPence: 100 })).body.code, "offer_unavailable");
+      const panel = await call(bare, "GET", "/owner/saved-quote-offer", undefined, { "X-Owner-Key": OWNER_KEY });
+      assert.equal(panel.status, 503);
+      assert.match(panel.body.error, /SAVED_QUOTE_OFFER_HASH_SECRET/);
+      assert.equal(rows(bare).length, 0);
+      assert.equal((await save(bare, t, { email: mail(casey) })).status, 200, "an ordinary saved quote never needs it");
+    }
+    // Taken away, or changed, after an offer was sent: that offer can't be paid, and the full price still can.
+    for (const [key, status] of [["", 503], ["another-key-another-key-another-key-0", 409]] as const) {
+      const e = await offerEnv() as OfferEnv & { SAVED_QUOTE_OFFER_HASH_SECRET: string }, t = trip();
+      const got = await claim(e, t, { email: mail(alex) });
+      e.SAVED_QUOTE_OFFER_HASH_SECRET = key;
+      checkouts.length = 0;
+      assert.equal((await pay(e, idOf(got.body.offer.bookingUrl), t, person(alex))).status, status);
+      assert.equal(checkouts.length, 0);
+      assert.equal((await pay(e, idOf(got.body.heldPrice.bookingUrl), t, person(alex))).status, 200);
+      assert.equal(Math.round(checkouts[0]!.amount * 100), got.body.offer.originalPence);
+    }
+  });
+
+  await check("published before the key and the tables exist: quotes, receipts, saved quotes, payment and the booking are as they are today", async () => {
+    const bare = await offerEnv(null, { migrated: false, secret: "" }), t = trip();
+    const ready = await offerEnv(null);
+    const plain = (r: { body: Record<string, any> }) => { const { quoteReceipt, diagnostics: { stageMs: _took, routeReused: _remembered, ...diagnostics }, ...rest } = r.body; assert.equal(typeof quoteReceipt, "string"); return JSON.stringify({ ...rest, diagnostics }); };
+    const [a, b, unasked] = [await quote(bare, t), await quote(ready, t), await quote(bare, t, { includeSavedQuoteOffer: undefined })];
+    assert.equal(plain(a), plain(b));
+    assert.equal(plain(a), plain(unasked));
+    assert.equal("savedQuoteOffer" in a.body, false);
+    emails.length = checkouts.length = 0;
+    const saved = await save(bare, t, { email: mail(alex) });
+    assert.equal(saved.status, 200);
+    assert.equal("offer" in saved.body, false);
+    assert.equal(emails.filter((e) => /10% off/.test(e.subject + e.text)).length, 0);
+    assert.equal((await pay(bare, idOf(saved.body.heldPrice.bookingUrl), t, person(alex))).status, 200);
+    const id = checkouts[0]!.id;
+    paidIds.add(id);
+    const pending = await getPendingCheckout(bare.TRACKING_STORE, id);
+    const done = await finalizePaidCheckout({ env: bare as never, checkoutId: id, booking: pending!.booking, logPaidBookingCalendar: async () => ({ logged: true, events: 0, eventIds: [] }) as never });
+    assert.equal(done.ok, true, JSON.stringify(done));
+    assert.equal("promotionalOffer" in (await getPaidBookingRecord(bare.TRACKING_STORE, (done as { paymentReference: string }).paymentReference))!, false);
+    assert.equal((await save(bare, trip(), { email: mail(casey) }, { claimOffer: true, offerTotalPence: 100 })).body.code, "offer_unavailable");
+    assert.equal((await call(bare, "POST", "/owner/saved-quote-offer", { settings: ON }, { "X-Owner-Key": OWNER_KEY })).status, 503, "and it can't be switched on");
+  });
+
+  await check("changing the promo code or quote receipt key does nothing to an offer, and the offer's key does nothing to theirs", async () => {
+    const e = await offerEnv() as OfferEnv & Record<string, unknown>, t = trip();
+    const got = await claim(e, t, { email: mail(alex) });
+    e.PROMO_HASH_SECRET = "p".repeat(44);
+    e.QUOTE_RECEIPT_SECRET = "another-test-only-receipt-secret";
+    const again = await claim(e, { ...t, time: "17:00" }, { email: mail(alex) });
+    assert.equal(again.body.code, "offer_used", "still recognised");
+    checkouts.length = 0;
+    assert.equal((await pay(e, idOf(got.body.offer.bookingUrl), t, person(alex))).status, 200);
+    assert.equal(Math.round(checkouts[0]!.amount * 100), got.body.offer.totalPence);
+    // Only the offer's own file, and the list of settings, know its key; the promo code files are as they were.
+    const using = readdirSync("workers/addresses/src").filter((f) => f.endsWith(".ts") && readFileSync(`workers/addresses/src/${f}`, "utf8").includes("SAVED_QUOTE_OFFER_HASH_SECRET")).sort();
+    assert.deepEqual(using, ["index.ts", "promotional-offer.ts"]);
+    assert.equal(await promoEmailHash(alex.email), await promoEmailHash(alex.email, ""), "today's promo code hashing, with no key");
+    assert.doesNotMatch(readFileSync("workers/addresses/src/promotional-offer.ts", "utf8"), /PROMO_HASH_SECRET|QUOTE_RECEIPT_SECRET/);
   });
 
   await check("the database step: adds only its own tables, can be run twice, and its undo leaves the rest alone", () => {
