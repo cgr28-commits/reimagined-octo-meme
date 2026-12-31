@@ -53,7 +53,7 @@ Without the table, `SAVED_QUOTE_OFFER_HASH_SECRET` (the offer's own key, shared 
   have one offer for each journey.
 - **What counts as one journey:** both exact addresses and the date, never the time, vehicle or passengers. An address is an
   airport, an Eircode, a named hotel, or a house or flat number with a postcode or a position. Neighbours are told apart.
-- **An address without its house number gets no offer** on either channel. The full price stays open.
+- **An address without its house number gets no offer** on either channel, unless it is an airport, a hotel, or a public building (such as City Hall) with its full postcode. The full price stays open.
 - **One address, one offer a day:** two people in one house, or two guests of one hotel, going to the same place on the same
   day share one offer, even at different times.
 - **A flat number left out** can't be noticed when the house number is there, so it reads as another address.

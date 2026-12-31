@@ -192,7 +192,7 @@ export function OwnerPriceOffer({ ownerKey }: { ownerKey: string }) {
           <li>Belfast ⇄ Dublin journeys, which have their own switches and discount (Promo Codes → Belfast ⇄ Dublin offer)</li>
           <li>Returns, 7 Seater, Business Class, events and prices you set yourself</li>
           <li>Smart Journey prices and anything already discounted</li>
-          <li>Addresses without a house number, unless it’s an airport or hotel</li>
+          <li>Addresses without a house number, unless it’s an airport, a hotel or a public building such as City Hall</li>
           <li>Fares the 10% would take below your minimum fare, except your own Belfast city centre prices</li>
           <li>Journeys you need to approve first, or times you’re not free</li>
         </ul>

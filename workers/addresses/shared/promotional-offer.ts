@@ -129,6 +129,12 @@ const UK_POSTCODE = /\b[A-Z]{1,2}\d[A-Z\d]?\s?\d[A-Z]{2}\b/gi;
 const EIRCODE = /\b[AC-FHKNPRTV-Y]\d[0-9W]\s?[0-9AC-FHKNPRTV-Y]{4}\b/gi;
 /** Somewhere to stay or visit that is one address by name. A house on "Example Hospital Road" is not. */
 const NAMED_PLACE = /\b(?:hotel|hostel|guest\s?house|b&b|bed (?:and|&) breakfast|hospital)\b(?!\s+(?:road|rd|street|st|lane|ln|avenue|ave|park|pk|close|cl|drive|dr|hill|way|terrace|gardens|court|mews)\b)/i;
+/**
+ * A public building known by name (owner, 31 Dec 2026: yes to the offer for "places like City Hall"). Only when the address
+ * starts with the building itself, so "Castle Street", "Station Road" and "Belfast city centre" are not, and only with
+ * its full postcode. A street or a town without a house number still gets no offer.
+ */
+const PUBLIC_PLACE = /^[^,\d]*\b(?:city hall|town hall|guildhall|courthouse|castle|cathedral|university|station|museum|theatre|opera house|arena|stadium|(?:shopping|conference|convention|exhibition|leisure|visitor) centre|(?:cruise|ferry) terminal|zoo)(?:\s+(?:belfast|dublin|lisburn|newry|derry|londonderry|armagh|bangor))?\s*(?:,|$)/i;
 /** The flat and house numbers in an address, however they are ordered. "" when it has none. */
 function doorOf(label: string): string {
   let rest = label.replace(UK_POSTCODE, " ").replace(EIRCODE, " ").replace(/\bdublin\s+\d{1,2}w?\b/gi, " ");
@@ -140,7 +146,7 @@ function doorOf(label: string): string {
 
 /**
  * Which address an end is, for "one offer for a journey", on either channel. An airport is its code. Otherwise it
- * takes a postcode or a position together with the door (or the name of a hotel): a postcode or 100 metres alone is a whole
+ * takes a postcode or a position together with the door (or the name of a hotel, or of a public building with its postcode): a postcode or 100 metres alone is a whole
  * street of different customers. An Eircode is one address by itself. Null: not precise enough to tell, so no
  * offer is made and the full price stays open. `written` and `placed` are two ways to know the same address again.
  */
@@ -150,7 +156,8 @@ export function promotionalOfferEnd(end: End): { written: string; placed: string
   const plain = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, "");
   const position = typeof end.lat === "number" && typeof end.lng === "number" ? `${end.lat.toFixed(3)},${end.lng.toFixed(3)}` : null;
   const postcode = end.label.match(UK_POSTCODE)?.[0], eircode = postcode ? undefined : end.label.match(EIRCODE)?.[0];
-  const door = NAMED_PLACE.test(end.label) ? "named" : doorOf(end.label);
+  const number = NAMED_PLACE.test(end.label) ? "named" : doorOf(end.label);
+  const door = number || (postcode && PUBLIC_PLACE.test(end.label.replace(UK_POSTCODE, " ").trim()) ? "named" : "");
   const placed = position && door ? `${position}#${door}` : null;
   if (eircode) return { written: plain(eircode), placed };
   if (!door || !(postcode || position)) return null;
