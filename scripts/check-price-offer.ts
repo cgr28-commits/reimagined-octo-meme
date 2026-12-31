@@ -573,6 +573,31 @@ async function main() {
     }
   });
 
+  await check("the owner's £57 city centre ↔ Belfast International price (#1432): the same offer on both channels, to the penny, and at payment", async () => {
+    const bfsEnv = async (minimum: number) => {
+      const env = await offerEnv();
+      const pricing = JSON.parse(JSON.stringify(await getOwnerPricingSettings(env.TRACKING_STORE)));
+      await saveOwnerPricingSettings(env.TRACKING_STORE, { ...pricing, bfsMinimumSaloonFareGbp: minimum, bfsCityCentreFare: { enabled: true, saloonFareGbp: 57, nightExtraGbp: 0 } });
+      return env;
+    };
+    const app = await bfsEnv(45), web = await bfsEnv(45);
+    const { original, offered } = await sentOffer(app, taylor.whatsappId, toBfs(CENTRE));
+    assert.equal(original.quotedAmount, 57);
+    assert.equal((await onWebsite(web, CENTRE, casey.email)).status, 200);
+    const money = (env: OfferEnv) => [rows(env)[0]!.original_pence, rows(env)[0]!.saving_pence, rows(env)[0]!.total_pence];
+    assert.deepEqual(money(app), money(web));
+    assert.equal(rows(app)[0]!.total_pence, pence(offered.quotedAmount));
+    assert.equal((await pay(app, offered)).status, 200);
+    assert.equal([...checkouts.values()].at(-1)!.amount, offered.quotedAmount);
+    console.log(`    £57 with a £45 minimum: £${offered.quotedAmount.toFixed(2)} on both channels`);
+
+    const held = await bfsEnv(50); // 10% off would go below £50
+    const { reply } = await quoteAndObject(held, taylor.whatsappId, toBfs(CENTRE));
+    assert.doesNotMatch(reply[0]!.body, /% off|flexibility/);
+    assert.deepEqual(await pass(held, 4 * MINUTE), []);
+    await assert.rejects(onWebsite(held, CENTRE, casey.email), /the website shows its offer/);
+  });
+
   await check("no table, no key or no answer from it: no offer, no promise, and never the 5% one", async () => {
     for (const broken of ["table", "key", "short key", "database"] as const) {
       const env = await offerEnv();
