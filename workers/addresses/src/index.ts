@@ -8551,6 +8551,9 @@ export default {
       );
     }
 
+    // Euro reference rate for the Irish meter illustration (#1427). Nothing is requested while the owner's switch is off. Never throws.
+    if (env.TRACKING_STORE) ctx.waitUntil(import("./ecb-rate").then((m) => m.refreshEurGbpRate(env.TRACKING_STORE!, new Date(event.scheduledTime))).catch(() => undefined));
+
     // Google rating + review count for the website badge (refreshes about once a day).
     ctx.waitUntil(
       refreshGoogleReviewSummary(env).catch((error) => console.error("Google review refresh failed", error)),

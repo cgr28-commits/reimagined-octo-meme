@@ -17,3 +17,6 @@
 [data-fare-comparison] [data-fc="points"] { margin: .8rem 0 0; padding: .75rem 0 0; border-top: 1px solid #e3e8ef; list-style: none; display: grid; gap: .4rem; }
 [data-fare-comparison] [data-fc="points"] li { position: relative; padding-left: 1.5rem; font-size: .875rem !important; }
 [data-fare-comparison] [data-fc="points"] li::before { content: ""; position: absolute; left: .2rem; top: .2em; width: .4rem; height: .7rem; border: solid #16803c; border-width: 0 2.5px 2.5px 0; transform: rotate(45deg); }
+/* The Irish figure under the Northern Ireland one (#1427; owner, 30 Dec 2026): smaller, in euro, in a line across the box. */
+[data-fare-comparison] [data-fc="tile"][data-fc-second] { flex: 1 1 100%; flex-flow: row wrap; align-items: baseline; justify-content: flex-start; gap: .1rem .6rem; padding: .55rem .75rem; }
+[data-fare-comparison] [data-fc-second] [data-fc="amount"] { margin-top: 0 !important; font-size: min(1rem, 6vw) !important; font-weight: 700 !important; }

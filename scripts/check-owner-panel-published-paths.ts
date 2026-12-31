@@ -94,7 +94,7 @@ const load = (script: string) => new Function(`${script}\n;return __ownerPanels;
 function standIn(): Asked[] {
   const asked: Asked[] = [];
   const saved: Record<string, unknown> = {
-    "fare-explanation": { whatsapp: "off", email: "off", phone: "off", website: "off", whenAbove: "omit", dublin: "omit", updatedAt: null },
+    "fare-explanation": { whatsapp: "off", email: "off", phone: "off", website: "off", whenAbove: "omit", dublin: "omit", irish: "off", updatedAt: null },
     "price-offer": { whatsapp: "off", quickReminder: "off", updatedAt: null },
     "belfast-dublin-offer": { website: "off", whatsapp: "off", percent: 10, updatedAt: null },
     "picture-cards": { mode: "off", kinds: {}, updatedAt: null },
@@ -116,7 +116,7 @@ function standIn(): Asked[] {
 
 /** Every request function of the Message Centre, once. Returns what the two reviewed panels got back. */
 async function askEverything(panels: Loaded) {
-  const fareOff = { whatsapp: "off", email: "off", phone: "off", website: "off", whenAbove: "omit", dublin: "omit" };
+  const fareOff = { whatsapp: "off", email: "off", phone: "off", website: "off", whenAbove: "omit", dublin: "omit", irish: "off" };
   const cardsOff = { mode: "off", kinds: {} };
   const quiet = (work: Promise<unknown>) => work.catch(() => undefined); // only the address matters for these
   const got = {

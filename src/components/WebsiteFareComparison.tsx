@@ -8,6 +8,8 @@
  * Styled by its own attributes (src/app/website-fare-comparison.css): the quote pages recolour ordinary
  * text for navy and white surfaces, and this box is white with navy text on all of them.
  */
+import { Fragment } from "react";
+import { fareFigureName } from "../../shared/fare-comparison-card";
 import type { WebsiteFareComparison } from "../../shared/website-fare-comparison";
 
 /** "0–30 min waiting" and "cross-border" stay on one line. */
@@ -16,6 +18,7 @@ function kept(text: string) {
 }
 
 export function WebsiteFareComparisonPanel({ comparison, fixedFareLabel }: { comparison: WebsiteFareComparison; fixedFareLabel: string }) {
+  const figures = comparison.also ? [comparison, comparison.also] : [comparison];
   return (
     <section data-fare-comparison aria-label="Fixed fare vs metered fare">
       <p data-fc="title">Fixed fare vs metered fare</p>
@@ -24,14 +27,20 @@ export function WebsiteFareComparisonPanel({ comparison, fixedFareLabel }: { com
           <p data-fc="label">Your fixed fare</p>
           <p data-fc="amount">{fixedFareLabel}</p>
         </div>
-        <div data-fc="tile">
-          <p data-fc="label">{comparison.label}</p>
-          <p data-fc="amount">{comparison.range}</p>
-        </div>
+        {figures.map((figure, i) => (
+          <div key={figure.label} data-fc="tile" {...(i ? { "data-fc-second": true } : {})}>
+            <p data-fc="label">{figure.label}</p>
+            <p data-fc="amount">{figure.range}</p>
+          </div>
+        ))}
       </div>
-      <p data-fc="basis">{kept(comparison.basis)}</p>
-      {comparison.notes.map((note) => (
-        <p key={note} data-fc="note">{kept(note)}</p>
+      {figures.map((figure) => (
+        <Fragment key={figure.label}>
+          <p data-fc="basis">{kept(figures.length > 1 ? `${fareFigureName(figure.label)}: ${figure.basis}` : figure.basis)}</p>
+          {figure.notes.map((note) => (
+            <p key={note} data-fc="note">{kept(note)}</p>
+          ))}
+        </Fragment>
       ))}
       <ul data-fc="points">
         {comparison.points.map((point) => (
