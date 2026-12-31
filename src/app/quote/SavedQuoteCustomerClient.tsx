@@ -6,8 +6,11 @@ import { fetchSavedQuoteByToken, type SavedQuotePublicSummary } from "@/lib/save
 import type { SelectedPlace } from "@/lib/selected-place";
 import { formatOfferPence } from "../../../shared/promotional-offer";
 import { SAVED_QUOTE_ADD_SCHEDULE_COPY, savedQuoteHasSchedule } from "../../../shared/saved-quote";
-/** Safari now and then drops the move to the booking page. Still here after this long: show the quote, with its Book now button, and try the move once more. */
-const STILL_HERE_MS = 5000;
+/**
+ * Safari now and then drops the move to the booking page. Still here after this long: try once more. Still here after as
+ * long again: show the quote, with its booking button. Never both at once: a move cancels what the shown quote is loading.
+ */
+const STILL_HERE_MS = 3000;
 export default function SavedQuoteCustomerClient() {
   const [quote,setQuote] = useState<SavedQuotePublicSummary | null>(null);
   const [error,setError] = useState("");
@@ -34,9 +37,8 @@ export default function SavedQuoteCustomerClient() {
               const move = () => location.replace(`${location.origin}${target.pathname}${target.search}#change=${encodeURIComponent(token)}`);
               move();
               stillHere = setTimeout(() => {
-                if (cancelled) return;
-                setQuote(result.quote);
                 move();
+                stillHere = setTimeout(() => setQuote(result.quote), STILL_HERE_MS);
               }, STILL_HERE_MS);
               return;
             }

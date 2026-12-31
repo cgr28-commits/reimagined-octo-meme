@@ -433,7 +433,7 @@ try {
     });
     await check(`${width}px: the browser drops the move from the message's link to the booking page: the quote and its button are shown`, async () => {
       const env = await offerEnv();
-      const { page, context, settled, done } = await start(browser, env, { width });
+      const { page, context, settled, cutOff, done } = await start(browser, env, { width });
       await page.locator('[data-sqo-open]:visible').click();
       await page.locator('[data-saved-quote-offer-dialog] input').fill(casey.email);
       await page.locator('[data-offer-send]').click();
@@ -448,11 +448,12 @@ try {
       await page.goto(`${base}/quote/#t=${saved}`);
       const summary = page.locator('[data-saved-quote-summary]:visible');
       await summary.waitFor({ timeout: 20000 });
-      await page.waitForTimeout(1000);
-      assert.equal(dropped, 2, 'one more try, and no more');
+      assert.equal(dropped, 2, 'one more try before the quote is shown');
       assert.match(await summary.innerText(), /Your 10% offer[\s\S]*Offer valid until[\s\S]*Book now at £/);
       await shot(page, `dropped-${width}`, '[data-saved-quote-summary]');
       assert.deepEqual(await page.evaluate(faultsIn, '[data-saved-quote-summary]'), []);
+      await settled();
+      assert.deepEqual(cutOff, [], 'nothing the shown quote needs was cut off');
       await page.waitForTimeout(7000);
       assert.equal(dropped, 2, 'it never keeps trying');
       await context.unroute('**/book-quote/**', drop);
