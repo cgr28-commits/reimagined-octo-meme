@@ -431,6 +431,126 @@ try {
       assert.equal(await priceOf(page), full);
       await done();
     });
+    await check(`${width}px: the browser drops the move from the message's link to the booking page: the quote and its button are shown`, async () => {
+      const env = await offerEnv();
+      const { page, context, posts, settled, cutOff, done } = await start(browser, env, { width });
+      await page.locator('[data-sqo-open]:visible').click();
+      await page.locator('[data-saved-quote-offer-dialog] input').fill(casey.email);
+      await page.locator('[data-offer-send]').click();
+      await page.locator('[data-saved-quote-offer="claimed"]:visible').waitFor();
+      const saved = [...env.TRACKING_STORE.data.keys()].find((k) => k.startsWith('saved-quote:token:')).split(':').pop();
+      await settled();
+      // An answer of "no content" leaves the browser where it is, as a dropped move does.
+      let dropped = 0;
+      const drop = (route) => { if (!route.request().isNavigationRequest()) return route.fallback(); dropped += 1; return route.fulfill({ status: 204 }); };
+      await context.route('**/book-quote/**', drop);
+      await page.goto('about:blank');
+      await page.goto(`${base}/quote/#t=${saved}`);
+      const summary = page.locator('[data-saved-quote-summary]:visible');
+      await summary.waitFor({ timeout: 20000 });
+      assert.equal(dropped, 2, 'one more try before the quote is shown');
+      assert.match(await summary.innerText(), /Your 10% offer[\s\S]*Offer valid until[\s\S]*Book now at £/);
+      await shot(page, `dropped-${width}`, '[data-saved-quote-summary]');
+      assert.deepEqual(await page.evaluate(faultsIn, '[data-saved-quote-summary]'), []);
+      await settled();
+      assert.deepEqual(cutOff, [], 'nothing the shown quote needs was cut off');
+      await page.waitForTimeout(7000);
+      assert.equal(dropped, 2, 'it never keeps trying');
+      await context.unroute('**/book-quote/**', drop);
+      await settled();
+      // The button itself, tapped. It points at the live site, which is stood in for here.
+      const tapped = [];
+      const live = (route) => { tapped.push(route.request().url()); return route.fulfill({ status: 200, contentType: 'text/html', body: '<title>Booking page</title>' }); };
+      await context.route('https://www.myairporttaxini.co.uk/**', live);
+      await summary.getByRole('link', { name: /^Book now at £/ }).click();
+      for (let i = 0; i < 50 && !tapped.length; i += 1) await page.waitForTimeout(100);
+      const to = new URL(tapped[0]);
+      assert.equal(to.pathname, '/book-quote/');
+      await context.unroute('https://www.myairporttaxini.co.uk/**', live);
+      await page.goto(`${base}${to.pathname}${to.search}`);
+      await page.locator('[data-offer-summary]').waitFor();
+      await settled();
+      // Dropped once only: the second try takes them to the booking page by itself.
+      let first = 0;
+      const once = (route) => { if (!route.request().isNavigationRequest() || first) return route.fallback(); first += 1; return route.fulfill({ status: 204 }); };
+      await context.route('**/book-quote/**', once);
+      await page.goto('about:blank');
+      await page.goto(`${base}/quote/#t=${saved}`);
+      // Not waitForURL: that gives up at the dropped move.
+      for (let i = 0; i < 100 && !/\/book-quote\/\?id=/.test(page.url()); i += 1) await page.waitForTimeout(200);
+      assert.match(page.url(), /\/book-quote\/\?id=/, 'the second try takes them there');
+      assert.equal(first, 1);
+      await settled();
+      // A slow first answer, longer than the wait for the second try: still one booking page, and nothing is asked to pay.
+      let slow = 0;
+      const late = async (route) => { if (!route.request().isNavigationRequest()) return route.fallback(); slow += 1; if (slow === 1) await new Promise((r) => setTimeout(r, 4000)); return route.fallback().catch(() => {}); };
+      await context.route('**/book-quote/**', late);
+      await page.goto('about:blank');
+      await page.goto(`${base}/quote/#t=${saved}`);
+      for (let i = 0; i < 100 && !/\/book-quote\/\?id=/.test(page.url()); i += 1) await page.waitForTimeout(200);
+      await page.locator('[data-offer-summary]').waitFor();
+      await page.waitForTimeout(4000);
+      assert.equal(slow, 2, 'the late first answer starts nothing more');
+      assert.match(page.url(), /\/book-quote\/\?id=/);
+      await context.unroute('**/book-quote/**', late);
+      await settled();
+      assert.deepEqual(posts.filter((post) => /payment|checkout/.test(post.path)), [], 'nothing was paid or started');
+      await done();
+    });
+    await check(`${width}px: a saved quote without the offer, one being changed, an ended one and the wait: all can be read`, async () => {
+      const env = await offerEnv();
+      const { page, context, settled, done } = await start(browser, env, { width });
+      await page.locator('[data-sqo-open]:visible').click();
+      await page.locator('[data-saved-quote-offer-dialog] input').fill(casey.email);
+      await page.locator('[data-offer-send]').click();
+      await page.locator('[data-saved-quote-offer="claimed"]:visible').waitFor();
+      const saved = [...env.TRACKING_STORE.data.keys()].find((k) => k.startsWith('saved-quote:token:')).split(':').pop();
+      await settled();
+      const found = await (await worker.fetch(new Request(`https://internal.invalid/saved-quotes/by-token?t=${saved}`, { headers: { Origin: 'https://www.myairporttaxini.co.uk', 'CF-Connecting-IP': '192.0.2.9' } }), env, { waitUntil: () => {}, passThroughOnException: () => {} })).json();
+      const { offer, heldPrice, ...plain } = found.quote;
+      assert.ok(offer && heldPrice, 'the server holds both');
+      let moves = 0, answer = {}, hold;
+      await context.route('**/book-quote/**', (route) => { if (!route.request().isNavigationRequest()) return route.fallback(); moves += 1; return route.fulfill({ status: 204 }); });
+      await context.route('**/saved-quotes/by-token**', async (route) => {
+        if (route.request().method() === 'OPTIONS') return route.fallback();
+        await hold;
+        return route.fulfill({ status: answer.ok ? 200 : 410, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: JSON.stringify(answer) });
+      });
+      const open = async (reply, hash = '') => { moves = 0; answer = reply; await page.goto('about:blank'); await page.goto(`${base}/quote/#t=${saved}${hash}`); };
+      const summary = page.locator('[data-saved-quote-summary]:visible');
+      const readable = async (name, selector = '[data-saved-quote-summary]') => { assert.deepEqual(await page.evaluate(faultsIn, selector), [], name); await shot(page, `${name}-${width}`, selector); await settled(); };
+
+      await open({ ok: true, quote: { ...plain, heldPrice } });
+      await summary.waitFor({ timeout: 20000 });
+      assert.equal(moves, 2);
+      assert.match(await summary.innerText(), /Your saved quote · £[\s\S]*Price held until[\s\S]*Book at £/);
+      assert.doesNotMatch(await summary.innerText(), /offer|10%/i);
+      await readable('held');
+
+      await open({ ok: true, quote: plain });
+      await summary.waitFor();
+      assert.equal(moves, 0, 'no price is held, so it goes nowhere');
+      assert.match(await summary.innerText(), /original fare £[\s\S]*recalculated using current prices/);
+      assert.equal(await summary.locator('a').count(), 0, 'and an old price has no booking button');
+      await readable('ordinary');
+
+      await open({ ok: true, quote: { ...plain, heldPrice, offer } }, '&edit=1');
+      await summary.waitFor();
+      assert.equal(moves, 0, 'changing the journey stays here');
+      await readable('changing');
+
+      let release;
+      hold = new Promise((resolve) => { release = resolve; });
+      await open({ ok: false, error: 'expired' });
+      await page.locator('main [role="status"]').waitFor();
+      assert.deepEqual(await page.evaluate(faultsIn, 'main'), [], 'the wait');
+      release();
+      await page.locator('main [role="alert"]').waitFor();
+      assert.match(await page.locator('main').innerText(), /expired[\s\S]*Get a new quote/);
+      assert.equal(moves, 0);
+      await readable('ended', 'main');
+      await done();
+    });
     await check(`${width}px: the message's own link, then the end of the offer`, async () => {
       const env = await offerEnv();
       const { page, lookups, settled, cutOff, done } = await start(browser, env, { width });
