@@ -42,7 +42,8 @@ const ALL_SCENARIOS = [
   { id: 'smart-journey', route: ROUTE.dub, amount: 255, smartJourney: true, journey: { ...BELFAST, ...DUB, ...oneWay, tripDate: '2027-03-03', tripTime: '06:00', passengers: 2, suitcases: 2, vehicle: SALOON_VEHICLE } },
 ];
 const SCENARIOS = process.env.SCENARIOS ? ALL_SCENARIOS.filter((s) => process.env.SCENARIOS.split(',').includes(s.id)) : ALL_SCENARIOS;
-const WIDTHS = process.env.WIDTHS ? process.env.WIDTHS.split(',').map(Number) : [320, 375, 390, 430, 820, 1440];
+// 360 is the commonest Android width; it sits between the narrow-phone layout (under 340) and the iPhone widths (#1395).
+const WIDTHS = process.env.WIDTHS ? process.env.WIDTHS.split(',').map(Number) : [320, 360, 375, 390, 430, 820, 1440];
 const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1';
 const pricing = defaultOwnerPricingSettings();
 pricing.minibus = { ...pricing.minibus, publicEnabled: true };
