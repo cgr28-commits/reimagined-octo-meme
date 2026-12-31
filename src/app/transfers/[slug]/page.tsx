@@ -19,7 +19,6 @@ import { LandingPageQuoteCta } from "@/components/LandingPageQuoteCta";
 import { LANDING_WHY_BOOK } from "@/lib/landing-why-book";
 import { firstSentence, LANDING_PAGE_MAIN_WITH_QUOTE_HERO_CLASS } from "@/lib/landing-page-layout";
 import { SITE } from "@/lib/data";
-import { AIRPORTS_FRAMED_PHOTO_PRELOAD } from "@/lib/homepage-hero-preload";
 import { DUBLIN_JOURNEY_LINKS } from "@/lib/dublin-journey-links";
 import {
   getTownHubByTownSlug,
@@ -212,17 +211,6 @@ export default async function TransferRoutePage({ params }: Props) {
           dangerouslySetInnerHTML={{ __html: JSON.stringify(faqLd) }}
         />
       ) : null}
-      {/* Phones: the home page's hero picture starts with the page, as it does there. */}
-      {identity?.homepageHero ? (
-        <link
-          rel="preload"
-          as="image"
-          href={withBasePath(AIRPORTS_FRAMED_PHOTO_PRELOAD.href)}
-          type={AIRPORTS_FRAMED_PHOTO_PRELOAD.type}
-          media={AIRPORTS_FRAMED_PHOTO_PRELOAD.media}
-          fetchPriority="high"
-        />
-      ) : null}
       <Header />
       <main className={LANDING_PAGE_MAIN_WITH_QUOTE_HERO_CLASS} data-white-quote="">
         {/* Quote tool first: the same quote hero as the homepage, with this route's heading. */}
@@ -255,6 +243,8 @@ export default async function TransferRoutePage({ params }: Props) {
             : {})}
           journeyLinks={DUBLIN_JOURNEY_LINKS[page.slug]}
           airportQuickPicks
+          // Belfast's own airport pages only: the prices are measured from Belfast city centre, not from other towns.
+          startingPrices={page.town.slug === "belfast" ? { place: page.airport.code, homeFirst: page.direction !== "to-airport" } : undefined}
           journey={{
             airportCode: page.airport.code,
             direction: page.direction,

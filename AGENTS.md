@@ -117,8 +117,18 @@ live by the Worker (`/pricing/starting-fares`) from the owner's pricing settings
 no reliable price the photograph stays alone. No title, meta description, H1, URL, link or structured data changes, and
 `scripts/check-no-public-from-prices.ts` is unchanged: a fixed public price anywhere is still not allowed.
 
+**Airport page starting prices (owner, 31 Dec 2026, PR #1424):** the same limited exception, extended to exactly eleven more
+pages and no others: `/airports/` belfast-international, belfast-city, dublin and city-of-derry; and `/transfers/`
+belfast-to-belfast-international, belfast-to-belfast-city, belfast-to-dublin-airport, belfast-to-city-of-derry,
+dublin-airport-to-belfast, dublin-to-belfast and belfast-to-dublin-city. They show the home page's three-airport photograph in
+place of their own, the live prices for the page's own journey and, there and on the home page, the approved benefits
+(`src/lib/journey-benefits.ts`). No title, meta description, H1, URL, canonical, link or structured data changes. Everything
+else in the freeze stands. The owner accepted that this interrupts the Belfast ⇄ Dublin measurement that began on 27 Dec 2026:
+compare those four pages only from the day this went live.
+
 **Vehicle names, 8-Seater Minibus and request starting prices (owner, 30 Dec 2026, #1395):** a limited exception. Asked
-about the two 7-seater pages under the freeze, the owner answered "change regardless of SEO".
+about the two 7-seater pages under the freeze, the owner answered "change regardless of SEO". He confirmed the exact
+wording list recorded on pull request #1429 on 30 Dec 2026. It is a narrow exception: nothing else in the freeze changes.
 - Names: Saloon (Sedan), Estate (Station Wagon), Business Class (Executive Sedan) and 8-Seater Minibus
   (Minivan). `shared/vehicle-display.ts` is the one source; stored vehicle identifiers never change.
 - 7-seater wording becomes 8-seater wherever it appears, including the titles, meta descriptions, H1s, links and FAQs of
