@@ -19,6 +19,8 @@ import { whenLive } from './lib/house-prompt.mjs';
 import { skipCookieConsent } from './playwright-cookie-consent.mjs';
 import { setQuoteCount } from './playwright-quote-count.mjs';
 import { standardFareTestDate } from './lib/standard-fare-date';
+import { saveBelfastDublinOfferSettings } from '../workers/addresses/src/belfast-dublin-offer';
+import { getOwnerPricingSettings, saveOwnerPricingSettings } from '../workers/addresses/src/owner-pricing-store';
 
 const worker = workerModule.fetch ? workerModule : workerModule.default;
 installOfferStandIns();
@@ -61,7 +63,7 @@ function faultsIn(selector) {
   return faults;
 }
 
-async function start(browser, env, { width, scale = 1, url = '/', date = nextDate(), from = HOME, to = 'BFS' }) {
+async function start(browser, env, { width, scale = 1, url = '/', date = nextDate(), from = HOME, to = 'BFS', place: where = { lat: 54.66, lng: -5.67, countryCode: 'GB', postalCode: 'BT20 3AA' } }) {
   const context = await browser.newContext({ viewport: { width, height: width < 768 ? 844 : width < 1200 ? 1180 : 900 }, deviceScaleFactor: width < 768 ? 2 : 1, isMobile: width < 768, hasTouch: width < 1200, reducedMotion: 'reduce', locale: 'en-GB', timezoneId: 'Europe/London', serviceWorkers: 'block' });
   await skipCookieConsent(context);
   const errors = [], posts = [], lookups = [];
@@ -73,7 +75,7 @@ async function start(browser, env, { width, scale = 1, url = '/', date = nextDat
     if (request.method() === 'OPTIONS') return json({});
     if (target.pathname.includes('/route/v1/driving')) return json({ code: 'Ok', routes: [{ distance: 52000, duration: 3000, geometry: { coordinates: [[-5.67, 54.66], [-6.216, 54.657]], type: 'LineString' } }] });
     if (target.pathname.endsWith('/addresses')) {
-      const place = { placeId: 'test-home', address: from, formattedAddress: from, lat: 54.66, lng: -5.67, countryCode: 'GB', postalCode: 'BT20 3AA' };
+      const place = { placeId: 'test-home', address: from, formattedAddress: from, ...where };
       return json(target.searchParams.has('id') ? place : { suggestions: [{ id: 'test-home', label: from, mainText: from, secondaryText: '' }] });
     }
     if (target.hostname === 'checkout.sumup.com') return route.fulfill({ status: 200, contentType: 'text/html', body: '<title>Card page</title><p>Stand-in card page</p>' });
@@ -105,7 +107,7 @@ async function start(browser, env, { width, scale = 1, url = '/', date = nextDat
   await whenLive(page);
   await page.waitForTimeout(400);
   if (!(await page.locator('#pickup').inputValue())) {
-    await page.locator('#pickup').fill('4 Sample Avenue');
+    await page.locator('#pickup').fill(from === HOME ? '4 Sample Avenue' : from.split(',')[0]);
     const option = page.locator('[role="option"]:visible, #quote li button:visible').first();
     await option.waitFor();
     await option.click();
@@ -199,6 +201,68 @@ try {
       assert.equal(checkouts.length, 1);
       assert.equal(`£${checkouts[0].amount.toFixed(checkouts[0].amount % 1 ? 2 : 0)}`, offerPrice, 'exactly the price shown');
       await done();
+    });
+  }
+  // Between Dublin Airport and Belfast International, both ways (#1438): shown at one price, then refused when it was asked for.
+  for (const width of [390, 1440].filter((w) => !only || only.includes(w))) {
+    const twoAirports = async () => {
+      const env = await offerEnv();
+      await saveBelfastDublinOfferSettings(env.TRACKING_STORE, { website: 'on', whatsapp: 'off', percent: 10 }, new Date());
+      const pricing = await getOwnerPricingSettings(env.TRACKING_STORE);
+      await saveOwnerPricingSettings(env.TRACKING_STORE, { ...pricing, terminalAccess: { ...pricing.terminalAccess, bfsGbp: 5, bhdGbp: 4, alwaysIncluded: true } });
+      clock.shift += 60000;
+      return env;
+    };
+    const dublin = { from: 'Dublin Airport, Co. Dublin, Ireland', to: 'BFS', place: { lat: 53.4264, lng: -6.2499, countryCode: 'IE', postalCode: '' } };
+    const belfast = { from: 'Belfast International Airport, Airport Rd, Aldergrove BT29 4AB, UK', to: 'DUB', place: { lat: 54.6575, lng: -6.2158, countryCode: 'GB', postalCode: 'BT29 4AB' } };
+    for (const [name, route] of [['Dublin Airport to Belfast International', dublin], ['Belfast International to Dublin Airport', belfast]]) await check(`${width}px: ${name}, claimed and paid at the price shown`, async () => {
+      const tag = `${route.to.toLowerCase()}-${width}`;
+      const { page, done } = await start(browser, await twoAirports(), { width, ...route });
+      const full = await priceOf(page);
+      const [offerPrice, was] = amounts(await page.locator(`${box}:visible [data-sqo="prices"]`).textContent());
+      assert.equal(was, full);
+      await shot(page, `airports-1-offer-${tag}`);
+      await page.locator('[data-sqo-open]:visible').click();
+      await page.locator('[data-saved-quote-offer-dialog] input').fill(alex.email);
+      await page.locator('[data-offer-send]').click();
+      const refused = page.locator('[data-saved-quote-offer-dialog] [role="alert"]');
+      await page.locator('[data-saved-quote-offer="claimed"]:visible').or(refused).first().waitFor();
+      assert.equal(await refused.count() ? await refused.textContent() : '', '', 'not refused');
+      assert.equal(await priceOf(page), offerPrice);
+      await shot(page, `airports-2-claimed-${tag}`);
+      await continueButton(page).click();
+      await page.waitForURL(/\/book-quote\/\?id=/);
+      await page.locator('[data-offer-summary]').waitFor();
+      assert.deepEqual(await page.evaluate(faultsIn, '[data-offer-summary]'), [], 'the booking page');
+      await shot(page, `airports-3-booking-${tag}`, '[data-offer-summary]');
+      await page.locator('input[autocomplete="name"]').first().fill(alex.name);
+      await page.locator('input[autocomplete="tel"]').fill(alex.mobile);
+      const flight = page.locator('input[placeholder*="EI"]:visible, input[name*="flight" i]:visible, input[id*="flight" i]:visible').first();
+      if (await flight.count()) await flight.fill('EI123');
+      for (const tick of await page.locator('input[type="checkbox"]:visible').all()) await tick.check({ force: true });
+      await page.getByRole('button', { name: /Confirm Booking & Pay/ }).click();
+      await page.waitForURL(/checkout\.sumup\.com/);
+      assert.equal(`£${checkouts[0].amount.toFixed(checkouts[0].amount % 1 ? 2 : 0)}`, offerPrice, 'exactly the price shown');
+      await done();
+    });
+    await check(`${width}px: Dublin Airport to Belfast International, switched off: refused in plain words if the page is old, then not shown`, async () => {
+      const env = await twoAirports();
+      const { page, done } = await start(browser, env, { width, ...dublin });
+      const full = await priceOf(page);
+      await saveBelfastDublinOfferSettings(env.TRACKING_STORE, { website: 'off', whatsapp: 'off', percent: 10 }, new Date());
+      await page.locator('[data-sqo-open]:visible').click();
+      await page.locator('[data-saved-quote-offer-dialog] input').fill(alex.email);
+      await page.locator('[data-offer-send]').click();
+      const says = page.locator('[data-saved-quote-offer-dialog] [role="alert"]');
+      await says.waitFor();
+      assert.match(await says.textContent(), /offer isn't available for this journey\. Your fixed price is unchanged/);
+      assert.equal(emails.length + checkouts.length, 0);
+      await page.getByRole('button', { name: 'Close' }).click();
+      assert.equal(await priceOf(page), full);
+      await done();
+      const fresh = await start(browser, env, { width, ...dublin });
+      assert.equal(await fresh.page.locator(`${box}:visible`).count(), 0, 'not shown');
+      await fresh.done();
     });
   }
   for (const width of [390, 820, 1440].filter((w) => !only || only.includes(w))) {

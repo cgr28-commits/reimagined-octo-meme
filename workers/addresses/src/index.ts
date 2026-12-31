@@ -3077,6 +3077,7 @@ async function preparePaymentRequest(
         // Saved before the 5% return discount was retired? Re-price with the rate it was quoted at.
         pricing: savedQuotePricingFor(await loadOwnerPricingOrDefault(env), sq),
         env,
+        airportToAirport: true,
       });
       if (!priced.ok) {
         return json({ error: priced.message }, 422, origin);
@@ -6605,6 +6606,7 @@ export default {
         googlePlacesApiKey: env.GOOGLE_PLACES_API_KEY,
         pricing: savedQuotePricingFor(await loadOwnerPricingOrDefault(env), latest),
         env,
+        airportToAirport: true,
       });
       if (!priced.ok) {
         return json({ error: priced.message, reason: priced.reason }, 422, origin);
