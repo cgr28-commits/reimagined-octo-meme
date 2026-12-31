@@ -46,10 +46,11 @@ on:
       - 'src/components/KeepTogether.tsx'
       - 'src/lib/keep-together.ts'
       - 'scripts/check-homepage-white-canvas-browser.mjs'
+      - 'src/components/HeroBenefits.tsx'
       - 'src/components/HeroStartingPrices.tsx'
       - 'src/components/HeroStartingPrices.module.css'
       - 'src/lib/starting-fares-api.ts'
-      - 'scripts/check-hero-starting-prices-browser.mjs'
+      - 'scripts/check-hero-benefits-browser.mjs'
       - 'src/app/white-quote-pages.css'
       - 'src/components/HubHeadingText.tsx'
       - 'src/components/TwoWayHeadingText.tsx'
@@ -217,7 +218,7 @@ jobs:
             node --import tsx scripts/check-address-early-typing-browser.mjs || status=1
             node --import tsx scripts/check-journey-benefits-browser.mjs || status=1
             node --import tsx scripts/check-homepage-white-canvas-browser.mjs || status=1
-            node --import tsx scripts/check-hero-starting-prices-browser.mjs || status=1
+            node --import tsx scripts/check-hero-benefits-browser.mjs || status=1
             node --import tsx scripts/check-email-logo-browser.mjs || status=1
             node --import tsx scripts/check-payment-confirmation-browser.mjs || status=1
           done

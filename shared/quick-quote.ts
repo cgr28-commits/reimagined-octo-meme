@@ -158,6 +158,8 @@ export type QuickQuoteRecord = {
   paymentReference?: string;
   paidAt?: string;
   createdByOwner?: boolean;
+  /** The calculator that priced this had confirmed both ends are on the island of Ireland (#1451). Older links have none. */
+  serviceAreaChecked?: true;
   /**
    * Present when the stored fare is an Empty Run special price (Phase 0 safety fix). It lets
    * the Worker check, before the price is shown again or charged, that the empty journey

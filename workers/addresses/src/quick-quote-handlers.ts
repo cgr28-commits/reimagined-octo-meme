@@ -5,6 +5,7 @@
  * Discretionary discounts are applied AFTER the transfer fare and stored separately.
  */
 
+import { OUTSIDE_SERVICE_AREA_REASON } from "../shared/ireland-service-area";
 import { eventFareShareLabel } from "../shared/event-fare-share";
 import { parseClientRouteMetrics } from "./parse-route-metrics";
 import { corsHeaders } from "../shared/google-places";
@@ -310,6 +311,7 @@ export async function createPricedQuickQuote(
     discountValue: discounted.discountValue,
     discountAmount: discounted.discountAmount,
     pricingSource,
+    ...(pricingSource === "website-pricing-engine" ? { serviceAreaChecked: true as const } : {}),
     createdByOwner: meta.createdByOwner,
     ttlSeconds,
   });
@@ -339,6 +341,27 @@ export async function createPricedQuickQuote(
     vehicleChoice: journey.vehicleChoice,
     expressFields,
   };
+}
+
+/**
+ * What a Saloon costs one way for the journey in this body (no storage), or null when it can't be
+ * priced. Used only to decide whether the 8-Seater "from" price would mislead (#1429 rule).
+ */
+export async function saloonOneWayFareGbp(
+  body: Record<string, unknown>,
+  env: Parameters<typeof priceQuickQuoteBody>[1],
+): Promise<number | null> {
+  try {
+    const priced = await priceQuickQuoteBody(
+      { ...body, vehicleChoice: "Saloon", passengers: 1, suitcases: 0, returnDate: "", returnTime: "" },
+      env,
+      { createdByOwner: false },
+    );
+    const total = priced.ok ? priced.pricing.composed.totalGbp : null;
+    return typeof total === "number" && Number.isFinite(total) && total > 0 ? total : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Pricing only (no storage) — the same calculation createPricedQuickQuote stores. */
@@ -845,6 +868,7 @@ export async function rescheduleQuickQuote(
   let calculated: number | null = null;
   let emptyRunSnapshot: EmptyRunPriceSnapshot | null = null;
   let fareParts: QuickQuoteFareParts | null = null;
+  let serviceAreaChecked = false;
   if (record.pricingSource === "website-pricing-engine") {
     const priced = await priceQuickQuoteBody(
       {
@@ -860,6 +884,10 @@ export async function rescheduleQuickQuote(
       calculated = priced.pricing.discounted.calculatedFare;
       emptyRunSnapshot = priced.pricing.emptyRunSnapshot;
       fareParts = priced.pricing.fareParts;
+      serviceAreaChecked = true;
+    } else if (priced.reason === OUTSIDE_SERVICE_AREA_REASON) {
+      // Never a new price by scaling the old one (#1451).
+      return { ok: false, status: 409, error: priced.error };
     }
   }
   if (calculated == null) {
@@ -901,6 +929,7 @@ export async function rescheduleQuickQuote(
       emptyRun: emptyRunSnapshot ?? undefined,
       // And its own figures for each journey, or none: figures from the old price are never kept.
       fareParts: fareParts ?? undefined,
+      ...(serviceAreaChecked ? { serviceAreaChecked: true as const } : {}),
       specialPriceEnded: undefined,
       // Any unpaid SumUp session was for the old price.
       status: "open",

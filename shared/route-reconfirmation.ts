@@ -6,6 +6,7 @@
 
 import { normaliseJourneyAddressCompareKey } from "./journey-address-label";
 import type { RouteResolveFailureReason } from "./route-metrics-resolver";
+import { OUTSIDE_SERVICE_AREA_MESSAGE } from "./ireland-service-area";
 
 export const ROUTE_RECONFIRMATION_CODE = "route_reconfirmation_required" as const;
 export const ROUTE_SERVICE_UNAVAILABLE_CODE = "route_service_unavailable" as const;
@@ -129,7 +130,9 @@ export function paymentErrorForRouteFailure(
   }
   const field: RouteReconfirmationEndpoint =
     endpoint === "pickup" || endpoint === "dropoff" ? endpoint : "both";
-  return buildRouteReconfirmationPaymentError(field);
+  const body = buildRouteReconfirmationPaymentError(field);
+  // Same code, so the page reopens that address, with the real reason (#1451).
+  return reason === "outside_service_area" ? { ...body, error: OUTSIDE_SERVICE_AREA_MESSAGE } : body;
 }
 
 /**

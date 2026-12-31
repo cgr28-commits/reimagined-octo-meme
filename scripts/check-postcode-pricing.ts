@@ -1,3 +1,4 @@
+import { knownToTheServer } from "./lib/known-address";
 import assert from "node:assert/strict";
 import { PROPOSED_POSTCODE_RULES, APPROVED_POSTCODE_RULES, postcodeTerminalAccessGbp, findPostcodeFare, validatePostcodeRules } from "../shared/postcode-pricing";
 import { quoteAirportAccessCharges } from "../shared/meet-greet";
@@ -82,6 +83,7 @@ async function main(){
   globalThis.fetch=async()=>{throw new Error("Unexpected external request during isolated API pricing test");};
   try {
     for(const address of [...addresses,"10 Finaghy Road, Belfast BT10 0AA","1 Road, Belfast BT12 6AA"])for(const airportCode of ["DUB","BFS","BHD"])for(const fromAirport of [false,true])for(const vehicle of [S,E]) {
+      await knownToTheServer(address); // A route from the browser is only priced once the server knows both addresses (#1451).
       const payload={airportCode,fromAirport,pickupAddress:fromAirport?`${airportCode} Airport`:address,dropoffAddress:fromAirport?address:`${airportCode} Airport`,returnJourney:false,passengers:2,suitcases:1,vehicleType:vehicle,routeMetrics:metrics,amount:1,postcodeRules:[{district:"BT1",airportCode:"DUB",saloonFareGbp:1,enabled:true}]};
       const response=await worker.fetch(new Request("https://worker.example/quote/calculate",{method:"POST",headers:{"Content-Type":"application/json",Origin:"https://www.myairporttaxini.co.uk"},body:JSON.stringify(payload)}),quoteEnv as never);
       const body=await response.json() as {amount:number};assert.equal(response.status,200,JSON.stringify(body));
