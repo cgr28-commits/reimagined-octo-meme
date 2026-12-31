@@ -61,7 +61,7 @@ import {
 } from "@/lib/owner-profitability-settings";
 import OwnerProfitabilityTester from "@/components/OwnerProfitabilityTester";
 import OwnerHolidayPricingSummary from "@/components/OwnerHolidayPricingSummary";
-import { normalizeCityCentreFare } from "../../shared/city-centre-fare";
+import { normalizeBfsCityCentreFare, normalizeCityCentreFare } from "../../shared/city-centre-fare";
 import { normalizeDerryCorridor } from "../../shared/corridor-fares";
 
 type PricingDraft = OwnerPricingSettings & { profitability: ProfitabilitySettings };
@@ -76,6 +76,7 @@ function asDraft(
     saloonFormula: settings.saloonFormula ?? defaultOwnerPricingSettings().saloonFormula,
     derryCorridor: normalizeDerryCorridor(settings.derryCorridor),
     cityCentreFare: normalizeCityCentreFare(settings.cityCentreFare),
+    bfsCityCentreFare: normalizeBfsCityCentreFare(settings.bfsCityCentreFare),
     profitability: normalizeProfitabilitySettings(settings.profitability),
     dublinAirportFareAdjustment: {
       rate: settings.dublinAirportFareAdjustment?.rate ?? 0,
@@ -874,6 +875,37 @@ export default function OwnerPricingPanel({ ownerKey, isolated = false, aboveMob
                 applies in your Night hours, instead of the night percentage. Evening, weekend and special-date rates still
                 apply; the higher one is charged, never both. The Estate supplement and return discount apply as usual. Other areas, Business
                 Class and the 8-seater keep their usual prices.
+              </p>
+            </div>
+            <div className="mt-4 rounded-xl border border-white/10 p-3" data-bfs-city-centre-fare>
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-sm font-medium text-white/80">Belfast city centre ↔ Belfast International price</span>
+                <Toggle
+                  id="bfs-city-centre-fare-enabled"
+                  label="Belfast city centre ↔ Belfast International price"
+                  checked={draft.bfsCityCentreFare?.enabled === true}
+                  onChange={(enabled) => update("bfsCityCentreFare", { ...draft.bfsCityCentreFare!, enabled })}
+                />
+              </div>
+              <MoneyField
+                label="Saloon price, one way (weekday daytime)"
+                value={draft.bfsCityCentreFare!.saloonFareGbp}
+                onChange={(saloonFareGbp) => update("bfsCityCentreFare", { ...draft.bfsCityCentreFare!, saloonFareGbp })}
+              />
+              <MoneyField
+                label="Extra at night"
+                value={draft.bfsCityCentreFare!.nightExtraGbp}
+                onChange={(nightExtraGbp) => update("bfsCityCentreFare", { ...draft.bfsCityCentreFare!, nightExtraGbp })}
+              />
+              <p className="mt-1 text-xs text-white/55">
+                This is the price customers see, both directions, and on the home page card. Whole pounds.
+                {draft.terminalAccess.alwaysIncluded === true
+                  ? ` It includes the £${draft.terminalAccess.bfsGbp.toFixed(2)} Terminal Access charge.`
+                  : " Terminal Access is extra if the customer chooses it."}
+                {" "}Covers addresses within 0.8 miles of City Hall, including Grand Central Station. At £0 extra
+                your night percentage applies; any other amount is used instead when it comes to more. Evening, weekend and special-date rates still
+                apply; the higher one is charged, never both. The Estate supplement and return discount apply as usual. Other areas, Business
+                Class and the 7-seater keep their usual prices.
               </p>
             </div>
             <div className="mt-4 rounded-xl border border-white/10 p-3" data-derry-corridor>

@@ -10,7 +10,7 @@ import { validFareMinute } from "../shared/special-date-fares";
  * - force Minibus via vehicleChoice / vehicleType using existing multipliers
  */
 
-import { normalizeCityCentreFare } from "../shared/city-centre-fare";
+import { isAnyCityCentreFareOn } from "../shared/city-centre-fare";
 import { normalizeDerryCorridor } from "../shared/corridor-fares";
 import { corsHeaders } from "../shared/google-places";
 import {
@@ -404,7 +404,7 @@ export async function handleQuoteCalculateRequest(
     protectionActive ||
     isPositioningChargeActive(pricingForRoute.profitability) ||
     normalizeDerryCorridor(pricingForRoute.derryCorridor).enabled ||
-    normalizeCityCentreFare(pricingForRoute.cityCentreFare).enabled;
+    isAnyCityCentreFareOn(pricingForRoute);
   let routeMetricsSource: "worker" | "client" | "none" = "none";
   let routeMetrics = serverRouting ? null : clientMetrics;
   let serverPickup: { lat: number; lng: number } | null = null;
