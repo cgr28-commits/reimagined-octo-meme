@@ -49,6 +49,10 @@ import {
   isWhatsAppQuestion,
   buildWhatsAppQuoteReply,
   type WhatsAppConversation,
+  WHATSAPP_BOOKING_QUESTION_BUTTONS,
+  buildWhatsAppBookingQuestion,
+  isWhatsAppNewQuoteRequest,
+  parseWhatsAppBookingAnswer,
 } from "../shared/whatsapp-quote-bot";
 import { addCalendarDays } from "../shared/quick-quote-parse";
 import { todayLondonDate } from "../shared/uk-time";
@@ -961,6 +965,21 @@ async function main() {
     assert.equal(parseWhatsAppAddressReply("address 9", three), null);
     assert.equal(parseWhatsAppAddressReply("actually it's 9 Glen Manor Road", one), null);
 
+    // "Are you looking to make a booking?" answers (owner, 31 Dec 2026).
+    assert.equal(parseWhatsAppBookingAnswer("booking yes", false), "yes", "the button always counts");
+    assert.equal(parseWhatsAppBookingAnswer("booking no", false), "no");
+    assert.equal(parseWhatsAppBookingAnswer("Yes", true), "yes");
+    assert.equal(parseWhatsAppBookingAnswer("yes I am 👍", true), "yes");
+    assert.equal(parseWhatsAppBookingAnswer("👍", true), "yes");
+    assert.equal(parseWhatsAppBookingAnswer("Yes", false), null, "a plain yes needs the question waiting");
+    assert.equal(parseWhatsAppBookingAnswer("No thanks", true), "no");
+    assert.equal(parseWhatsAppBookingAnswer("Belfast city centre to Dublin Airport", true), null, "the journey itself carries on");
+    assert.equal(isWhatsAppNewQuoteRequest("New"), true);
+    assert.equal(isWhatsAppNewQuoteRequest("new quote"), true);
+    assert.equal(isWhatsAppNewQuoteRequest("Cancel"), false, "cancel isn't a new quote");
+    assert.match(buildWhatsAppBookingQuestion("Alex Example"), /^No problem, Alex 👍 Are you looking to make a booking\?$/);
+    for (const b of WHATSAPP_BOOKING_QUESTION_BUTTONS) assert.ok(b.title.length <= 20, b.title);
+
     assert.equal(whatsAppDraftToQuoteBody({ pickupAddress: "x", pickupPlaceId: "p1" } as never).pickupPlaceId, "p1");
     assert.equal("pickupPlaceId" in whatsAppDraftToQuoteBody({ pickupAddress: "x" } as never), false);
   }
@@ -1133,6 +1152,41 @@ async function main() {
       assert.equal(c.draft.pickupPlaceId, "m1");
       assert.equal(c.addressListsShown?.pickupAddress, undefined);
       assert.notEqual(sentMsgs.at(-1)!.interactive?.type, "flow");
+
+      // "Are you looking to make a booking?" (owner, 31 Dec 2026): "New" asks it instead of
+      // asking for the pickup; Yes sends the quote form; No asks how we can help.
+      const lookupsBeforeNew = lookups;
+      await processWhatsAppWebhook(said("n1", "New", "447700900409"), formEnv);
+      const bookingAsk = sentMsgs.at(-1)!;
+      assert.match(bodyOf(bookingAsk), /Are you looking to make a booking\?/);
+      assert.doesNotMatch(bodyOf(bookingAsk), /picked up from|pickup/i);
+      assert.deepEqual(bookingAsk.interactive?.action?.buttons?.map((b: any) => b.reply.id), ["txt:booking yes", "txt:booking no"]);
+      assert.equal(convo("447700900409").bookingAsked, true);
+      await processWhatsAppWebhook(tapped("n2", "txt:booking yes", "447700900409"), formEnv);
+      assert.equal(sentMsgs.at(-1)!.interactive?.type, "flow", "Yes sends the quote form");
+      assert.match(bodyOf(sentMsgs.at(-1)!), /enter your journey/);
+      assert.equal(convo("447700900409").bookingAsked, undefined);
+      assert.equal(lookups, lookupsBeforeNew, "no address guessed");
+
+      // A typed "yes" counts while the question is waiting.
+      await processWhatsAppWebhook(said("n3", "new quote", "447700900410"), formEnv);
+      await processWhatsAppWebhook(said("n4", "Yes please", "447700900410"), formEnv);
+      assert.equal(sentMsgs.at(-1)!.interactive?.type, "flow");
+
+      // No: how can we help, and no form.
+      await processWhatsAppWebhook(said("n5", "Start again", "447700900411"), formEnv);
+      await processWhatsAppWebhook(tapped("n6", "txt:booking no", "447700900411"), formEnv);
+      assert.match(bodyOf(sentMsgs.at(-1)!), /How can we help\?/);
+      assert.notEqual(sentMsgs.at(-1)!.interactive?.type, "flow");
+      assert.equal(convo("447700900411").bookingAsked, undefined);
+
+      // "Get a quote" on the welcome menu: the form straight away.
+      await processWhatsAppWebhook(tapped("n7", "txt:menu quote", "447700900412"), formEnv);
+      assert.equal(sentMsgs.at(-1)!.interactive?.type, "flow");
+
+      // Form switched off: "New" works as before (no booking question).
+      await processWhatsAppWebhook(said("n8", "New", "447700900413"), aenv);
+      assert.doesNotMatch(bodyOf(sentMsgs.at(-1)!), /Are you looking to make a booking/);
 
       // Switch off (default): no lookups at all.
       const offBefore = lookups;

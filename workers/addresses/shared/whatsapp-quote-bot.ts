@@ -117,6 +117,8 @@ export type WhatsAppConversation = {
    * Missing means they are asked, as before.
    */
   scheduleUpFront?: boolean;
+  /** "Are you looking to make a booking?" was asked; a yes sends the quote form (owner, 31 Dec 2026). */
+  bookingAsked?: boolean;
   updatedAt: string;
 };
 
@@ -261,6 +263,47 @@ export function parseWhatsAppMenuChoice(text: string): WhatsAppMenuChoice | null
 
 const GREETING =
   /^(hi+|hello+|hey+|hiya|howdy|yo|hallo|helo|morning|afternoon|evening|good (morning|afternoon|evening|day)|hi there|hello there|hey there|start|menu)$/;
+
+/**
+ * "Are you looking to make a booking?" (owner, 31 Dec 2026). Asked when a customer starts a new
+ * quote, instead of "Where would you like to be picked up from?" and a list of guessed addresses.
+ * Yes sends the WhatsApp quote form, where they enter every detail and pick their addresses.
+ */
+export const WHATSAPP_BOOKING_QUESTION_BUTTONS: WhatsAppBotButton[] = [
+  { id: "txt:booking yes", title: "✅ Yes" },
+  { id: "txt:booking no", title: "No, something else" },
+];
+
+export function buildWhatsAppBookingQuestion(name?: string): string {
+  const first = greetingName(name);
+  return `No problem${first ? `, ${first}` : ""} 👍 Are you looking to make a booking?`;
+}
+
+/** Sent with the quote form after "Yes, I'm looking to make a booking". */
+export const WHATSAPP_BOOKING_FORM_INTRO =
+  "Great! Tap below to enter your journey: your pickup and destination (picked from a list), the date and time, passengers and luggage. Your fixed price will come straight back here.";
+
+export const WHATSAPP_BOOKING_NOT_NOW_REPLY =
+  "No problem. How can we help? Ask me anything, or send your booking reference (it starts with MAT-) if you've already booked.";
+
+/**
+ * The answer to "Are you looking to make a booking?". The buttons ("booking yes" / "booking no")
+ * always count; a typed yes or no counts only while the question is waiting (`asked`).
+ */
+export function parseWhatsAppBookingAnswer(text: string, asked: boolean): "yes" | "no" | null {
+  const k = keywordText(text);
+  if (k === "booking yes") return "yes";
+  if (k === "booking no") return "no";
+  if (!asked) return null;
+  if (detectWhatsAppIntent(text) === "confirm" || /^(yes|yeah|yep|yes i am|i am|please|yes please)\b/.test(k)) return "yes";
+  if (/^(no|nope|nah|no thanks|no thank you|not yet|not now|not really)$/.test(k)) return "no";
+  return null;
+}
+
+/** "New" / "new quote" / "start again" (not "cancel"): the start of a fresh quote. */
+export function isWhatsAppNewQuoteRequest(text: string): boolean {
+  return detectWhatsAppIntent(text) === "reset" && keywordText(text) !== "cancel";
+}
 
 /** Just a hello — answered with the welcome menu rather than AI. */
 export function isWhatsAppGreeting(text: string): boolean {

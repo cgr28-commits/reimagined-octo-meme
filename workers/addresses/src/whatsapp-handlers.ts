@@ -97,6 +97,12 @@ import {
   nextMissingField,
   parseWhatsAppMenuChoice,
   WHATSAPP_QUOTED_BUTTONS,
+  WHATSAPP_BOOKING_FORM_INTRO,
+  WHATSAPP_BOOKING_NOT_NOW_REPLY,
+  WHATSAPP_BOOKING_QUESTION_BUTTONS,
+  buildWhatsAppBookingQuestion,
+  isWhatsAppNewQuoteRequest,
+  parseWhatsAppBookingAnswer,
   whatsAppDraftToQuoteBody,
   whatsAppNeedsSevenSeater,
   whatsAppQuoteLegs,
@@ -1080,7 +1086,51 @@ async function handleInboundMessage(
     }
   }
 
-  const stored = withCurrentPriceOffer(await store.get<WhatsAppConversation>(conversationKey(phone), "json"), new Date());
+  let stored = withCurrentPriceOffer(await store.get<WhatsAppConversation>(conversationKey(phone), "json"), new Date());
+
+  // "Are you looking to make a booking?" (owner, 31 Dec 2026): a new quote starts with that
+  // question, not "Where would you like to be picked up from?" and a list of guessed
+  // addresses. Yes sends the quote form, where the customer enters every detail.
+  if (whatsAppQuoteFormEnabled(env, phone) && !stored?.addressCheck) {
+    const saveConversation = (c: WhatsAppConversation) =>
+      store.put(conversationKey(phone), JSON.stringify(c), { expirationTtl: CONVERSATION_TTL_SECONDS });
+    const answer = parseWhatsAppBookingAnswer(message.text, Boolean(stored?.bookingAsked));
+    if (answer) {
+      const conversation: WhatsAppConversation = stored ? { ...stored } : newWhatsAppConversation(new Date());
+      delete conversation.bookingAsked;
+      conversation.updatedAt = nowIso();
+      await saveConversation(conversation);
+      logEvent("whatsapp_booking_question_answered", phone, { answer });
+      if (answer === "no") {
+        await reply(env, phone, WHATSAPP_BOOKING_NOT_NOW_REPLY);
+        return;
+      }
+      if (await sendWhatsAppQuoteForm(env, store, phone, conversation, WHATSAPP_BOOKING_FORM_INTRO)) return;
+      // The form couldn't be sent: the chat asks for the journey as before.
+      stored = conversation;
+      message = { ...message, text: "menu quote" };
+    } else if (stored?.bookingAsked) {
+      // They answered with something else (often the journey itself): carry on as normal.
+      const { bookingAsked: _asked, ...rest } = stored;
+      stored = rest;
+    }
+    const menuQuote = parseWhatsAppMenuChoice(message.text) === "quote";
+    if (!answer && (isWhatsAppNewQuoteRequest(message.text) || menuQuote)) {
+      const fresh = newWhatsAppConversation(new Date());
+      if (stored?.knownPlaces) fresh.knownPlaces = stored.knownPlaces;
+      if (menuQuote) {
+        // "Get a quote" on the welcome menu already says yes: the form straight away.
+        await saveConversation(fresh);
+        if (await sendWhatsAppQuoteForm(env, store, phone, fresh, WHATSAPP_BOOKING_FORM_INTRO)) return;
+      } else {
+        fresh.bookingAsked = true;
+        await saveConversation(fresh);
+        logEvent("whatsapp_booking_question_asked", phone);
+        await reply(env, phone, buildWhatsAppBookingQuestion(message.profileName), WHATSAPP_BOOKING_QUESTION_BUTTONS);
+        return;
+      }
+    }
+  }
   let existing = stored;
   // Answer to "Is this the right address?": a tapped match goes on the quote, "no" asks
   // again for the full address, anything else is handled as normal journey text.
