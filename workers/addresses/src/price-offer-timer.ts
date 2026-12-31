@@ -13,7 +13,14 @@ export type PriceOfferJob = {
   quoteId: string;
   objectionAt: string;
   dueAt: string;
+  /** When the answer was first due, if this is a later wait for a quiet moment (#1455). */
+  firstDueAt?: string;
+  /** Times the customer's runner could not be reached. */
+  attempts?: number;
 };
+/** Not handed over: tried again this soon, this many times. After that, the customer's next message or the quote reminder answers it. */
+const RETRY_MS = 30_000;
+const MAX_ATTEMPTS = 5;
 
 export function isPriceOfferJob(value: unknown): value is PriceOfferJob {
   const job = value as Partial<PriceOfferJob> | null;
@@ -48,21 +55,29 @@ export async function acceptPriceOfferTimer(storage: Pick<DurableObjectStorage, 
  * The timer's alarm: hands the due job to the customer's own reply runner, which answers that customer
  * one message at a time, so an offer never overlaps a reply. True when this alarm was the timer's.
  */
-export async function runDuePriceOffer(storage: Pick<DurableObjectStorage, "list" | "delete" | "setAlarm">, env: RunnerEnv): Promise<boolean> {
+export async function runDuePriceOffer(storage: Pick<DurableObjectStorage, "list" | "delete" | "setAlarm" | "put">, env: RunnerEnv): Promise<boolean> {
   const job = (await storage.list<PriceOfferJob>({ prefix: DUE, limit: 1 })).get(DUE);
   if (!job) return false;
   if (Date.parse(job.dueAt) > Date.now()) {
     await storage.setAlarm(Date.parse(job.dueAt));
     return true;
   }
-  // Removed first: handed over at most once.
+  // Removed first. Handed over again only when the runner did not say it had it; a repeat finds the answer already given.
   await storage.delete(DUE);
+  let handedOver = false;
   try {
     const runner = env.WHATSAPP_REPLY_RUNNER?.get(env.WHATSAPP_REPLY_RUNNER.idFromName(job.phone));
     const queued = await runner?.fetch("https://whatsapp-runner/enqueue", { method: "POST", body: JSON.stringify(job) });
-    if (!queued?.ok) console.error(JSON.stringify({ event: "price_offer_not_queued", status: queued?.status ?? null }));
+    handedOver = queued?.ok === true;
+    if (!handedOver) console.error(JSON.stringify({ event: "price_offer_not_queued", status: queued?.status ?? null }));
   } catch (err) {
     console.error(JSON.stringify({ event: "price_offer_not_queued", error: err instanceof Error ? err.message : String(err) }));
+  }
+  const attempts = (job.attempts ?? 0) + 1;
+  // Never over a newer objection's own timer.
+  if (!handedOver && attempts < MAX_ATTEMPTS && !(await storage.list({ prefix: DUE, limit: 1 })).size) {
+    await storage.put(DUE, { ...job, attempts });
+    await storage.setAlarm(Date.now() + RETRY_MS);
   }
   return true;
 }

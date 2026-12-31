@@ -37,14 +37,17 @@ import {
   QUICK_REMINDER_DELAY_MS,
   buildNoPriceOfferText,
   buildPriceOfferText,
-  leavesPriceOfferStanding,
-  whatsAppPriceOfferNote,
+  PRICE_OFFER_QUIET_MS,
+  PRICE_OFFER_STILL_CHECKING,
+  pendingPriceCheck,
+  priceCheckMessage,
+  whatsAppPriceOfferNoteFor,
   withCurrentPriceOffer,
 } from "../shared/price-offer";
 import { isBelfastDublinOfferRoute, offerEndKnown } from "../shared/promotional-offer";
 import { checkPriceOffer, issueWhatsAppPriceOffer, readPriceOfferSettings, settleWhatsAppPriceOffer, whatsAppOfferPermission } from "./price-offer";
-import { anyOffer } from "./promotional-offer";
 import { schedulePriceOffer, type PriceOfferJob } from "./price-offer-timer";
+import { anyOffer } from "./promotional-offer";
 import { QUOTE_CARD_BUTTON_LABEL, buildQuoteCardInteractive, quoteCardFooter, quoteCardValidUntil, type QuoteCardMessageInput } from "../shared/whatsapp-quote-card";
 import { recordWhatsAppOptOutMessage, whatsAppCustomerOptedOut } from "./tap-wifi-invite";
 import { recordCentreStatus, whatsAppAutomaticMessagesHeld } from "./whatsapp-centre-store";
@@ -125,6 +128,8 @@ import {
   type WhatsAppJourneyLeg,
   type WhatsAppQuoteDraft,
   shortNoticeNote,
+  isWhatsAppPriceObjection,
+  isWhatsAppTooExpensive,
 } from "../shared/whatsapp-quote-bot";
 import { quoteNeedsScheduleUpFront } from "../shared/owner-pricing-config";
 import { getOwnerPricingSettings } from "./owner-pricing-store";
@@ -1148,6 +1153,35 @@ async function handleInboundMessage(
 
   let stored = withCurrentPriceOffer(await store.get<WhatsAppConversation>(conversationKey(phone), "json"), new Date());
 
+  // They are waiting for the price check they were promised (#1455). A chase, or confirming the same journey, never cancels
+  // it and is not a conversation to have: before it is due they are told it is still being checked, after that they get the answer.
+  const promised = fromQuoteForm ? null : pendingPriceCheck(stored);
+  if (stored && promised && stored.stage === "quoted") {
+    const now = new Date();
+    const kind = priceCheckMessage(message.text, stored.draft, now);
+    if (kind === "declined") {
+      stored = { ...stored };
+      dropPriceOffer(stored);
+      await store.put(conversationKey(phone), JSON.stringify(stored), { expirationTtl: CONVERSATION_TTL_SECONDS });
+      logEvent("whatsapp_price_offer_stopped", phone, { idSuffix: promised.quoteId.slice(-6), reason: "declined" });
+    } else if (kind === "chase" || kind === "unchanged" || (kind === "standing" && isWhatsAppPriceObjection(message.text) && !isWhatsAppTooExpensive(message.text))) {
+      const due = promised.owed || now.getTime() >= Date.parse(promised.dueAt);
+      if (due) {
+        const job: PriceOfferJob = { kind: "whatsapp-price-offer", phone, quoteId: promised.quoteId, objectionAt: promised.objectionAt, dueAt: promised.dueAt };
+        if ((await sendPriceOfferNow({ ...env, TRACKING_STORE: store }, job, now, { asked: true })).answered) return;
+        // Not answered (the owner has stepped in, they are paying, messages are held): the usual reply, to the chat as it is now.
+        stored = withCurrentPriceOffer(await store.get<WhatsAppConversation>(conversationKey(phone), "json"), new Date());
+      } else if (kind !== "standing" && stored.priceOffer?.state === "checking") {
+        const told = stored.priceOffer.told;
+        logEvent("whatsapp_price_offer_chased", phone, { idSuffix: promised.quoteId.slice(-6), kind });
+        if (told) return;
+        await store.put(conversationKey(phone), JSON.stringify({ ...stored, priceOffer: { ...stored.priceOffer, told: true } }), { expirationTtl: CONVERSATION_TTL_SECONDS });
+        await reply(env, phone, PRICE_OFFER_STILL_CHECKING);
+        return;
+      }
+    }
+  }
+
   // "Are you looking to make a booking?" (owner, 31 Dec 2026): a new quote starts with that
   // question, not "Where would you like to be picked up from?" and a list of guessed
   // addresses. Yes sends the quote form, where the customer enters every detail. A submitted
@@ -1539,8 +1573,10 @@ async function handleInboundMessage(
     conversation.discountOffered = true;
     const quoteId = quickQuoteIdFromUrl(conversation.lastQuoteUrl) ?? "";
     buttons = undefined;
-    if (delayedOffer && (await startPriceOffer(env, store, phone, conversation, quoteId))) {
-      conversation.priceOffer = { state: "checking", quoteId };
+    delete conversation.priceCheckOwed;
+    const objectionAt = delayedOffer ? await startPriceOffer(env, store, phone, conversation, quoteId) : null;
+    if (objectionAt) {
+      conversation.priceOffer = { state: "checking", quoteId, objectionAt };
       text = PRICE_OFFER_ACKNOWLEDGEMENT;
     } else {
       conversation.priceOffer = { state: "none", quoteId };
@@ -2006,17 +2042,17 @@ async function onBelfastDublinOfferRoute(env: WhatsAppEnv, store: KVNamespace, c
 }
 
 /**
- * The customer finds the fare too high. True when a check was really made, the journey can have the
+ * The customer finds the fare too high. The time of the promise when a check was really made, the journey can have the
  * offer, and the three-minute timer is set: only then is a check promised. Nothing is claimed yet.
  */
-async function startPriceOffer(env: WhatsAppEnv, store: KVNamespace, phone: string, conversation: WhatsAppConversation, quoteId: string): Promise<boolean> {
+async function startPriceOffer(env: WhatsAppEnv, store: KVNamespace, phone: string, conversation: WhatsAppConversation, quoteId: string): Promise<string | null> {
   const record = await quotationForOffer(env, store, conversation, quoteId);
-  if (!record) return false;
+  if (!record) return null;
   const now = new Date();
   const check = await checkPriceOffer({ ...env, TRACKING_STORE: store } as OfferEnv, record, offerQuoteBody(conversation), phone, now);
   if (!check.ok) {
     logEvent("whatsapp_price_offer_none", phone, { idSuffix: quoteId.slice(-6), reason: check.reason });
-    return false;
+    return null;
   }
   const job: PriceOfferJob = {
     kind: "whatsapp-price-offer",
@@ -2027,12 +2063,13 @@ async function startPriceOffer(env: WhatsAppEnv, store: KVNamespace, phone: stri
   };
   const waiting = await schedulePriceOffer(env, job);
   logEvent(waiting ? "whatsapp_price_offer_pending" : "whatsapp_price_offer_none", phone, { idSuffix: quoteId.slice(-6), ...(waiting ? {} : { reason: "no_timer" }) });
-  return waiting;
+  return waiting ? job.objectionAt : null;
 }
 
 /** A new price has been worked out: an offer still being checked for the old one is let go. One already sent is not affected. */
 function dropPriceOffer(conversation: WhatsAppConversation): void {
-  if (!conversation.priceOffer) return;
+  if (!conversation.priceOffer && !conversation.priceCheckOwed) return;
+  delete conversation.priceCheckOwed;
   delete conversation.priceOffer;
   delete conversation.discountOffered;
 }
@@ -2040,53 +2077,82 @@ function dropPriceOffer(conversation: WhatsAppConversation): void {
 /**
  * Three minutes after the objection, inside the customer's own reply runner. Everything is checked again.
  * - Still eligible: one message with the offer.
- * - No longer eligible, and the customer is waiting for the answer they were promised: told plainly, once.
- * - The chat has moved on, the owner has stepped in or messages are held: nothing is sent.
+ * - No longer eligible, or too late: told plainly, once.
+ * - They asked something else meanwhile: it waits for a quiet moment, and stays owed to them (#1455).
+ * - They declined, changed the journey or are paying, or the owner has stepped in: nothing is sent.
+ * asked: they are chasing it at this moment, so it is neither too late nor an interruption.
+ * answered: the customer has the answer, or may have it.
  */
-export async function sendPriceOfferNow(env: WhatsAppEnv, job: PriceOfferJob, now: Date = new Date()): Promise<{ sent: boolean; reason?: string }> {
+export async function sendPriceOfferNow(env: WhatsAppEnv, job: PriceOfferJob, now: Date = new Date(), options: { asked?: boolean } = {}): Promise<{ sent: boolean; answered?: boolean; reason?: string }> {
   const store = env.TRACKING_STORE;
   if (!store) return { sent: false, reason: "no_store" };
   const phone = job.phone;
   const idSuffix = job.quoteId.slice(-6);
   const conversation = await store.get<WhatsAppConversation>(conversationKey(phone), "json").catch(() => null);
   const save = () => store.put(conversationKey(phone), JSON.stringify(conversation), { expirationTtl: CONVERSATION_TTL_SECONDS });
-  const mine = conversation?.priceOffer?.state === "checking" && conversation.priceOffer.quoteId === job.quoteId;
-  /** Nothing was offered: the customer keeps their one offer, for a later objection. */
-  const stop = async (reason: string) => {
+  const promised = pendingPriceCheck(conversation);
+  // Not this check any more: another quotation, already answered, or promised again since.
+  const promisedAt = conversation?.priceOffer?.state === "checking" ? conversation.priceOffer.objectionAt : undefined;
+  const mine = promised?.quoteId === job.quoteId && !(promisedAt && Date.parse(promisedAt) > Date.parse(job.objectionAt));
+  /** Nothing was offered: the customer keeps their one offer, for a later objection. owed: the answer is still to come. */
+  const stop = async (reason: string, owed = false) => {
     if (conversation && mine) {
-      delete conversation.priceOffer;
-      delete conversation.discountOffered;
+      dropPriceOffer(conversation);
+      if (owed) conversation.priceCheckOwed = { quoteId: job.quoteId, objectionAt: job.objectionAt };
       await save();
     }
-    logEvent("whatsapp_price_offer_stopped", phone, { idSuffix, reason });
+    logEvent("whatsapp_price_offer_stopped", phone, { idSuffix, reason, ...(owed ? { owed } : {}) });
     return { sent: false, reason };
   };
 
   if (!conversation || !mine) return stop("chat_moved_on");
-  if (now.getTime() - Date.parse(job.dueAt) > PRICE_OFFER_LATEST_MS) return stop("too_late");
-  if (env.WHATSAPP_BOT_ENABLED?.trim().toLowerCase() === "false") return stop("bot_off");
-  if (!anyOffer(await whatsAppOfferPermission(env, phone))) return stop("switched_off");
-  if (await whatsAppAutomaticMessagesHeld(env as never)) return stop("emergency_stop_or_unknown");
+  if (env.WHATSAPP_BOT_ENABLED?.trim().toLowerCase() === "false") return stop("bot_off", true);
+  if (await whatsAppAutomaticMessagesHeld(env as never)) return stop("emergency_stop_or_unknown", true);
   if (await store.get(pausedKey(phone))) return stop("owner_paused");
   if (await whatsAppCustomerOptedOut(store, phone)) return stop("opted_out");
+  // Every offer switched off: nothing is sent unasked (#1398). If they ask, they are told there is no reduction.
+  if (!options.asked && !anyOffer(await whatsAppOfferPermission(env, phone))) return stop("switched_off", true);
   const chat = await getWhatsAppChat(store, phone).catch(() => null);
   // Without the chat it can't be known whether they have said anything since.
-  if (!chat) return stop("chat_unknown");
+  if (!chat) return stop("chat_unknown", true);
   const since = chat.messages.filter((m) => Date.parse(m.at) > Date.parse(job.objectionAt));
-  if (since.some((m) => m.from === "team" || (m.from === "customer" && !leavesPriceOfferStanding(m.text)))) return stop("chat_active");
+  if (since.some((m) => m.from === "team")) return stop("owner_replied");
+  const said = since.filter((m) => m.from === "customer").map((m) => ({ at: Date.parse(m.at), kind: priceCheckMessage(m.text, conversation.draft, now) }));
+  if (said.some((m) => m.kind === "declined")) return stop("declined");
+  if (!options.asked) {
+    // Anything asked before their last chase has had its reply, and they were waiting for this again.
+    const chased = said.reduce((last, m, i) => (m.kind === "chase" || m.kind === "unchanged" ? i : last), -1);
+    const talked = said.slice(chased + 1).filter((m) => m.kind === "other").at(-1);
+    if (talked && now.getTime() < talked.at + PRICE_OFFER_QUIET_MS) {
+      const later: PriceOfferJob = { ...job, dueAt: new Date(talked.at + PRICE_OFFER_QUIET_MS).toISOString(), firstDueAt: job.firstDueAt ?? job.dueAt, attempts: 0 };
+      await schedulePriceOffer(env, later);
+      return stop("chat_active", true);
+    }
+  }
 
-  const record = await quotationForOffer(env, store, conversation, job.quoteId);
-  if (!record || !quickQuoteStandsAt(record, now)) return stop("quote_changed");
-  const check = await checkPriceOffer({ ...env, TRACKING_STORE: store } as OfferEnv, record, offerQuoteBody(conversation), phone, now);
-  if (!check.ok && (check.reason === "already_booked" || check.reason === "checkout_started" || check.reason === "not_open")) return stop(check.reason);
+  // A changed journey is being talked through, or has a price of its own.
+  if (conversation.stage !== "quoted" || quickQuoteIdFromUrl(conversation.lastQuoteUrl) !== job.quoteId) return stop("quote_changed");
+  const stored = await getQuickQuote(store, job.quoteId).catch(() => undefined);
+  if (stored === undefined) return stop("quote_unknown", true);
+  if (stored?.status === "paid" || stored?.status === "checkout_created") return stop(stored.status);
+  if (stored && !chatOwnsQuotation(env, conversation, stored)) return stop("quote_changed");
+  const record = stored && quickQuoteStandsAt(stored, now) ? stored : null;
+  const check = record
+    ? await checkPriceOffer({ ...env, TRACKING_STORE: store } as OfferEnv, record, offerQuoteBody(conversation), phone, now)
+    : { ok: false as const, reason: "not_open" as const };
+  if (!check.ok && (check.reason === "already_booked" || check.reason === "checkout_started")) return stop(check.reason);
+  // Never put off indefinitely: this long after it was due there is no offer, and they are told so.
+  const late = !options.asked && now.getTime() - Date.parse(job.firstDueAt ?? job.dueAt) > PRICE_OFFER_LATEST_MS;
 
   const footer = "Tap Book now to pay securely.";
   // Atomic, in the table the website offer uses: one offer, however often this runs and whichever channel asks.
-  const offered = check.ok ? await issueWhatsAppPriceOffer({ ...env, TRACKING_STORE: store } as OfferEnv, record, check, now) : null;
+  const offered = record && check.ok && !late ? await issueWhatsAppPriceOffer({ ...env, TRACKING_STORE: store } as OfferEnv, record, check, now) : null;
   if (check.ok && offered) {
     const url = buildQuickQuoteCustomerUrl(offered.id, env.SITE_ORIGIN?.trim() || undefined);
     const original = { url: conversation.lastQuoteUrl!, amountLabel: conversation.lastQuoteAmountLabel! };
     conversation.priceOffer = { state: "issued", quoteId: job.quoteId, url, expiresAt: offered.expiresAt!, originalUrl: original.url, originalAmountLabel: original.amountLabel };
+    conversation.discountOffered = true;
+    delete conversation.priceCheckOwed;
     conversation.lastQuoteUrl = url;
     conversation.lastQuoteAmountLabel = offered.quotedAmountLabel;
     await save();
@@ -2099,21 +2165,29 @@ export async function sendPriceOfferNow(env: WhatsAppEnv, job: PriceOfferJob, no
       conversation.lastQuoteUrl = original.url;
       conversation.lastQuoteAmountLabel = original.amountLabel;
       conversation.priceOffer = { state: "checking", quoteId: job.quoteId };
-      return stop("refused_by_whatsapp");
+      // Still owed: their next message gets the answer.
+      return stop("refused_by_whatsapp", true);
     }
     await settleWhatsAppPriceOffer({ ...env, TRACKING_STORE: store } as OfferEnv, offered, outcome === "accepted" ? "accepted" : "uncertain");
     logEvent("whatsapp_price_offer_sent", phone, { idSuffix: offered.id.slice(-6), outcome, savingPence: check.amounts.savingPence });
-    return { sent: true };
+    return { sent: true, answered: true };
   }
 
-  const reason = check.ok ? "already_had_one" : check.reason;
+  const reason = late ? "too_late" : check.ok ? "already_had_one" : check.reason;
   conversation.priceOffer = { state: "none", quoteId: job.quoteId };
+  conversation.discountOffered = true;
+  delete conversation.priceCheckOwed;
   await save();
+  // This message has the full price and its button: the reminder would only repeat it.
+  await cancelWhatsAppFollowUp(store, phone);
   logEvent("whatsapp_price_offer_none", phone, { idSuffix, reason });
   // "Still available" is said only when the payment step would take it now.
-  if (!(await fareExplanationEligibility(env, store, record, now)).ok) return { sent: false, reason };
-  await sendBookNowMessage(env, store, phone, { body: buildNoPriceOfferText(record.quotedAmountLabel, record.expiresAt), bookingUrl: conversation.lastQuoteUrl, expiresAt: record.expiresAt, footer });
-  return { sent: false, reason };
+  const standing = record && (await fareExplanationEligibility(env, store, record, now)).ok ? record : null;
+  const outcome = await sendBookNowMessage(env, store, phone, {
+    body: buildNoPriceOfferText(standing && { amountLabel: standing.quotedAmountLabel, expiresAt: standing.expiresAt }, late),
+    ...(standing ? { bookingUrl: conversation.lastQuoteUrl, expiresAt: standing.expiresAt, footer } : {}),
+  });
+  return { sent: false, answered: outcome !== "refused", reason };
 }
 
 /**
@@ -2607,7 +2681,7 @@ async function answerCustomerQuestion(
           : undefined,
       priceObjection: Boolean(task.priceObjection),
       discountOffered: Boolean(conversation.discountOffered),
-      ...(conversation.priceOffer ? { priceOfferNote: whatsAppPriceOfferNote(conversation.priceOffer) } : {}),
+      ...((note) => (note ? { priceOfferNote: note } : {}))(whatsAppPriceOfferNoteFor(conversation)),
     });
     if (!answer) return null;
     const endChat = Boolean(task.declined || answer.endChat) && !answer.handoff;
@@ -2939,6 +3013,16 @@ export async function sendWhatsAppFollowUpNow(
   const store = env.TRACKING_STORE;
   const now = options.now ?? new Date();
   if (!store) return { sent: false, reason: "no_store" };
+  // They were promised a price check and it is unanswered (#1455): never "would you like to book?" at the full price. If its own
+  // timer was lost, this is where it is answered.
+  const promised = pendingPriceCheck(await store.get<WhatsAppConversation>(conversationKey(record.phone), "json").catch(() => null));
+  if (promised?.quoteId === record.quoteId) {
+    if (now.getTime() >= Date.parse(promised.dueAt) && isInsideWhatsAppServiceWindow(record, now)) {
+      await sendPriceOfferNow(env, { kind: "whatsapp-price-offer", phone: record.phone, quoteId: promised.quoteId, objectionAt: promised.objectionAt, dueAt: promised.dueAt }, now);
+    }
+    logEvent("whatsapp_follow_up_skipped", record.phone, { idSuffix: record.quoteId.slice(-6), reason: "price_check_unanswered" });
+    return { sent: false, reason: "price_check_unanswered" };
+  }
   const checked = await whatsAppFollowUpBlocked(env, store, record, now, { checkChat: true });
   if ("reason" in checked) {
     logEvent("whatsapp_follow_up_skipped", record.phone, { idSuffix: record.quoteId.slice(-6), reason: checked.reason });

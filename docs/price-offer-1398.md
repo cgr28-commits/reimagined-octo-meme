@@ -36,7 +36,16 @@ Without the table, `SAVED_QUOTE_OFFER_HASH_SECRET` (the offer's own key, shared 
 - 10% of the vehicle fare only, part-pennies dropped. Never below the owner's minimum fares (except on his own Belfast city centre prices, which stand in their place), or his own floor for offers.
 - 30 minutes at most, sooner when the quotation or online booking ends. Under five minutes left: no offer.
 - It must be booked with the WhatsApp number it was sent to, for the date and time quoted.
-- A question, a change, "no thanks", STOP, a team reply or a started payment stops it. "Ok thanks" and reactions do not.
+- A changed journey, "no thanks", STOP, a team reply or a started payment stops it.
+- **A promised check is always answered (#1455).** "Ok thanks", reactions, "?", "any update?" and confirming the same date or
+  time never stop it, put it back or bring it forward. A chase before it is due is told once that it is still being checked.
+- **Another question** ("is wifi included?") is answered first. The promised answer waits for five quiet minutes, or goes as
+  soon as they chase it.
+- **No discount after all:** they are told so once. The full price is named only while it can still be booked.
+- **More than ten minutes late** without being chased: no offer, and they are told so. If they are chasing it, it is checked there and then.
+- **Every WhatsApp offer switched off** in the three minutes: nothing is sent unasked. If they chase, they are told there is no reduction.
+- The full-price reminder never goes while a check is unanswered, nor after the answer.
+- If the timer can't reach the chat it tries again, five times in all. After that their next message, or the quote reminder, answers it.
 
 ## Switches (WhatsApp Message Centre → 10% price offer)
 

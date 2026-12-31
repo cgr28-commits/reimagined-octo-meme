@@ -27,7 +27,7 @@ import {
   type WhatsAppQuoteField,
 } from "./whatsapp-quote-bot";
 import { belfastTerminalAccessAssistantNote, freeCancellationClosedAssistantNote } from "./quote-benefits";
-import { whatsAppPriceOfferNote } from "./price-offer";
+import { PRICE_OFFER_STILL_CHECKING, pendingPriceCheck, whatsAppPriceOfferNoteFor } from "./price-offer";
 import { todayLondonDate } from "./uk-time";
 import { isWhatsAppOutOfAreaJourney } from "./whatsapp-service-area";
 
@@ -344,7 +344,14 @@ export function applyClaudeLedTurn(
     delete conversation.lastQuoteAmountLabel;
     delete conversation.discountOffered;
     delete conversation.priceOffer;
+    delete conversation.priceCheckOwed;
     delete conversation.splitQuote;
+  }
+
+  // Confirming the journey they were quoted, while its price is being checked, changes nothing (#1455): the quotation and the
+  // promised answer stand. Showing the summary again would undo both.
+  if (!changed && conversation.stage === "quoted" && pendingPriceCheck(conversation) && (turn.action === "get_price" || turn.action === "ready_to_confirm")) {
+    return { conversation, reply: turn.reply || PRICE_OFFER_STILL_CHECKING, action: "none" };
   }
 
   const problem = validateWhatsAppDraft(conversation.draft, now);
@@ -492,7 +499,7 @@ export function buildClaudeLedContext(input: {
     belfastTerminalAccessAssistantNote(input.belfastTerminalAccessIncluded),
     freeCancellationClosedAssistantNote(draft, now),
     c?.lastQuoteAmountLabel ? `Price already sent: ${c.lastQuoteAmountLabel}.` : "",
-    c?.priceOffer ? whatsAppPriceOfferNote(c.priceOffer) : c?.discountOffered ? "The one-time 5% book-now offer has already been sent for this journey." : "",
+    whatsAppPriceOfferNoteFor(c) ?? (c?.discountOffered ? "The one-time 5% book-now offer has already been sent for this journey." : ""),
     input.bookingInfo ? `Their bookings (looked up just now):\n${input.bookingInfo}` : "",
     input.eventInfo ? `Event at this venue:\n${input.eventInfo}` : "",
     input.quoteFormAvailable
