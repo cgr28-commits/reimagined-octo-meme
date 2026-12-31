@@ -33,6 +33,7 @@ import { alex, casey, CITY_HALL, DUB, DUBLIN_CITY, morgan, robin, taylor } from 
 import { CHRISTMAS, whatsAppOffer, cardAnswers, checkouts, clock, emailAnswers, emails, installOfferStandIns, offerEnv, ON, OWNER_KEY, paidIds, whatsAppAnswers, whatsApps, type OfferEnv } from "./lib/offer-harness";
 import { standardFareTestDate } from "./lib/standard-fare-date";
 import { placeDisplayText, quickSelectToPlace } from "../src/lib/selected-place";
+import { standardWebsitePayable } from "../workers/addresses/src/website-fare-comparison";
 import { saveBelfastDublinOfferSettings } from "../workers/addresses/src/belfast-dublin-offer";
 
 installOfferStandIns();
@@ -813,6 +814,57 @@ async function main() {
     assert.equal(await offered(floor, short), undefined, "the owner's floor");
     assert.equal((await save(floor, short, { email: mail(alex) }, { claimOffer: true, offerTotalPence: 1 })).body.code, "offer_unavailable");
     assert.equal(rows(e).length + rows(floor).length, 0, "nothing was claimed");
+  });
+
+  await check("ordinary saved quotes between two airports: a return matches the quote page, and a price still held is never changed", async () => {
+    const dub = placeDisplayText(quickSelectToPlace("DUB")), bfs = placeDisplayText(quickSelectToPlace("BFS")), bhd = placeDisplayText(quickSelectToPlace("BHD"));
+    for (const alwaysIncluded of [false, true]) {
+      const e = await offerEnv(), pricing = await getOwnerPricingSettings(e.TRACKING_STORE);
+      const fees = (bfsGbp: number) => saveOwnerPricingSettings(e.TRACKING_STORE, { ...pricing, terminalAccess: { ...pricing.terminalAccess, bfsGbp, bhdGbp: 4, alwaysIncluded } });
+      await fees(5);
+      clock.shift += 60_000;
+      for (const [from, to, airport] of [[dub, bfs, "DUB"], [bfs, dub, "BFS"], [bfs, bhd, "BFS"]] as const) {
+        const why = `${airport} pickup, return, access ${alwaysIncluded ? "included" : "not included"}`;
+        const t = trip({ from, to, airport, fromAirport: true, returnDate: standardFareTestDate(240, "12:00") });
+        const shown = (await quote(e, t)).body;
+        assert.equal("savedQuoteOffer" in shown, false, `${why}: never the 10% offer`);
+        // What the quote page adds up: both journeys, less his return discount, with the charge at every Belfast visit.
+        const { breakdown } = standardWebsitePayable({
+          pricing: await getOwnerPricingSettings(e.TRACKING_STORE), quote: shown as never,
+          journey: { pickupAddress: from, dropoffAddress: to, outboundDate: t.date, outboundTime: "12:00", returnJourney: true, returnDate: t.returnDate, returnTime: "12:00", passengers: 2, suitcases: 2 },
+          airports: { airportCode: null, fromAirport: true, isAirportToAirport: true, pickupAirportCode: airport, dropoffAirportCode: to === bfs ? "BFS" : to === bhd ? "BHD" : "DUB" },
+        });
+        const total = Math.round(breakdown.finalAmountPayableGbp * 100);
+        const got = await save(e, t, { email: `return${airport}${to === bhd ? "city" : ""}@example.com` });
+        assert.equal(got.status, 200, `${why}: ${JSON.stringify(got.body)}`);
+        assert.equal(Math.round(got.body.amount * 100), total, `${why}: the saved price`);
+        assert.ok(got.body.heldPrice, `${why}: a fixed price`);
+        assert.equal(Math.round(got.body.heldPrice.amount * 100), total, `${why}: the held price`);
+
+        // His charge goes up afterwards. The held link keeps the price it was given, to the penny, until it ends.
+        await fees(25);
+        clock.shift += 120_000;
+        const id = idOf(got.body.heldPrice.bookingUrl), returning = { airportCode: airport, isFromAirport: true, returnJourney: true, returnDate: t.returnDate, returnTime: "12:00", flightNumber: "EI123", returnFlightNumber: "EI124" };
+        for (let visit = 1; visit <= 2; visit += 1) {
+          const opened = await call(e, "GET", `/saved-quotes/by-token?t=${got.body.token}`);
+          assert.equal(Math.round(opened.body.quote.heldPrice.amount * 100), total, `${why}: reopened, visit ${visit}`);
+        }
+        const page = await call(e, "GET", `/quick-quotes/by-id?id=${id}`);
+        assert.equal(page.status, 200, why);
+        const ends = (await getQuickQuote(e.TRACKING_STORE, id))!.expiresAt;
+        assert.equal(ends, got.body.heldPrice.heldUntil, `${why}: opening it never moves the end`);
+        checkouts.length = 0;
+        const paid = await pay(e, id, t, person(alex), {}, returning);
+        assert.equal(paid.status, 200, `${why}: ${JSON.stringify(paid.body)}`);
+        assert.equal(Math.round(checkouts[0]!.amount * 100), total, `${why}: charged the held price`);
+        const was = clock.shift;
+        clock.shift += Date.parse(ends!) - Date.now() + 1000;
+        assert.equal((await pay(e, id, t, person(alex), {}, returning)).status, 410, `${why}: over is over`);
+        clock.shift = was;
+        await fees(5);
+        clock.shift += 3_600_000;
+      }
+    }
   });
 
   await check("an airport pickup outside the area is still refused, and is never offered what a claim would refuse", async () => {
