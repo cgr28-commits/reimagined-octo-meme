@@ -23,6 +23,50 @@ export function hasFullPostcode(address: string): boolean {
   return UK_POSTCODE.test(address) || EIRCODE.test(address);
 }
 
+/**
+ * A UK postcode with at most a house number and no street or place name, e.g. "12 BT28 1AA"
+ * or "BT28 1AA". A UK postcode covers a whole street or several, so the driver can't find
+ * the door from it: the customer is asked for the full address before any price (owner,
+ * 31 Dec 2026). An Eircode alone is fine: it is unique to one address.
+ */
+export function isWhatsAppPostcodeOnlyAddress(address: string): boolean {
+  const m = address.match(UK_POSTCODE);
+  if (!m) return false;
+  const rest = address
+    .replace(m[0], " ")
+    .toLowerCase()
+    .replace(/\b(united kingdom|northern ireland|uk|ni|gb|no|number|flat|apt|house)\b/g, " ")
+    .replace(/[^a-z]+/g, " ")
+    .trim();
+  // Left over: nothing, or single letters such as the "a" in "58a".
+  return rest.split(/\s+/).every((w) => w.length <= 1);
+}
+
+/**
+ * A typed pickup or destination that is only a postcode (and maybe a house number), and isn't
+ * the airport end or already confirmed: the chat asks for the full address before pricing.
+ */
+export function whatsAppPostcodeOnlyField(conversation: WhatsAppConversation): WhatsAppAddressField | null {
+  const draft = conversation.draft;
+  for (const field of ["pickupAddress", "dropoffAddress"] as const) {
+    const value = draft[field]?.trim();
+    if (!value) continue;
+    if (draft.airportCode && (field === "pickupAddress") === Boolean(draft.fromAirport)) continue;
+    if (draft[placeIdField(field)]) continue;
+    if (isWhatsAppPostcodeOnlyAddress(value)) return field;
+  }
+  return null;
+}
+
+/** Asks for the full address when only a postcode (and house number) was given. */
+export function buildWhatsAppFullAddressRequest(field: WhatsAppAddressField, typed: string): string {
+  const which = field === "pickupAddress" ? "pickup" : "destination";
+  return (
+    `Thanks! So your driver comes to the right door, could you send the full ${which} address ` +
+    `for "${typed}"? Please include the house number, street name and town as well as the postcode.`
+  );
+}
+
 const placeIdField = (field: WhatsAppAddressField) =>
   field === "pickupAddress" ? "pickupPlaceId" : "dropoffPlaceId";
 
