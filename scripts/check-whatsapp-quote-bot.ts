@@ -1356,6 +1356,7 @@ async function main() {
       assert.match(jSession.prefill.dropoff, /Dublin Airport/);
       assert.match(jSession.prefill.date ?? "", /^\d{4}-\d{2}-\d{2}$/);
       assert.equal(jSession.prefill.time, "09:00");
+      assert.equal(jSession.schema, 1, "pinned to the Flow published now (setting unset)");
       // A group for the 8-Seater Minibus gets the form too. Its starting price waits for the priced
       // reply, where it is only named when believable for the journey (#1429 rule).
       flowsBefore = flows();

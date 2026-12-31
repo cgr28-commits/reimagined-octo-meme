@@ -166,8 +166,8 @@ async function main() {
   const at = (e: typeof env, tok: string, screen: string, data: Record<string, unknown>) =>
     answerQuoteFormRequest(e as never, store, { action: screen === "INIT" ? "INIT" : "data_exchange", screen, data, flow_token: tok }, lookup)
       .then((x) => x.response as { screen: string; data: Record<string, unknown> });
-  const newSession = (tok: string, prefill?: QuoteFormSession["prefill"]) =>
-    kv.set(quoteFormSessionKey(tok), JSON.stringify({ phone: "447700900101", createdAt: new Date().toISOString(), places: {}, ...(prefill ? { prefill } : {}) } satisfies QuoteFormSession));
+  const newSession = (tok: string, prefill?: QuoteFormSession["prefill"], schema?: 1 | 2) =>
+    kv.set(quoteFormSessionKey(tok), JSON.stringify({ phone: "447700900101", createdAt: new Date().toISOString(), places: {}, ...(schema ? { schema } : {}), ...(prefill ? { prefill } : {}) } satisfies QuoteFormSession));
 
   // The Flow published now (no WHATSAPP_QUOTE_FORM_SCHEMA): the answers are as before this change.
   {
@@ -189,13 +189,21 @@ async function main() {
     a = await at(env, "qf_old", "JOURNEY", { pickup: "Belfast International Airport", dropoff: "Dublin Airport" });
     assert.equal(a.screen, "ADDRESSES", "the published Flow has no JOURNEY → DETAILS route");
     fitsFlow(PUBLISHED_FLOW_DATA, a, "published Flow");
-    console.log("OK  until the new Flow is published, every answer fits the published Flow exactly");
+    // Switching to the new Flow while this form is open: it keeps the Flow it was sent with
+    // (legacy sessions have no schema pinned).
+    newSession("qf_open", { date: "2027-05-21" });
+    a = await at(env2, "qf_open", "JOURNEY", { pickup: "Belfast International Airport", dropoff: "Dublin Airport" });
+    assert.equal(a.screen, "ADDRESSES", "an open form sent with the old Flow keeps the old routing after the switch");
+    fitsFlow(PUBLISHED_FLOW_DATA, a, "open old form after the switch");
+    a = await at(env2, "qf_open", "ADDRESSES", { pickup_choice: "p1", dropoff_choice: "d1" });
+    fitsFlow(PUBLISHED_FLOW_DATA, a, "open old form after the switch");
+    console.log("OK  until the new Flow is published, every answer fits the published Flow exactly; open forms keep their Flow");
   }
 
   // --- The new Flow (WHATSAPP_QUOTE_FORM_SCHEMA "2"). A named airport needs no choosing
   // (owner, 31 Dec 2026): its list is hidden.
   {
-    newSession("qf_air", { date: "2027-05-21", time: "09:00", passengers: 3, suitcases: 2 });
+    newSession("qf_air", { date: "2027-05-21", time: "09:00", passengers: 3, suitcases: 2 }, 2);
     let res = await at(env2, "qf_air", "INIT", {});
     fitsFlow(NEW_FLOW_DATA, res, "new Flow");
     res = await at(env2, "qf_air", "JOURNEY", { pickup: "Belfast International Airport", dropoff: "The Mercantile hotel Dublin" });
@@ -228,12 +236,16 @@ async function main() {
     // Nothing known, or values the form can't show (9 passengers, a time between the form's
     // quarter hours, 12 suitcases, a past date): the customer is asked, nothing is assumed.
     for (const [tok, prefill] of [["qf_none", undefined], ["qf_odd", { date: "2020-01-01", time: "09:07", passengers: 9, suitcases: 12 }]] as const) {
-      newSession(tok, prefill);
+      newSession(tok, prefill, 2);
       await at(env2, tok, "JOURNEY", { pickup: "Boucher", dropoff: "Mercantile" });
       res = await at(env2, tok, "ADDRESSES", { pickup_choice: "p1", dropoff_choice: "d1" });
       fitsFlow(NEW_FLOW_DATA, res, "new Flow");
       assert.deepEqual([res.data.date_init, res.data.time_init, res.data.passengers_init, res.data.suitcases_init], ["", "", "", ""], `${tok}: nothing assumed`);
     }
+    // A form sent with the new Flow keeps it even if the setting is switched back.
+    res = await at(env, "qf_air", "JOURNEY", { pickup: "Belfast International Airport", dropoff: "Dublin Airport" });
+    assert.equal(res.screen, "DETAILS", "a form sent with the new Flow keeps the new routing");
+    fitsFlow(NEW_FLOW_DATA, res, "new form after switching back");
     console.log("OK  new Flow: a named airport needs no tap; known details carried in, changeable; nothing assumed");
   }
 

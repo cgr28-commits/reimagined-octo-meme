@@ -229,7 +229,7 @@ import { isTerminalAccessAlwaysIncluded } from "../shared/terminal-access-config
 import { getDriverVehicleProfile } from "./driver-vehicle-store";
 import { listTrackingJobsForDateRange } from "./tracking-store";
 import { trySendOwnerOperationalEmail, type WorkerEmailEnv } from "./worker-email";
-import type { QuoteFormSession } from "../shared/whatsapp-quote-form";
+import { quoteFormSchemaFrom, type QuoteFormSession } from "../shared/whatsapp-quote-form";
 import {
   QUOTE_FORM_SESSION_TTL_SECONDS,
   quoteFormSessionKey,
@@ -294,8 +294,9 @@ export type WhatsAppEnv = WhatsAppCloudEnv & WorkerEmailEnv & {
   WHATSAPP_QUOTE_FORM_MODE?: string;
   /**
    * Which Flow JSON is published for WHATSAPP_QUOTE_FORM_ID: "2" = the 31 Dec 2026 Flow (prefill,
-   * fixed airports, editing caption); anything else = the Flow published before it. Set it to "2"
-   * only at the moment the new Flow is published (owner approval).
+   * fixed airports, editing caption); anything else = the Flow published before it. Pinned on each
+   * form when it is sent. Switch it to "2" together with WHATSAPP_QUOTE_FORM_ID pointing at a new,
+   * separately published Flow (owner approval), so forms already sent keep their own Flow.
    */
   WHATSAPP_QUOTE_FORM_SCHEMA?: string;
   /** The owner's verified mobile: who gets the fare explanation while its switch is "Owner only". */
@@ -904,6 +905,9 @@ async function sendWhatsAppQuoteForm(
   const session: QuoteFormSession = {
     phone,
     createdAt: nowIso(),
+    // Pinned to the Flow this message is sent with: switching WHATSAPP_QUOTE_FORM_SCHEMA (with
+    // a new WHATSAPP_QUOTE_FORM_ID for the new Flow) never changes forms already sent.
+    schema: quoteFormSchemaFrom(env.WHATSAPP_QUOTE_FORM_SCHEMA),
     places: {},
     prefill: {
       pickup: airportEnd(true),

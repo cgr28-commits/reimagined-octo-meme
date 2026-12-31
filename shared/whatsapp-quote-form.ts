@@ -32,6 +32,12 @@ export type QuoteFormPlace =
 export type QuoteFormSession = {
   phone: string;
   createdAt: string;
+  /**
+   * Which Flow JSON this form was sent with, pinned when it is sent (Dot, 31 Dec 2026). A session
+   * without it is treated as 1, so forms already open keep the shape of the Flow they were sent
+   * with whatever WHATSAPP_QUOTE_FORM_SCHEMA says later.
+   */
+  schema?: 1 | 2;
   /** Option id → what it means (pickup and destination share ids: p1.. and d1..). */
   places: Record<string, QuoteFormPlace>;
   pickup?: QuoteFormPlace;
@@ -366,6 +372,11 @@ export type QuoteFormSchema = 1 | 2;
 
 export function quoteFormSchemaFrom(value: string | undefined): QuoteFormSchema {
   return value?.trim() === "2" ? 2 : 1;
+}
+
+/** The schema a session answers in: the one pinned when it was sent; none pinned = 1. */
+export function quoteFormSessionSchema(session: Pick<QuoteFormSession, "schema">): QuoteFormSchema {
+  return session.schema === 2 ? 2 : 1;
 }
 
 function detailsScreen(now: Date, notice = "", showReturn = false, prefill?: QuoteFormSession["prefill"], schema: QuoteFormSchema = 2): QuoteFormReply {
