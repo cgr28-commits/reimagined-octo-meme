@@ -113,7 +113,7 @@ import {
   whatsAppQuoteLegs,
   whatsAppQuoteLinkHours,
   buildWhatsAppSplitQuoteReply,
-  WHATSAPP_SEVEN_SEATER_HANDOFF_REPLY,
+  buildWhatsAppLargeGroupOnlineReply,
   type WhatsAppAiTask,
   type WhatsAppAddressCheck,
   type WhatsAppAddressField,
@@ -204,7 +204,7 @@ import {
 } from "./whatsapp-follow-up";
 import { buildQuickQuoteCustomerUrl, quickQuoteStandsAt, type QuickQuoteRecord } from "../shared/quick-quote";
 import { formatUkDate, todayLondonDate } from "../shared/uk-time";
-import { addCalendarDays } from "../shared/quick-quote-parse";
+import { addCalendarDays, airportLabel } from "../shared/quick-quote-parse";
 import {
   buildWhatsAppDriverContactReply,
   isWhatsAppDriverContactQuestion,
@@ -313,6 +313,11 @@ export function whatsAppQuickChoicesEnabled(env: WhatsAppEnv, phone: string): bo
 /** Whether Claude runs this customer's chat (see WHATSAPP_CLAUDE_LED); needs ANTHROPIC_API_KEY. */
 export function whatsAppClaudeLedEnabled(env: WhatsAppEnv, phone: string): boolean {
   return Boolean(env.ANTHROPIC_API_KEY?.trim()) && whatsAppPilotEnabled(env.WHATSAPP_CLAUDE_LED, phone);
+}
+
+/** The public website, for links in replies. */
+function whatsAppSiteOrigin(env: WhatsAppEnv): string {
+  return (env.SITE_ORIGIN?.trim() || "https://www.myairporttaxini.co.uk").replace(/\/+$/, "");
 }
 
 /** Whether this customer can be sent the quote form (see WHATSAPP_QUOTE_FORM). */
@@ -869,11 +874,23 @@ async function sendWhatsAppQuoteForm(
   }
   const token = `qf_${crypto.randomUUID()}`;
   const draft = conversation?.draft ?? {};
+  // Only a named airport goes into the form's first screen: every other address is entered by
+  // the customer there. The date, time, passengers and suitcases the chat already has are put
+  // on the details screen (owner, 31 Dec 2026).
+  const airportEnd = (pickupSide: boolean) =>
+    draft.airportCode && Boolean(draft.fromAirport) === pickupSide ? airportLabel(draft.airportCode) : "";
   const session: QuoteFormSession = {
     phone,
     createdAt: nowIso(),
     places: {},
-    prefill: { pickup: draft.pickupAddress ?? "", dropoff: draft.dropoffAddress ?? "" },
+    prefill: {
+      pickup: airportEnd(true),
+      dropoff: airportEnd(false),
+      ...(draft.outboundDate ? { date: draft.outboundDate } : {}),
+      ...(draft.outboundTime ? { time: draft.outboundTime } : {}),
+      ...(draft.passengers ? { passengers: draft.passengers } : {}),
+      ...(draft.suitcases != null ? { suitcases: draft.suitcases } : {}),
+    },
   };
   await store.put(quoteFormSessionKey(token), JSON.stringify(session), {
     expirationTtl: QUOTE_FORM_SESSION_TTL_SECONDS,
@@ -1172,6 +1189,15 @@ async function handleInboundMessage(
     // Golf bags are never priced automatically (the owner checks luggage and vehicle): those
     // journeys go on to the golf rule as before.
     const journey = mentionsGolfEquipment(message.text) ? null : whatsAppJourneyRequestDraft(message.text);
+    if (journey && (!midQuote || isWhatsAppSendQuoteMessage(message.text)) && whatsAppNeedsSevenSeater(journey.passengers, journey.suitcases)) {
+      // A group for the 8 Seater: asked to complete the request online (owner, 31 Dec 2026).
+      const fresh = newWhatsAppConversation(new Date());
+      if (stored?.knownPlaces) fresh.knownPlaces = stored.knownPlaces;
+      await saveConversation(fresh);
+      logEvent("whatsapp_large_group_online", phone);
+      await reply(env, phone, buildWhatsAppLargeGroupOnlineReply(whatsAppSiteOrigin(env)));
+      return;
+    }
     if (journey && (!midQuote || isWhatsAppSendQuoteMessage(message.text))) {
       const fresh = newWhatsAppConversation(new Date());
       if (stored?.knownPlaces) fresh.knownPlaces = stored.knownPlaces;
@@ -1610,7 +1636,7 @@ async function handleInboundMessage(
         });
       } else if (!failed.ok && legs.some((leg) => whatsAppNeedsSevenSeater(leg.draft.passengers, leg.draft.suitcases))) {
         // The 7 Seater couldn't be priced online (e.g. switched to request only): the team quotes it.
-        text = WHATSAPP_SEVEN_SEATER_HANDOFF_REPLY;
+        text = buildWhatsAppLargeGroupOnlineReply(whatsAppSiteOrigin(env));
         buttons = undefined;
         logEvent("whatsapp_quote_failed", phone, { status: failed.status, reason: failed.reason, split: true, handoff: true });
         if (!isTeamPhone) await notifyOwnerOfHandoff(env, phone, message.profileName, conversation, false);
@@ -1711,7 +1737,7 @@ async function handleInboundMessage(
         }
       } else if (whatsAppNeedsSevenSeater(quoteDraft.passengers, quoteDraft.suitcases)) {
         // The 7 Seater couldn't be priced online (e.g. switched to request only): the team quotes it.
-        text = WHATSAPP_SEVEN_SEATER_HANDOFF_REPLY;
+        text = buildWhatsAppLargeGroupOnlineReply(whatsAppSiteOrigin(env));
         buttons = undefined;
         logEvent("whatsapp_quote_failed", phone, { status: priced.status, reason: priced.reason, handoff: true });
         if (!isTeamPhone) await notifyOwnerOfHandoff(env, phone, message.profileName, conversation, false);

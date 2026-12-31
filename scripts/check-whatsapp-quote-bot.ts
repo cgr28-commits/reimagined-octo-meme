@@ -1322,7 +1322,17 @@ async function main() {
       assert.match(bodyOf(jForm), /To get your fixed price, tap below and enter your journey/);
       const jToken = jForm.interactive.action.parameters.flow_token as string;
       const jSession = JSON.parse(akv.get(`whatsapp:quote-form:session:${jToken}`)!);
-      assert.match(jSession.prefill.pickup, /12 Main Street/, "the form opens with the typed pickup");
+      // The customer enters the address in the form; a named airport, the date, time and
+      // passengers are filled in from the chat (owner, 31 Dec 2026).
+      assert.equal(jSession.prefill.pickup, "", "the typed street address is not filled in");
+      assert.match(jSession.prefill.dropoff, /Dublin Airport/);
+      assert.match(jSession.prefill.date ?? "", /^\d{4}-\d{2}-\d{2}$/);
+      assert.equal(jSession.prefill.time, "09:00");
+      // A group for the 8 Seater: asked to complete the request online, no form.
+      flowsBefore = flows();
+      await processWhatsAppWebhook(said("j4", "From 12 Main Street to Dublin Airport tomorrow at 9am, 6 passengers", "447700900424"), formEnv);
+      assert.equal(flows(), flowsBefore, "no form for an 8 Seater group");
+      assert.match(bodyOf(sentMsgs.at(-1)!), /8 Seater[\s\S]*complete your request online[\s\S]*\/#quote/);
       assert.equal(lookups, lookupsBeforeJourney, "no Google lookup before the form");
       assert.equal(convo("447700900419").addressCheck, undefined);
       // A question about one place is answered as before, no form.

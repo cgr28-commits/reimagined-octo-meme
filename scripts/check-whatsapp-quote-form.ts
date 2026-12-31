@@ -144,6 +144,38 @@ async function main() {
   assert.equal(saved.draft?.airportCode, undefined, "a Dublin hotel isn't Dublin Airport");
   console.log("OK  screens: addresses picked from a list, journey ready to price");
 
+  // --- A named airport needs no choosing (owner, 31 Dec 2026): its list is hidden.
+  {
+    const s2: QuoteFormSession = { phone: "447700900101", createdAt: new Date().toISOString(), places: {}, prefill: { date: "2027-05-21", time: "09:00", passengers: 3, suitcases: 2 } };
+    kv.set(quoteFormSessionKey("qf_air"), JSON.stringify(s2));
+    const stepAir = (screen: string, data: Record<string, unknown>) =>
+      answerQuoteFormRequest(env as never, store, { action: "data_exchange", screen, data, flow_token: "qf_air" }, lookup);
+    let a = await stepAir("JOURNEY", { pickup: "Belfast International Airport", dropoff: "The Mercantile hotel Dublin" });
+    let res = a.response as { screen: string; data: Record<string, unknown> };
+    assert.equal(res.screen, "ADDRESSES");
+    assert.equal(res.data.pickup_choose, false, "the airport list is hidden");
+    assert.equal(res.data.dropoff_choose, true);
+    assert.match(String(res.data.fixed_note), /Pickup: Belfast International/);
+    a = await stepAir("ADDRESSES", { dropoff_choice: "d1" });
+    res = a.response as { screen: string; data: Record<string, unknown> };
+    assert.equal(res.screen, "DETAILS", "no airport tap needed");
+    assert.equal(res.data.date_init, "2027-05-21");
+    assert.equal(res.data.time_init, "09:00");
+    assert.equal(res.data.passengers_init, "3");
+    assert.equal(res.data.suitcases_init, "2");
+    // Both ends airports: straight to the details.
+    a = await stepAir("JOURNEY", { pickup: "Belfast International Airport", dropoff: "Dublin Airport" });
+    assert.equal((a.response as { screen: string }).screen, "DETAILS");
+    // Nothing known: the details screen starts empty (1 passenger, no suitcases).
+    const s3: QuoteFormSession = { phone: "447700900101", createdAt: new Date().toISOString(), places: {} };
+    kv.set(quoteFormSessionKey("qf_none"), JSON.stringify(s3));
+    await answerQuoteFormRequest(env as never, store, { action: "data_exchange", screen: "JOURNEY", data: { pickup: "Boucher", dropoff: "Mercantile" }, flow_token: "qf_none" }, lookup);
+    a = await answerQuoteFormRequest(env as never, store, { action: "data_exchange", screen: "ADDRESSES", data: { pickup_choice: "p1", dropoff_choice: "d1" }, flow_token: "qf_none" }, lookup);
+    res = a.response as { screen: string; data: Record<string, unknown> };
+    assert.deepEqual([res.data.date_init, res.data.time_init, res.data.passengers_init, res.data.suitcases_init], ["", "", "1", "0"]);
+    console.log("OK  a named airport needs no tap; date, time and passengers carried into the form");
+  }
+
   // --- A submitted form arrives as an nfm_reply webhook.
   const submitted = parseWhatsAppWebhook({
     object: "whatsapp_business_account",

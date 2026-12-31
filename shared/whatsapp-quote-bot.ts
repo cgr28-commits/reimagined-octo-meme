@@ -1372,6 +1372,17 @@ export function buildWhatsAppQuoteReply(input: {
 }
 
 /** A 7 Seater price the booking system couldn't give online: the team prices it. */
+/**
+ * A group for the 8 Seater (more than 4 passengers or suitcases): asked to complete the request
+ * online (owner, 31 Dec 2026), where the 8 Seater is requested and the price confirmed.
+ */
+export function buildWhatsAppLargeGroupOnlineReply(siteOrigin: string): string {
+  return (
+    "Thanks! For a group of more than 4 passengers, or more than 4 suitcases, we use our 8 Seater. " +
+    `Please complete your request online here and we'll confirm your price: ${siteOrigin}/#quote`
+  );
+}
+
 export const WHATSAPP_SEVEN_SEATER_HANDOFF_REPLY =
   "Thanks! For your group we'll arrange our 7 Seater. A member of our team will reply here with a price shortly.";
 
