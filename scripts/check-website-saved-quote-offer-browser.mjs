@@ -238,6 +238,45 @@ try {
       await page.locator(`${box}:visible`).waitFor();
       const estate = await seen();
       assert.deepEqual([estate.count, estate.vehicle], [1, 'estate']);
+      assert.deepEqual(await page.evaluate(faultsIn, box), [], 'read as easily with Estate');
+      await shot(page, `first-screen-estate-${width}`);
+      await done();
+    });
+  }
+  // The longest things that can be shown: a four-figure price, on the dearer vehicle, and a long email address once claimed.
+  for (const width of [320, 390, 1440].filter((w) => !only || only.includes(w))) {
+    await check(`${width}px: a price over £1,000 and a long email address, claimed, with nothing cut or covered`, async () => {
+      const env = await offerEnv();
+      const pricing = await getOwnerPricingSettings(env.TRACKING_STORE);
+      await saveOwnerPricingSettings(env.TRACKING_STORE, { ...pricing, saloonFormula: { enabled: true, startingChargeGbp: 500, ratePerMileGbp: 22, minimumFareGbp: 30 } });
+      clock.shift += 60000;
+      const { page, done } = await start(browser, env, { width });
+      const saloon = await priceOf(page);
+      await page.locator('[data-vehicle-category="estate"]').click();
+      await page.waitForFunction((was) => document.querySelector('[data-quote-fare-status="ready"]')?.textContent.trim() !== was, saloon);
+      await page.locator(`${box}:visible`).waitFor();
+      const [offerPrice, was] = amounts(await page.locator(`${box}:visible [data-sqo="prices"]`).textContent());
+      assert.ok(Number(was.replace(/[£,]/g, '')) >= 1000, was);
+      assert.deepEqual(await page.evaluate(faultsIn, box), [], 'the offer');
+      await shot(page, `long-1-offer-${width}`);
+      const long = 'alexandria.example-with-a-very-long-name.and-another@a-long-company-name.example.com';
+      await page.locator('[data-sqo-open]:visible').click();
+      await page.locator('[data-saved-quote-offer-dialog] input').fill(long);
+      await page.locator('[data-offer-send]').click();
+      await page.locator('[data-saved-quote-offer="claimed"]:visible').waitFor();
+      assert.ok((await page.locator('[data-saved-quote-offer="claimed"]:visible').textContent()).includes(long));
+      assert.equal(await priceOf(page), offerPrice);
+      assert.deepEqual(await page.evaluate(faultsIn, box), [], 'the claimed offer');
+      await shot(page, `long-2-claimed-${width}`);
+      const clear = await page.evaluate(() => {
+        const go = [...document.querySelectorAll('#quote-book-now-button')].find((el) => el.getClientRects().length), r = go.getBoundingClientRect();
+        const price = document.querySelector('[data-d2-sticky-price] strong');
+        const p = price?.getClientRects().length ? price.getBoundingClientRect() : null;
+        return { pressable: go.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)), priceClear: !p || p.right <= r.left || p.bottom <= r.top || p.top >= r.bottom };
+      });
+      if (width < 1200) assert.deepEqual(clear, { pressable: true, priceClear: true }, 'Continue and the price in the bottom bar');
+      await continueButton(page).click();
+      await page.waitForURL(/\/book-quote\/\?id=/);
       await done();
     });
   }
@@ -300,6 +339,8 @@ try {
       await done();
       const fresh = await start(browser, env, { width, ...dublin });
       assert.equal(await fresh.page.locator(`${box}:visible`).count(), 0, 'not shown');
+      await continueButton(fresh.page).click();
+      await fresh.page.locator('input[autocomplete="email"]:visible, #book-email:visible, input[type="email"]:visible').first().waitFor();
       await fresh.done();
     });
   }
