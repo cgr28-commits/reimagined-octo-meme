@@ -29,6 +29,7 @@ import {
   type PromotionalOfferSettings,
   type WebsiteQuoteOffer,
 } from "../shared/promotional-offer";
+import { destinationEligibleForStandardAirportPickup } from "../shared/airport-pickup-service-area";
 import { applyBfsMinimumFare } from "../shared/bfs-minimum-fare";
 import type { OwnerPricingSettings } from "../shared/owner-pricing-config";
 import { canonicalPromoEmail } from "../shared/promo-code";
@@ -106,6 +107,10 @@ export async function websiteQuoteOffer(
     const { quote, journey, airports, pricing, ends } = facts;
     // The cheap reasons first: most quotes then cost no read at all.
     if (journey.returnJourney) return null;
+    // The claim places an airport pickup's destination by its written address alone, never by the browser's position
+    // (#1438). When the words don't show it is in the area, a claim would be refused, so the offer isn't shown.
+    if (!airports.isAirportToAirport && airports.fromAirport &&
+      !destinationEligibleForStandardAirportPickup({ airportCode: airports.airportCode, addressText: journey.dropoffAddress })) return null;
     const settings = await readPromotionalOfferSettings(db);
     const permission = await websitePermission(env, settings);
     if (!anyOffer(permission)) return null;
