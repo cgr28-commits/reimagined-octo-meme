@@ -53,7 +53,7 @@ import { getQuickQuote, saveQuickQuote } from "./quick-quote-store";
 import { standardWebsitePayable, type WebsiteQuoteFacts } from "./website-fare-comparison";
 import { quoteOfferWhatsAppReady, whatsAppRecipient, type WhatsAppTemplateEnv } from "./whatsapp-templates";
 
-type OfferEnv = PromoEnv & { TRACKING_STORE?: KVNamespace; SITE_ORIGIN?: string };
+type OfferEnv = PromoEnv & { SAVED_QUOTE_OFFER_HASH_SECRET?: string; TRACKING_STORE?: KVNamespace; SITE_ORIGIN?: string };
 
 /** The highest of the owner's minimum vehicle fares for this vehicle and these airports. An Estate's includes its uplift. */
 export function offerFareFloorGbp(pricing: OwnerPricingSettings, vehicleType: string, airportCodes: readonly (string | null | undefined)[]): number {
@@ -137,7 +137,18 @@ export async function promotionalOfferContactHash(channel: "email" | "whatsapp",
   const value = channel === "email" ? canonicalPromoEmail(contact) : whatsAppRecipient(contact);
   return value ? sha256Hex(`offer-contact:${secret}:${channel}:${value}`) : "";
 }
-export const secretOf = (env: OfferEnv) => env.PROMO_HASH_SECRET?.trim() ?? "";
+/**
+ * The offer's own key, for both channels: with it the contacts and journeys in the table can't be worked back to a
+ * person. Used for nothing else, and never swapped for the promo code or quote receipt key: a missing or short key
+ * means no offer. Keep it for good. If it ever has to change, switch the offers off, wait 30 minutes for open ones
+ * to end, change it, then switch them on: offers sent before are no longer recognised, so a journey or customer
+ * from before could be offered once more. Bookings already paid keep their own note of the offer.
+ */
+const OFFER_KEY_MIN_LENGTH = 32;
+export const secretOf = (env: OfferEnv) => {
+  const key = env.SAVED_QUOTE_OFFER_HASH_SECRET?.trim() ?? "";
+  return key.length >= OFFER_KEY_MIN_LENGTH ? key : "";
+};
 
 export type IssuedWebsiteOffer = {
   claimId: string;
@@ -418,7 +429,7 @@ export async function handleOwnerPromotionalOffer(request: Request, env: OfferEn
   const db = promoDb(env);
   const notReady = () => Response.json({ error: "The offer isn't set up on the server yet (database step 0010)." }, { status: 503, headers });
   if (!db) return notReady();
-  if (!secretOf(env)) return Response.json({ error: "The offer isn't set up on the server yet (PROMO_HASH_SECRET, which keeps customers' details unreadable)." }, { status: 503, headers });
+  if (!secretOf(env)) return Response.json({ error: "The offer isn't set up on the server yet (SAVED_QUOTE_OFFER_HASH_SECRET, which keeps customers' details unreadable)." }, { status: 503, headers });
   const now = new Date(Date.now());
   try {
     if (request.method === "POST") {

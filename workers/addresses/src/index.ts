@@ -837,6 +837,8 @@ type Env = {
   DRIVER_DB?: D1Like;
   /** Optional pepper for hashed emails / IPs in the promo-code tables. Set once; never change. */
   PROMO_HASH_SECRET?: string;
+  /** The 10% offers' own key (#1407, #1398), and theirs only. Without it there is no offer. See promotional-offer.ts. */
+  SAVED_QUOTE_OFFER_HASH_SECRET?: string;
   /** Optional GPS audit retention override (seconds, min 30 days). */
   TRACKING_GPS_HISTORY_TTL_SECONDS?: string;
   /** Per-booking refund serialization (Durable Object). */

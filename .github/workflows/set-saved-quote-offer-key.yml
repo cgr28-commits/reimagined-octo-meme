@@ -1,0 +1,42 @@
+name: Set saved-quote offer key
+
+# One-off, run by hand only, from main only, and only with Colin's approval: creates SAVED_QUOTE_OFFER_HASH_SECRET
+# (#1407, #1398) on the production Worker if it is certainly missing. Merging this file runs nothing. It never prints
+# or replaces the value, and stops without writing when it isn't sure (scripts/ci/create-offer-key.mjs).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One at a time; a second run waits, then finds the key and stops.
+concurrency:
+  group: set-saved-quote-offer-key
+  cancel-in-progress: false
+
+jobs:
+  create-key:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: workers/addresses/package-lock.json
+
+      - name: Install Wrangler
+        working-directory: workers/addresses
+        run: npm ci
+
+      - name: Create the key if it is certainly missing
+        working-directory: workers/addresses
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node ../../scripts/ci/create-offer-key.mjs
