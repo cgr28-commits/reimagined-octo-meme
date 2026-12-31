@@ -7,7 +7,7 @@
  * stand-in map: nothing is sent, charged or looked up outside, and no live setting is read or changed.
  */
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { matchingSpecialDateFare } from "../shared/special-date-fares";
 import { quoteAirportAccessCharges } from "../shared/meet-greet";
 import { SERVED_AIRPORTS } from "../shared/served-airports";
@@ -229,6 +229,24 @@ async function main() {
     // The cards name the airports left to right as the picture shows them.
     assert.match(readFileSync("src/app/page.tsx", "utf8"), /heroBackground=\{THREE_AIRPORTS_HERO\}/, "a new home page picture needs these cards looked at again");
     assert.match(component, /HOME_CARDS = \["BFS", "DUB", "BHD"\]/);
+  });
+
+  await check("the animations show benefits and never a price (owner, 31 Dec 2026), until he switches prices back on", () => {
+    const benefits = readFileSync("src/components/HeroBenefits.tsx", "utf8"), slideshow = readFileSync("src/components/HeroSlideshow.tsx", "utf8");
+    const code = benefits.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*/g, "");
+    assert.doesNotMatch(code, /£|fetch|Gbp|starting-fares|offer|discount|%"/i);
+    assert.match(slideshow, /<HeroBenefits journey=/);
+    for (const file of readdirSync("src", { recursive: true }) as string[]) {
+      if (/\.tsx?$/.test(file) && !/components\/HeroStartingPrices\.tsx$/.test(file)) assert.doesNotMatch(readFileSync(`src/${file}`, "utf8"), /<HeroStartingPrices|from ["'][^"']*\/HeroStartingPrices["']/, file);
+    }
+    assert.match(benefits, /if \(!ready\) return null;/, "no words are in the page's own HTML, so search engines read the page as before");
+    assert.match(benefits, /data-nosnippet/);
+    // Flight monitoring and airport waiting only where a journey can start at an airport.
+    for (const line of benefits.match(/"(?:to-airport|to-city|from-city)": \[.*\]/g)!) assert.doesNotMatch(line, /flight|waiting/);
+    assert.equal(benefits.match(/"(?:to-airport|to-city|from-city)": \[.*\]/g)!.length, 3);
+    assert.match(benefits, /Guaranteed collection", text: "Once your booking is confirmed\."/);
+    assert.match(benefits, /Free cancellation", text: "With at least 24 hours’ notice before your original pickup\. T&Cs apply\."/);
+    for (const line of benefits.match(/"(?:any-airport|to-airport|from-airport|to-city|from-city)": \[.*\]/g)!) assert.match(line, /\["\w+", "guaranteed", "cancel"/, "both in the first three");
   });
 
   await check("a reply that makes no sense shows no price", () => {
