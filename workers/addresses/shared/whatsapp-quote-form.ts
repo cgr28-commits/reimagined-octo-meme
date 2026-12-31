@@ -32,6 +32,12 @@ export type QuoteFormPlace =
 export type QuoteFormSession = {
   phone: string;
   createdAt: string;
+  /**
+   * Which Flow JSON this form was sent with, pinned when it is sent (Dot, 31 Dec 2026). A session
+   * without it is treated as 1, so forms already open keep the shape of the Flow they were sent
+   * with whatever WHATSAPP_QUOTE_FORM_SCHEMA says later.
+   */
+  schema?: 1 | 2;
   /** Option id → what it means (pickup and destination share ids: p1.. and d1..). */
   places: Record<string, QuoteFormPlace>;
   pickup?: QuoteFormPlace;
@@ -41,8 +47,12 @@ export type QuoteFormSession = {
   dropoffOptions?: QuoteFormOption[];
   /** Set when the details screen is valid: the journey to price on submit. */
   draft?: WhatsAppQuoteDraft;
-  /** Prefill for the first screen (from what the chat already knows). */
-  prefill?: { pickup?: string; dropoff?: string };
+  /**
+   * What the chat already knows. Only an airport is put in the first screen: every other address
+   * is entered by the customer (owner, 31 Dec 2026). The date, time, passengers and suitcases
+   * are put on the details screen.
+   */
+  prefill?: { pickup?: string; dropoff?: string; date?: string; time?: string; passengers?: number; suitcases?: number };
 };
 
 /** Address search used by the form: up to 4 Google matches, or none. */
@@ -82,13 +92,13 @@ const optionArraySchema = (example: QuoteFormOption[]) => ({
 
 /**
  * The Flow JSON (paste into WhatsApp Manager → Flows, or send via the API).
- * Screens: JOURNEY → ADDRESSES → DETAILS → SUMMARY (submit).
+ * Screens: JOURNEY → ADDRESSES → DETAILS → SUMMARY (submit); JOURNEY → DETAILS when both ends are airports.
  */
 export const WHATSAPP_QUOTE_FORM_JSON = {
   version: "7.3",
   data_api_version: "3.0",
   routing_model: {
-    JOURNEY: ["ADDRESSES"],
+    JOURNEY: ["ADDRESSES", "DETAILS"],
     ADDRESSES: ["DETAILS"],
     DETAILS: ["SUMMARY"],
     SUMMARY: [],
@@ -146,6 +156,12 @@ export const WHATSAPP_QUOTE_FORM_JSON = {
         dropoff_options: optionArraySchema([{ id: "d1", title: "Dublin Airport" }]),
         notice: { type: "string", __example__: "" },
         has_notice: { type: "boolean", __example__: false },
+        // An airport end needs no choosing (owner, 31 Dec 2026): its list is hidden and it is
+        // shown as a line instead.
+        pickup_choose: { type: "boolean", __example__: true },
+        dropoff_choose: { type: "boolean", __example__: true },
+        fixed_note: { type: "string", __example__: "" },
+        has_fixed_note: { type: "boolean", __example__: false },
       },
       layout: {
         type: "SingleColumnLayout",
@@ -153,20 +169,23 @@ export const WHATSAPP_QUOTE_FORM_JSON = {
           { type: "TextBody", text: "${data.notice}", visible: "${data.has_notice}" },
           {
             type: "TextBody",
-            text: "Tap the right ones. Not listed? Go back and add the street, town or postcode.",
+            text: "Tap the right address. Not listed? Go back and add the street, town or postcode.",
           },
+          { type: "TextBody", text: "${data.fixed_note}", visible: "${data.has_fixed_note}" },
           {
             type: "RadioButtonsGroup",
             name: "pickup_choice",
             label: "Pickup",
-            required: true,
+            required: "${data.pickup_choose}",
+            visible: "${data.pickup_choose}",
             "data-source": "${data.pickup_options}",
           },
           {
             type: "RadioButtonsGroup",
             name: "dropoff_choice",
             label: "Going to",
-            required: true,
+            required: "${data.dropoff_choose}",
+            visible: "${data.dropoff_choose}",
             "data-source": "${data.dropoff_options}",
           },
           {
@@ -191,19 +210,26 @@ export const WHATSAPP_QUOTE_FORM_JSON = {
         notice: { type: "string", __example__: "" },
         has_notice: { type: "boolean", __example__: false },
         show_return: { type: "boolean", __example__: false },
+        // What the chat already knows (owner, 31 Dec 2026: the date, time and passengers can be
+        // taken from the chat).
+        date_init: { type: "string", __example__: "" },
+        time_init: { type: "string", __example__: "" },
+        passengers_init: { type: "string", __example__: "1" },
+        suitcases_init: { type: "string", __example__: "0" },
       },
       layout: {
         type: "SingleColumnLayout",
         children: [
           { type: "TextBody", text: "${data.notice}", visible: "${data.has_notice}" },
-          { type: "DatePicker", name: "date", label: "Pickup date", required: true, "min-date": "${data.min_date}" },
-          { type: "Dropdown", name: "time", label: "Pickup time", required: true, "data-source": "${data.times}" },
+          { type: "DatePicker", name: "date", label: "Pickup date", required: true, "min-date": "${data.min_date}", "init-value": "${data.date_init}" },
+          { type: "Dropdown", name: "time", label: "Pickup time", required: true, "data-source": "${data.times}", "init-value": "${data.time_init}" },
           {
             type: "Dropdown",
             name: "passengers",
             label: "Passengers",
             required: true,
             "data-source": "${data.passenger_options}",
+            "init-value": "${data.passengers_init}",
           },
           {
             type: "Dropdown",
@@ -211,6 +237,7 @@ export const WHATSAPP_QUOTE_FORM_JSON = {
             label: "Suitcases",
             required: true,
             "data-source": "${data.suitcase_options}",
+            "init-value": "${data.suitcases_init}",
           },
           {
             type: "RadioButtonsGroup",
@@ -289,6 +316,9 @@ export const WHATSAPP_QUOTE_FORM_JSON = {
         children: [
           { type: "TextBody", text: "${data.summary}" },
           { type: "TextBody", text: "Tap below and your fixed price will arrive in the chat." },
+          // Everything stays changeable (owner, 31 Dec 2026): the back arrow returns to each screen,
+          // with what was entered still there.
+          { type: "TextCaption", text: "Need to change something? Tap the back arrow at the top to go back and edit any detail." },
           {
             type: "Footer",
             label: "Get my price",
@@ -332,11 +362,51 @@ export function quoteFormJourneyScreen(session: QuoteFormSession, notice = ""): 
   };
 }
 
-function detailsScreen(now: Date, notice = "", showReturn = false): QuoteFormReply {
+/**
+ * Which Flow JSON is published in WhatsApp Manager. 1 = the Flow as published before 31 Dec 2026
+ * (no prefill, no fixed airports); 2 = WHATSAPP_QUOTE_FORM_JSON in this file. Answers must only
+ * use the data the published Flow declares, so the Worker keeps answering in the old shape until
+ * the new Flow is published and WHATSAPP_QUOTE_FORM_SCHEMA is set to "2" at the same moment.
+ */
+export type QuoteFormSchema = 1 | 2;
+
+export function quoteFormSchemaFrom(value: string | undefined): QuoteFormSchema {
+  return value?.trim() === "2" ? 2 : 1;
+}
+
+/** The schema a session answers in: the one pinned when it was sent; none pinned = 1. */
+export function quoteFormSessionSchema(session: Pick<QuoteFormSession, "schema">): QuoteFormSchema {
+  return session.schema === 2 ? 2 : 1;
+}
+
+function detailsScreen(now: Date, notice = "", showReturn = false, prefill?: QuoteFormSession["prefill"], schema: QuoteFormSchema = 2): QuoteFormReply {
+  const today = ukToday(now);
+  if (schema === 1) {
+    return {
+      screen: "DETAILS",
+      data: {
+        min_date: today,
+        times: QUOTE_FORM_TIMES,
+        passenger_options: PASSENGERS,
+        suitcase_options: SUITCASES,
+        notice,
+        has_notice: Boolean(notice),
+        show_return: showReturn,
+      },
+    };
+  }
+  const date = prefill?.date && /^\d{4}-\d{2}-\d{2}$/.test(prefill.date) && prefill.date >= today ? prefill.date : "";
+  const time = prefill?.time && QUOTE_FORM_TIMES.some((t) => t.id === prefill.time) ? prefill.time : "";
+  const passengers = prefill?.passengers && PASSENGERS.some((p) => p.id === String(prefill.passengers)) ? String(prefill.passengers) : "";
+  const suitcases = prefill?.suitcases != null && SUITCASES.some((p) => p.id === String(prefill.suitcases)) ? String(prefill.suitcases) : "";
   return {
     screen: "DETAILS",
     data: {
-      min_date: ukToday(now),
+      date_init: date,
+      time_init: time,
+      passengers_init: passengers,
+      suitcases_init: suitcases,
+      min_date: today,
       times: QUOTE_FORM_TIMES,
       passenger_options: PASSENGERS,
       suitcase_options: SUITCASES,
@@ -347,7 +417,31 @@ function detailsScreen(now: Date, notice = "", showReturn = false): QuoteFormRep
   };
 }
 
-function addressesScreen(session: QuoteFormSession, notice = ""): QuoteFormReply {
+/** The airport an address list stands for, when the customer named an airport (nothing to choose). */
+function airportOnly(options: QuoteFormOption[] | undefined, places: Record<string, QuoteFormPlace>): QuoteFormPlace | null {
+  if (options?.length !== 1) return null;
+  const place = places[options[0]!.id];
+  return place?.kind === "airport" ? place : null;
+}
+
+function addressesScreen(session: QuoteFormSession, notice = "", schema: QuoteFormSchema = 2): QuoteFormReply {
+  if (schema === 1) {
+    return {
+      screen: "ADDRESSES",
+      data: {
+        pickup_options: session.pickupOptions ?? [],
+        dropoff_options: session.dropoffOptions ?? [],
+        notice,
+        has_notice: Boolean(notice),
+      },
+    };
+  }
+  const pickupAirport = airportOnly(session.pickupOptions, session.places);
+  const dropoffAirport = airportOnly(session.dropoffOptions, session.places);
+  const fixed = [
+    pickupAirport ? `✈️ Pickup: ${session.pickupOptions![0]!.title}` : "",
+    dropoffAirport ? `✈️ Going to: ${session.dropoffOptions![0]!.title}` : "",
+  ].filter(Boolean).join("\n");
   return {
     screen: "ADDRESSES",
     data: {
@@ -355,6 +449,10 @@ function addressesScreen(session: QuoteFormSession, notice = ""): QuoteFormReply
       dropoff_options: session.dropoffOptions ?? [],
       notice,
       has_notice: Boolean(notice),
+      pickup_choose: !pickupAirport,
+      dropoff_choose: !dropoffAirport,
+      fixed_note: fixed,
+      has_fixed_note: Boolean(fixed),
     },
   };
 }
@@ -452,13 +550,14 @@ export async function nextQuoteFormScreen(
   data: Record<string, unknown>,
   lookup: QuoteFormLookup,
   now: Date = new Date(),
+  schema: QuoteFormSchema = 2,
 ): Promise<QuoteFormReply> {
   if (screen === "INIT") return quoteFormJourneyScreen(session);
 
   if (screen === "JOURNEY") {
     const pickupTyped = String(data.pickup ?? "").trim();
     const dropoffTyped = String(data.dropoff ?? "").trim();
-    session.prefill = { pickup: pickupTyped, dropoff: dropoffTyped };
+    session.prefill = { ...session.prefill, pickup: pickupTyped, dropoff: dropoffTyped };
     if (!pickupTyped || !dropoffTyped) return quoteFormJourneyScreen(session, "Please fill in both places.");
     const [pick, drop] = await Promise.all([
       optionsFor(pickupTyped, "pickupAddress", "p", lookup),
@@ -478,19 +577,31 @@ export async function nextQuoteFormScreen(
     delete session.pickup;
     delete session.dropoff;
     delete session.draft;
-    return addressesScreen(session);
+    // Both ends are airports: nothing to choose, straight on to the details.
+    const pickupAirport = airportOnly(session.pickupOptions, session.places);
+    const dropoffAirport = airportOnly(session.dropoffOptions, session.places);
+    if (schema === 2 && pickupAirport && dropoffAirport) {
+      if (samePlace(pickupAirport, dropoffAirport)) {
+        return quoteFormJourneyScreen(session, "The pickup and destination are the same place. Please change one.");
+      }
+      session.pickup = pickupAirport;
+      session.dropoff = dropoffAirport;
+      return detailsScreen(now, "", false, session.prefill, schema);
+    }
+    return addressesScreen(session, "", schema);
   }
 
   if (screen === "ADDRESSES") {
-    const pickup = session.places[String(data.pickup_choice ?? "")];
-    const dropoff = session.places[String(data.dropoff_choice ?? "")];
-    if (!pickup || !dropoff) return addressesScreen(session, "Please tap both places.");
+    // A named airport has no list to tap: it is taken as given.
+    const pickup = session.places[String(data.pickup_choice ?? "")] ?? airportOnly(session.pickupOptions, session.places) ?? undefined;
+    const dropoff = session.places[String(data.dropoff_choice ?? "")] ?? airportOnly(session.dropoffOptions, session.places) ?? undefined;
+    if (!pickup || !dropoff) return addressesScreen(session, "Please tap both places.", schema);
     if (samePlace(pickup, dropoff)) {
-      return addressesScreen(session, "The pickup and destination are the same place. Please choose again.");
+      return addressesScreen(session, "The pickup and destination are the same place. Please choose again.", schema);
     }
     session.pickup = pickup;
     session.dropoff = dropoff;
-    return detailsScreen(now);
+    return detailsScreen(now, "", false, session.prefill, schema);
   }
 
   if (screen === "DETAILS") {
@@ -500,9 +611,9 @@ export async function nextQuoteFormScreen(
     const time = String(data.time ?? "");
     const returnDate = formDate(data.return_date);
     const returnTime = String(data.return_time ?? "");
-    if (!date || !/^\d{2}:\d{2}$/.test(time)) return detailsScreen(now, "Please choose the pickup date and time.", returnTrip);
+    if (!date || !/^\d{2}:\d{2}$/.test(time)) return detailsScreen(now, "Please choose the pickup date and time.", returnTrip, session.prefill, schema);
     if (returnTrip && (!returnDate || !/^\d{2}:\d{2}$/.test(returnTime))) {
-      return detailsScreen(now, "For a return trip, please choose the return date and time too.", true);
+      return detailsScreen(now, "For a return trip, please choose the return date and time too.", true, session.prefill, schema);
     }
     const draft = quoteFormDraft(session.pickup, session.dropoff, {
       date,
@@ -516,7 +627,7 @@ export async function nextQuoteFormScreen(
     });
     // The same checks as the chat: not in the past, return after the outward trip, etc.
     const problem = validateWhatsAppDraft(draft, now);
-    if (problem) return detailsScreen(now, plainText(problem.message), returnTrip);
+    if (problem) return detailsScreen(now, plainText(problem.message), returnTrip, session.prefill, schema);
     session.draft = draft;
     return { screen: "SUMMARY", data: { summary: plainText(buildWhatsAppSummary(draft)) } };
   }

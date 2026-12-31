@@ -50,7 +50,7 @@ import { recordWhatsAppOptOutMessage, whatsAppCustomerOptedOut } from "./tap-wif
 import { recordCentreStatus, whatsAppAutomaticMessagesHeld } from "./whatsapp-centre-store";
 import { handleReviewWhatsAppReply, recordReviewWhatsAppStatus } from "./review-sequence";
 import { emailCentreDeps } from "./email-centre-wiring";
-import { applyWhatsAppGolfRule } from "../shared/whatsapp-golf";
+import { applyWhatsAppGolfRule, mentionsGolfEquipment } from "../shared/whatsapp-golf";
 import { handleWhatsAppPromoMessage, type WhatsAppPromoEnv } from "./whatsapp-promo";
 import {
   D360_WEBHOOK_SECRET_HEADER,
@@ -97,12 +97,24 @@ import {
   nextMissingField,
   parseWhatsAppMenuChoice,
   WHATSAPP_QUOTED_BUTTONS,
+  WHATSAPP_BOOKING_FORM_INTRO,
+  WHATSAPP_BOOKING_NOT_NOW_REPLY,
+  WHATSAPP_BOOKING_STALE_REPLY,
+  WHATSAPP_JOURNEY_QUESTION,
+  WHATSAPP_JOURNEY_FORM_INTRO,
+  whatsAppJourneyRequestDraft,
+  buildWhatsAppBookingQuestion,
+  buildWhatsAppBookingQuestionButtons,
+  newWhatsAppBookingQuestionTag,
+  isWhatsAppNewQuoteRequest,
+  parseWhatsAppBookingAnswer,
   whatsAppDraftToQuoteBody,
   whatsAppNeedsSevenSeater,
   whatsAppQuoteLegs,
   whatsAppQuoteLinkHours,
   buildWhatsAppSplitQuoteReply,
-  WHATSAPP_SEVEN_SEATER_HANDOFF_REPLY,
+  buildWhatsAppLargeGroupFromLine,
+  buildWhatsAppLargeGroupRequestReply,
   type WhatsAppAiTask,
   type WhatsAppAddressCheck,
   type WhatsAppAddressField,
@@ -116,6 +128,8 @@ import {
 } from "../shared/whatsapp-quote-bot";
 import { quoteNeedsScheduleUpFront } from "../shared/owner-pricing-config";
 import { getOwnerPricingSettings } from "./owner-pricing-store";
+import { loadOwnerPricingOrDefault } from "./owner-pricing-handlers";
+import { requestStartingPrices } from "../shared/request-starting-prices";
 import {
   WHATSAPP_ADDRESS_MAX_OPTIONS,
   buildWhatsAppAddressPrompt,
@@ -151,7 +165,7 @@ import { applyOwnerMorningStart, getBookingSettings } from "./booking-settings-s
 import { fareExplanationEligibility } from "./fare-explanation-eligibility";
 import { evaluateOwnerNoAvailabilityFromStore, shouldForceShortNotice } from "./short-notice-handlers";
 import { enforceCustomerSmartAvailabilityGate } from "./smart-ops-handlers";
-import { createPricedQuickQuote, priceQuickQuoteForOffer } from "./quick-quote-handlers";
+import { createPricedQuickQuote, priceQuickQuoteForOffer, saloonOneWayFareGbp } from "./quick-quote-handlers";
 import { answerWhatsAppQuestion } from "./whatsapp-ai";
 import {
   appendWhatsAppChat,
@@ -195,7 +209,7 @@ import {
 } from "./whatsapp-follow-up";
 import { buildQuickQuoteCustomerUrl, quickQuoteStandsAt, type QuickQuoteRecord } from "../shared/quick-quote";
 import { formatUkDate, todayLondonDate } from "../shared/uk-time";
-import { addCalendarDays } from "../shared/quick-quote-parse";
+import { addCalendarDays, airportLabel } from "../shared/quick-quote-parse";
 import {
   buildWhatsAppDriverContactReply,
   isWhatsAppDriverContactQuestion,
@@ -215,7 +229,7 @@ import { isTerminalAccessAlwaysIncluded } from "../shared/terminal-access-config
 import { getDriverVehicleProfile } from "./driver-vehicle-store";
 import { listTrackingJobsForDateRange } from "./tracking-store";
 import { trySendOwnerOperationalEmail, type WorkerEmailEnv } from "./worker-email";
-import type { QuoteFormSession } from "../shared/whatsapp-quote-form";
+import { quoteFormSchemaFrom, type QuoteFormSession } from "../shared/whatsapp-quote-form";
 import {
   QUOTE_FORM_SESSION_TTL_SECONDS,
   quoteFormSessionKey,
@@ -278,6 +292,13 @@ export type WhatsAppEnv = WhatsAppCloudEnv & WorkerEmailEnv & {
   WHATSAPP_QUOTE_FORM_ID?: string;
   /** "draft" to send the form before it's published (testing); otherwise published. */
   WHATSAPP_QUOTE_FORM_MODE?: string;
+  /**
+   * Which Flow JSON is published for WHATSAPP_QUOTE_FORM_ID: "2" = the 31 Dec 2026 Flow (prefill,
+   * fixed airports, editing caption); anything else = the Flow published before it. Pinned on each
+   * form when it is sent. Switch it to "2" together with WHATSAPP_QUOTE_FORM_ID pointing at a new,
+   * separately published Flow (owner approval), so forms already sent keep their own Flow.
+   */
+  WHATSAPP_QUOTE_FORM_SCHEMA?: string;
   /** The owner's verified mobile: who gets the fare explanation while its switch is "Owner only". */
   OWNER_APPROVAL_WHATSAPP?: string;
 };
@@ -304,6 +325,22 @@ export function whatsAppQuickChoicesEnabled(env: WhatsAppEnv, phone: string): bo
 /** Whether Claude runs this customer's chat (see WHATSAPP_CLAUDE_LED); needs ANTHROPIC_API_KEY. */
 export function whatsAppClaudeLedEnabled(env: WhatsAppEnv, phone: string): boolean {
   return Boolean(env.ANTHROPIC_API_KEY?.trim()) && whatsAppPilotEnabled(env.WHATSAPP_CLAUDE_LED, phone);
+}
+
+/**
+ * The 8-Seater starting price to name for this journey, or null when it would mislead: the #1429
+ * rule (owner's pricing loaded, and above what a Saloon costs one way on this journey).
+ */
+async function largeGroupFromGbp(env: WhatsAppEnv, draft: WhatsAppQuoteDraft): Promise<number | null> {
+  try {
+    const [pricing, saloon] = await Promise.all([
+      loadOwnerPricingOrDefault(env as never),
+      saloonOneWayFareGbp(whatsAppDraftToQuoteBody(draft), env as never),
+    ]);
+    return requestStartingPrices(pricing, saloon).minibus;
+  } catch {
+    return null;
+  }
 }
 
 /** Whether this customer can be sent the quote form (see WHATSAPP_QUOTE_FORM). */
@@ -860,11 +897,26 @@ async function sendWhatsAppQuoteForm(
   }
   const token = `qf_${crypto.randomUUID()}`;
   const draft = conversation?.draft ?? {};
+  // Only a named airport goes into the form's first screen: every other address is entered by
+  // the customer there. The date, time, passengers and suitcases the chat already has are put
+  // on the details screen (owner, 31 Dec 2026).
+  const airportEnd = (pickupSide: boolean) =>
+    draft.airportCode && Boolean(draft.fromAirport) === pickupSide ? airportLabel(draft.airportCode) : "";
   const session: QuoteFormSession = {
     phone,
     createdAt: nowIso(),
+    // Pinned to the Flow this message is sent with: switching WHATSAPP_QUOTE_FORM_SCHEMA (with
+    // a new WHATSAPP_QUOTE_FORM_ID for the new Flow) never changes forms already sent.
+    schema: quoteFormSchemaFrom(env.WHATSAPP_QUOTE_FORM_SCHEMA),
     places: {},
-    prefill: { pickup: draft.pickupAddress ?? "", dropoff: draft.dropoffAddress ?? "" },
+    prefill: {
+      pickup: airportEnd(true),
+      dropoff: airportEnd(false),
+      ...(draft.outboundDate ? { date: draft.outboundDate } : {}),
+      ...(draft.outboundTime ? { time: draft.outboundTime } : {}),
+      ...(draft.passengers ? { passengers: draft.passengers } : {}),
+      ...(draft.suitcases != null ? { suitcases: draft.suitcases } : {}),
+    },
   };
   await store.put(quoteFormSessionKey(token), JSON.stringify(session), {
     expirationTtl: QUOTE_FORM_SESSION_TTL_SECONDS,
@@ -925,6 +977,7 @@ async function applySubmittedQuoteForm(store: KVNamespace, phone: string, token?
   conversation.stage = "confirming";
   delete conversation.awaiting;
   delete conversation.addressCheck;
+  delete conversation.bookingAsked;
   delete conversation.lastQuoteUrl;
   delete conversation.lastQuoteAmountLabel;
   delete conversation.splitQuote;
@@ -1035,6 +1088,17 @@ async function handleInboundMessage(
     await replyToNonTextMessage(env, store, message, isTeamPhone);
     return;
   }
+  // A waiting "Are you looking to make a booking?" is answered only by its own Yes/No (or a
+  // typed yes/no). Any other message drops it here, before the routes below that reply and
+  // return (promo code, "form", driver, "My booking", pickup info, booking reference), so an
+  // old Yes can't bring it back later (review of #1440).
+  if (!fromQuoteForm) {
+    const waiting = await store.get<WhatsAppConversation>(conversationKey(phone), "json");
+    if (waiting?.bookingAsked && parseWhatsAppBookingAnswer(message.text, waiting.bookingAsked) === null) {
+      const { bookingAsked: _dropped, ...rest } = waiting;
+      await store.put(conversationKey(phone), JSON.stringify(rest), { expirationTtl: CONVERSATION_TTL_SECONDS });
+    }
+  }
   // "Can I have the promo code?": asks for their email and sends their code (deterministic, no AI).
   {
     const promoReply = await handleWhatsAppPromoMessage(env as WhatsAppPromoEnv, phone, message.text);
@@ -1082,7 +1146,94 @@ async function handleInboundMessage(
     }
   }
 
-  const stored = withCurrentPriceOffer(await store.get<WhatsAppConversation>(conversationKey(phone), "json"), new Date());
+  let stored = withCurrentPriceOffer(await store.get<WhatsAppConversation>(conversationKey(phone), "json"), new Date());
+
+  // "Are you looking to make a booking?" (owner, 31 Dec 2026): a new quote starts with that
+  // question, not "Where would you like to be picked up from?" and a list of guessed
+  // addresses. Yes sends the quote form, where the customer enters every detail. A submitted
+  // form is never caught here: it goes straight on to be priced.
+  if (whatsAppQuoteFormEnabled(env, phone) && !fromQuoteForm) {
+    const saveConversation = (c: WhatsAppConversation) =>
+      store.put(conversationKey(phone), JSON.stringify(c), { expirationTtl: CONVERSATION_TTL_SECONDS });
+    const answer = parseWhatsAppBookingAnswer(message.text, stored?.bookingAsked);
+    if (answer === "stale") {
+      // A tap on an older booking question: harmless, the chat and any quote stay as they are.
+      logEvent("whatsapp_booking_question_stale_tap", phone);
+      await reply(env, phone, WHATSAPP_BOOKING_STALE_REPLY);
+      return;
+    }
+    if (answer) {
+      const conversation: WhatsAppConversation = { ...(stored ?? newWhatsAppConversation(new Date())) };
+      delete conversation.bookingAsked;
+      conversation.updatedAt = nowIso();
+      logEvent("whatsapp_booking_question_answered", phone, { answer });
+      if (answer === "no") {
+        await saveConversation(conversation);
+        await reply(env, phone, WHATSAPP_BOOKING_NOT_NOW_REPLY);
+        return;
+      }
+      await saveConversation(conversation);
+      if (await sendWhatsAppQuoteForm(env, store, phone, conversation, WHATSAPP_BOOKING_FORM_INTRO)) return;
+      // The form couldn't be sent: ask for the journey in the chat instead.
+      conversation.awaiting = "pickupAddress";
+      await saveConversation(conversation);
+      await reply(env, phone, WHATSAPP_JOURNEY_QUESTION);
+      return;
+    }
+    if (stored?.bookingAsked) {
+      // They answered with something else (often the journey itself): carry on as normal.
+      const { bookingAsked: _asked, ...rest } = stored;
+      stored = rest;
+    }
+    const menuQuote = parseWhatsAppMenuChoice(message.text) === "quote";
+    if (isWhatsAppNewQuoteRequest(message.text) || menuQuote) {
+      const fresh = newWhatsAppConversation(new Date());
+      if (stored?.knownPlaces) fresh.knownPlaces = stored.knownPlaces;
+      if (menuQuote) {
+        // "Get a quote" on the welcome menu already says yes: the form straight away. If it can't
+        // be sent, the chat asks for the new journey; an older quote is never picked up again.
+        await saveConversation(fresh);
+        if (await sendWhatsAppQuoteForm(env, store, phone, fresh, WHATSAPP_BOOKING_FORM_INTRO)) return;
+        fresh.awaiting = "pickupAddress";
+        await saveConversation(fresh);
+        await reply(env, phone, WHATSAPP_JOURNEY_QUESTION);
+        return;
+      } else {
+        const tag = newWhatsAppBookingQuestionTag();
+        fresh.bookingAsked = tag;
+        await saveConversation(fresh);
+        logEvent("whatsapp_booking_question_asked", phone);
+        await reply(env, phone, buildWhatsAppBookingQuestion(message.profileName), buildWhatsAppBookingQuestionButtons(tag));
+        return;
+      }
+    }
+    // Every journey request gets the quote form (owner, 31 Dec 2026): the customer enters the
+    // addresses (picked from a list), date, time, passengers and luggage there, and the price
+    // comes back here. The form opens with the addresses they typed. Not while a journey is
+    // already being put together in the chat, or an address question is waiting.
+    const midQuote = Boolean(stored?.addressCheck) || (stored?.stage === "collecting" && Object.keys(stored.draft ?? {}).length > 0) || stored?.stage === "confirming";
+    // Golf bags are never priced automatically (the owner checks luggage and vehicle): those
+    // journeys go on to the golf rule as before.
+    const journey = mentionsGolfEquipment(message.text) ? null : whatsAppJourneyRequestDraft(message.text);
+    if (journey && (!midQuote || isWhatsAppSendQuoteMessage(message.text))) {
+      const fresh = newWhatsAppConversation(new Date());
+      if (stored?.knownPlaces) fresh.knownPlaces = stored.knownPlaces;
+      fresh.draft = { ...journey };
+      await saveConversation(fresh);
+      logEvent("whatsapp_journey_form", phone);
+      // A group for the 8-Seater Minibus uses the form like everyone else, and is told its
+      // starting price first (owner, 31 Dec 2026).
+      // The addresses aren't confirmed yet, so the starting price waits for the priced reply
+      // (it is only named where it is believable for the journey, #1429 rule).
+      const intro = whatsAppNeedsSevenSeater(journey.passengers, journey.suitcases)
+        ? `${buildWhatsAppLargeGroupFromLine()}\n\n${WHATSAPP_JOURNEY_FORM_INTRO}`
+        : WHATSAPP_JOURNEY_FORM_INTRO;
+      if (await sendWhatsAppQuoteForm(env, store, phone, fresh, intro)) return;
+      // The form couldn't be sent: the chat carries on with this new journey, never an older
+      // quote's draft.
+      stored = fresh;
+    }
+  }
   let existing = stored;
   // Answer to "Is this the right address?": a tapped match goes on the quote, "no" asks
   // again for the full address, anything else is handled as normal journey text.
@@ -1528,8 +1679,9 @@ async function handleInboundMessage(
           requestOnly: availability.requestOnly,
         });
       } else if (!failed.ok && legs.some((leg) => whatsAppNeedsSevenSeater(leg.draft.passengers, leg.draft.suitcases))) {
-        // The 7 Seater couldn't be priced online (e.g. switched to request only): the team quotes it.
-        text = WHATSAPP_SEVEN_SEATER_HANDOFF_REPLY;
+        // The 8-Seater Minibus couldn't be priced online (it's on request): the starting price,
+        // and the team confirms the fare.
+        text = buildWhatsAppLargeGroupRequestReply(await largeGroupFromGbp(env, (legs.find((leg) => whatsAppNeedsSevenSeater(leg.draft.passengers, leg.draft.suitcases)) ?? legs[0]!).draft));
         buttons = undefined;
         logEvent("whatsapp_quote_failed", phone, { status: failed.status, reason: failed.reason, split: true, handoff: true });
         if (!isTeamPhone) await notifyOwnerOfHandoff(env, phone, message.profileName, conversation, false);
@@ -1629,8 +1781,9 @@ async function handleInboundMessage(
           );
         }
       } else if (whatsAppNeedsSevenSeater(quoteDraft.passengers, quoteDraft.suitcases)) {
-        // The 7 Seater couldn't be priced online (e.g. switched to request only): the team quotes it.
-        text = WHATSAPP_SEVEN_SEATER_HANDOFF_REPLY;
+        // The 8-Seater Minibus couldn't be priced online (it's on request): the starting price,
+        // and the team confirms the fare.
+        text = buildWhatsAppLargeGroupRequestReply(await largeGroupFromGbp(env, quoteDraft));
         buttons = undefined;
         logEvent("whatsapp_quote_failed", phone, { status: priced.status, reason: priced.reason, handoff: true });
         if (!isTeamPhone) await notifyOwnerOfHandoff(env, phone, message.profileName, conversation, false);
