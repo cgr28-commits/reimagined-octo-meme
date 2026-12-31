@@ -353,6 +353,8 @@ async function priceQuickQuoteBody(
     createdByOwner: boolean;
     /** Owner's own request: its credentials are forwarded so owner-only vehicles price as in the owner tools. */
     request?: Request;
+    /** Filled with what the 10% offer has to check. Its fare parts are returned whether or not the explanation is on. */
+    forOffer?: OfferPricingFacts;
   },
 ): Promise<{ ok: true; pricing: QuickQuotePricing } | { ok: false; status: number; error: string; reason?: string }> {
   const journey = parseJourney(body);
@@ -372,7 +374,7 @@ async function priceQuickQuoteBody(
   let wholePoundLikeQuoteTool = false;
   let emptyRunSnapshot: EmptyRunPriceSnapshot | null = null;
   /** Fare explanation on: keep the calculator's own figures with the quotation. Changes no price. */
-  const keepFareParts = pricingSource !== "owner-manual" && fareExplanationInUse(await readFareExplanationSettings(env.TRACKING_STORE));
+  const keepFareParts = pricingSource !== "owner-manual" && (meta.forOffer !== undefined || fareExplanationInUse(await readFareExplanationSettings(env.TRACKING_STORE)));
   let engineQuote: Extract<MainQuoteResult, { ok: true }> | null = null;
   let travelInFare = false;
   /** The city the server resolved each end to, for the Belfast and Dublin illustration. Never a position. */
@@ -418,13 +420,17 @@ async function priceQuickQuoteBody(
           : { vehicleType: resolveVehicle(journey.vehicleChoice, journey.passengers, journey.suitcases) }),
       }),
       keepFareParts
-        ? withQuoteInternals(env, { onTravelInFare: (inFare) => { travelInFare = inFare; }, onResolvedCities: (ends) => { resolvedCities = ends; } })
+        ? withQuoteInternals(env, { onTravelInFare: (inFare) => { travelInFare = inFare; }, onResolvedCities: (ends) => { resolvedCities = ends; }, onOfferFacts: (facts) => { if (meta.forOffer) Object.assign(meta.forOffer, facts); } })
         : env,
       meta.request ? { forwardAuthFrom: meta.request } : {},
     );
     if (keepFareParts && quote.ok) engineQuote = quote;
     if (!quote.ok) {
       return { ok: false, status: 422, error: quote.message, reason: quote.reason };
+    }
+    if (meta.forOffer) {
+      meta.forOffer.heldAtMinimum = quote.preserveBfsMinimumPence === true;
+      meta.forOffer.noticeHours = Number(quote.payload.minimumBookingNoticeHours ?? 24);
     }
     transferFareBeforeDiscount = quote.amount;
     vehicleTypeLabel = quote.vehicleType;
@@ -546,6 +552,32 @@ async function priceQuickQuoteBody(
     pricing: { journey, vehicleTypeLabel, pricingSource, discounted, expressFields, composed, ttlSeconds, emptyRunSnapshot, fareParts,
       terminalAccessAlwaysIncluded: accessAlwaysAdded,
       terminalAccessFeesGbp: { bfsGbp: ownerPricing.terminalAccess.bfsGbp, bhdGbp: ownerPricing.terminalAccess.bhdGbp } },
+  };
+}
+
+type OfferPricingFacts = {
+  ends?: { pickup: { lat: number; lng: number } | null; dropoff: { lat: number; lng: number } | null };
+  /** The owner's profit protection set the fare. */
+  profitProtected?: boolean;
+  heldAtMinimum?: boolean;
+  noticeHours?: number;
+};
+
+/** The same journey priced again for the WhatsApp 10% offer (#1398): the calculator's figures only, nothing stored. Null: no price. */
+export async function priceQuickQuoteForOffer(body: Record<string, unknown>, env: Parameters<typeof priceQuickQuoteBody>[1]) {
+  const facts: OfferPricingFacts = {};
+  const priced = await priceQuickQuoteBody(body, env, { createdByOwner: false, forOffer: facts });
+  if (!priced.ok) return null;
+  const { discounted, emptyRunSnapshot, fareParts } = priced.pricing;
+  return {
+    calculatedFareGbp: discounted.calculatedFare,
+    specialPrice: emptyRunSnapshot != null,
+    fixedChargesGbp: fareParts?.outboundFixedGbp,
+    ends: facts.ends ?? { pickup: null, dropoff: null },
+    // Not known counts as held: only a fare that is certainly above its floors may be reduced.
+    heldAtMinimum: facts.heldAtMinimum !== false || facts.profitProtected !== false,
+    noticeHours: facts.noticeHours ?? 24,
+    ownerPricing: await loadOwnerPricingOrDefault(env),
   };
 }
 

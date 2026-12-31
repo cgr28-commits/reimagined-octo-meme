@@ -184,6 +184,7 @@ async function standIn(page: Page): Promise<StandIn> {
   const worker: StandIn = {
     saved: {
       "fare-explanation": { whatsapp: "off", email: "off", phone: "off", website: "off", whenAbove: "omit", dublin: "omit", updatedAt: null },
+      "price-offer": { whatsapp: "off", quickReminder: "off", updatedAt: null },
       "picture-cards": { mode: "off", kinds: {}, updatedAt: null },
       "save-details": { enabled: false, text: "Save our details for next time." },
     },
@@ -209,7 +210,7 @@ async function standIn(page: Page): Promise<StandIn> {
       settings: worker.saved[name],
       change: "Changed",
       ownerReady: true,
-      runnerReady: true,
+      runnerReady: true, serverReady: true,
       kinds: name === "picture-cards" ? [{ kind: "booking_confirmed", label: "Booking confirmed", urgent: false }, { kind: "driver_arrived", label: "Driver arrived", urgent: true }] : [],
       audit: [],
       history: [],
@@ -329,6 +330,27 @@ async function main() {
       await says(fare, "Saved. Changed");
       assert.deepEqual([worker.saved["fare-explanation"].email, worker.posts("fare-explanation")], ["on", 2]);
       ok("turning on for customers takes a second tap; the first sends nothing");
+
+      // The 10% price offer (#1398): off when it loads, the same second tap, and readable at each width.
+      const offer = page.locator("[data-price-offer-panel]");
+      const offerMode = (name: string) => offer.locator(`[data-price-offer-mode="${name}"]`);
+      await until("10% price offer unlocks", () => unlocked(offer));
+      assert.ok((await chosen(offerMode("whatsapp-off"))) && (await chosen(offerMode("quickReminder-off"))));
+      await offerMode("whatsapp-on").tap();
+      await saveButton(offer).tap();
+      await until("the second-tap wording", async () => (await saveButton(offer).innerText()).trim() === "Tap again to turn on for customers");
+      assert.equal(worker.posts("price-offer"), 0);
+      await saveButton(offer).tap();
+      await says(offer, "Saved. Changed");
+      assert.deepEqual([worker.saved["price-offer"].whatsapp, worker.posts("price-offer")], ["on", 1]);
+      for (const width of [320, 390, 820]) {
+        await page.setViewportSize({ width, height: 844 });
+        const wide = await offer.evaluate((el) => [el, ...el.querySelectorAll("button, p, span")].filter((n) => n.scrollWidth > n.clientWidth + 1 && getComputedStyle(n).display !== "inline").length);
+        assert.equal(wide, 0, `10% price offer: clipped text at ${width}px`);
+        await offer.screenshot({ path: join(shots, `${ENGINE}-price-offer-${width}.png`) });
+      }
+      await page.setViewportSize({ width: 390, height: 844 });
+      ok("10% price offer: off by default, a second tap to turn on, nothing clipped at 320, 390 and 820 px");
 
       // The reply is lost after the server stored the change.
       worker.save = { stores: true, answer: "no reply" };

@@ -80,6 +80,18 @@ export async function claimPromotionalOffer(db: PromoDb, claim: PromotionalOffer
   }
 }
 
+/** Has this journey or this customer already had an offer? Only so that none is promised: the claim itself decides. */
+export async function promotionalOfferTaken(db: PromoDb, claim: Pick<PromotionalOfferClaim, "journeyKey" | "placeKey" | "pickupDate" | "contactHash">, now: Date): Promise<boolean> {
+  const row = await db
+    .prepare(
+      "SELECT 1 AS taken FROM promotional_offers WHERE status <> 'withdrawn' AND (journey_key = ? OR (place_key IS NOT NULL AND place_key = ?) " +
+        "OR (contact_hash = ? AND (pickup_date = ? OR issued_at > ?))) LIMIT 1",
+    )
+    .bind(claim.journeyKey, claim.placeKey, claim.contactHash, claim.pickupDate, new Date(now.getTime() - 86_400_000).toISOString())
+    .first<{ taken: number }>();
+  return row != null;
+}
+
 /** The message was certainly not sent: the customer never had the offer and may ask again. */
 export async function withdrawPromotionalOffer(db: PromoDb, id: string): Promise<boolean> {
   return changes(await db.prepare("UPDATE promotional_offers SET status = 'withdrawn' WHERE id = ? AND status = 'issued'").bind(id).run()) === 1;
@@ -144,17 +156,17 @@ export async function redeemPromotionalOffer(db: PromoDb, input: { id: string; b
 
 export type PromotionalOfferStats = { issued: number; delivered: number; booked: number; waiting: number; savingGbp: number; revenueGbp: number };
 
-/** Counts and totals only, for the website offer. */
-export async function promotionalOfferStats(db: PromoDb, now: Date): Promise<PromotionalOfferStats> {
+/** Counts and totals only, for one channel's offer. */
+export async function promotionalOfferStats(db: PromoDb, now: Date, source: PromotionalOfferClaim["source"] = "website"): Promise<PromotionalOfferStats> {
   const row = await db
     .prepare(
       "SELECT COUNT(*) AS issued, SUM(delivery = 'accepted') AS delivered, SUM(status = 'redeemed') AS booked, " +
         "SUM(status IN ('issued', 'checkout') AND expires_at > ?) AS waiting, " +
         "SUM(CASE WHEN status = 'redeemed' THEN saving_pence ELSE 0 END) AS saving, " +
         "SUM(CASE WHEN status = 'redeemed' THEN total_pence ELSE 0 END) AS revenue " +
-        "FROM promotional_offers WHERE source = 'website' AND status <> 'withdrawn'",
+        "FROM promotional_offers WHERE source = ? AND status <> 'withdrawn'",
     )
-    .bind(now.toISOString())
+    .bind(now.toISOString(), source)
     .first<Record<string, number | null>>();
   const n = (key: string) => Number(row?.[key] ?? 0);
   return { issued: n("issued"), delivered: n("delivered"), booked: n("booked"), waiting: n("waiting"), savingGbp: n("saving") / 100, revenueGbp: n("revenue") / 100 };

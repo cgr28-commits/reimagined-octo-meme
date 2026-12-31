@@ -63,7 +63,7 @@ export function offerFareFloorGbp(pricing: OwnerPricingSettings, vehicleType: st
 }
 
 /** The database, and only with the key that keeps contacts and journeys unreadable in it. Without that there is no offer. */
-function offerDb(env: OfferEnv): PromoDb | null {
+export function offerDb(env: OfferEnv): PromoDb | null {
   return secretOf(env) ? promoDb(env) : null;
 }
 
@@ -153,7 +153,7 @@ export async function promotionalOfferContactHash(channel: "email" | "whatsapp",
  * from before could be offered once more. Bookings already paid keep their own note of the offer.
  */
 const OFFER_KEY_MIN_LENGTH = 32;
-const secretOf = (env: OfferEnv) => {
+export const secretOf = (env: OfferEnv) => {
   const key = env.SAVED_QUOTE_OFFER_HASH_SECRET?.trim() ?? "";
   return key.length >= OFFER_KEY_MIN_LENGTH ? key : "";
 };
