@@ -93,6 +93,20 @@ async function start(browser, env, { width, height = width < 768 ? 844 : width <
   };
   await context.route('**/*', answer);
   const page = await context.newPage();
+  // Leaving a page while it is still asking the server something cuts that request off, and Safari reports it as a page
+  // error. So a test that leaves waits until nothing is outstanding. No error is ignored.
+  const open = new Set(), cutOff = [];
+  const toServer = (request) => /\.workers\.dev$/.test(new URL(request.url()).hostname);
+  page.on('request', (request) => { if (toServer(request)) open.add(request); });
+  page.on('requestfinished', (request) => open.delete(request));
+  page.on('requestfailed', (request) => { open.delete(request); if (toServer(request) && /abort|cancel/i.test(request.failure()?.errorText ?? '')) cutOff.push(new URL(request.url()).pathname); });
+  const settled = async () => {
+    for (let quiet = 0, waited = 0; quiet < 400; waited += 50) {
+      if (waited > 15000) throw new Error(`still waiting for ${[...open].map((request) => new URL(request.url()).pathname).join(', ')}`);
+      quiet = open.size ? 0 : quiet + 50;
+      await page.waitForTimeout(50);
+    }
+  };
   // Safari reports a link's early load that a page change cut short. Nothing was asked of it, so it is not a fault.
   page.on('pageerror', (error) => { if (!(engine === 'webkit' && /\/index\.txt\?_rsc=\S* due to access control checks/.test(error.message))) errors.push(error.message); });
   await page.addInitScript((size) => {
@@ -122,7 +136,7 @@ async function start(browser, env, { width, height = width < 768 ? 844 : width <
   await page.getByRole('button', { name: /Get My Fixed Price/ }).last().click();
   await page.locator('[data-quote-fare-status="ready"]').waitFor({ state: 'attached' });
   await page.waitForTimeout(900);
-  return { page, context, posts, lookups, done: async () => { assert.deepEqual(errors, [], 'no page errors'); await context.close(); } };
+  return { page, context, posts, lookups, settled, cutOff, done: async () => { assert.deepEqual(errors, [], 'no page errors'); await context.close(); } };
 }
 const box = '[data-saved-quote-offer]';
 const shot = async (page, name, selector = box) => {
@@ -419,7 +433,7 @@ try {
     });
     await check(`${width}px: the message's own link, then the end of the offer`, async () => {
       const env = await offerEnv();
-      const { page, lookups, done } = await start(browser, env, { width });
+      const { page, lookups, settled, cutOff, done } = await start(browser, env, { width });
       await page.locator('[data-sqo-open]:visible').click();
       await page.locator('[data-saved-quote-offer-dialog] input').fill(casey.email);
       await page.locator('[data-offer-send]').click();
@@ -428,6 +442,7 @@ try {
       const saved = [...env.TRACKING_STORE.data.keys()].find((k) => k.startsWith('saved-quote:token:')).split(':').pop();
       // Opened several times: this is the link in the customer's message, so once is not enough.
       for (let visit = 1; visit <= 4; visit += 1) {
+        await settled();
         await page.goto('about:blank');
         await page.goto(`${base}/quote/#t=${saved}`);
         await page.waitForURL(/\/book-quote\/\?id=/).catch(async (error) => {
@@ -436,15 +451,19 @@ try {
         });
         assert.equal(new URL(page.url()).searchParams.get('id'), link.searchParams.get('id'), 'WhatsApp and email lead to the same quotation');
       }
+      await settled();
       clock.shift += 31 * 60000;
       await page.goto(`${base}${link.pathname}${link.search}`);
       await page.locator('[data-offer-ended]').waitFor();
       assert.deepEqual(await page.evaluate(faultsIn, '[data-offer-ended]'), []);
       await shot(page, `ended-${width}`, '[data-offer-ended]');
+      await settled();
       const fullLink = await page.locator('[data-offer-ended] a').getAttribute('href');
       await page.goto(`${base}${new URL(fullLink).pathname}${new URL(fullLink).search}`);
       await page.getByRole('button', { name: /Confirm Booking & Pay/ }).waitFor();
       assert.equal(await page.locator('[data-offer-summary]').count(), 0, 'the full price still books');
+      await settled();
+      assert.deepEqual(cutOff, [], 'no page was left while it was still loading');
       await done();
     });
   }
