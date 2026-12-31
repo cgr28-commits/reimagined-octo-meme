@@ -76,13 +76,13 @@ export function addressStatesGreatBritain(address: string): boolean {
 }
 
 /**
- * The address plainly says Northern Ireland or the Republic: a BT postcode or district, an Eircode, "Northern
- * Ireland", or Ireland as the country. "Ireland" elsewhere in it proves nothing ("Ireland Road, Sampleton").
+ * The address carries a full Northern Ireland postcode or an Eircode, and nothing that says Great Britain. Whoever
+ * typed it could have made it up, so this never prices a journey. It only decides whether a quote link that was
+ * already priced and sent before #1451 can still be paid online without asking the customer to get in touch.
  */
-export function addressStatesIreland(address: string): boolean {
-  if (addressStatesGreatBritain(address)) return false;
-  return /\bBT\d{1,2}(?:\s?\d[A-Z]{2})?\b/i.test(address)
-    || /\bnorthern ireland\b/i.test(address)
-    || address.split(",").slice(1).some((part) => /^(?:republic of )?ireland$/i.test(part.trim()))
-    || /\b(?:[AC-FHKNPRTV-Y]\d{2}|D6W)\s?[0-9AC-FHKNPRTV-Y]{4}\b/i.test(address);
+export function addressHasIrishPostcode(address: string): boolean {
+  return !addressStatesGreatBritain(address) && (
+    /\bBT\d{1,2}\s?\d[A-Z]{2}\b/i.test(address)
+    || /\b(?:[AC-FHKNPRTV-Y]\d{2}|D6W)\s?[0-9AC-FHKNPRTV-Y]{4}\b/i.test(address)
+  );
 }

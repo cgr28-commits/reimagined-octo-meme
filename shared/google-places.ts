@@ -1271,17 +1271,21 @@ function geocodeCacheKey(address: string): string {
 }
 
 /**
- * Where this server itself found a place id, from lookups it was making anyway. Free to ask again. Never holds a
- * position that came from a browser.
+ * Where this server itself found a place id, and the addresses it gave the customer for it, from lookups it was making
+ * anyway. Free to ask again. Never holds anything that came from a browser.
  */
-const placePositions = new Map<string, { at: number; value: { lat: number; lng: number } }>();
-function rememberPlacePosition(placeId: string, lat: number | null | undefined, lng: number | null | undefined): void {
-  if (!placeId.trim() || typeof lat !== "number" || typeof lng !== "number") return;
-  if (placePositions.size >= GEOCODE_CACHE_MAX) placePositions.delete(placePositions.keys().next().value!);
-  placePositions.set(placeId.trim(), { at: Date.now(), value: { lat, lng } });
+type RememberedPlace = { lat: number; lng: number; labels: string[] };
+const placeMemory = new Map<string, { at: number; value: RememberedPlace }>();
+function rememberPlace(placeId: string, lat: number | null | undefined, lng: number | null | undefined, labels: string[] = []): void {
+  const id = placeId.trim();
+  if (!id || typeof lat !== "number" || typeof lng !== "number") return;
+  const known = [...(rememberedPlace(id)?.labels ?? []), ...labels.map(geocodeCacheKey)].filter(Boolean);
+  placeMemory.delete(id);
+  if (placeMemory.size >= GEOCODE_CACHE_MAX) placeMemory.delete(placeMemory.keys().next().value!);
+  placeMemory.set(id, { at: Date.now(), value: { lat, lng, labels: [...new Set(known)].slice(-6) } });
 }
-export function rememberedPlacePosition(placeId: string): { lat: number; lng: number } | null {
-  const hit = placePositions.get(placeId.trim());
+export function rememberedPlace(placeId: string): RememberedPlace | null {
+  const hit = placeMemory.get(placeId.trim());
   return hit && Date.now() - hit.at < GEOCODE_CACHE_FOUND_MS ? hit.value : null;
 }
 /** A position this server already found for an address, or null. Never makes a lookup. */
@@ -1292,7 +1296,7 @@ export function rememberedAddressPosition(address: string): { lat: number; lng: 
 
 /** Test hook: forget remembered geocodes. */
 export function clearGeocodeCache(): void {
-  placePositions.clear();
+  placeMemory.clear();
   geocodeCache.clear();
   geocodeInFlight.clear();
 }
@@ -1503,7 +1507,7 @@ export async function resolveGooglePlaceLocation(
     ) {
       return { ok: false, reason: "not_found" };
     }
-    rememberPlacePosition(id, lat, lng);
+    rememberPlace(id, lat, lng);
     return { ok: true, lat, lng };
   } catch {
     return { ok: false, reason: "provider_error" };
@@ -1634,7 +1638,7 @@ export async function resolveGooglePlaceDetails(
   const parts = parseGoogleAddressComponents(data.addressComponents);
   const lat = data.location?.latitude ?? null;
   const lng = data.location?.longitude ?? null;
-  rememberPlacePosition(data.id || placeId, lat, lng);
+  rememberPlace(placeId, lat, lng);
 
   if (
     !isAddressAllowedForAirport(normaliseAirportCode(airportCode), {
@@ -1672,6 +1676,8 @@ export async function resolveGooglePlaceDetails(
     data.types,
   );
   const displayAddress = buildGoogleDisplayAddress(placeName, formatted);
+  // The customer's form sends back the id with one of these labels.
+  for (const id of new Set([placeId, data.id || placeId])) rememberPlace(id, lat, lng, [formatted, displayAddress]);
 
   const countryShort =
     data.addressComponents?.find((component) => component.types?.includes("country"))?.shortText ??

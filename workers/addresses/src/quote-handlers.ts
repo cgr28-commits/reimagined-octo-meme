@@ -440,7 +440,7 @@ export async function handleQuoteCalculateRequest(
     const claimed = Number.isFinite(lat) && Number.isFinite(lng) && !(lat === 0 && lng === 0) ? { lat, lng } : null;
     const evidence = serverRouting
       ? addressStatesGreatBritain(address) ? "outside" as const : "unknown" as const
-      : serviceAreaEvidence({ address, placeId, claimed, venue: isPublishedPickupPlace(pricingForRoute.eventVenuePickups, address) });
+      : serviceAreaEvidence({ address, placeId, claimed });
     return { claimed, evidence };
   });
   let outsideIreland = ends.some((end) => end.evidence === "outside");
@@ -1111,6 +1111,8 @@ export async function handleQuoteCalculateRequest(
         preserveBfsMinimumPence: Boolean(result.preserveBfsMinimumPence),
         distanceKm: routeMetrics.distanceKm,
         durationMinutes: routeMetrics.durationMinutes,
+        // Only signed after the server placed both ends itself and found them on the island (#1451).
+        serviceAreaChecked: true,
         // A special price carries what payment needs to check it is still available.
         ...(emptyRun?.applied && emptyRunSnapshot ? { emptyRun: emptyRunSnapshot } : {}),
       },

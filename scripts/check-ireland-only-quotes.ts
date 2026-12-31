@@ -8,8 +8,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { standardFareTestDate } from "./lib/standard-fare-date";
 import { fictionalCustomer } from "./fixtures/fictional-customers";
+import { knownToTheServer } from "./lib/known-address";
 import { isolatedPaymentCoordinator } from "./fixtures/payment-coordinator";
-import { ADDRESS_CONFIRMATION_MESSAGE, addressStatesGreatBritain, addressStatesIreland, isOnIslandOfIreland, OUTSIDE_SERVICE_AREA_MESSAGE, QUOTE_LINK_CONFIRMATION_MESSAGE } from "../shared/ireland-service-area";
+import { ADDRESS_CONFIRMATION_MESSAGE, addressStatesGreatBritain, addressHasIrishPostcode, isOnIslandOfIreland, OUTSIDE_SERVICE_AREA_MESSAGE, QUOTE_LINK_CONFIRMATION_MESSAGE } from "../shared/ireland-service-area";
 import { isAddressAllowedForAirport } from "../shared/address-validation";
 import { resolveTripRouteMetricsOutcome } from "../shared/route-metrics-resolver";
 import { paymentErrorForRouteFailure } from "../shared/route-reconfirmation";
@@ -19,7 +20,7 @@ import { SALOON_VEHICLE } from "../src/lib/vehicle-selection";
 import { handleQuoteCalculateRequest, withQuoteInternals } from "../workers/addresses/src/quote-handlers";
 import { mainQuoteRequestBody, priceWithMainQuoteTool } from "../workers/addresses/src/main-quote-pricing";
 import { buildAuthoritativeSavedQuotePricing } from "../workers/addresses/src/saved-quote-handlers";
-import { signQuoteReceipt } from "../workers/addresses/src/quote-receipt";
+import { signQuoteReceipt, verifyQuoteReceipt } from "../workers/addresses/src/quote-receipt";
 import { createPricedQuickQuote, rescheduleQuickQuote } from "../workers/addresses/src/quick-quote-handlers";
 import { clearGeocodeCache, resolveGooglePlaceDetails } from "../workers/addresses/shared/google-places";
 import { createQuickQuoteRecord } from "../workers/addresses/src/quick-quote-store";
@@ -168,13 +169,13 @@ async function main() {
     for (const text of ["1 Example Street, Sampleton, England", "1 Example Street, Sampleton M1 1AA, UK", "Example House, EC1A 1BB", "Example Farm, Wales, UK", "Example Street Sampleton England, UK",
       // Conflicts: the mainland part wins.
       "Example House, Ireland Road, Sampleton M1 1AA", "Example Street, Belfast BT1 1AA, England", "Example Street, Ireland, M1 1AA", "Example Street, Dublin D02 X285, Scotland"])
-      assert.ok(addressStatesGreatBritain(text) && !addressStatesIreland(text), text);
+      assert.ok(addressStatesGreatBritain(text) && !addressHasIrishPostcode(text), text);
     for (const text of ["Example Farm, Wales"])
       assert.ok(addressStatesGreatBritain(text), text);
     for (const text of ["London Road, Lisburn", "Bristol Avenue, Belfast BT15 1AA", "Example Street, Bangor", "Scotland Street, Belfast", "Church of Scotland, Belfast", "Prince of Wales, Example Street, Belfast", "Block B2 1st Floor, Example Street, Belfast", "Apt A1 2nd Floor, Example Quay, Galway", "Example Street, Dublin, D02 X285, Ireland", "Newcastle, Co. Down", LISBURN, ...SERVED_AIRPORTS.map((a) => a.formattedAddress)])
       assert.ok(!addressStatesGreatBritain(text), text);
-    for (const text of [LISBURN, "Example Quarter, Belfast BT3", "Example Street, Galway, Ireland", "Example Street, Dublin D02 X285"]) assert.ok(addressStatesIreland(text), text);
-    for (const text of [ENGLAND, "3 Sample Road, Newcastle", "Bangor", "Example House, Ireland Road, Sampleton", "Ireland House, Sampleton", "1 Example Street, Sampleton M1 1AA, UK"]) assert.ok(!addressStatesIreland(text), text);
+    for (const text of [LISBURN, "Example Street, Dublin D02 X285"]) assert.ok(addressHasIrishPostcode(text), text);
+    for (const text of [ENGLAND, "Example Quarter, Belfast BT3", "Example Street, Galway, Ireland", "3 Sample Road, Newcastle", "Bangor", "Example House, Ireland Road, Sampleton", "Ireland House, Sampleton", "1 Example Street, Sampleton M1 1AA, UK"]) assert.ok(!addressHasIrishPostcode(text), text);
   });
   await check("choosing an address: position beats a shared town name", () => {
     assert.equal(isAddressAllowedForAirport("BFS", { town: "Newcastle", country: "United Kingdom", displayName: "Example Street, Newcastle", lat: 54.978, lng: -1.617 }), false);
@@ -215,6 +216,7 @@ async function main() {
       await refused(serverRouting, toBfs("3 Sample Road, Newcastle"));
     });
     await check(`${mode}: Northern Ireland, the Republic and airport pairs are still priced`, async () => {
+      if (!serverRouting) await knownToTheServer(LISBURN);
       await priced(serverRouting, toBfs(LISBURN, { pickupPlaceId: "place-lisburn", pickupLat: 54.512, pickupLng: -6.045, ...forged }));
       await priced(serverRouting, fromBfs(LISBURN, { dropoffPlaceId: "place-lisburn", returnJourney: true }));
       await priced(serverRouting, fromBfs("Example Street, Galway, Ireland", { dropoffPlaceId: "place-galway" }));
@@ -222,23 +224,37 @@ async function main() {
       await priced(serverRouting, fromBfs(dub.formattedAddress, { dropoffPlaceId: dub.placeId }));
     });
   }
-  await check("browser routing pays for no lookup: stated addresses are priced, vague ones are confirmed", async () => {
+  await check("browser routing: nothing the caller sends proves an address, and no lookup is paid for", async () => {
     clearGeocodeCache();
     const before = lookups;
-    await priced(false, toBfs(LISBURN, forged));
-    await priced(false, toBfs(LISBURN, { pickupPlaceId: "place-lisburn", pickupLat: 54.512, pickupLng: -6.045 }));
-    await priced(false, fromBfs("Example Street, Galway, Ireland", forged));
-    await unconfirmed(false, toBfs("5 Sample Road, Newcastle", forged));
-    await unconfirmed(false, toBfs("5 Sample Road, Newcastle", { pickupPlaceId: "place-down", pickupLat: 54.21, pickupLng: -5.89 }));
-    await unconfirmed(false, { ...fromBfs("5 Sample Road, Newcastle", forged), returnJourney: true });
+    // Text, a made-up postcode or country, a position, a route, or any of them together.
+    for (const label of [LISBURN, `${ENGLAND}, Ireland`, `${ENGLAND} BT28 1AA`, `${ENGLAND}, Northern Ireland`, "Example Quarter, Belfast BT3", "Example Street, Galway, Ireland", "Example Street, Dublin D02 X285", "5 Sample Road, Newcastle"]) {
+      await unconfirmed(false, toBfs(label, forged));
+      await unconfirmed(false, toBfs(label, { pickupPlaceId: "place-lisburn", pickupLat: 54.512, pickupLng: -6.045, ...forged }));
+      await unconfirmed(false, { ...fromBfs(label, { dropoffLat: 54.512, dropoffLng: -6.045 }), returnJourney: true });
+    }
     assert.equal(lookups, before);
   });
-  await check("browser routing: a place this server found itself when the customer picked it is priced, still with no new lookup", async () => {
+  await check("browser routing: only an airport's own name or address is that airport", async () => {
+    const dub = airport("DUB");
+    for (const label of [dub.formattedAddress, "Dublin Airport", "DUB Airport", "Dublin Airport Terminal 1, Co. Dublin, Ireland"]) await priced(false, fromBfs(label, forged));
+    for (const label of ["Hotel near Dublin Airport, Sampleton", "Dublin Airport, Sampleton", "Aldergrove House, Sampleton"]) await unconfirmed(false, fromBfs(label, forged));
+    await unconfirmed(false, fromBfs(ENGLAND, { dropoffPlaceId: dub.placeId, ...forged }));
+    await unconfirmed(false, fromBfs(dub.formattedAddress, { dropoffPlaceId: "place-lisburn", ...forged }));
+  });
+  await check("server routing: an airport's id beside another address does not make it that airport", async () => {
+    await refused(true, toBfs(ENGLAND, { pickupPlaceId: airport("DUB").placeId }));
+  });
+  await check("browser routing: an address this server placed itself is priced with no new lookup, but its id proves nothing for another", async () => {
     clearGeocodeCache();
-    await resolveGooglePlaceDetails("mock-google", "place-down", "BFS");
+    const down = (await resolveGooglePlaceDetails("mock-google", "place-down", "BFS"))!;
+    const galway = (await resolveGooglePlaceDetails("mock-google", "place-galway", "A2A"))!;
     await resolveGooglePlaceDetails("mock-google", "place-england", "BFS");
     const before = lookups;
-    await priced(false, toBfs("5 Sample Road, Newcastle", { pickupPlaceId: "place-down", pickupLat: 54.21, pickupLng: -5.89, ...forged }));
+    await priced(false, toBfs(down.formattedAddress, { pickupPlaceId: "place-down", pickupLat: 54.21, pickupLng: -5.89, ...forged }));
+    await priced(false, fromBfs(galway.formattedAddress, { dropoffPlaceId: "place-galway", ...forged, returnJourney: true }));
+    await unconfirmed(false, toBfs(ENGLAND, { pickupPlaceId: "place-down", pickupLat: 54.21, pickupLng: -5.89, ...forged }));
+    await unconfirmed(false, toBfs(down.formattedAddress, forged));
     await refused(false, toBfs(ENGLAND, { pickupPlaceId: "place-england", pickupLat: 54.512, pickupLng: -6.045, ...forged }));
     await refused(false, toBfs(LISBURN, { pickupPlaceId: "place-england", ...forged }));
     assert.equal(lookups, before);
@@ -288,7 +304,8 @@ async function main() {
     return { status: response.status, body: (await response.json()) as { error?: string; code?: string; endpoint?: string } };
   };
   /** A price signed before this check existed: genuine signature, mainland pickup. */
-  const oldReceipt = (pickupAddress: string, pickupPlaceId: string) => signQuoteReceipt({
+  const oldReceipt = (pickupAddress: string, pickupPlaceId: string, signedSince = false) => signQuoteReceipt({
+    ...(signedSince ? { serviceAreaChecked: true } : {}),
     pricingVersion: pricing(true).version, pickupPlaceId, dropoffPlaceId: bfs.placeId, pickupAddress, dropoffAddress: bfs.formattedAddress,
     vehicleType: SALOON_VEHICLE, passengers: 1, suitcases: 1, outboundDate: date, outboundTime: "12:00", returnJourney: false, returnDate: "", returnTime: "",
     journeyFareGbp: 60, airportFixedCostsGbp: 0, nightWeekendSurchargeGbp: 0, transferAmountGbp: 60, preserveBfsMinimumPence: false, distanceKm: 40, durationMinutes: 40,
@@ -314,14 +331,20 @@ async function main() {
       assert.equal(lookups, looked, "no lookup");
       assert.deepEqual(await pay({ pickupPlaceId: "place-england", quoteReceipt: await oldReceipt("Example House, Ireland Road, Sampleton M1 1AA", "place-england") }, "Example House, Ireland Road, Sampleton M1 1AA"), refusedPayment);
       assert.equal(checkouts, before);
-      const local = await pay({ pickupPlaceId: "place-lisburn", quoteReceipt: await oldReceipt(LISBURN, "place-lisburn") }, LISBURN);
+      assert.equal(await refresh(LISBURN, "place-lisburn"), "quote_refresh_required", "an older signed price is quoted again, whatever the address says");
+      const local = await pay({ pickupPlaceId: "place-lisburn", quoteReceipt: await oldReceipt(LISBURN, "place-lisburn", true) }, LISBURN);
       assert.ok(local.status === 200 || local.body.code === "fare_mismatch", JSON.stringify(local));
     } finally { store.set("owner:pricing-settings", JSON.stringify(pricing(true))); }
     clearGeocodeCache();
     const after = checkouts;
     placesDown = true;
-    try { assert.equal(await refresh(ENGLAND, "place-england"), "route_service_unavailable"); } finally { placesDown = false; }
-    assert.equal(checkouts, after);
+    try {
+      assert.equal(await refresh(ENGLAND, "place-england"), "route_service_unavailable");
+      assert.equal(checkouts, after);
+      // A lookup that fails does not cost a customer whose price was signed after the server placed both ends.
+      const signed = await pay({ pickupPlaceId: "place-lisburn", quoteReceipt: await oldReceipt(LISBURN, "place-lisburn", true) }, LISBURN);
+      assert.ok(signed.status === 200 || signed.body.code === "fare_mismatch", JSON.stringify(signed));
+    } finally { placesDown = false; }
   });
   await check("a local payment is not stopped by the check, priced again or holding a signed price", async () => {
     for (const result of [
@@ -343,11 +366,12 @@ async function main() {
     const engine = "website-pricing-engine", looked = lookups, before = checkouts;
     assert.deepEqual(await payLink(await link(engine, ENGLAND, [53.48, -2.24]), ENGLAND), { error: OUTSIDE_SERVICE_AREA_MESSAGE, code: "outside_service_area" });
     assert.equal((await payLink(await link(engine, "1 Example Street, Sampleton M1 1AA", null), ENGLAND)).code, "outside_service_area");
+    assert.equal((await payLink(await link(engine, ENGLAND, [54.21, -5.89]), ENGLAND)).code, "address_confirmation_required", "a stored position came from a browser");
     const vague = await link(engine, ENGLAND, null);
     assert.deepEqual(await payLink(vague, ENGLAND), { error: QUOTE_LINK_CONFIRMATION_MESSAGE, code: "address_confirmation_required" });
     assert.equal(JSON.parse(store.get([...store.keys()].find((key) => key.includes(vague.id))!)!).status, "open", "asked to contact us, not cancelled");
     assert.equal(checkouts, before);
-    for (const ok of [link(engine, LISBURN, null), link(engine, "5 Sample Road, Newcastle", [54.21, -5.89]), link(engine, "5 Sample Road, Newcastle", null, { serviceAreaChecked: true }), link("owner-manual", ENGLAND, null)]) {
+    for (const ok of [link(engine, LISBURN, null), link(engine, "5 Sample Road, Newcastle", null, { serviceAreaChecked: true }), link("owner-manual", ENGLAND, null)]) {
       const record = await ok;
       assert.ok(!blockedCodes.includes(String((await payLink(record, record.journey.pickupAddress)).code)), record.journey.pickupAddress);
     }
@@ -361,6 +385,14 @@ async function main() {
     assert.equal(!mainland.ok && mainland.reason, "outside_service_area");
     const moved = await rescheduleQuickQuote(await link("website-pricing-engine", ENGLAND, null), { outboundDate: returnDate, outboundTime: "13:00" } as never, env as never);
     assert.deepEqual(moved, { ok: false, status: 409, error: OUTSIDE_SERVICE_AREA_MESSAGE });
+  });
+  await check("the calculator signs that it placed both ends, and the signature covers it", async () => {
+    const { quoteReceipt } = (await quote(true, toBfs(LISBURN, { pickupPlaceId: "place-lisburn" }))).body;
+    const read = await verifyQuoteReceipt(quoteReceipt!, env.QUOTE_RECEIPT_SECRET, Date.now());
+    assert.equal(read.ok && read.claims.serviceAreaChecked, true);
+    const [format, , signature] = (await oldReceipt(LISBURN, "place-lisburn")).split(".");
+    const forgedClaim = (await oldReceipt(LISBURN, "place-lisburn", true)).split(".")[1];
+    assert.equal((await verifyQuoteReceipt(`${format}.${forgedClaim}.${signature}`, env.QUOTE_RECEIPT_SECRET, Date.now())).ok, false);
   });
   await check("a booking that is already confirmed can still be measured", async () => {
     const fields = await routeFieldsForUnmeasuredBooking({ GOOGLE_PLACES_API_KEY: "mock-google" }, { pickupLabel: ENGLAND, dropoffLabel: bfs.formattedAddress, pickupPlaceId: "place-england", dropoffPlaceId: bfs.placeId, returnJourney: true } as never);

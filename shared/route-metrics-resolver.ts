@@ -143,7 +143,8 @@ export async function resolveRoutePointWithPlaceId(options: {
 
   if (placeId) {
     const servedById = servedAirportFromPlaceId(placeId);
-    if (servedById) {
+    // An airport's id only speaks for that airport: with another address beside it, the address is looked up (#1451).
+    if (servedById && (!trimmed || matchServedAirportCode(trimmed) === servedById.code)) {
       return {
         point: { lat: servedById.lat, lng: servedById.lng },
         source: "served-airport",

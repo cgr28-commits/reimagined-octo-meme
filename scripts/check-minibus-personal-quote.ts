@@ -1,3 +1,4 @@
+import { knownToTheServer } from "./lib/known-address";
 import assert from "node:assert/strict";
 import {
   defaultOwnerPricingSettings,
@@ -45,6 +46,7 @@ async function main() {
       airportCode: "DUB", fromAirport: false, returnJourney: false, passengers: 7, suitcases: 5, vehicleType: "Minibus (5–7 passengers)",
       routeMetrics: { distanceKm: 160, durationMinutes: 110, source: "osrm" }, outboundDate: "2026-11-01", outboundTime: "14:00" }),
   });
+  await knownToTheServer("Belfast City Hall, Belfast BT1 5GS"); // A route from the browser is only priced once the server knows both addresses (#1451).
   const response = await handleQuoteCalculateRequest(publicRequest, null, { TRACKING_STORE: store });
   const payload = await response.json();
   assert.equal(response.status, 409, JSON.stringify(payload));

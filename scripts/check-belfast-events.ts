@@ -2,6 +2,7 @@
  * Belfast events hub + public request pages: model, Worker routes and page guards.
  * Run: npx tsx scripts/check-belfast-events.ts
  */
+import { knownToTheServer } from "./lib/known-address";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -192,6 +193,7 @@ async function main(): Promise<void> {
   assert.equal(reopened.status, 200);
   await saveOwnerPricingSettings(store, { ...defaultOwnerPricingSettings(), specialDateFares: [] });
   const fare = async (address: string) => {
+    await knownToTheServer(address, "The O2 Belfast, Belfast"); // A route from the browser is only priced once the server knows both addresses (#1451).
     const response = await handleQuoteCalculateRequest(new Request("https://worker.example/quote/calculate", {
       method: "POST", body: JSON.stringify({ pickupAddress: address, dropoffAddress: "Dublin Airport",
         vehicleType: "Standard Saloon (1–4 passengers)", passengers: 4, suitcases: 0, returnJourney: false,
