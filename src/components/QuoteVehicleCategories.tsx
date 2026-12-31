@@ -126,6 +126,7 @@ export default function QuoteVehicleCategories({
   desktopTopNotice,
   selectedFooter,
   selectedOffer,
+  selectedOfferFirst = false,
   confidenceInclusions = [],
   confidenceWaiting = [],
   benefitsUnderSelected = false,
@@ -155,8 +156,9 @@ export default function QuoteVehicleCategories({
   desktopTopNotice?: ReactNode;
   /** Shown straight under the chosen vehicle (its price) — phones' date-specific booking message. */
   selectedFooter?: ReactNode;
-  /** The optional 10% saved-quote offer (#1407), after the notes above. */
+  /** The optional 10% saved-quote offer (#1407), next to the selected vehicle: above its card, or straight under it. */
   selectedOffer?: ReactNode;
+  selectedOfferFirst?: boolean;
   /** Journey inclusions for "Book with confidence" (terminal access, tolls, parking). */
   confidenceInclusions?: readonly ConfidenceInclusionLine[];
   /** Complimentary waiting for this journey's pick-ups (phones), shown first in Book with confidence. */
@@ -279,6 +281,7 @@ export default function QuoteVehicleCategories({
               data-vehicle-not-needed={notNeeded ? "true" : undefined}
               data-vehicle-request-row={fits && requestQuoteVehicles.includes(option.vehicle) ? "true" : undefined}
             >
+              {isSelected && selectedOfferFirst ? selectedOffer : null}
               <button
                 type="button"
                 data-vehicle-category={option.id}
@@ -407,10 +410,10 @@ export default function QuoteVehicleCategories({
                   <span data-vehicle-private-note>{PRIVATE_TRANSFER_NOTE}</span>
                 ) : null}
               </button>
+              {isSelected && !selectedOfferFirst ? selectedOffer : null}
               {isSelected && selectedFooter ? (
                 <div data-vehicle-selected-footer>{selectedFooter}</div>
               ) : null}
-              {isSelected ? selectedOffer : null}
               {benefitsBelow && option.vehicle === anchorVehicle ? (
                 <div data-vehicle-selected-benefits>
                   {confidenceBox}

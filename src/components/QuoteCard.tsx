@@ -9658,7 +9658,7 @@ function QuoteCard({
     return total != null && Math.round(total * 100) === offer.originalPence ? offer : null;
   }
 
-  /** Quote screen only (owner, 30 Dec 2026): under the selected vehicle on phones and tablets, under Continue on desktop. */
+  /** Quote screen only, with the selected vehicle's price so it is seen without scrolling (owner, 31 Dec 2026, #1435). */
   function renderSavedQuoteOffer() {
     const claimed = currentClaimedOffer();
     const offer = claimed ? null : openQuoteOffer();
@@ -9853,7 +9853,6 @@ function QuoteCard({
     const saveAvailable = saveQuoteSettings.enabled && (saveQuoteSettings.emailEnabled || saveQuoteSettings.whatsappEnabled);
     return (
       <>
-      {desktopWide ? renderSavedQuoteOffer() : null}
       <div className="hidden" data-results-secondary-actions>
         <div data-results-secondary-row>
           {saveAvailable ? (
@@ -10193,8 +10192,10 @@ function QuoteCard({
           isAirportToAirport: isAirportToAirportJourney,
         }) : []}
         benefitsAfter={benefitsUnderSelected ? renderSeasonalBookingMessage({ hideFreeCancellation: true }) : null}
-        // Phones and tablets: the optional 10% offer (#1407), after the notes above. Nothing at all when there is none.
-        selectedOffer={desktopWide ? null : renderSavedQuoteOffer()}
+        // The optional 10% offer (#1407, #1435). Phones and tablets: on top of the chosen vehicle, above its picture, because
+        // below it the bottom bar covers it. Desktop: straight under its price. Nothing at all when there is none.
+        selectedOffer={renderSavedQuoteOffer()}
+        selectedOfferFirst={!desktopWide}
         selectedFooter={
           design2Home && liveQuote && !isVehiclePersonalQuote && !appliedPersonalQuote && testChargeAmount === null &&
           !authoritativeQuoteFailed && holidayPricingNotices({ outboundDate: tripDate, returnJourney, returnDate }).length ? (
