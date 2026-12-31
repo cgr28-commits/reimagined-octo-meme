@@ -610,6 +610,14 @@ async function main() {
     assert.deepEqual(money(under), money(underWeb));
     assert.equal((await pay(under, low.offered)).status, 200);
     assert.equal([...checkouts.values()].at(-1)!.amount, 51.8);
+
+    // A building with a name and no number, and one offer for it whichever channel is first.
+    const hall = "Belfast City Hall, Donegall Square N, Belfast BT1 5GS", named = await bfsEnv(49);
+    const byApp = await sentOffer(named, taylor.whatsappId, toBfs(hall));
+    assert.equal(byApp.offered.quotedAmount, 51.8);
+    assert.equal((await pay(named, byApp.offered)).status, 200);
+    assert.equal((await onWebsite(named, "City Hall, Belfast BT1 5GS", casey.email)).body.code, "offer_used");
+    assert.equal(rows(named).length, 1);
   });
 
   await check("no table, no key or no answer from it: no offer, no promise, and never the 5% one", async () => {

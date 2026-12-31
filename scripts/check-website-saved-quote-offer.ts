@@ -11,7 +11,7 @@ import { DatabaseSync } from "node:sqlite";
 import assert from "node:assert/strict";
 import {
   isBelfastDublinOfferRoute, parsePromotionalOfferSettings, parseWebsiteQuoteOffer, promotionalOfferAmounts, 
-  promotionalOfferExpiresAt, promotionalOfferFor, promotionalOfferScope, promotionalOfferUntilLabel, type PromotionalOfferFacts, type WebsiteQuoteOffer,
+  promotionalOfferEnd, promotionalOfferExpiresAt, promotionalOfferFor, promotionalOfferScope, promotionalOfferUntilLabel, type PromotionalOfferFacts, type WebsiteQuoteOffer,
   bookedPromotionalOffer,
 } from "../shared/promotional-offer";
 import { defaultOwnerPricingSettings } from "../shared/owner-pricing-config";
@@ -567,7 +567,7 @@ async function main() {
     assert.equal(offerFareFloorGbp(pricing, saloon, ["BFS"]), 49, "no positions given");
   });
 
-  await check("his city centre prices, the edges: an Estate to the penny, his own floor for offers, a price switched off or moved before the claim, two airports, and a landmark with no door number", async () => {
+  await check("his city centre prices, the edges: an Estate to the penny, his own floor for offers, a price switched off or moved before the claim, and two airports", async () => {
     const centre = "10 Example Street, Belfast BT1 5GS", estate = "Estate Car (1–4 passengers)";
     const names = { BHD: "George Best Belfast City Airport (BHD), Belfast, UK", BFS: "Belfast International Airport (BFS), Crumlin, UK" };
     const prices = async (e: OfferEnv, on = true) => {
@@ -609,9 +609,47 @@ async function main() {
     const both = await prices(await offerEnv()), between = await offered(both, trip({ from: names.BFS, to: names.BHD, airport: "BFS", fromAirport: true }));
     if (between) assert.ok(between.vehicleFarePence - between.savingPence >= 4900);
 
-    // The price is right, but one offer for an address needs an address: a landmark alone still has none.
-    const hall = (await quote(await prices(await offerEnv()), to("BFS", false, { from: "City Hall, Belfast BT1 5GS, UK" }))).body;
-    assert.deepEqual([hall.savedQuoteOffer, hall.amount], [undefined, 52], "£57 with the £5 airport charge");
+    // The owner's own example: City Hall, with no door number, all the way to payment, and one offer for it that day.
+    const e = await prices(await offerEnv()), hall = to("BFS", false, { from: "City Hall, Belfast BT1 5GS, UK" });
+    const got = await claim(e, hall, { email: mail(alex) });
+    assert.deepEqual([got.status, got.preview.originalPence, got.preview.totalPence], [200, 5700, 5180]);
+    checkouts.length = 0;
+    assert.equal((await pay(e, idOf(got.body.offer.bookingUrl), hall, person(alex), {}, { airportCode: "BFS" })).status, 200);
+    assert.equal(checkouts[0]!.amount, 51.8);
+    const again = await claim(e, { ...hall, from: CITY_HALL }, { email: mail(casey) });
+    assert.deepEqual([again.status, again.body.code], [409, "offer_used"], "written another way, it is the same place");
+    // A made-up building at the same postcode earns nothing either, and the full price can still be booked.
+    const invented = { ...hall, from: "Made Up House, Donegall Square N, Belfast BT1 5GS" }, refused = await claim(e, invented, { email: mail(robin) });
+    assert.deepEqual([refused.status, refused.body.code, rows(e).length], [409, "offer_used", 1]);
+    const plain = await save(e, invented, { email: mail(robin) });
+    assert.deepEqual([plain.status, plain.body.heldPrice.amount], [200, 57]);
+    // A street, a town or a postcode on its own is still nobody's address.
+    for (const from of ["Castle Street, Belfast BT1 1HE", "Donegall Square North, Belfast BT1 5GS", "Belfast City Centre, Belfast BT1 5GS", "Belfast BT1 5GS", "BT1 5GS", "City Hall, Belfast"]) {
+      assert.equal(await offered(await prices(await offerEnv()), to("BFS", false, { from })), undefined, from);
+    }
+  });
+
+  await check("public buildings: known by name with their postcode, and never a street, an estate or an area named after one", () => {
+    const end = (label: string) => promotionalOfferEnd({ label });
+    for (const label of ["City Hall, Belfast BT1 5GS, UK", "Belfast City Hall, Donegall Square N, Belfast BT1 5GS", "Belfast City Hall BT1 5GS", "Queen's University Belfast, University Road, Belfast BT7 1NN", "Belfast Castle, Antrim Road, Belfast BT15 5GR", "Grand Central Station, Belfast BT12 5AA", "Grand Opera House, Great Victoria Street, Belfast BT2 7HR", "Example Shopping Centre, Lisburn BT28 1AA"]) {
+      assert.match(end(label)?.written ?? "", /^bt[0-9a-z]+#named$/, label);
+    }
+    for (const label of ["Castle Street, Belfast BT1 1HE", "Castle Meadows, Lisburn BT28 1AA", "Station Road, Bangor BT20 4AA", "University Avenue, Belfast BT7 1GX", "Theatre Lane, Newry BT34 1AA", "Museum Gardens, Belfast BT9 5AB", "Belfast City Centre, Belfast BT1 5GS", "Rose Cottage, near the Castle, Comber BT23 5AA", "Newcastle, Co. Down BT33 0AA", "Belfast BT1 5GS", "City Hall, Belfast"]) {
+      assert.equal(end(label), null, label);
+    }
+    // "Hotels etc don't have door numbers": a building's name stands for its number when its road and postcode are there.
+    for (const label of ["Culloden Estate and Spa, Bangor Rd, Holywood BT18 0EX, UK", "Slieve Donard, Downs Rd, Newcastle BT33 0AH, UK", "Example Restaurant, High St, Holywood BT18 9AA", "Rose Cottage, Main Street, Comber BT23 5AA"]) assert.match(end(label)?.written ?? "", /^bt[0-9a-z]+#named$/, label);
+    for (const label of ["Lough Erne Resort, Belleek Rd, Enniskillen BT93 7ED", "Example Inn, Bushmills BT57 8XX"]) assert.match(end(label)?.written ?? "", /#named$/, label);
+    // Words are no proof of a building, so another spelling, road or name at the postcode, real or made up, is the same address.
+    for (const alias of ["The Slieve Donard, Downs Road, Newcastle, County Down, BT33 0AH", "SLIEVE DONARD RESORT & SPA, Downs Rd., Newcastle, bt330ah", "Made Up House, Downs Rd, Newcastle BT33 0AH", "Made Up House, Other Street, Newcastle BT33 0AH"]) {
+      assert.equal(end(alias)?.written, end("Slieve Donard, Downs Rd, Newcastle BT33 0AH")!.written, alias);
+    }
+    const at = { lat: 54.2107, lng: -5.8847 };
+    assert.equal(promotionalOfferEnd({ label: "Made Up House, Downs Rd, Newcastle BT33 0AZ", ...at })!.placed, promotionalOfferEnd({ label: "Slieve Donard, Downs Rd, Newcastle BT33 0AH", ...at })!.placed, "nor does another postcode at the same position");
+    for (const label of ["Main Street, Church Road, Lisburn BT28 1AA", "Castle Meadows, Station Road, Lisburn BT28 1AA", "Titanic Quarter, Queens Road, Belfast BT3 9DT", "Belfast, Great Victoria Street, BT2 7AP", "Near the Spar, Main Street, Comber BT23 5AA", "Example Business Park, Airport Road, Belfast BT3 9XX", "Slieve Donard, Newcastle BT33 0AH", "Slieve Donard, Downs Rd, Newcastle", "Donegall Square N, Belfast BT1 5GS"]) assert.equal(end(label), null, label);
+    // A door number, where there is one, still says which address it is; so does a flat above a station.
+    assert.equal(end("1 Station House, Station, Bangor BT20 4AA")!.written, "bt204aa#1");
+    assert.deepEqual(end("City Hall, Belfast BT1 5GS, UK"), end("Belfast City Hall, Donegall Square N, Belfast BT1 5GS"));
   });
 
   await check("a browser can't write an offer onto a booking: the full-price link stays full price, with no offer noted", async () => {
