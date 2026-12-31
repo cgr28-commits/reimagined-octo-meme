@@ -36,7 +36,17 @@ const IRELAND_OUTLINE: ReadonlyArray<readonly [number, number]> = [
 export const OUTSIDE_SERVICE_AREA_REASON = "outside_service_area" as const;
 
 export const OUTSIDE_SERVICE_AREA_MESSAGE =
-  "We can only give online prices for journeys within Northern Ireland and the Republic of Ireland. Please check your pickup and drop-off addresses.";
+  "Online quotes are available for journeys within Northern Ireland and the Republic of Ireland only. Please check your pickup and destination addresses.";
+
+/** The address does not say where it is and the server has not placed it: no price until it does, or the owner quotes. */
+export const ADDRESS_CONFIRMATION_REASON = "address_confirmation_required" as const;
+
+export const ADDRESS_CONFIRMATION_MESSAGE =
+  "We couldn’t confirm one of your addresses. Please choose it again with its full postcode or Eircode, or contact us for a quote.";
+
+/** An automatic quote link made before #1451 whose addresses can't be confirmed from what was stored. */
+export const QUOTE_LINK_CONFIRMATION_MESSAGE =
+  "We need to confirm this journey before you can pay online. Please contact us and we’ll check it for you.";
 
 export function isOnIslandOfIreland(lat: number, lng: number): boolean {
   if (!Number.isFinite(lat) || !Number.isFinite(lng)) return false;
@@ -49,30 +59,30 @@ export function isOnIslandOfIreland(lat: number, lng: number): boolean {
   return inside;
 }
 
-const NI_POSTCODE = /\bBT\d{1,2}\s?\d[A-Z]{2}\b/i;
 /** Not BT, and not an ordinal such as "Block B2 1st floor". */
 const MAINLAND_POSTCODE = /\b(?!BT\d)[A-Z]{1,2}\d[A-Z\d]?\s?(?!1ST\b|2ND\b|3RD\b|\dTH\b)\d[A-Z]{2}\b/i;
+/** Ends a part of the address ("Sampleton, England", "Sampleton England, UK"), but not "Church of Scotland". */
+const MAINLAND_COUNTRY = /(?<!\b(?:of|new) )\b(?:england|scotland|wales)$/i;
 
 /**
- * True only when an address states outright that it is in England, Scotland or Wales: the country as its own part
- * of the address, or a full mainland postcode. Town and street names are never used ("London Road, Lisburn",
- * "Bristol Avenue, Belfast", "Bangor"): the position decides those.
+ * True only when an address states outright that it is in England, Scotland or Wales: the country at the end of a
+ * part of the address, or a full mainland postcode. It wins over anything Irish in the same address, so a conflict
+ * is refused. Town and street names are never used ("London Road, Lisburn", "Bristol Avenue, Belfast", "Bangor"):
+ * the position decides those.
  */
 export function addressStatesGreatBritain(address: string): boolean {
   const text = address.trim();
-  if (!text || NI_POSTCODE.test(text) || /\bireland\b/i.test(text)) return false;
-  if (text.split(",").some((part) => /^(england|scotland|wales)$/i.test(part.trim()))) return true;
-  return MAINLAND_POSTCODE.test(text);
+  return text.split(",").some((part) => MAINLAND_COUNTRY.test(part.trim())) || MAINLAND_POSTCODE.test(text);
 }
 
-/** The address itself says Northern Ireland or the Republic: a BT postcode or district, an Eircode, or "Ireland". */
+/**
+ * The address plainly says Northern Ireland or the Republic: a BT postcode or district, an Eircode, "Northern
+ * Ireland", or Ireland as the country. "Ireland" elsewhere in it proves nothing ("Ireland Road, Sampleton").
+ */
 export function addressStatesIreland(address: string): boolean {
   if (addressStatesGreatBritain(address)) return false;
-  return /\bBT\d{1,2}\b/i.test(address) || NI_POSTCODE.test(address) || /\bireland\b/i.test(address) || /\b(?:[AC-FHKNPRTV-Y]\d{2}|D6W)\s?[0-9AC-FHKNPRTV-Y]{4}\b/i.test(address);
-}
-
-/** Known to be outside the island. An end with no position and nothing stated is not "known": it needs a lookup. */
-export function isKnownOutsideIreland(end: { address?: string | null; lat?: number | null; lng?: number | null }): boolean {
-  if (addressStatesGreatBritain(String(end.address ?? ""))) return true;
-  return typeof end.lat === "number" && typeof end.lng === "number" && !isOnIslandOfIreland(end.lat, end.lng);
+  return /\bBT\d{1,2}(?:\s?\d[A-Z]{2})?\b/i.test(address)
+    || /\bnorthern ireland\b/i.test(address)
+    || address.split(",").slice(1).some((part) => /^(?:republic of )?ireland$/i.test(part.trim()))
+    || /\b(?:[AC-FHKNPRTV-Y]\d{2}|D6W)\s?[0-9AC-FHKNPRTV-Y]{4}\b/i.test(address);
 }

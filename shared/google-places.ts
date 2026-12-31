@@ -1270,8 +1270,29 @@ function geocodeCacheKey(address: string): string {
   return address.trim().replace(/\s+/g, " ").toLowerCase();
 }
 
+/**
+ * Where this server itself found a place id, from lookups it was making anyway. Free to ask again. Never holds a
+ * position that came from a browser.
+ */
+const placePositions = new Map<string, { at: number; value: { lat: number; lng: number } }>();
+function rememberPlacePosition(placeId: string, lat: number | null | undefined, lng: number | null | undefined): void {
+  if (!placeId.trim() || typeof lat !== "number" || typeof lng !== "number") return;
+  if (placePositions.size >= GEOCODE_CACHE_MAX) placePositions.delete(placePositions.keys().next().value!);
+  placePositions.set(placeId.trim(), { at: Date.now(), value: { lat, lng } });
+}
+export function rememberedPlacePosition(placeId: string): { lat: number; lng: number } | null {
+  const hit = placePositions.get(placeId.trim());
+  return hit && Date.now() - hit.at < GEOCODE_CACHE_FOUND_MS ? hit.value : null;
+}
+/** A position this server already found for an address, or null. Never makes a lookup. */
+export function rememberedAddressPosition(address: string): { lat: number; lng: number } | null {
+  const hit = geocodeCache.get(geocodeCacheKey(address));
+  return hit && Date.now() - hit.at < GEOCODE_CACHE_FOUND_MS ? hit.value : null;
+}
+
 /** Test hook: forget remembered geocodes. */
 export function clearGeocodeCache(): void {
+  placePositions.clear();
   geocodeCache.clear();
   geocodeInFlight.clear();
 }
@@ -1482,6 +1503,7 @@ export async function resolveGooglePlaceLocation(
     ) {
       return { ok: false, reason: "not_found" };
     }
+    rememberPlacePosition(id, lat, lng);
     return { ok: true, lat, lng };
   } catch {
     return { ok: false, reason: "provider_error" };
@@ -1612,6 +1634,7 @@ export async function resolveGooglePlaceDetails(
   const parts = parseGoogleAddressComponents(data.addressComponents);
   const lat = data.location?.latitude ?? null;
   const lng = data.location?.longitude ?? null;
+  rememberPlacePosition(data.id || placeId, lat, lng);
 
   if (
     !isAddressAllowedForAirport(normaliseAirportCode(airportCode), {

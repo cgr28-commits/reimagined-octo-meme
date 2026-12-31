@@ -109,10 +109,10 @@ const PROTECTED: Array<[string, string]> = [
   // attribution, conversion or golf change; scripts/check-website-saved-quote-offer.ts and its browser check assert it.
   // #1419 (owner, 30 Dec 2026): that offer's row in the price summary names its own percentage, not always "10%".
   // #1451, 31 Dec 2026 (draft; merging needs the owner's separate approval): when the quote service says a journey leaves
-  // the island of Ireland, the card shows that reason in place of "couldn't load your price" and offers no retry for
+  // the island of Ireland, or that an address needs confirming, the card shows that reason in place of "couldn't load your price" and offers no retry for
   // that journey. No price, tracking, attribution, conversion, payment, Save My Quote or golf change;
   // scripts/check-ireland-only-quotes.ts asserts it.
-  ["src/components/QuoteCard.tsx", "4ec067cf735d2a7c3a1e3026bfd807ec97abcf6bbea4fabb47e7c17984da2f1f"],
+  ["src/components/QuoteCard.tsx", "b0014928ea71e759cb79d131e70e8d5e9d25610d87805f6949976c81e53998dc"],
   // Email migration stage 3 (owner order, 8 Dec 2026: branded paid confirmations): one routing hook
   // around the existing customer confirmation send, plus two imports. No tracking, pricing,
   // payment or Ads code changed; scripts/check-paid-confirmation.ts asserts the hook.

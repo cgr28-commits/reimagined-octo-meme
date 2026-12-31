@@ -92,8 +92,8 @@ import {
   type ResolvedRouteEnds,
 } from "./resolve-route-metrics";
 import { parseClientRouteMetrics } from "./parse-route-metrics";
-import { addressStatesIreland, isKnownOutsideIreland, OUTSIDE_SERVICE_AREA_MESSAGE, OUTSIDE_SERVICE_AREA_REASON } from "../shared/ireland-service-area";
-import { matchServedAirportCode, servedAirportFromPlaceId } from "../shared/served-airports";
+import { ADDRESS_CONFIRMATION_MESSAGE, ADDRESS_CONFIRMATION_REASON, addressStatesGreatBritain, OUTSIDE_SERVICE_AREA_MESSAGE, OUTSIDE_SERVICE_AREA_REASON } from "../shared/ireland-service-area";
+import { serviceAreaEvidence } from "./service-area-evidence";
 import { resolveAirportTransferIntent } from "../shared/airport-transfer-intent";
 import { resolvePaymentAirportContextFromAddresses } from "../shared/open-website-payment-fares";
 import { calculateAirportToAirportQuote, formatQuote } from "../../../src/lib/quote";
@@ -429,23 +429,25 @@ export async function handleQuoteCalculateRequest(
     normalizeDerryCorridor(pricingForRoute.derryCorridor).enabled ||
     isAnyCityCentreFareOn(pricingForRoute);
   let routeMetricsSource: "worker" | "client" | "none" = "none";
-  // Both ends must be on the island of Ireland (#1451). Browser metrics are only priced when each end is a served
-  // airport, came with a position on the island, says it is in Ireland, or is one of the owner's event venues. Otherwise the server looks the address up.
+  // Both ends must be on the island of Ireland (#1451). While the server routes, it places both ends itself below.
+  // While it does not, a route or position from the browser is only priced when the server already knows both ends are
+  // on the island. It never pays for a lookup to find out: the customer confirms the address, or the owner quotes.
   const ends = [
     { address: pickupAddress, placeId: pickupPlaceId, lat: pickupLat, lng: pickupLng },
     { address: dropoffAddress, placeId: dropoffPlaceId, lat: dropoffLat, lng: dropoffLng },
-  ].map((end) => {
-    const airport = Boolean((end.placeId && servedAirportFromPlaceId(end.placeId)) || matchServedAirportCode(end.address));
-    const position = Number.isFinite(end.lat) && Number.isFinite(end.lng) && !(end.lat === 0 && end.lng === 0);
-    return {
-      position,
-      placed: airport || position || addressStatesIreland(end.address) || isPublishedPickupPlace(pricingForRoute.eventVenuePickups, end.address),
-      // While the server routes, a browser position decides nothing: only what the address states does.
-      outside: isKnownOutsideIreland({ address: end.address, ...(position && !airport && !serverRouting ? { lat: end.lat, lng: end.lng } : {}) }),
-    };
+  ].map(({ address, placeId, lat, lng }) => {
+    // A missing position can arrive as null, which reads as 0: not a place.
+    const claimed = Number.isFinite(lat) && Number.isFinite(lng) && !(lat === 0 && lng === 0) ? { lat, lng } : null;
+    const evidence = serverRouting
+      ? addressStatesGreatBritain(address) ? "outside" as const : "unknown" as const
+      : serviceAreaEvidence({ address, placeId, claimed, venue: isPublishedPickupPlace(pricingForRoute.eventVenuePickups, address) });
+    return { claimed, evidence };
   });
-  let outsideIreland = ends.some((end) => end.outside);
-  let routeMetrics = serverRouting || !ends.every((end) => end.placed) ? null : clientMetrics;
+  let outsideIreland = ends.some((end) => end.evidence === "outside");
+  if (!outsideIreland && !serverRouting && ends.some((end) => end.evidence === "unknown" && (clientMetrics || end.claimed))) {
+    return json({ ok: false, reason: ADDRESS_CONFIRMATION_REASON, message: ADDRESS_CONFIRMATION_MESSAGE }, 422, origin);
+  }
+  let routeMetrics = serverRouting ? null : clientMetrics;
   let serverPickup: { lat: number; lng: number } | null = null;
   let serverDropoff: { lat: number; lng: number } | null = null;
   /** The two ends the route was measured between and how each was found. Only read for onResolvedCities. */
@@ -492,11 +494,10 @@ export async function handleQuoteCalculateRequest(
       dropoffAddress,
       pickupPlaceId,
       dropoffPlaceId,
-      // A missing position can arrive as null, which reads as 0: not a place.
-      pickupLat: ends[0]!.position ? pickupLat : null,
-      pickupLng: ends[0]!.position ? pickupLng : null,
-      dropoffLat: ends[1]!.position ? dropoffLat : null,
-      dropoffLng: ends[1]!.position ? dropoffLng : null,
+      pickupLat: ends[0]!.claimed?.lat ?? null,
+      pickupLng: ends[0]!.claimed?.lng ?? null,
+      dropoffLat: ends[1]!.claimed?.lat ?? null,
+      dropoffLng: ends[1]!.claimed?.lng ?? null,
       googlePlacesApiKey: env?.GOOGLE_PLACES_API_KEY,
       getAddressApiKey: env?.GETADDRESS_API_KEY,
       trustClientCoordinates: true,
