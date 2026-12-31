@@ -118,6 +118,18 @@ try {
             const lh = cap ? parseFloat(getComputedStyle(cap).lineHeight) || 18 : 18;
             return cap && cap.getBoundingClientRect().height > lh * 1.5 ? [cap.textContent.trim()] : [];
           });
+          // Room to spare on each card's capacity line, in px (negative means it wraps). Measured only, never asserted:
+          // GitHub's test Chromium draws this text a few px wider than Chrome itself does, so this shows how close a width is.
+          const spare = [...document.querySelectorAll('[data-vehicle-option-copy]')].filter(visible).flatMap((copy) => {
+            const cap = [...copy.children].find((c) => /passengers/.test(c.textContent) && !c.hasAttribute('data-vehicle-name'));
+            if (!cap) return [];
+            const before = cap.style.whiteSpace;
+            cap.style.whiteSpace = 'nowrap';
+            const range = document.createRange(); range.selectNodeContents(cap);
+            const room = cap.getBoundingClientRect().width - range.getBoundingClientRect().width;
+            cap.style.whiteSpace = before;
+            return [Math.round(room * 10) / 10];
+          });
           const others = [...document.querySelectorAll('[data-vehicle-category]:not([aria-pressed="true"]) [data-vehicle-price-label]')].filter(visible).map((e) => e.textContent.trim());
           const sticky = pick('[data-d2-sticky]');
           const noteBox = note?.getBoundingClientRect();
@@ -131,6 +143,7 @@ try {
             priceFont: ref ? parseFloat(getComputedStyle(ref.querySelector('span') || ref).fontSize) : null,
             noteFont: visible(note) ? parseFloat(getComputedStyle(note).fontSize) : null,
             squeezed,
+            spare,
             shares: [...document.querySelectorAll('[data-event-fare-share]')].filter(visible).map((el) => el.textContent.trim()),
             stickyHeight: sticky ? Math.round(sticky.getBoundingClientRect().height) : null,
             stickyCoversNote: sticky && visible(note) ? false : null,
@@ -175,7 +188,7 @@ try {
         assert.deepEqual(errors, [], `${name}: page errors`);
         assert.deepEqual(mutations, [], `${name}: no bookings or payments`);
         report.push({ name, ...r, whatsappText: whatsappText || undefined });
-        console.log(`PASS ${name}: ${JSON.stringify({ squeezed: r.squeezed, label: r.label, others: r.otherLabels, note: r.note, lines: r.noteLines, shares: r.shares, sticky: r.stickyHeight, sj: r.smartJourney, festive: r.festive })}`);
+        console.log(`PASS ${name}: ${JSON.stringify({ squeezed: r.squeezed, spare: r.spare, label: r.label, others: r.otherLabels, note: r.note, lines: r.noteLines, shares: r.shares, sticky: r.stickyHeight, sj: r.smartJourney, festive: r.festive })}`);
       } catch (error) {
         await page.screenshot({ path: path.join(shots, `${name}-failure.png`), fullPage: true });
         throw error;
