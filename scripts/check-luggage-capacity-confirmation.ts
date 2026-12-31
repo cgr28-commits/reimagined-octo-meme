@@ -235,7 +235,7 @@ async function main() {
     assert.equal(needsLuggageCapacityConfirmation(6, 5, { suitcasesExact: false }), false);
   });
 
-  check("8. 4 passengers + 5+ bags books a 8-Seater without confirmation", () => {
+  check("8. 4 passengers + 5+ bags books an 8-Seater without confirmation", () => {
     assert.equal(needsLuggageCapacityConfirmation(4, 5, { suitcasesExact: false }), false);
     const quoted = calculateAuthoritativeWebsiteQuote(
       quoteInput({ passengers: 4, suitcases: 5, pricing: onPricing }),

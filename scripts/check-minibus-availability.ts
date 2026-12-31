@@ -236,7 +236,7 @@ async function main() {
   assert.equal(
     decision([untagged], MINIBUS, "11:00").available,
     true,
-    "An untagged booking is not guessed as a 8-Seater",
+    "An untagged booking is not guessed as an 8-Seater",
   );
 
   const fullDay = [

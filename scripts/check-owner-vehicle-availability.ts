@@ -261,7 +261,7 @@ console.log("\n=== A block on one vehicle is that vehicle's alone ===");
   assert.equal(
     resolveCurrentAvailabilityStatus({ rules: [], legacyPeriods: [sevenSeaterDay], now: NOW }).headline,
     "UNAVAILABLE UNTIL TOMORROW 00:00",
-    "the single status says 'unavailable' for a 8-Seater block when it is given one: the page no longer gives it one",
+    "the single status says 'unavailable' for an 8-Seater block when it is given one: the page no longer gives it one",
   );
   console.log("OK  8-Seater day block: amber, 8-Seater named, Saloon, Estate and Business Class available");
 
@@ -887,7 +887,7 @@ async function requestsDuringABlock() {
     { name: "saved blocks leaving gaps of 1, 4 and 7 minutes", asked: at(D, "01:00"), rules: [block(`${D}T01:00`, `${D}T12:00`)], periods: saved(["06:00", "07:41"], ["07:42", "08:13"], ["08:17", "10:02"], ["10:09", "12:00"]), expect: ["07:41-07:42", "08:13-08:17", "10:02-10:09"] },
     { name: "a saved block that ends one minute before the notice does", asked: at(D, "13:43"), rules: [block(`${D}T13:43`, `${D}T20:00`)], periods: saved(["14:00", "15:42"]), expect: ["15:42-15:43"] },
     { name: "saved request-only periods change nothing", asked: at(D, "13:43"), rules: [block(`${D}T13:43`, `${D}T20:00`)], periods: [period("ask", `${D}T15:00`, `${D}T15:20`, { mode: "request_only" })], expect: ["14:43-15:43"] },
-    { name: "a 8-Seater block changes nothing", asked: at(D, "13:43"), rules: [block(`${D}T13:43`, `${D}T20:00`)], periods: [period("seven", `${D}T00:00`, `${N}T00:00`, { resource: "minibus" })], expect: ["14:43-15:43"] },
+    { name: "an 8-Seater block changes nothing", asked: at(D, "13:43"), rules: [block(`${D}T13:43`, `${D}T20:00`)], periods: [period("seven", `${D}T00:00`, `${N}T00:00`, { resource: "minibus" })], expect: ["14:43-15:43"] },
     { name: "the clocks go forward", asked: at("2027-03-27", "23:40"), rules: [block("2027-03-27T23:00", "2027-03-28T09:17")], notice: 12 },
     { name: "the clocks go back", asked: at("2027-10-31", "00:10"), rules: [block("2027-10-30T23:00", "2027-10-31T09:17")], notice: 4 },
     { name: "request only, not a block", asked: at(D, "13:43"), rules: [ownerRule("ask", `${D}T13:00`, `${D}T20:00`, "request_only")], expect: [] },

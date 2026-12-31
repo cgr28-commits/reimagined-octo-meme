@@ -94,6 +94,7 @@ function standIn(): Asked[] {
   const asked: Asked[] = [];
   const saved: Record<string, unknown> = {
     "fare-explanation": { whatsapp: "off", email: "off", phone: "off", website: "off", whenAbove: "omit", dublin: "omit", updatedAt: null },
+    "price-offer": { whatsapp: "off", quickReminder: "off", updatedAt: null },
     "picture-cards": { mode: "off", kinds: {}, updatedAt: null },
     "save-details": { enabled: false, text: "Save our details for next time." },
   };
@@ -106,7 +107,7 @@ function standIn(): Asked[] {
     if (route === "picture-cards/preview") return new Response(new Uint8Array([137, 80, 78, 71]), { headers: { "Content-Type": "image/png" } });
     if (!(route in saved)) return json({ message: "Done", settings: {}, messages: [], rows: [] });
     if (method === "POST") saved[route] = { ...(JSON.parse(String(init?.body)) as { settings: object }).settings, updatedAt: "2026-12-30T00:00:00.000Z" };
-    return json({ ok: true, settings: saved[route], change: "Changed", ownerReady: true, runnerReady: true, kinds: [], audit: [], history: [], totals: { sent: 0, failed: 0 }, waiting: 0 });
+    return json({ ok: true, settings: saved[route], change: "Changed", ownerReady: true, runnerReady: true, serverReady: true, kinds: [], audit: [], history: [], totals: { sent: 0, failed: 0 }, waiting: 0 });
   }) as typeof fetch;
   return asked;
 }
@@ -119,6 +120,8 @@ async function askEverything(panels: Loaded) {
   const got = {
     fare: await panels.fare.fetchFareExplanation(KEY),
     fareSave: await panels.fare.saveFareExplanation(KEY, fareOff, { ...fareOff, whatsapp: "owner" }),
+    offer: await panels.offer.fetchPriceOffer(KEY),
+    offerSave: await panels.offer.savePriceOffer(KEY, { whatsapp: "off", quickReminder: "off" }, { whatsapp: "owner", quickReminder: "off" }),
     cards: await panels.cards.fetchPictureCards(KEY),
     cardsSave: await panels.cards.savePictureCards(KEY, cardsOff, { mode: "owner", kinds: {} }),
     preview: await panels.cards.fetchPictureCardPreview(KEY, "driver_arrived"),
@@ -142,6 +145,7 @@ async function askEverything(panels: Loaded) {
 
 const ALL_MODULES = `
   export * as fare from "@/lib/fare-explanation-api";
+  export * as offer from "@/lib/price-offer-api";
   export * as cards from "@/lib/whatsapp-picture-cards-api";
   export * as details from "@/lib/whatsapp-centre-api";
   export * as centre from "@/lib/whatsapp-message-centre-api";
@@ -149,6 +153,7 @@ const ALL_MODULES = `
 /** The three modules that were broken, and the address helper they now share. */
 const FIXED_MODULES = `
   export * as fare from "@/lib/fare-explanation-api";
+  export * as offer from "@/lib/price-offer-api";
   export * as cards from "@/lib/whatsapp-picture-cards-api";
   export * as details from "@/lib/whatsapp-centre-api";
 `;
@@ -188,6 +193,11 @@ async function main() {
       "GET fare-explanation",
       "POST fare-explanation",
       "GET fare-explanation",
+      // 10% price offer: the same.
+      "GET price-offer",
+      "GET price-offer",
+      "POST price-offer",
+      "GET price-offer",
       // Picture cards: the same, and a preview picture.
       "GET picture-cards",
       "GET picture-cards",
@@ -214,14 +224,14 @@ async function main() {
   );
   // And the published panels work end to end against the stand-in: settings read, a save confirmed.
   assert.deepEqual((got.fare as { settings: { whatsapp: string } }).settings.whatsapp, "off");
-  assert.deepEqual([(got.fareSave as { outcome: string }).outcome, (got.cardsSave as { outcome: string }).outcome], ["saved", "saved"]);
+  assert.deepEqual([(got.fareSave as { outcome: string }).outcome, (got.offerSave as { outcome: string }).outcome, (got.cardsSave as { outcome: string }).outcome], ["saved", "saved", "saved"]);
   assert.equal((got.cards as { settings: { mode: string } }).settings.mode, "off");
   assert.match(String(got.preview), /^blob:/);
   assert.equal((got.details as { settings: { enabled: boolean } }).settings.enabled, false);
 
   // Each of those addresses is a route the Worker answers.
   const worker = readFileSync("workers/addresses/src/index.ts", "utf8");
-  for (const route of ["fare-explanation", "picture-cards", "picture-cards/preview", "save-details", "save-details/test", "save-details/resend"]) {
+  for (const route of ["fare-explanation", "price-offer", "picture-cards", "picture-cards/preview", "save-details", "save-details/test", "save-details/resend"]) {
     assert.ok(worker.includes(`url.pathname === "/owner/whatsapp-centre/${route}"`), `the Worker has no route for ${route}`);
   }
 

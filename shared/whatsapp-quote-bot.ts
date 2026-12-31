@@ -89,6 +89,13 @@ export type WhatsAppConversation = {
   lastQuoteAmountLabel?: string;
   /** The one-time 5% "book now" offer was made for this journey (only after "too expensive"). */
   discountOffered?: boolean;
+  /**
+   * The 10% offer (#1398). checking: acknowledged, and the offer or a plain "no" is on its way. issued: sent,
+   * with the full-price quotation it came from. none: there is no discount for this journey.
+   */
+  priceOffer?:
+    | { state: "checking" | "none"; quoteId: string }
+    | { state: "issued"; quoteId: string; url: string; expiresAt: string; originalUrl: string; originalAmountLabel: string };
   /** Quick Quote the fare explanation already went with (#1390): it is sent once for a quotation, never repeated. */
   fareExplainedFor?: string;
   /** The last price was two one-way quotes (the return group needs a different vehicle). */
@@ -1114,7 +1121,7 @@ export const WHATSAPP_MAX_PASSENGERS = QUICK_QUOTE_MINIBUS_MAX_PASSENGERS;
 /** The public quote tool's top suitcase choice for the 7 Seater ("5 or more"). */
 const SEVEN_SEATER_SUITCASE_CAP = 5;
 
-/** 5–8 passengers, or more than 4 suitcases, need the 7 Seater (cars take up to 4 and 4). */
+/** 5–8 passengers, or more than 4 suitcases, need the 8-Seater Minibus (cars take up to 4 and 4). */
 export function whatsAppNeedsSevenSeater(passengers?: number, suitcases?: number): boolean {
   return (passengers ?? 0) > QUICK_QUOTE_SALOON_MAX_PASSENGERS || (suitcases ?? 0) > QUICK_QUOTE_SALOON_MAX_PASSENGERS;
 }
@@ -1255,7 +1262,7 @@ export function buildWhatsAppQuoteReply(input: {
   sevenSeater?: boolean;
 }): string {
   const priceLine = input.sevenSeater
-    ? `Your fixed price in a *8-Seater Minibus* is *${input.amountLabel}* ✅`
+    ? `Your fixed price in an *8-Seater Minibus* is *${input.amountLabel}* ✅`
     : `Your fixed price is *${input.amountLabel}* ✅`;
   const toBook =
     input.scheduleChosen === false
