@@ -17,6 +17,8 @@ import { sanitizeJobForDriver } from "./driver-job-sanitize";
 
 export const PORTAL_LINK_PREFIX = "dpl_";
 export const PORTAL_SESSION_PREFIX = "dps_";
+/** A device remembered with the company driver key (#1471). Also starts with dps_; the rest of a token is hex, so "k" marks it. */
+export const COMPANY_SESSION_PREFIX = "dps_k";
 export const PORTAL_LINK_TTL_SECONDS = 60 * 60 * 24 * 14;
 export const PORTAL_SESSION_TTL_SECONDS = 60 * 60 * 24 * 30;
 export const DRIVER_PORTAL_COOKIE = "matni_driver_session";
@@ -55,7 +57,7 @@ export function isPortalSessionToken(value: string | undefined | null): boolean 
 }
 
 /** 24 random bytes, hex-encoded. Unguessable and scoped by the prefix. */
-export function createPortalToken(prefix: typeof PORTAL_LINK_PREFIX | typeof PORTAL_SESSION_PREFIX): string {
+export function createPortalToken(prefix: typeof PORTAL_LINK_PREFIX | typeof PORTAL_SESSION_PREFIX | typeof COMPANY_SESSION_PREFIX): string {
   const bytes = new Uint8Array(24);
   crypto.getRandomValues(bytes);
   const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");

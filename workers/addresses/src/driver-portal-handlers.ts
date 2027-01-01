@@ -4,6 +4,8 @@ import { getDriverVehicleProfile } from "./driver-vehicle-store";
 import {
   clearDriverPortalSessionCookie,
   exchangeDriverPortalLink,
+  rememberCompanyDriver,
+  revokeCompanyKeySessions,
   revokeDriverAppSessionsForProfile,
   revokeDriverPortalSession,
   SessionStoreUnavailableError,
@@ -91,6 +93,36 @@ export async function handleDriverPortalExchangeRequest(
   );
 }
 
+/** "Remember me" with the company driver key (#1471). The key comes in the X-Driver-Key header and is never stored. */
+export async function handleDriverPortalRememberKeyRequest(
+  request: Request,
+  env: Env & DriverAuthEnv,
+  origin: string | null,
+): Promise<Response> {
+  const retry = "This device can't be remembered just now. Try again in a minute, or untick Remember me to sign in for this visit.";
+  if (!env.TRACKING_STORE || !env.DRIVER_DB) {
+    return jsonResponse({ error: retry }, 503, origin);
+  }
+  let result: Awaited<ReturnType<typeof rememberCompanyDriver>>;
+  try {
+    result = await rememberCompanyDriver(request, env, { db: env.DRIVER_DB as SessionDb });
+  } catch (error) {
+    if (error instanceof SessionStoreUnavailableError) return jsonResponse({ error: retry }, 503, origin);
+    throw error;
+  }
+  if (result.kind === "invalid") return jsonResponse({ error: "That access key was not accepted." }, 401, origin);
+  if (result.kind === "owner-key") {
+    return jsonResponse({ error: "That is your owner key, so it can't be remembered here.", reason: "owner-key" }, 409, origin);
+  }
+  if (result.kind === "unavailable") return jsonResponse({ error: retry }, 503, origin);
+  return jsonResponse(
+    { ok: true, sessionToken: result.sessionToken, driverName: result.driverName, expiresAt: result.expiresAt, remember: true },
+    200,
+    origin,
+    { "Set-Cookie": clearDriverPortalSessionCookie() },
+  );
+}
+
 /** Sign out / forget this phone: ends the Driver App session on the server straight away. */
 export async function handleDriverPortalSignOutRequest(
   request: Request,
@@ -124,13 +156,21 @@ export async function handleOwnerRevokeDriverAppSessionsRequest(
   if (!env.DRIVER_DB || !env.TRACKING_STORE) {
     return jsonResponse({ error: "Driver sessions are not configured" }, 503, origin);
   }
-  let body: { profileKey?: unknown } = {};
+  let body: { profileKey?: unknown; companyKey?: unknown } = {};
   try {
-    body = (await request.json()) as { profileKey?: unknown };
+    body = (await request.json()) as typeof body;
   } catch {
     // handled below
   }
-  const profileKey = typeof body.profileKey === "string" ? body.profileKey.trim() : "";
+  if (body?.companyKey === true) {
+    try {
+      const { revoked } = await revokeCompanyKeySessions(env.DRIVER_DB as SessionDb);
+      return jsonResponse({ ok: true, revoked, displayName: "the company access key" }, 200, origin);
+    } catch {
+      return jsonResponse({ ok: false, error: "Could not reach driver sessions. Please try again." }, 503, origin);
+    }
+  }
+  const profileKey = typeof body?.profileKey === "string" ? body.profileKey.trim() : "";
   if (!profileKey) {
     return jsonResponse({ error: "profileKey is required" }, 400, origin);
   }

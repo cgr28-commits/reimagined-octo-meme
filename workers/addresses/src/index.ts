@@ -422,6 +422,7 @@ import {
   handleDriverRosterRequest,
 } from "./driver-assignment-handlers";
 import { handleDriverPortalExchangeRequest,
+  handleDriverPortalRememberKeyRequest,
   handleDriverPortalSignOutRequest, handleOwnerRevokeDriverAppSessionsRequest } from "./driver-portal-handlers";
 import {
   handleDriverVehicleGetRequest,
@@ -995,6 +996,7 @@ function parseDriverRoute(
   | "vehicle-profiles"
   | "portal-exchange"
   | "portal-sign-out"
+  | "portal-remember-key"
   | "portal-revoke-profile"
   | null {
   if (pathname === "/driver/jobs" || pathname === "/api/driver/jobs") {
@@ -1007,6 +1009,10 @@ function parseDriverRoute(
 
   if (pathname === "/driver/portal/sign-out" || pathname === "/api/driver/portal/sign-out") {
     return "portal-sign-out";
+  }
+
+  if (pathname === "/driver/portal/remember-key" || pathname === "/api/driver/portal/remember-key") {
+    return "portal-remember-key";
   }
 
   if (pathname === "/driver/portal/revoke-profile" || pathname === "/api/driver/portal/revoke-profile") {
@@ -6758,6 +6764,10 @@ export default {
 
     if (driverRoute === "portal-sign-out" && request.method === "POST") {
       return handleDriverPortalSignOutRequest(request, env, origin);
+    }
+
+    if (driverRoute === "portal-remember-key" && request.method === "POST") {
+      return handleDriverPortalRememberKeyRequest(request, env, origin);
     }
 
     if (driverRoute === "portal-revoke-profile" && request.method === "POST") {

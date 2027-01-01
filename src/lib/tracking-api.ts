@@ -55,6 +55,11 @@ export function isDriverPortalSessionToken(value: string | null | undefined): bo
   return (value ?? "").trim().startsWith("dps_");
 }
 
+/** A device remembered with the company access key (#1471), not with a saved driver's My Jobs link. */
+export function isCompanySessionToken(value: string | null | undefined): boolean {
+  return (value ?? "").trim().startsWith("dps_k");
+}
+
 function driverAuthHeaders(driverKey: string): Record<string, string> {
   const trimmed = driverKey.trim();
   if (isDriverPortalSessionToken(trimmed)) {
@@ -130,6 +135,27 @@ export async function exchangeDriverPortalAccess(accessToken: string, remember =
  * network error or any non-2xx answer, so the page never claims a server sign-out that didn't happen.
  * Nothing about the token is logged.
  */
+/**
+ * Swaps an accepted company access key for a session this device can keep, so the key itself is never stored. An owner
+ * key is never swapped: "owner-key" means it works for this visit only.
+ */
+export async function rememberCompanyAccessKey(accessKey: string): Promise<{ sessionToken: string; driverName?: string } | "owner-key"> {
+  let response: Response;
+  try {
+    response = await fetch(`${WORKER_BASE}/driver/portal/remember-key`, {
+      method: "POST",
+      headers: { Accept: "application/json", "X-Driver-Key": accessKey.trim() },
+      cache: "no-store",
+    });
+  } catch {
+    throw new Error("We couldn't reach the server, so this device wasn't remembered. Please try again.");
+  }
+  const body = (await response.json().catch(() => null)) as { sessionToken?: string; driverName?: string; reason?: string; error?: string } | null;
+  if (response.status === 409 && body?.reason === "owner-key") return "owner-key";
+  if (!response.ok || !isCompanySessionToken(body?.sessionToken)) throw new Error(body?.error ?? "This device wasn't remembered. Please try again.");
+  return { sessionToken: body!.sessionToken!, driverName: body?.driverName };
+}
+
 export async function signOutDriverPortalSession(sessionToken: string): Promise<boolean> {
   if (!isDriverPortalSessionToken(sessionToken)) return true;
   try {
@@ -1055,13 +1081,14 @@ export type RevokeDriverAppSessionsResult =
   /** No clear answer (network error, server error, unreadable reply): phones may or may not be signed out. */
   | { kind: "unconfirmed" };
 
-export async function revokeDriverAppSessions(ownerKey: string, profileKey: string): Promise<RevokeDriverAppSessionsResult> {
+/** `companyKey` ends every device remembered with the company access key instead of one driver's. */
+export async function revokeDriverAppSessions(ownerKey: string, target: string | { companyKey: true }): Promise<RevokeDriverAppSessionsResult> {
   let response: Response;
   try {
     response = await fetch(`${WORKER_BASE}/driver/portal/revoke-profile`, {
       method: "POST",
       headers: { Accept: "application/json", "Content-Type": "application/json", "X-Owner-Key": ownerKey.trim() },
-      body: JSON.stringify({ profileKey }),
+      body: JSON.stringify(typeof target === "string" ? { profileKey: target } : target),
       cache: "no-store",
     });
   } catch {

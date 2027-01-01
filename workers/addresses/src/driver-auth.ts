@@ -63,6 +63,28 @@ function driverKey(env: DriverAuthEnv): string {
   return env.DRIVER_ACCESS_KEY ? normalizeKey(env.DRIVER_ACCESS_KEY) : "";
 }
 
+/** A remembered device signed in with the company driver key, not a saved driver (#1471). Never a saved profile's key. */
+export const COMPANY_KEY_PREFIX = "key:driver:";
+
+/**
+ * Which company driver key a remembered sign-in was made with, so changing the key ends every one of them. Keyed with
+ * the owner key, so the stored value can't be used to test guesses of the driver key. Null when there is no separate
+ * driver key: an owner key is never turned into a driver sign-in.
+ */
+export async function companyDriverKeyId(env: DriverAuthEnv): Promise<string | null> {
+  const driver = driverKey(env);
+  const owner = ownerKey(env);
+  if (!driver || !owner || driver === owner) return null;
+  const text = new TextEncoder();
+  const key = await crypto.subtle.importKey("raw", text.encode(owner), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const id = await crypto.subtle.sign("HMAC", key, text.encode(`company-driver-key:v1:${driver}`));
+  return COMPANY_KEY_PREFIX + Array.from(new Uint8Array(id), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+export function companyDriverName(env: DriverAuthEnv): string {
+  return driverDisplayName(env);
+}
+
 function driverDisplayName(env: DriverAuthEnv): string {
   return env.DRIVER_NAME?.trim() || "Driver";
 }

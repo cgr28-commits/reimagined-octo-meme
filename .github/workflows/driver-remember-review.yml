@@ -17,6 +17,11 @@ on:
       - 'workers/addresses/migrations/driver-db/**'
       - 'scripts/check-driver-remember-browser.ts'
       - 'scripts/check-driver-app-sessions.ts'
+      - 'scripts/check-driver-remember-key.ts'
+      - 'workers/addresses/src/driver-auth.ts'
+      - 'workers/addresses/src/driver-vehicle-handlers.ts'
+      - 'shared/driver-portal-access.ts'
+      - 'src/components/owner-mobile/OwnerDriversScreen.tsx'
       - 'scripts/check-driver-db-migration-0009.ts'
       - '.github/workflows/driver-remember-review.yml'
 permissions:
@@ -41,6 +46,7 @@ jobs:
       - name: Session rules (12 h / 30 days rolling / 90-day cap, outage, sign-out, owner revoke)
         run: |
           npx tsx scripts/check-driver-app-sessions.ts
+          npx tsx scripts/check-driver-remember-key.ts
           npx tsx scripts/check-driver-accounts.ts
           npx tsx scripts/check-driver-jobs.ts
       # The code from just before #1300, which is what 0009 was applied under. main itself has the new code now.

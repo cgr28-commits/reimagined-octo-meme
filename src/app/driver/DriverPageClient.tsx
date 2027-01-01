@@ -76,7 +76,9 @@ import {
   fetchDriverLocationHistory,
   exchangeDriverPortalAccess,
   signOutDriverPortalSession,
+  isCompanySessionToken,
   isDriverPortalSessionToken,
+  rememberCompanyAccessKey,
   fetchDriverVehicleProfiles,
   fetchDriverVehicle,
   saveDriverVehicle,
@@ -149,7 +151,8 @@ const LiveTrackMap = dynamic(() => import("@/components/LiveTrackMap"), {
  * My Jobs session with an opt-in "Remember me on this iPhone" (owner, 30 Dec 2026).
  * Remembered: localStorage (30 days rolling on the server, at most 90). Not remembered: sessionStorage
  * (12 hours on the server). iOS can restore a closed tab or app, so the server's expiry is what counts.
- * Only the session token is kept, never a link, key or password.
+ * Only the session token is kept, never a link, key or password. The company access key is swapped for a session of its
+ * own when it is remembered (#1471); not remembered, it is kept for this tab only, as before.
  */
 function readPortalSession(): string {
   try {
@@ -2769,6 +2772,8 @@ export default function DriverPageClient({
   /** A My Jobs link waiting for the driver to choose "Remember me" before it is exchanged. */
   const [pendingAccess, setPendingAccess] = useState<string | null>(null);
   const [rememberPortalDevice, setRememberPortalDevice] = useState(false);
+  const [rememberKeyDevice, setRememberKeyDevice] = useState(false);
+  const [ownerKeyNotRemembered, setOwnerKeyNotRemembered] = useState(false);
   const unconfirmedSignOutToken = useRef<string | null>(null);
   const [signOutStatus, setSignOutStatus] = useState<null | "pending" | "confirmed" | "unconfirmed">(null);
   // Owner defaults to Upcoming so paid jobs with future trip dates show first.
@@ -2897,7 +2902,9 @@ export default function DriverPageClient({
       } catch (err) {
         const message = err instanceof Error ? err.message : "Could not load jobs";
         setError(
-          isDriverPortalSessionToken(key)
+          isCompanySessionToken(key)
+            ? "Your sign-in has ended or couldn't be checked. Try again in a minute, or sign out and enter your access key again."
+            : isDriverPortalSessionToken(key)
             ? "This My Jobs link has expired. Open the latest link in your assignment email."
             : message.toLowerCase().includes("unauthorized") ||
                 message.toLowerCase().includes("did not match")
@@ -3110,6 +3117,25 @@ export default function DriverPageClient({
           }
         }
 
+        setOwnerKeyNotRemembered(false);
+        if (!isOwnerPortal && rememberKeyDevice && keyToUse !== DEMO_DRIVER_KEY && keyToUse !== DEMO_OWNER_KEY) {
+          const remembered = await rememberCompanyAccessKey(keyToUse);
+          if (remembered !== "owner-key") {
+            // From here on the page uses the session. The key is in neither storage nor memory.
+            storePortalSession(remembered.sessionToken, true);
+            window.sessionStorage.removeItem(keyStorage);
+            unconfirmedSignOutToken.current = null;
+            setSignOutStatus(null);
+            setRememberKeyDevice(false);
+            setDriverKey("");
+            setSessionRole("driver");
+            setDriverName(remembered.driverName ?? status.driverName ?? null);
+            setSavedKey(remembered.sessionToken);
+            return;
+          }
+          setOwnerKeyNotRemembered(true);
+        }
+
         window.sessionStorage.setItem(keyStorage, keyToUse);
         if (isOwnerPortal && keyToUse !== DEMO_OWNER_KEY) {
           if (rememberOwnerDevice) {
@@ -3131,7 +3157,7 @@ export default function DriverPageClient({
         setLoading(false);
       }
     },
-    [isOwnerPortal, keyStorage, loadDriverRoster, loadJobs, rememberOwnerDevice],
+    [isOwnerPortal, keyStorage, loadDriverRoster, loadJobs, rememberKeyDevice, rememberOwnerDevice],
   );
 
   const unlock = async () => {
@@ -3371,7 +3397,7 @@ export default function DriverPageClient({
           defaultCollapsed
         />
       </>
-    ) : isDriverPortalSessionToken(savedKey) ? null : (
+    ) : isDriverPortalSessionToken(savedKey) && !isCompanySessionToken(savedKey) ? null : (
       <DriverProfilePanel
         accessKey={savedKey}
         isOwner={false}
@@ -3431,6 +3457,8 @@ export default function DriverPageClient({
     setDriverName(null);
     setAvailableDrivers([]);
     setDriverKey("");
+    setRememberKeyDevice(false);
+    setOwnerKeyNotRemembered(false);
     setError(null);
   };
 
@@ -3543,6 +3571,13 @@ export default function DriverPageClient({
               )}
             </p>
           </header>
+
+          {savedKey && !isOwnerPortal && ownerKeyNotRemembered ? (
+            <p role="status" data-owner-key-note className="mb-6 rounded-2xl p-4 text-sm font-semibold" style={{ background: "#fff4d6", color: "#5c3b00", WebkitTextFillColor: "#5c3b00", border: "1px solid #d99a00" }}>
+              That was your owner key, so this device wasn&apos;t remembered here. To stay signed in with it, use your{" "}
+              <a href="/owner/" className="underline">Owner Dashboard</a> and tick &ldquo;Remember this device&rdquo;.
+            </p>
+          ) : null}
 
           {!savedKey && !isOwnerPortal && pendingAccess ? (
             <section className="rounded-2xl border border-emerald/35 bg-emerald/5 p-6 sm:p-8">
@@ -3709,7 +3744,25 @@ export default function DriverPageClient({
                   />
                   Remember this device (stay signed in until you sign out)
                 </label>
-              ) : null}
+              ) : (
+                <label className="mt-5 flex min-h-11 items-start gap-3 text-sm text-white/85">
+                  <input
+                    type="checkbox"
+                    checked={rememberKeyDevice}
+                    onChange={(event) => setRememberKeyDevice(event.target.checked)}
+                    className="mt-0.5 h-5 w-5 shrink-0 accent-emerald"
+                  />
+                  <span>
+                    <span className="block font-semibold text-white">Remember me on this device</span>
+                    <span className="mt-1 block text-white/65">
+                      {rememberKeyDevice
+                        ? "Stays signed in for 30 days each time you use it, up to 90 days. Your key isn't saved. Sign out to forget this device."
+                        : "Not ticked: you'll need your key again next time."}{" "}
+                      Don&apos;t tick on a shared or borrowed phone.
+                    </span>
+                  </span>
+                </label>
+              )}
               {error && (
                 <p className="mt-4 rounded-xl border border-red-400/30 bg-red-500/10 px-4 py-3 text-sm text-red-100">
                   {error}
