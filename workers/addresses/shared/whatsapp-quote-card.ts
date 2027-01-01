@@ -403,7 +403,18 @@ export type QuoteCardMessageInput = {
   notes?: string[];
   /** Festive dates only (#1416): the comparison, carried by this one message instead of a second one. */
   fareComparison?: QuoteCardFareComparison | null;
+  /** A promotional offer that goes with this quotation (#1458). amountLabel is then the offer's price. */
+  offer?: QuoteCardOffer | null;
 };
+
+/** Said in the one quotation message: first the offer, its amounts and its deadline, and after the benefits what it covers. */
+export type QuoteCardOffer = { lead: string; terms: string; originalLabel: string };
+const OFFER_FOOTER = "Tap Book now to pay securely.";
+
+/** The picture with an offer: the price to pay, and the ordinary one it is instead of. */
+export function withQuoteCardOffer(facts: QuoteCardFacts, offer: QuoteCardOffer | null | undefined): QuoteCardFacts {
+  return offer ? { ...facts, fareCaption: "YOUR OFFER PRICE", vehicleLabel: [facts.vehicleLabel, `was ${offer.originalLabel}`].filter(Boolean).join(" · ") } : facts;
+}
 
 /** "Thu 31 Dec 14:30", UK time: when the stored quotation ends. */
 export function quoteCardValidUntil(expiresAt: string | null | undefined): string | null {
@@ -441,7 +452,8 @@ function comparisonMessageBody(input: QuoteCardMessageInput, extra: QuoteCardFar
   const dropoff = (input.journey.dropoffAddress ?? "").trim() || facts.to;
   const build = (from: string, to: string, closing: boolean, comparison = extra.comparison ? fareComparisonLines(extra.comparison, starred) : null) =>
     [
-      [starred(`${facts.fareLabel} ${facts.returnJourney ? "fixed return fare" : "fixed fare"}`), extra.legs].filter(Boolean).join("\n"),
+      input.offer?.lead ?? "",
+      [input.offer ? "" : starred(`${facts.fareLabel} ${facts.returnJourney ? "fixed return fare" : "fixed fare"}`), extra.legs].filter(Boolean).join("\n"),
       comparison ? comparison.join("\n") : "",
       [
         `From: ${from}`,
@@ -453,6 +465,7 @@ function comparisonMessageBody(input: QuoteCardMessageInput, extra: QuoteCardFar
       ["*What's included*", ...benefits].join("\n"),
       ...(input.notes ?? []).map((note) => note.trim()),
       extra.note,
+      input.offer?.terms ?? "",
       closing ? "Need to change anything? Simply reply to this message." : "",
     ].filter(Boolean).join("\n\n");
   const fits = (body: string) => body.length <= QUOTE_CARD_BODY_MAX;
@@ -516,7 +529,7 @@ export function buildQuoteCardMessageText(input: QuoteCardMessageInput, options:
   const now = input.now ?? new Date();
   const compared = input.fareComparison ? comparisonMessageBody(input, input.fareComparison, now) : null;
   if (compared) {
-    return { body: compared, footer: quoteCardFooter(input.fareComparison!.expiresAt, input.linkHours).slice(0, QUOTE_CARD_FOOTER_MAX), button: QUOTE_CARD_BUTTON_LABEL, fareComparison: true };
+    return { body: compared, footer: input.offer ? OFFER_FOOTER : quoteCardFooter(input.fareComparison!.expiresAt, input.linkHours).slice(0, QUOTE_CARD_FOOTER_MAX), button: QUOTE_CARD_BUTTON_LABEL, fareComparison: true };
   }
   const facts = buildQuoteCardFacts(input.journey, input.amountLabel, now);
   const benefits = quoteCardBenefitLines(quoteBenefitsForQuotedJourney(input.journey, now));
@@ -524,7 +537,7 @@ export function buildQuoteCardMessageText(input: QuoteCardMessageInput, options:
   const pickup = (input.journey.pickupAddress ?? "").trim() || facts.from;
   const dropoff = (input.journey.dropoffAddress ?? "").trim() || facts.to;
   const build = (from: string, to: string, closing: boolean) => {
-    const lines: string[] = compact ? [] : [`*${facts.fareLabel} ${facts.returnJourney ? "fixed return fare" : "fixed fare"}*`];
+    const lines: string[] = input.offer ? [input.offer.lead, ""] : compact ? [] : [`*${facts.fareLabel} ${facts.returnJourney ? "fixed return fare" : "fixed fare"}*`];
     lines.push(`From: ${from}`, `To: ${to}`);
     if (input.fareComparison && (from !== pickup || to !== dropoff)) lines.push(QUOTE_CARD_ADDRESSES_SHORTENED);
     if (!compact) {
@@ -539,6 +552,7 @@ export function buildQuoteCardMessageText(input: QuoteCardMessageInput, options:
     }
     lines.push("", "*What's included*", ...benefits);
     for (const note of input.notes ?? []) if (note.trim()) lines.push("", note.trim());
+    if (input.offer) lines.push("", input.offer.terms);
     if (closing) lines.push("", "Need to change anything? Simply reply to this message.");
     return lines.join("\n");
   };
@@ -552,7 +566,7 @@ export function buildQuoteCardMessageText(input: QuoteCardMessageInput, options:
   return {
     body,
     // A festive quotation always gives its stored expiry, also when the comparison follows on its own.
-    footer: (input.fareComparison
+    footer: (input.offer ? OFFER_FOOTER : input.fareComparison
       ? quoteCardFooter(input.fareComparison.expiresAt, hours)
       : `Tap Book now to pay securely. Link valid for ${hours} hour${hours === 1 ? "" : "s"}.`
     ).slice(0, QUOTE_CARD_FOOTER_MAX),

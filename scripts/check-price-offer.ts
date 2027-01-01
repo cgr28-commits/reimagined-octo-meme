@@ -29,7 +29,7 @@ import { getWhatsAppFollowUp } from "../workers/addresses/src/whatsapp-follow-up
 import { claudeLedClient } from "../workers/addresses/src/whatsapp-claude-led";
 import { processWhatsAppFollowUps, processWhatsAppWebhook, sendWhatsAppFollowUpNow } from "../workers/addresses/src/whatsapp-handlers";
 import {
-  BFS, casey, channelEnv, conversationOf, customerSays, DUB, firstQuotation, installOutsideStandIns, OWNER_PHONE, outbox, quoteRecordFor,
+  BFS, casey, channelEnv, conversationOf, customerSays, DUB, firstQuotation as quotedNow, installOutsideStandIns, OWNER_PHONE, outbox, quoteRecordFor,
   robin, taylor, whatsAppAnswers, whatsAppRequests, type ChannelEnv,
 } from "./lib/fare-explanation-harness";
 import { quoteFormSessionKey } from "../workers/addresses/src/whatsapp-quote-form-endpoint";
@@ -183,6 +183,20 @@ const CHRISTMASES = [{ from: `${YEAR}-12-14`, to: `${YEAR + 1}-01-05`, label: "C
 const OLD_OFFER = /\*5% off\*/;
 const NEW_OFFER = /\*10% off your vehicle fare\*/;
 const pence = (gbp: number) => Math.round(gbp * 100);
+
+/**
+ * Quoted while the owner's offer was still off, which he then switched on: the customer has a full-price quotation, and
+ * "too expensive" is what brings the offer (#1398, #1455). An offer that goes with the quotation itself is #1458's, in
+ * check-quotation-offer.ts.
+ */
+const firstQuotation = (env: OfferEnv, phone: string, draft: Parameters<typeof quotedNow>[2]) => whileOff(env, () => quotedNow(env, phone, draft));
+async function whileOff<T>(env: OfferEnv, run: () => Promise<T>): Promise<T> {
+  const saved = await env.TRACKING_STORE.get(PRICE_OFFER_SETTINGS_KEY);
+  if (saved) await env.TRACKING_STORE.put(PRICE_OFFER_SETTINGS_KEY, JSON.stringify({ ...JSON.parse(saved), whatsapp: "off" }));
+  const sent = await run();
+  if (saved) await env.TRACKING_STORE.put(PRICE_OFFER_SETTINGS_KEY, saved);
+  return sent;
+}
 
 async function quoteAndObject(env: OfferEnv, phone = taylor.whatsappId, draft: Parameters<typeof firstQuotation>[2] = NEWRY) {
   const [quotation] = await firstQuotation(env, phone, draft);
@@ -642,7 +656,7 @@ async function main() {
     const submit = async (env: OfferEnv, extra: object) => {
       await env.TRACKING_STORE.put(quoteFormSessionKey("test-form"), JSON.stringify({ phone: taylor.whatsappId, draft: { passengers: 2, suitcases: 2, returnJourney: false, ...NEWRY, ...extra }, submitted: true, createdAt: new Date().toISOString() }));
       const before = outbox.length;
-      await processWhatsAppWebhook({ object: "whatsapp_business_account", entry: [{ changes: [{ field: "messages", value: { messages: [{ id: `wamid.form${clock()}`, from: taylor.whatsappId, timestamp: String(Math.floor(clock() / 1000)), type: "interactive", interactive: { type: "nfm_reply", nfm_reply: { response_json: JSON.stringify({ flow_token: "test-form" }) } } }] } }] }] }, env as never);
+      await whileOff(env, () => processWhatsAppWebhook({ object: "whatsapp_business_account", entry: [{ changes: [{ field: "messages", value: { messages: [{ id: `wamid.form${clock()}`, from: taylor.whatsappId, timestamp: String(Math.floor(clock() / 1000)), type: "interactive", interactive: { type: "nfm_reply", nfm_reply: { response_json: JSON.stringify({ flow_token: "test-form" }) } } }] } }] }] }, env as never));
       const [quotation] = outbox.slice(before);
       offset += 5_000;
       return { vehicle: (await quoteRecordFor(env, quotation!.url!)).journey.vehicleType, reply: await says(env, taylor.whatsappId, "It’s very expensive") };
@@ -714,7 +728,7 @@ async function main() {
     const convo = await conversationOf(env, taylor.whatsappId);
     assert.equal(convo.priceOffer?.state, "checking");
     await env.TRACKING_STORE.put(`whatsapp:convo:${taylor.whatsappId}`, JSON.stringify({ ...convo, stage: "confirming", draft: { ...convo.draft, outboundTime: "12:00" } }));
-    const [requoted] = await says(env, taylor.whatsappId, "yes");
+    const [requoted] = await whileOff(env, () => says(env, taylor.whatsappId, "yes"));
     const now = await conversationOf(env, taylor.whatsappId);
     assert.deepEqual([now.priceOffer, now.discountOffered], [undefined, undefined]);
     offset += MINUTE;

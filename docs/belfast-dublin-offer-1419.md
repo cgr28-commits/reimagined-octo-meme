@@ -1,7 +1,7 @@
 # Belfast ⇄ Dublin offer switch (#1419)
 
 Owner Dashboard → Promo Codes → **Belfast ⇄ Dublin offer**: its own Website switch (Off / On), its own WhatsApp switch
-(Off / Owner only / On) and 1% to 10% of the vehicle fare. All off by default. Read by the website offer (#1407) and the
+(Off / Owner only / On, which Olivia follows too since #1458) and 1% to 10% of the vehicle fare. All off by default. Read by the website offer (#1407) and the
 WhatsApp price-objection offer (#1398).
 
 ## What it decides
