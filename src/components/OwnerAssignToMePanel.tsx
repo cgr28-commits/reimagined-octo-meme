@@ -140,7 +140,6 @@ export default function OwnerAssignToMePanel({ ownerKey, driverName, onAssigned 
                 <div className="min-w-0">{details(job)}</div>
                 <p className="shrink-0 text-lg font-bold text-white">{pounds(job.farePence!)}</p>
               </div>
-              {job.estimatedSplit ? <p className="mt-2 text-xs text-white/60">Half of the return booking. No separate price was recorded for each journey.</p> : null}
               {confirming === job.token ? (
                 <div className="mt-4 rounded-xl border border-emerald/40 bg-emerald/10 p-4">
                   <p className="font-semibold text-white">Assign this journey to yourself?</p>
@@ -197,6 +196,7 @@ export default function OwnerAssignToMePanel({ ownerKey, driverName, onAssigned 
               <li key={job.token} className="rounded-xl border border-white/10 p-4">
                 {details(job)}
                 <p className="mt-2 text-sm text-white/80">{job.reason}</p>
+                {job.estimatedSplit && job.farePence ? <p className="mt-1 text-sm text-white/60">{`As a guide only, half the booking is ${pounds(job.farePence)}.`}</p> : null}
               </li>
             ))}
           </ul>

@@ -116,6 +116,9 @@ async function look(env: Env, store: KVNamespace, job: TrackingJobRecord, ownKey
   if (elsewhere) return blocked(elsewhere);
   if (job.driverPayStatus === "paid") return blocked("A driver payment is already recorded for this journey, so it can't be changed here.");
   if (!fare?.ok) return blocked(fare?.reason ?? "The fare could not be worked out.");
+  // Half of the total is only a guide. A guess is never recorded as his fare (review of #1464).
+  if (fare.estimatedSplit)
+    return { ...blocked("This return booking has no separate price for each journey, so its fare can't be recorded here."), ...fareFields };
   return { state: "available", booking, ...fareFields };
 }
 
@@ -260,7 +263,7 @@ export async function handleOwnerSelfAssignRequest(request: Request, env: Env, o
       job.assignedAt = nowIso;
       job.acceptedAt = nowIso;
       delete job.declinedAt;
-      job.ownerAllocation = { farePence: l.farePence!, estimatedSplit: Boolean(l.estimatedSplit), profileKey: profile.profileKey, at: nowIso };
+      job.ownerAllocation = { farePence: l.farePence!, profileKey: profile.profileKey, at: nowIso };
       await saveTrackingJob(store, job);
     }
 

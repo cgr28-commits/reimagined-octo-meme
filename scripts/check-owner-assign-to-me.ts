@@ -250,6 +250,14 @@ async function main() {
   assert.deepEqual(fares({ ...ret, amountRefunded: 20 }), [null, null], "a refunded return booking is not guessed");
   ok("Fares: pence, airport charges, top-ups, refunds, deposits and both halves of a return booking");
 
+  const unsplit = await book({ ...ret, returnDate: day(8), returnTime: "18:00" } as never);
+  const half = await take(unsplit.outbound, 6000);
+  assert.equal(half.status, 409);
+  assert.match(half.body.error!, /no separate price/);
+  assert.deepEqual([(await shown(unsplit.outbound)).state, (await shown(unsplit.outbound)).farePence], ["blocked", 6000], "half is shown as a guide");
+  assert.equal((await getTrackingJob(kv, unsplit.outbound))!.ownerAllocation, undefined);
+  ok("A guessed half of a return booking is shown as a guide and never recorded");
+
   const r = await book({ ...ret, returnDate: day(8), returnTime: "18:00", outboundFare: 70, returnFare: 50 } as never);
   await bookingJob(r.record.paymentReference, { returnJourney: true, driverAssignmentStatus: "accepted", driverFirstName: other.name, assignedLeg: "outbound", driverPayAmount: "£40.00" });
   const savedBooking = JSON.stringify(await getBookingJob(kv, r.record.paymentReference));

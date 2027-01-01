@@ -19,12 +19,11 @@ export type JourneyLeg = "outbound" | "return";
 export type OwnerAllocation = {
   /** The whole journey fare, airport charges included, when he took it. */
   farePence: number;
-  /** True when a return booking has no separate price for each journey, so half is shown. */
-  estimatedSplit: boolean;
   profileKey: string;
   at: string;
 };
 
+/** estimatedSplit: a return booking has no separate prices, so this is half the total. A guide only, never recorded. */
 export type FullFare = { ok: true; farePence: number; estimatedSplit: boolean } | { ok: false; reason: string };
 
 const FIGURES_UNCLEAR = "The payment figures on this booking need checking first. Use the Owner Dashboard.";
