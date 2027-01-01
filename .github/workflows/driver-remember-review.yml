@@ -48,8 +48,8 @@ jobs:
         run: |
           git worktree add "$RUNNER_TEMP/before" a27e74310db7255187f55c6c6c62b849c0386e21
           OLD_WORKER_SRC="$RUNNER_TEMP/before/workers/addresses/src" npx tsx scripts/check-driver-db-migration-0009.ts
-      - name: Main's own driver checks on the migrated schema
-        working-directory: ${{ runner.temp }}/main
+      - name: That earlier code's own driver checks on the migrated schema
+        working-directory: ${{ runner.temp }}/before
         run: |
           ln -s "$GITHUB_WORKSPACE/node_modules" node_modules
           cp "$GITHUB_WORKSPACE/workers/addresses/migrations/driver-db/0009_driver_app_sessions.sql" workers/addresses/migrations/driver-db/
