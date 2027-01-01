@@ -59,10 +59,18 @@
 @media (min-width: 375px) and (max-width: 389.98px) { [data-vehicle-option-layout] { --vehicle-art: 4.75rem; } }
 @media (min-width: 340px) and (max-width: 374.98px) { [data-vehicle-option-layout] { --vehicle-art: 4.25rem; } }
 @media (max-width: 339.98px) { [data-vehicle-option-layout] { --vehicle-art: 4.75rem; } }
-/* Short laptop windows: the panel sits closer to the header when it holds the offer, so Continue is on screen with it. */
+/* Laptop windows: when the panel holds the offer (and, from 30 days ahead, the deposit line as well), Continue stays on
+   screen with it. Spacing only, plus the "Fixed price" line, which the page's own heading already says. */
+@media (min-width: 1200px) and (max-height: 820px) {
+  html:root:root:root #quote-results-summary [data-quote-result-card]:has(section[data-saved-quote-offer]) > [data-results-included] { display: none !important; }
+  html:root:root:root #quote-results-summary [data-quote-result-card]:has(section[data-saved-quote-offer]) [data-quote-result-main-action] { margin-top: 0.55rem !important; }
+  html:root:root:root #quote-results-summary [data-quote-result-card]:has(section[data-saved-quote-offer]) [data-quote-result-main-action] button { min-height: 2.875rem !important; padding-block: 0.5rem !important; }
+}
 @media (min-width: 1200px) and (max-height: 720px) {
   :is(.homepage-hero, [data-hub-quote]) .quote-flow[data-quote-results="ready"] #quote-results-summary > [data-quote-result-card]:has(section[data-saved-quote-offer]) { top: min(6.25rem, calc(100dvh - var(--rc-h, 0px) - 0.75rem)) !important; }
-  html #quote-results-summary [data-quote-result-card]:has(section[data-saved-quote-offer]) [data-quote-result-main-action][data-quote-result-main-action] { margin-top: 0.55rem !important; }
+  html:root:root:root #quote-results-summary [data-quote-result-card]:has(section[data-saved-quote-offer]) [data-results-journey] { padding-top: 0.5rem !important; padding-bottom: 0.35rem !important; }
+  html:root:root:root #quote-results-summary [data-quote-result-card] section[data-saved-quote-offer] { margin-top: 0.3rem !important; padding-block: 0.3rem 0.35rem; }
+  html:root:root:root #quote-results-summary [data-quote-result-card] section[data-saved-quote-offer] :is([data-sqo="small"], button[data-sqo-open]) { margin-top: 0.2rem !important; }
 }
 /* The bar is the same height before and after a vehicle is chosen, so nothing jumps on the first tap. */
 @media (max-width: 1199.98px) { [data-d2-sticky-state="choose"] [data-d2-sticky-summary] { padding-bottom: 0.35rem; } }

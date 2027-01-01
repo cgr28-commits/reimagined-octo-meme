@@ -245,6 +245,8 @@ try {
       const now = await seen();
       assert.ok(now.target >= 44, `the button is ${now.target}px tall`);
       delete now.target;
+      // How close it is, for the next time something is added above the button. Logged only.
+      if (width >= 1200) console.log(`room under Continue at ${width}×${height}: ${await page.evaluate(() => Math.round(innerHeight - document.querySelector('#quote-book-now-button').getBoundingClientRect().bottom))}px`);
       assert.deepEqual(now, { count: 1, uncovered: true, onScreen: true, continueOnScreen: true, vehicle: width >= 1200 ? null : 'saloon', inPanel: width >= 1200, aboveBenefits: true });
       assert.deepEqual(await page.evaluate(faultsIn, box), []);
       await page.screenshot({ path: `${SHOTS}/${engine}-first-screen-${width}.png` });

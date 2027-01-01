@@ -34,7 +34,9 @@ function bookingButton(page) {
 async function expectSelectedFare(page, amount) {
  const legacyFare = page.getByRole('button', {name: new RegExp('BOOK THIS TRANSFER.*£' + String(amount).replace('.', '[.]') + '$')});
  const vehicleFare = page.locator('[data-vehicle-category][aria-pressed="true"]:visible').getByText('£' + amount, {exact:true});
- await legacyFare.or(vehicleFare).filter({visible:true}).first().waitFor();
+ // The chosen vehicle's fare is in the bottom bar or the price panel, never on its card (#1454).
+ const summaryFare = page.locator('[data-d2-sticky-price], [data-quote-result-price]').getByText('£' + amount, {exact:true});
+ await legacyFare.or(vehicleFare).or(summaryFare).filter({visible:true}).first().waitFor();
  await bookingButton(page).waitFor();
 }
 async function chooseTerminalAccess(page,airport){if(frontendVersion==='new'&&airport!=='DUB')await page.locator('[data-terminal-access] input[value="express"]').check();}

@@ -139,14 +139,15 @@ try {
   // journey restyles the price panel on purpose, so only its behaviour is checked there.
   if(beforeDimensions && width<1200) {
    // The chosen vehicle's card may change height a little: the private-party line is removed (owner, 31 Dec 2026, #1448)
-   // and the luggage guide has its own label line (#1454).
+   // and the luggage guide has its own label line (#1454). It is shorter again without its price, which had a row of its own
+   // on the narrowest phones: no vehicle card shows a price (owner, 1 Jan 2027, #1454).
    // Everything else about the fare, button and card must match the baseline exactly.
    const [fare,button,chosen]=q.dimensions,[fareBefore,buttonBefore,chosenBefore]=beforeDimensions;
    assert.deepEqual([fare,button],[fareBefore,buttonBefore],"existing fare and button sizes/styles must remain unchanged");
    assert.deepEqual({...chosen,height:0},{...chosenBefore,height:0},"the chosen vehicle card's width, type and colours must remain unchanged");
    const grew=chosen.height-chosenBefore.height;
-   console.log(`chosen vehicle card at ${width}px: ${Math.round(grew)}px (luggage guide added, private-party line removed)`);
-   assert.ok(grew>=-32 && grew<=40,`the chosen vehicle card may change only by those two lines (grew ${grew}px at ${width}px)`);
+   console.log(`chosen vehicle card at ${width}px: ${Math.round(grew)}px (luggage guide added, private-party line and price removed)`);
+   assert.ok(grew>=-70 && grew<=40,`the chosen vehicle card may change only by those lines (grew ${grew}px at ${width}px)`);
   }
   await card.screenshot({path:`${output}/${width}-quote.png`});
   await q.book.click();
