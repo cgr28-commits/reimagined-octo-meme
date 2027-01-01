@@ -1101,13 +1101,23 @@ async function main() {
     assert.equal(inTime.status, 200, JSON.stringify(inTime.body));
     assert.equal(checkouts.get(String(inTime.body.checkoutId))!.amount, offered.quotedAmount);
 
-    // Nothing saved, or nothing that can be read: 30 minutes, never the longest by accident.
-    for (const json of [null, "not json", '{"website":"on"}']) {
+    // Nothing saved, or choices missing: 30 minutes, never the longest by accident.
+    for (const json of [null, '{"website":"on"}']) {
       const unset = await offerEnv();
       unset.sqlite.exec("DELETE FROM promotional_offer_settings");
       if (json) unset.sqlite.prepare("INSERT INTO promotional_offer_settings (id, json, updated_at) VALUES (1, ?, '2026-12-31')").run(json);
       const { offered: short } = await sentOffer(unset);
       assert.equal(Date.parse(short.expiresAt!) - Date.parse(short.createdAt), 30 * MINUTE, String(json));
+    }
+
+    // Saved, and can't be read: it may have held the promotion's end (1 Jan 2027), so no offer is promised or made.
+    for (const json of ["not json", '{"website":"on","minutes":1440,"minimumVehicleFareGbp":0,"endsAt":"soon"}']) {
+      const unread = await offerEnv();
+      unread.sqlite.prepare("UPDATE promotional_offer_settings SET json = ?").run(json);
+      const { reply } = await quoteAndObject(unread);
+      assert.doesNotMatch(reply.map((m) => m.body).join("\n"), new RegExp(`10% off|${PRICE_OFFER_ACKNOWLEDGEMENT}`), json);
+      await pass(unread, 3 * MINUTE);
+      assert.equal(rows(unread).length, 0, json);
     }
 
     // At 24 hours the full-price quotation ends with it: refused, and the page offers a new quote instead of a dead link.

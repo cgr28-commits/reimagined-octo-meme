@@ -47,7 +47,7 @@ export const PROMOTIONAL_OFFER_OFF: PromotionalOfferSettings = {
   endsAt: null,
   updatedAt: null,
 };
-/** An end was saved and can't be read: off, and ended, on every channel rather than run on past it. */
+/** What is saved can't be read, and it may have held an end: off, and ended, on every channel rather than run on past it. */
 export const PROMOTIONAL_OFFER_UNREADABLE: PromotionalOfferSettings = { ...PROMOTIONAL_OFFER_OFF, endsAt: new Date(0).toISOString() };
 
 /** An exact instant written as this file writes it. Anything else is not an end date. */

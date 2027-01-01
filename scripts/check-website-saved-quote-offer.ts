@@ -26,7 +26,7 @@ import { finalizePaidCheckout } from "../workers/addresses/src/finalize-paid-che
 import worker from "../workers/addresses/src/index";
 import { getPaidBookingRecord } from "../workers/addresses/src/paid-booking-store";
 import { getPendingCheckout } from "../workers/addresses/src/pending-checkout-store";
-import { claimPromotionalOffer, holdPromotionalOffer, readPromotionalOfferSettings, runPromotionalOfferRetention, savePromotionalOfferSettings } from "../workers/addresses/src/promotional-offer-store";
+import { claimPromotionalOffer, holdPromotionalOffer, movePromotionalOffer, readPromotionalOfferSettings, runPromotionalOfferRetention, savePromotionalOfferSettings } from "../workers/addresses/src/promotional-offer-store";
 import { promoEmailHash } from "../workers/addresses/src/promo-store";
 import { getOwnerPricingSettings, saveOwnerPricingSettings } from "../workers/addresses/src/owner-pricing-store";
 import { getQuickQuote } from "../workers/addresses/src/quick-quote-store";
@@ -930,6 +930,40 @@ async function main() {
     assert.equal(rows(e).length, 1);
     assert.equal((await pay(e, held!.id, before, person(alex))).status, 200, "the one claimed before the end is still theirs to pay with");
     assert.equal(Math.round(checkouts.at(-1)!.amount * 100), got.preview.totalPence);
+  });
+
+  await check("the promotion's end is checked again as the offer is claimed: a slow request, an end saved meanwhile, and settings that can't be read give none", async () => {
+    const e = await offerEnv({}), db = e.DRIVER_DB, began = new Date();
+    await saveBelfastDublinOfferSettings(e.TRACKING_STORE as never, { website: "on", whatsapp: "on", percent: 10 });
+    const expiresAt = new Date(Date.now() + 24 * 60 * MINUTE).toISOString(), amounts = promotionalOfferAmounts(200, 191)!;
+    const made = (id: string, source: "website" | "whatsapp" = "website") => ({ id, source, channel: "email" as const, journeyKey: id, placeKey: null, contactHash: `contact-${id}`, pickupDate: "2099-01-01", amounts, expiresAt });
+    const end = new Date(Date.now() + 2 * MINUTE).toISOString();
+    await savePromotionalOfferSettings(db, { ...ON, endsAt: end }, began);
+    assert.equal(await claimPromotionalOffer(db, made("in-time", "whatsapp"), began), "claimed");
+    const was = clock.shift;
+    clock.shift += 3 * MINUTE;
+    // Both began before the end, and carry that time with them.
+    for (const source of ["website", "whatsapp"] as const) assert.equal(await claimPromotionalOffer(db, made(`late-${source}`, source), began), "promotion_ended");
+    const next = { ...made("moved", "whatsapp"), contactHash: "contact-in-time" };
+    assert.equal(await movePromotionalOffer(db, "in-time", next, began), false, "a new quotation doesn't take it over after the end");
+    assert.equal(await holdPromotionalOffer(db, { id: "in-time", key: "page", now: new Date() }), true, "the one already given can still be paid for");
+    clock.shift = was;
+    await savePromotionalOfferSettings(db, { ...ON, endsAt: null }, new Date());
+    assert.equal(await claimPromotionalOffer(db, made("no-end"), new Date()), "claimed");
+    // The owner ends it between the check and the claim.
+    await savePromotionalOfferSettings(db, { ...ON, endsAt: new Date(Date.now() - 1).toISOString() }, new Date());
+    assert.equal(await claimPromotionalOffer(db, made("raced"), new Date()), "promotion_ended");
+    // Damaged settings: nothing on any route, though Belfast and Dublin has its own switch on.
+    e.sqlite.exec("UPDATE promotional_offer_settings SET json = '{\"website\":\"on\",'");
+    assert.equal(await offered(e, trip()), undefined);
+    assert.equal(await offered(e, trip({ from: robin.address })), undefined);
+    assert.equal(await claimPromotionalOffer(db, made("damaged"), new Date()), "promotion_ended");
+    // An old dashboard page saving over them doesn't bring the offers back either; a current one, stating the end, does.
+    const { endsAt: _unsaid, ...older } = ON;
+    await savePromotionalOfferSettings(db, { ...older, endsAt: null }, new Date(), { keepEnd: true });
+    assert.equal(promotionalOfferEnded(await readPromotionalOfferSettings(db), new Date()), true);
+    await savePromotionalOfferSettings(db, ON, new Date());
+    assert.ok(await offered(e, trip()));
   });
 
   await check("the owner's settings: his key only, in range only, and says so when the database step is missing", async () => {

@@ -6,6 +6,8 @@
 import {
   parsePromotionalOfferSettings,
   PROMOTIONAL_OFFER_OFF,
+  PROMOTIONAL_OFFER_UNREADABLE,
+  promotionalOfferEnded,
   type PromotionalOfferAmounts,
   type PromotionalOfferChoices,
   type PromotionalOfferSettings,
@@ -25,15 +27,23 @@ export async function readPromotionalOfferSettings(db: PromoDb): Promise<Promoti
   try {
     return parsePromotionalOfferSettings({ ...JSON.parse(row.json), updatedAt: row.updated_at });
   } catch {
-    return { ...PROMOTIONAL_OFFER_OFF };
+    return { ...PROMOTIONAL_OFFER_UNREADABLE };
   }
 }
 
-export async function savePromotionalOfferSettings(db: PromoDb, choices: PromotionalOfferChoices, now: Date): Promise<PromotionalOfferSettings> {
+/**
+ * `keepEnd`: sent by a dashboard from before there was an end date, which says nothing about one. The end already saved stays, in the
+ * same statement, so one being saved at that moment is never lost; if what is saved can't be read, it still counts as ended.
+ */
+export async function savePromotionalOfferSettings(db: PromoDb, choices: PromotionalOfferChoices, now: Date, options: { keepEnd?: true } = {}): Promise<PromotionalOfferSettings> {
   await db
     .prepare(
       "INSERT INTO promotional_offer_settings (id, json, updated_at) VALUES (1, ?, ?) " +
-        "ON CONFLICT(id) DO UPDATE SET json = excluded.json, updated_at = excluded.updated_at",
+        "ON CONFLICT(id) DO UPDATE SET json = " +
+        (options.keepEnd
+          ? `json_set(excluded.json, '$.endsAt', CASE WHEN json_valid(promotional_offer_settings.json) THEN json_extract(promotional_offer_settings.json, '$.endsAt') ELSE '${PROMOTIONAL_OFFER_UNREADABLE.endsAt}' END)`
+          : "excluded.json") +
+        ", updated_at = excluded.updated_at",
     )
     .bind(JSON.stringify(choices), now.toISOString())
     .run();
@@ -53,27 +63,34 @@ export type PromotionalOfferClaim = {
   expiresAt: string;
 };
 
+/** One value to bind: the time now. Settings that can't be read count as ended, as they do everywhere else. */
+const PROMOTION_STILL_ON =
+  "NOT EXISTS (SELECT 1 FROM promotional_offer_settings WHERE id = 1 AND CASE WHEN json_valid(json) THEN json_extract(json, '$.endsAt') <= ? ELSE 1 END)";
+
 /**
  * Reserve the one offer this journey may have. Refused when the journey has had one from either
  * channel (ended or not), or when the same contact had one in the last 24 hours or for the same day.
+ * The promotion's end is checked in the same statement, by the clock at this moment and the end saved at this moment: a request
+ * that began before it and took too long, or an end the owner has just saved, gives no offer.
  */
-export async function claimPromotionalOffer(db: PromoDb, claim: PromotionalOfferClaim, now: Date): Promise<"claimed" | "journey_used" | "contact_busy"> {
+export async function claimPromotionalOffer(db: PromoDb, claim: PromotionalOfferClaim, now: Date): Promise<"claimed" | "journey_used" | "contact_busy" | "promotion_ended"> {
   const at = now.toISOString();
   try {
     const result = await db
       .prepare(
         "INSERT INTO promotional_offers (id, source, channel, journey_key, place_key, pickup_date, contact_hash, percent, original_pence, saving_pence, total_pence, issued_at, expires_at) " +
           "SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (" +
-          "SELECT 1 FROM promotional_offers WHERE contact_hash = ? AND journey_key <> ? AND status <> 'withdrawn' AND (pickup_date = ? OR issued_at > ?))",
+          "SELECT 1 FROM promotional_offers WHERE contact_hash = ? AND journey_key <> ? AND status <> 'withdrawn' AND (pickup_date = ? OR issued_at > ?)) AND " + PROMOTION_STILL_ON,
       )
       .bind(
         claim.id, claim.source, claim.channel, claim.journeyKey, claim.placeKey, claim.pickupDate, claim.contactHash,
         claim.amounts.percent, claim.amounts.originalPence, claim.amounts.savingPence, claim.amounts.totalPence,
         at, claim.expiresAt,
-        claim.contactHash, claim.journeyKey, claim.pickupDate, new Date(now.getTime() - 86_400_000).toISOString(),
+        claim.contactHash, claim.journeyKey, claim.pickupDate, new Date(now.getTime() - 86_400_000).toISOString(), new Date(Date.now()).toISOString(),
       )
       .run();
-    return changes(result) === 1 ? "claimed" : "contact_busy";
+    if (changes(result) === 1) return "claimed";
+    return promotionalOfferEnded(await readPromotionalOfferSettings(db), new Date(Date.now())) ? "promotion_ended" : "contact_busy";
   } catch (error) {
     if (/UNIQUE/i.test(error instanceof Error ? error.message : String(error))) return "journey_used";
     throw error;
@@ -124,11 +141,12 @@ export async function movePromotionalOffer(db: PromoDb, fromId: string, to: Live
     .prepare(
       "UPDATE promotional_offers SET id = ?, channel = ?, contact_hash = ?, percent = ?, original_pence = ?, saving_pence = ?, total_pence = ?, expires_at = ?, delivery = 'pending' " +
         "WHERE id = ? AND source = 'whatsapp' AND status = 'issued' AND expires_at > ? AND (? OR expires_at >= ?) AND NOT EXISTS (" +
-        "SELECT 1 FROM promotional_offers AS other WHERE other.contact_hash = ? AND other.id <> ? AND other.status <> 'withdrawn' AND (other.pickup_date = promotional_offers.pickup_date OR other.issued_at > ?))",
+        "SELECT 1 FROM promotional_offers AS other WHERE other.contact_hash = ? AND other.id <> ? AND other.status <> 'withdrawn' AND (other.pickup_date = promotional_offers.pickup_date OR other.issued_at > ?)) AND (? OR " + PROMOTION_STILL_ON + ")",
     )
     .bind(
       to.id, to.channel, to.contactHash, to.amounts.percent, to.amounts.originalPence, to.amounts.savingPence, to.amounts.totalPence, to.expiresAt,
       fromId, at, options.restore ? 1 : 0, to.expiresAt, to.contactHash, fromId, new Date(now.getTime() - 86_400_000).toISOString(),
+      options.restore ? 1 : 0, new Date(Date.now()).toISOString(),
     )
     .run();
   return changes(result) === 1;

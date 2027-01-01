@@ -48,6 +48,8 @@ const ENGINE = process.env.OWNER_PANELS_BROWSER === "webkit" ? "webkit" : "chrom
 const shots = join(root, "test-results", "owner-panels");
 const WORKER = "https://reimagined-octo-meme.cgr28.workers.dev";
 const CENTRE = `${WORKER}/owner/whatsapp-centre/`;
+/** The 10% website offer, on the Promo Codes page (#1407), with the end date for every 10% offer (#1481). */
+const OFFER = `${WORKER}/owner/saved-quote-offer`;
 
 function tryRequire<T>(names: string[]): T | null {
   for (const name of names) {
@@ -78,8 +80,9 @@ if (!playwright) {
 const ENTRY = `
   import { createRoot } from "react-dom/client";
   import { OwnerBelfastDublinOffer } from "@/components/OwnerBelfastDublinOffer";
+  import OwnerSavedQuoteOffer from "@/components/OwnerSavedQuoteOffer";
   import OwnerWhatsAppMessageCentre from "@/components/OwnerWhatsAppMessageCentre";
-  createRoot(document.getElementById("centre")).render(<><OwnerWhatsAppMessageCentre ownerKey="test-owner-key" /><OwnerBelfastDublinOffer ownerKey="test-owner-key" /></>);
+  createRoot(document.getElementById("centre")).render(<><OwnerWhatsAppMessageCentre ownerKey="test-owner-key" /><OwnerBelfastDublinOffer ownerKey="test-owner-key" /><OwnerSavedQuoteOffer ownerKey="test-owner-key" /></>);
 `;
 
 async function publishedSite(): Promise<string> {
@@ -188,12 +191,13 @@ async function standIn(page: Page): Promise<StandIn> {
       "price-offer": { whatsapp: "off", quickReminder: "off", updatedAt: null },
       "belfast-dublin-offer": { website: "off", whatsapp: "off", percent: 10, updatedAt: null },
       "picture-cards": { mode: "off", kinds: {}, updatedAt: null },
+      "saved-quote-offer": { website: "on", minutes: 1440, minimumVehicleFareGbp: 0, endsAt: null, updatedAt: null },
       "save-details": { enabled: false, text: "Save our details for next time." },
     },
     asked: [],
     reads: {},
     save: { stores: true, answer: "ok" },
-    posts: (route) => worker.asked.filter((a) => a.method === "POST" && a.url === CENTRE + route).length,
+    posts: (route) => worker.asked.filter((a) => a.method === "POST" && a.url === (route === "saved-quote-offer" ? OFFER : CENTRE + route)).length,
   };
   await page.route(`${WORKER}/**`, async (route) => {
     const request = route.request();
@@ -201,7 +205,7 @@ async function standIn(page: Page): Promise<StandIn> {
     if (method === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
     const url = request.url();
     worker.asked.push({ method, url });
-    const name = url.startsWith(CENTRE) ? url.slice(CENTRE.length) : "";
+    const name = url === OFFER ? "saved-quote-offer" : url.startsWith(CENTRE) ? url.slice(CENTRE.length) : "";
     const reply = (answer: Answer, body: () => unknown) => {
       if (answer === "no reply") return route.abort("failed");
       const status = answer === "ok" ? 200 : answer;
@@ -306,7 +310,7 @@ async function main() {
       assert.ok(await saveButton(fare).isDisabled(), "nothing to save yet");
       assert.equal(await fare.locator("[data-panel-load-failed], [data-panel-unconfirmed]").count(), 0);
       for (const { method, url } of worker.asked) {
-        assert.ok(url.startsWith(CENTRE) && !url.includes(".."), `${method} ${url}`);
+        assert.ok((url === OFFER || url.startsWith(CENTRE)) && !url.includes(".."), `${method} ${url}`);
       }
       for (const route of ["fare-explanation", "picture-cards", "save-details", "messages"]) {
         assert.ok(worker.asked.some((a) => a.method === "GET" && a.url === CENTRE + route), `no read of ${route}`);
@@ -485,7 +489,7 @@ async function main() {
 
       await page.screenshot({ path: join(shots, `${ENGINE}-message-centre.png`), fullPage: true });
       assert.deepEqual(problems, []);
-      for (const { method, url } of worker.asked) assert.ok(url.startsWith(CENTRE) && !url.includes(".."), `${method} ${url}`);
+      for (const { method, url } of worker.asked) assert.ok((url === OFFER || url.startsWith(CENTRE)) && !url.includes(".."), `${method} ${url}`);
       await context.close();
     }
 
@@ -537,6 +541,40 @@ async function main() {
       }
       assert.equal(worker.asked.filter((a) => a.url === `${CENTRE}fare-explanation`).length, 1, "a refusal is not asked again");
       ok("refused key: said plainly at the top, switches locked, not asked again");
+      await context.close();
+    }
+
+    // --- 4. The end date for every 10% offer (owner, 1 Jan 2027): set, saved, read back and cleared, at each size ---
+    for (const [width, scale] of [[320, 1], [390, 1], [820, 1], [1440, 1], [390, 1.5]] as const) {
+      const { context, page, worker, problems } = await open(browser, origin);
+      await page.setViewportSize({ width, height: 844 });
+      if (scale !== 1) await page.addStyleTag({ content: `html{font-size:${scale * 100}%!important}` });
+      const panel = page.locator("[data-owner-saved-quote-offer]"), ends = panel.locator("[data-offer-ends]"), note = panel.locator("[data-offer-ends-note]");
+      const save = panel.locator("[data-offer-save]"), status = panel.getByRole("status");
+      await until("the end date unlocks", async () => !(await ends.isDisabled()));
+      assert.equal(await ends.inputValue(), "");
+      assert.match(await note.innerText(), /^No end date/);
+      assert.ok(await save.isDisabled(), "nothing to save yet");
+      await ends.fill("2099-01-07T23:59");
+      assert.match(await note.innerText(), /^New offers stop on Wednesday 7 January 2099, 11:59pm: the website, Belfast ⇄ Dublin, WhatsApp and Olivia\. Offers already sent keep their own deadline\.$/);
+      const faults = await panel.evaluate((el) => [...el.querySelectorAll("label, input, button, p")].filter((x) => x.getClientRects().length && (x.getBoundingClientRect().right > el.getBoundingClientRect().right + 1 || x.scrollWidth > x.clientWidth + 1 && x.tagName !== "INPUT")).map((x) => x.textContent));
+      assert.deepEqual(faults, [], "nothing cut or outside the panel");
+      assert.ok((await ends.boundingBox())!.height >= 44);
+      await panel.screenshot({ path: join(shots, `${ENGINE}-offer-ends-${width}${scale === 1 ? "" : "-large-text"}.png`) });
+      await save.tap();
+      await until("it is saved", async () => (await status.innerText()) === "Saved.");
+      assert.equal(worker.posts("saved-quote-offer"), 1);
+      assert.deepEqual([worker.saved["saved-quote-offer"]!.endsAt, worker.saved["saved-quote-offer"]!.website], ["2099-01-07T23:59:00.000Z", "on"]);
+      await page.reload();
+      await until("it is read back", async () => (await ends.inputValue()) === "2099-01-07T23:59");
+      await ends.fill("2026-01-07T23:59");
+      assert.match(await note.innerText(), /^Wednesday 7 January 2026, 11:59pm has passed, so no new offers are given, even with a switch on\.$/);
+      await panel.locator("[data-offer-ends-clear]").tap();
+      assert.match(await note.innerText(), /^No end date/);
+      await save.tap();
+      await until("no end is saved", async () => worker.saved["saved-quote-offer"]!.endsAt === null && (await status.innerText()) === "Saved.");
+      assert.deepEqual(problems, []);
+      ok(`10% offers' end date at ${width}px${scale === 1 ? "" : " and 150% text"}: set, saved, read back and cleared`);
       await context.close();
     }
   } finally {

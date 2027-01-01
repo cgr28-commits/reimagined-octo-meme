@@ -320,6 +320,7 @@ export async function issueWebsiteOffer(
     );
     if (claimed === "journey_used") return refuse("offer_used", OFFER_ALREADY_USED_MESSAGE, claimed);
     if (claimed === "contact_busy") return refuse("offer_used", OFFER_CONTACT_BUSY_MESSAGE, claimed);
+    if (claimed === "promotion_ended") return refuse("offer_unavailable", OFFER_ENDED_MESSAGE, claimed);
 
     try {
       const { id: _id, createdAt: _createdAt, expiresAt: _expiresAt, status: _status, checkoutId: _c, checkoutReference: _r, paymentUrl: _p, ...same } = full;
@@ -506,9 +507,9 @@ export async function handleOwnerPromotionalOffer(request: Request, env: OfferEn
       const sent = body?.settings;
       // A dashboard opened before there was an end date doesn't mention one. It never clears the one that is set.
       const unsaid = sent !== null && typeof sent === "object" && !("endsAt" in sent);
-      const choices = readPromotionalOfferChoices(unsaid ? { ...sent, endsAt: (await readPromotionalOfferSettings(db)).endsAt } : sent);
+      const choices = readPromotionalOfferChoices(sent);
       if (!choices) return Response.json({ error: "Choose on or off, 5 minutes to 24 hours, a minimum fare from £0 to £1,000, and a real end date or none" }, { status: 400, headers });
-      return Response.json({ ok: true, settings: await savePromotionalOfferSettings(db, choices, now) }, { headers });
+      return Response.json({ ok: true, settings: await savePromotionalOfferSettings(db, choices, now, unsaid ? { keepEnd: true } : {}) }, { headers });
     }
     if (request.method !== "GET") return Response.json({ error: "Method not allowed" }, { status: 405, headers });
     const [settings, stats, whatsappReady] = await Promise.all([readPromotionalOfferSettings(db), promotionalOfferStats(db, now), quoteOfferWhatsAppReady(env as WhatsAppTemplateEnv)]);
