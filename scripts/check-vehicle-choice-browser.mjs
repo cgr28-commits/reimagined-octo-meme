@@ -49,6 +49,7 @@ const look = (page) => page.evaluate(() => {
     chosen: all('[data-vehicle-category][aria-pressed="true"]').map((card) => card.dataset.vehicleCategory),
     guides: all('[data-vehicle-category]').map((card) => /Luggage guide/.test(card.innerText)),
     saloon: text(all('[data-vehicle-category="saloon"]')[0]),
+    estate: text(all('[data-vehicle-category="estate"]')[0]),
     minibus: text(all('[data-vehicle-category="minibus"]')[0]),
     heading: text(all('[data-quote-vehicle-options-heading]')[0]),
     goOn: buttons.filter((label) => /^(continue|book|request quote|save my quote|email my quote)/i.test(label ?? '')),
@@ -69,7 +70,7 @@ try {
     const mobile = width < 768;
     const context = await browser.newContext({ viewport: { width, height: mobile ? 844 : 950 }, isMobile: mobile, hasTouch: mobile, deviceScaleFactor: mobile ? 2 : 1, reducedMotion: 'reduce', locale: 'en-GB', timezoneId: 'Europe/London' });
     await skipCookieConsent(context);
-    const errors = []; const writes = [];
+    const errors = []; const writes = []; const leads = [];
     await context.route('**/*', async (route) => {
       const req = route.request(); const u = new URL(req.url());
       const json = (body) => route.fulfill({ contentType: 'application/json', body: JSON.stringify(body) });
@@ -94,6 +95,7 @@ try {
         const fare = (/estate/i.test(j.vehicleType) ? FARES.estate : FARES.saloon) * (j.returnJourney ? 2 : 1);
         return json({ ok: true, amount: fare, amountLabel: `£${fare}`, vehicleType: j.vehicleType, returnJourney: Boolean(j.returnJourney), journeyFareGbp: fare, airportFixedCostsGbp: 0, nightWeekendSurchargeGbp: 0, distanceKm: 62, durationMinutes: 48 });
       }
+      if (req.method() === 'POST' && /"quoteTransactionId"/.test(req.postData() ?? '')) { leads.push(req.postData()); return json({ ok: true, recorded: true, emailed: true }); }
       if (req.method() === 'POST' && /checkout|bookings|payments|short-notice|saved-quotes/.test(u.pathname)) writes.push(u.pathname);
       return route.abort();
     });
@@ -134,6 +136,7 @@ try {
       assert.ok(!/£/.test(`${now.sticky ?? ''}${now.panel ?? ''}`), `${width}: no total before a choice`);
       assert.match(now.saloon, /£60/, `${width}: each price is still on its card`);
       assert.match(now.saloon, /Luggage guide 2 standard 23kg suitcases \+ 3 small bags/, `${width}: Saloon guide`);
+      assert.match(now.estate, /Luggage guide 4 large suitcases \+ 3 small bags/, `${width}: Estate guide`);
       assert.deepEqual(now.guides, [true, true, true, true], `${width}: every card has a luggage guide`);
       assert.match(now.note, /guide, not a guarantee/, `${width}: luggage note`);
       assert.match(now.minibus, /8-Seater Minibus \(Minivan\).*Up to 8 passengers/, `${width}: 8-seater`);
@@ -148,11 +151,13 @@ try {
       now = await look(page);
       assert.equal(now.checkout, false, `${width}: submitting the form without a choice never opens the booking details`);
       assert.deepEqual(now.chosen, [], `${width}: still nothing chosen`);
+      assert.ok(leads.length && leads.every((lead) => /Not chosen yet \(price shown is for Saloon/.test(lead)), `${width}: the owner's report says no vehicle is chosen yet`);
       pass(`${width}px: no default, no way on without a choice`);
 
       // 2. The chosen vehicle's own fare, everywhere.
       await choose('estate'); now = await look(page);
       assert.deepEqual(now.chosen, ['estate']);
+      assert.ok(/Estate Car/.test(leads.at(-1)) && !/Not chosen/.test(leads.at(-1)), `${width}: then the vehicle they chose`);
       assert.match(`${now.sticky ?? ''} ${now.panel ?? ''}`, /£72/, `${width}: Estate total`);
       assert.ok(now.goOn.some((label) => /^continue/i.test(label)), `${width}: Continue appears`);
       assert.equal(now.choose, 0);

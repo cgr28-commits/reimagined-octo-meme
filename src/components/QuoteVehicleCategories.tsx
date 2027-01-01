@@ -41,7 +41,7 @@ const LUGGAGE_GUIDE_NOTE =
  * fit rules stay as they were: Saloon and Business Class take 2 suitcases, Estate 4.
  */
 const SALOON_LUGGAGE_CAPACITY = <>2 standard 23kg suitcases + <span className="whitespace-nowrap">3 small bags</span></>;
-const ESTATE_LUGGAGE_CAPACITY = <>4 large suitcases + <span className="whitespace-nowrap">2 small bags</span></>;
+const ESTATE_LUGGAGE_CAPACITY = <>4 large suitcases + <span className="whitespace-nowrap">3 small bags</span></>;
 
 /** Card wording (owner, 13 Nov 2026). Booking records and emails keep EXECUTIVE_CUSTOMER_CAPACITY. */
 const BUSINESS_CLASS_CARD_CAPACITY = `Up to ${BUSINESS_CLASS_MAX_PASSENGERS} passengers`;

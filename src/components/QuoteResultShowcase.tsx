@@ -207,7 +207,7 @@ const QuoteResultShowcase = forwardRef<HTMLDivElement, QuoteResultShowcaseProps>
   const detailLine = isMinibus ? MINIBUS_CUSTOMER_DESCRIPTION : isExecutive
     ? `${EXECUTIVE_CUSTOMER_CAPACITY} · 2 suitcases`
     : isEstate
-      ? <>Up to 4 passengers · 4 large suitcases + <span className="whitespace-nowrap">2 small bags</span></>
+      ? <>Up to 4 passengers · 4 large suitcases + <span className="whitespace-nowrap">3 small bags</span></>
       : <>Up to 4 passengers · 2 standard 23kg suitcases + <span className="whitespace-nowrap">3 small bags</span></>;
   const passengerLabel = passengers === 1 ? "1 passenger" : `${passengers} passengers`;
   const suitcaseLabel = isFivePlusLuggage(suitcases)

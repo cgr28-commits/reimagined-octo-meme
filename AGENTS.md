@@ -142,7 +142,7 @@ wording list recorded on pull request #1429 on 30 Dec 2026. It is a narrow excep
   offer, Continue, Save or payment appears until a vehicle is chosen. A choice that still fits is kept; one that no longer fits
   is asked for again, never swapped. Do not bring back an automatic choice.
 - Every vehicle card carries a "Luggage guide", described as a guide and not a guarantee. Saloon is 2 standard 23kg suitcases +
-  3 small bags; the other vehicles' figures are unchanged. The quote form counts suitcases only, so the fit rules are unchanged.
+  3 small bags; Estate is 4 large suitcases + 3 small bags (owner, 1 Jan 2027). The other vehicles are unchanged. The quote form counts suitcases only, so the fit rules are unchanged.
 - "Your own vehicle. Your party only." is removed from the quote screen (owner, #1448).
 
 **No prices in the animations (owner, 31 Dec 2026):** "I need the prices removed from all the animations as a priority". The

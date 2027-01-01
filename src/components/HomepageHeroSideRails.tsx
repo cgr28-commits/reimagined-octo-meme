@@ -53,7 +53,7 @@ const VEHICLE_CARDS: readonly RailCard[] = [
     label: "Estate (Station Wagon)",
     image: withBasePath("/images/hero/optimized/estate-dublin-960.webp"),
     title: "Plenty of luggage? Book an estate",
-    text: "Up to 4 passengers with room for 4 large suitcases and 2 small bags. Choose Estate on your quote.",
+    text: "Up to 4 passengers with room for 4 large suitcases and 3 small bags. Choose Estate on your quote.",
     href: "/#quote",
     cta: "Get an estate price",
   },

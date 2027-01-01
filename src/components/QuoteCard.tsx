@@ -4876,7 +4876,8 @@ function QuoteCard({
       returnTime: returnJourney ? returnTime || undefined : undefined,
       passengers: effectivePassengers as number,
       suitcases: suitcases as number,
-      vehicle: quoteVehicle,
+      // Kept for people who leave without choosing, but never reported to the owner as their choice (#1454).
+      vehicle: vehicleChosen ? quoteVehicle : `Not chosen yet (price shown is for ${vehicleShortLabel(quoteVehicle)})`,
       estimatedPrice: formatQuote(pricedFare?.totalGbp ?? liveQuote.amount),
       journeyDistance: journeyDistanceLabel || undefined,
       journeyDuration: journeyDurationLabel || undefined,
@@ -4909,6 +4910,7 @@ function QuoteCard({
     pickupLabel,
     pricedFare?.totalGbp,
     quoteVehicle,
+    vehicleChosen,
     returnDate,
     returnJourney,
     returnTime,
