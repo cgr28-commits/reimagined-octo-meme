@@ -23,7 +23,7 @@ import { normalizeReceiptConfirmed, VOICE_OUT_OF_AREA_OUTCOME } from "../shared/
 import { claimLinkDeliveryAlert } from "./voice-link-delivery";
 import { notifyOwnerPush, type OwnerPushEnv } from "./owner-push";
 import type { WorkerEmailEnv } from "./worker-email";
-import { isVoiceOutOfAreaAddress, VOICE_OUT_OF_AREA_REASON } from "../shared/voice-service-area";
+import { isVoiceOutOfAreaJourney, VOICE_OUT_OF_AREA_REASON } from "../shared/voice-service-area";
 import { callerMobileForLink, sendPromisedQuoteLink, type PromisedLinkResult } from "./voice-promised-link";
 
 export const VOICE_FOLLOWUP_QUEUE_KEY = "voice:followup:queue";
@@ -253,8 +253,8 @@ export async function handleVoiceCallEnded(request: Request, env: Env, now = new
     !doNotContact &&
     (isOutOfAreaOutcome(quoteOutcome) ||
       OUT_OF_AREA_REASON_TEXT.test(quoteFailReason) ||
-      isVoiceOutOfAreaAddress(pickup) ||
-      isVoiceOutOfAreaAddress(destination));
+      // Both ends as heard; a far-west end with a greater Belfast other end is priced (owner, 28 Dec).
+      isVoiceOutOfAreaJourney({ pickupAddress: pickup, dropoffAddress: destination, airportCode: null }));
   const reason = (outOfArea ? VOICE_OUT_OF_AREA_REASON : quoteFailReason || summary).slice(0, 120);
 
   // Olivia said the booking link was sent (fonio's after-call flag): make sure it really was. She once

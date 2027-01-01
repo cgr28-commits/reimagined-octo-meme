@@ -87,8 +87,8 @@ async function main() {
     row({ id: "d2", conversationId: "c-link", outcome: "booking_link_sent", quoteId: "q-fiction-2", enquiry: "a taxi from Belfast to Dublin Airport" }),
     row({ id: "e", conversationId: "c-existing", outcome: "existing_booking", bookingReference: morgan!.bookingReference }),
     row({ id: "f", conversationId: "c-silent", outcome: "no journey discussed", enquiry: "your transfer" }),
-    row({ id: "g", conversationId: "c-ooa-a", outcome: VOICE_OUT_OF_AREA_OUTCOME, outOfArea: true, enquiry: "a taxi from Omagh to Belfast International" }),
-    row({ id: "g2", conversationId: "c-ooa-a", outcome: VOICE_OUT_OF_AREA_OUTCOME, outOfArea: true, enquiry: "a taxi from Omagh to Belfast International" }),
+    row({ id: "g", conversationId: "c-ooa-a", outcome: VOICE_OUT_OF_AREA_OUTCOME, outOfArea: true, enquiry: "a taxi from Omagh to Dublin Airport" }),
+    row({ id: "g2", conversationId: "c-ooa-a", outcome: VOICE_OUT_OF_AREA_OUTCOME, outOfArea: true, enquiry: "a taxi from Omagh to Dublin Airport" }),
     row({ id: "h", conversationId: "c-ooa-b", outcome: VOICE_OUT_OF_AREA_OUTCOME, outOfArea: true, enquiry: "a taxi from Dublin Airport to Strabane", phoneSuffix: taylor!.mobile.slice(-4) }),
   ];
   day = summarizeVoiceCallDay(mixed);
@@ -156,10 +156,21 @@ async function main() {
     assert.equal(await queued(b.st), 1, "only the local call was queued");
     console.log("OK  two calls on one mobile, both orders: neither borrows the other's result");
 
+    // Owner, 28 Dec 2026: far west to or from greater Belfast is priced, so the addresses as heard
+    // no longer make it a ring-back: it is counted unsuccessful with the normal follow-up, as before.
+    const g = fresh();
+    const r5 = await ended(g.env, { fromNumber: morgan!.mobile, pickup: "Omagh", destination: "Belfast International Airport" });
+    assert.equal(r5.queued, true, "Omagh to Belfast International is not a ring-back");
+    const r6 = await ended(g.env, { fromNumber: jordan!.mobile, pickup: "Belfast", destination: "Enniskillen" }, new Date("2027-01-12T12:05:00Z"));
+    assert.equal(r6.queued, true, "Belfast to Enniskillen is not a ring-back");
+    day = summarizeVoiceCallDay(await listVoiceCallLogs(g.kv));
+    assert.deepEqual({ ring: day.outOfAreaRingBacks, fail: day.unsuccessful }, { ring: 0, fail: 2 });
+    console.log("OK  far west <-> greater Belfast calls are not ring-backs");
+
     // Delayed / retried After Call with no conversation id: same digits, enquiry and outcome
     // within 2 minutes → one call. 10 minutes later → a separate call.
     const c = fresh();
-    const ooa = { fromNumber: morgan!.mobile, pickup: "Omagh", destination: "Belfast International Airport" };
+    const ooa = { fromNumber: morgan!.mobile, pickup: "Omagh", destination: "Dublin Airport" };
     await ended(c.env, ooa, new Date("2027-01-12T13:00:00Z"));
     await ended(c.env, ooa, new Date("2027-01-12T13:01:30Z"));
     day = summarizeVoiceCallDay(await listVoiceCallLogs(c.kv));

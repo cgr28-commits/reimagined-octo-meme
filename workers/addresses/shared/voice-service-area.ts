@@ -14,9 +14,17 @@
  * A postcode in the address decides on its own. Without one, the town names below decide, read
  * from the address parts that are not a street (so "Omagh Road, Ballygawley" still counts, and a
  * "Derry Road" elsewhere is not mistaken for Derry).
+ *
+ * Owner, 28 Dec 2026: a far-west journey whose other end is in greater Belfast is priced as normal,
+ * in either direction (Enniskillen → Belfast, or Belfast → Omagh). Greater Belfast is the site's
+ * existing list (`isGreaterBelfastServiceAddress`: Belfast BT1–BT17 plus Holywood, Bangor,
+ * Newtownards, Comber, Lisburn, Hillsborough, Newtownabbey, Carrickfergus, Larne, Antrim, Ballyclare
+ * and Ballymena), and Belfast International and Belfast City airports count. Dublin and City of
+ * Derry airports, and far west to far west, still get a ring-back.
  */
 
-import { isServedAirportLabel } from "./served-airports";
+import { isGreaterBelfastPostcodeDistrict, isGreaterBelfastServiceAddress } from "./ldy-service-area";
+import { isServedAirportLabel, matchServedAirportCode } from "./served-airports";
 
 const OUT_OF_AREA_DISTRICTS = new Set<number>([
   45, 46, 47, 48, 49,
@@ -74,8 +82,24 @@ export function isVoiceOutOfAreaAddress(address: string | null | undefined, post
 }
 
 /**
+ * True when this journey end is in greater Belfast for the phone rule: Belfast International or
+ * Belfast City airport, or an address on the site's existing greater Belfast list. A confirmed
+ * postcode decides on its own. A far-west address (e.g. "Belfast Road, Dungannon") never counts.
+ */
+export function isVoiceGreaterBelfastEnd(address: string | null | undefined, postalCode?: string | null): boolean {
+  const text = String(address ?? "").trim();
+  const airport = matchServedAirportCode(text);
+  if (airport) return airport === "BFS" || airport === "BHD";
+  if (isVoiceOutOfAreaAddress(text, postalCode)) return false;
+  // Our own district reader: "BT9 5AA" is BT9 (not BT95), with or without the space.
+  const district = btDistrict(String(postalCode ?? "")) ?? btDistrict(text);
+  if (district != null) return isGreaterBelfastPostcodeDistrict(`BT${district}`);
+  return isGreaterBelfastServiceAddress(text);
+}
+
+/**
  * True when the journey's non-airport end (or either end of an address-to-address trip)
- * is out of area for phone prices.
+ * is out of area for phone prices, and the other end is not in greater Belfast.
  */
 export function isVoiceOutOfAreaJourney(input: {
   pickupAddress: string;
@@ -87,10 +111,16 @@ export function isVoiceOutOfAreaJourney(input: {
 }): boolean {
   const checkPickup = !input.airportCode || !input.fromAirport;
   const checkDropoff = !input.airportCode || Boolean(input.fromAirport);
-  return (
-    (checkPickup && isVoiceOutOfAreaAddress(input.pickupAddress, input.pickupPostalCode)) ||
-    (checkDropoff && isVoiceOutOfAreaAddress(input.dropoffAddress, input.dropoffPostalCode))
-  );
+  const pickupOut = checkPickup && isVoiceOutOfAreaAddress(input.pickupAddress, input.pickupPostalCode);
+  const dropoffOut = checkDropoff && isVoiceOutOfAreaAddress(input.dropoffAddress, input.dropoffPostalCode);
+  if (!pickupOut && !dropoffOut) return false;
+  if (pickupOut && dropoffOut) return true;
+  // One far-west end: priced when the other end is in greater Belfast (owner, 28 Dec 2026).
+  const belfastAirport = input.airportCode === "BFS" || input.airportCode === "BHD";
+  const otherIsBelfast = pickupOut
+    ? (belfastAirport && !input.fromAirport) || isVoiceGreaterBelfastEnd(input.dropoffAddress, input.dropoffPostalCode)
+    : (belfastAirport && Boolean(input.fromAirport)) || isVoiceGreaterBelfastEnd(input.pickupAddress, input.pickupPostalCode);
+  return !otherIsBelfast;
 }
 
 /** Spoken instead of a price. One question only: the name (the number comes next). */

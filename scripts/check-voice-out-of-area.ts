@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
   isVoiceOutOfAreaAddress,
+  isVoiceGreaterBelfastEnd,
   isVoiceOutOfAreaJourney,
   VOICE_OUT_OF_AREA_SAY,
 } from "../shared/voice-service-area";
@@ -60,7 +61,8 @@ assert.ok(
 assert.ok(
   isVoiceOutOfAreaJourney({ pickupAddress: "Dublin Airport", dropoffAddress: "Omagh", airportCode: "DUB", fromAirport: true }),
 );
-assert.ok(isVoiceOutOfAreaJourney({ pickupAddress: "Lisburn", dropoffAddress: "Strabane", airportCode: null }));
+assert.ok(isVoiceOutOfAreaJourney({ pickupAddress: "Newry", dropoffAddress: "Strabane", airportCode: null }));
+assert.ok(isVoiceOutOfAreaJourney({ pickupAddress: "Sample House, Omagh", dropoffAddress: "Sample Hotel, Enniskillen", airportCode: null }), "far west to far west");
 assert.ok(
   !isVoiceOutOfAreaJourney({ pickupAddress: "Lisburn", dropoffAddress: "Belfast International Airport", airportCode: "BFS", fromAirport: false }),
 );
@@ -68,6 +70,33 @@ assert.ok(
   !isVoiceOutOfAreaJourney({ pickupAddress: "Belfast", dropoffAddress: "City of Derry Airport", airportCode: "LDY", fromAirport: false }),
 );
 console.log("OK  either home/hotel end counts; airports never do");
+
+// Owner, 28 Dec 2026: far west <-> greater Belfast (site list, both Belfast airports) is priced, both ways.
+const priced = [
+  { pickupAddress: "Sample Hotel, Enniskillen", dropoffAddress: "Belfast International Airport", airportCode: "BFS", fromAirport: false },
+  { pickupAddress: "Sample House, Omagh BT78 1AA", dropoffAddress: "George Best Belfast City Airport", airportCode: "BHD", fromAirport: false },
+  { pickupAddress: "Belfast International Airport", dropoffAddress: "1 Example Lane, Enniskillen BT741AA", airportCode: "BFS", fromAirport: true },
+  { pickupAddress: "George Best Belfast City Airport", dropoffAddress: "Strabane", airportCode: "BHD", fromAirport: true },
+  { pickupAddress: "Sample Hotel, Enniskillen", dropoffAddress: "1 Example Street, Belfast BT9 5AA", airportCode: null },
+  { pickupAddress: "1 Example Street, Belfast BT1 1AA", dropoffAddress: "Sample House, Cookstown", airportCode: null },
+  { pickupAddress: "Lisburn", dropoffAddress: "Strabane", airportCode: null },
+  { pickupAddress: "Sample House, Derry BT48", dropoffAddress: "Sample Road, Bangor", airportCode: null },
+  { pickupAddress: "Sample House, Dungannon", dropoffAddress: "Sample Hotel", airportCode: null, dropoffPostalCode: "BT37 0AA" },
+  { pickupAddress: "Sample Hotel", dropoffAddress: "Sample Lane, Ballymena", airportCode: null, pickupPostalCode: "BT74 6AB" },
+];
+for (const j of priced) assert.ok(!isVoiceOutOfAreaJourney(j), `should be priced: ${j.pickupAddress} -> ${j.dropoffAddress}`);
+assert.ok(
+  isVoiceOutOfAreaJourney({ pickupAddress: "Sample House, Dungannon", dropoffAddress: "Belfast Road, Cookstown", airportCode: null }),
+  "a 'Belfast Road' in the far west is not greater Belfast",
+);
+assert.ok(
+  isVoiceOutOfAreaJourney({ pickupAddress: "Sample House, Omagh", dropoffAddress: "Sample Hotel", airportCode: null, dropoffPostalCode: "BT34 1AA" }),
+  "Newry postcode is not greater Belfast",
+);
+assert.ok(isVoiceGreaterBelfastEnd("Belfast International Airport, Airport Rd, Aldergrove BT29 4AB"));
+assert.ok(!isVoiceGreaterBelfastEnd("Dublin Airport"));
+assert.ok(!isVoiceGreaterBelfastEnd("City of Derry Airport, Airport Road, Eglinton BT47 3GY"));
+console.log("OK  far west to or from greater Belfast (incl. Belfast International and City airports) is priced");
 
 assert.match(VOICE_OUT_OF_AREA_SAY, /ring you back/);
 assert.doesNotMatch(VOICE_OUT_OF_AREA_SAY, /£|pounds|\bNI\b|My Airport Taxi/);
