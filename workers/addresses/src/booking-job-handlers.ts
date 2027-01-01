@@ -88,7 +88,11 @@ async function syncTrackingAssignmentFromBooking(
   job: BookingJobRecord,
   options?: { resetPay?: boolean },
 ): Promise<{ ok: true } | { ok: false; error: string }> {
-  const jobs = await trackingJobsForBooking(store, job);
+  // An assignment made for one journey of a return booking changes that journey only. The other may be
+  // another driver's. Without a leg it is a whole-booking assignment and covers every journey.
+  const jobs = (await trackingJobsForBooking(store, job)).filter(
+    (tracking) => !job.assignedLeg || (tracking.journeyLeg === "return" ? "return" : "outbound") === job.assignedLeg,
+  );
   if (jobs.length === 0) {
     return { ok: true };
   }
