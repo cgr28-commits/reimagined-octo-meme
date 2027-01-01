@@ -20,6 +20,7 @@ on:
       - 'workers/addresses/src/driver-assignment-handlers.ts'
       - 'workers/addresses/src/customer-driver-details.ts'
       - 'scripts/check-assigned-driver-jobs.ts'
+      - 'scripts/check-one-leg-email-accept.ts'
       - 'scripts/check-driver-portal-*.ts'
       - '.github/workflows/assigned-driver-review.yml'
 permissions:
@@ -47,6 +48,7 @@ jobs:
       - run: npm ci --prefix workers/addresses
       - run: node scripts/sync-worker-shared.mjs
       - run: node --import tsx scripts/check-assigned-driver-jobs.ts
+      - run: node --import tsx scripts/check-one-leg-email-accept.ts
       - run: node --import tsx scripts/check-driver-portal-access.ts
       - run: node --import tsx scripts/check-driver-portal-permissions.ts
       - run: node --import tsx scripts/check-flight-watch.ts
