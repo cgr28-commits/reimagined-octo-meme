@@ -10,6 +10,7 @@ import { useCallback, useEffect, useState, type CSSProperties, type ReactNode } 
 import styles from "./OwnerMobile.module.css";
 import { BackIcon, ChevronIcon } from "./OwnerMobileIcons";
 import OwnerDriverJobsPanel from "./OwnerDriverJobsPanel";
+import { fetchDriverVehicleProfiles, revokeDriverAppSessions } from "@/lib/tracking-api";
 import {
   DriverAccountsError,
   STATUS_LABEL,
@@ -102,6 +103,7 @@ export default function OwnerDriversScreen({
   const [selected, setSelected] = useState<string | null>(initialDriverId ?? null);
   const [inviting, setInviting] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [phonesOpen, setPhonesOpen] = useState(false);
   const [tab, setTab] = useState<"drivers" | "jobs">(initialTab ?? "drivers");
 
   const load = useCallback(async () => {
@@ -151,6 +153,25 @@ export default function OwnerDriversScreen({
   if (settingsOpen) {
     return <SupportContactSettings ownerKey={ownerKey} onBack={() => setSettingsOpen(false)} onToast={onToast} />;
   }
+  if (phonesOpen) {
+    return <MyJobsPhones ownerKey={ownerKey} onBack={() => setPhonesOpen(false)} onToast={onToast} />;
+  }
+
+  const phonesRow = (
+    <section className={styles.card} style={{ overflow: "hidden" }}>
+      <button type="button" className={styles.row} onClick={() => setPhonesOpen(true)} data-my-jobs-phones>
+        <span className={styles.rowBody}>
+          <span className={styles.rowTitle} style={{ fontWeight: 700 }}>
+            Phones signed in to My Jobs
+          </span>
+          <span className={styles.rowDetail} style={{ whiteSpace: "normal" }}>
+            Driver left or lost a phone? Sign out their My Jobs sessions
+          </span>
+        </span>
+        <ChevronIcon size={18} />
+      </button>
+    </section>
+  );
 
   const jobsPanel = (
     <OwnerDriverJobsPanel ownerKey={ownerKey} onToast={onToast} onOpenDriver={setSelected} onOpenBooking={onOpenBooking} />
@@ -179,7 +200,8 @@ export default function OwnerDriversScreen({
           <div className={`${styles.notice} ${styles.grey}`}>
             Driver accounts are being built and tested on staging only. They are not switched on for the live dashboard yet.
           </div>
-        ) : (
+        ) : null}
+        {unavailable ? phonesRow : (
           <>
             <div className={styles.segmented} role="tablist" aria-label="Drivers or jobs">
               {(["drivers", "jobs"] as const).map((t) => (
@@ -260,6 +282,7 @@ export default function OwnerDriversScreen({
                 <ChevronIcon size={18} />
               </button>
             </section>
+            {phonesRow}
             <p style={{ margin: "0 4px", fontSize: 13, color: "#5B6B80" }}>
               Links are copied and shared by you. Drivers never use your owner sign-in.
             </p>
@@ -986,6 +1009,153 @@ function SupportContactSettings({ ownerKey, onBack, onToast }: Props) {
             </button>
           ) : null}
         </section>
+      </main>
+    </>
+  );
+}
+
+/**
+ * Owner control (PR #1300): sign out the My Jobs phones of one saved driver profile, remembered or
+ * not. Only sessions end: jobs, profile, link and role are not changed. Honest about its limits: it
+ * can't reach sign-ins from before this update and doesn't cancel the driver's My Jobs link.
+ */
+function MyJobsPhones({ ownerKey, onBack, onToast }: Props) {
+  const [profiles, setProfiles] = useState<Array<{ profileKey: string; displayName: string }> | null>(null);
+  const [loadError, setLoadError] = useState("");
+  const [confirming, setConfirming] = useState<{ profileKey: string; displayName: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [outcome, setOutcome] = useState<
+    | { kind: "done"; displayName: string; revoked: number }
+    | { kind: "refused"; message: string }
+    | { kind: "unconfirmed"; profile: { profileKey: string; displayName: string } }
+    | null
+  >(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchDriverVehicleProfiles(ownerKey)
+      .then((list) => {
+        if (!cancelled) setProfiles(list.filter((p) => p.saved === true && p.profileKey && p.profileKey !== "owner"));
+      })
+      .catch((e) => {
+        if (!cancelled) {
+          setProfiles([]);
+          setLoadError(e instanceof Error ? e.message : "Could not load drivers.");
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [ownerKey]);
+
+  async function signOutPhones(profile: { profileKey: string; displayName: string }) {
+    setBusy(true);
+    try {
+      const res = await revokeDriverAppSessions(ownerKey, profile.profileKey);
+      if (res.kind === "done") {
+        setOutcome({ kind: "done", displayName: res.displayName || profile.displayName, revoked: res.revoked });
+        setConfirming(null);
+        onToast(`${res.displayName || profile.displayName}: ${res.revoked} session${res.revoked === 1 ? "" : "s"} signed out`);
+      } else if (res.kind === "refused") {
+        setOutcome({ kind: "refused", message: res.message });
+        setConfirming(null);
+      } else {
+        setOutcome({ kind: "unconfirmed", profile });
+        setConfirming(null);
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const olderNote =
+    "Sign-ins from before this update can't be counted or signed out here; they end by themselves within 30 days.";
+  const linkNote =
+    "This doesn't cancel their My Jobs link: it keeps working until it expires (up to 14 days), and sending a new link does not stop the old one. So this isn't full protection for a lost phone.";
+
+  return (
+    <>
+      <SubHeader title="My Jobs phones" back="Drivers" onBack={onBack} />
+      <main className={styles.main} style={{ gap: 14 }}>
+        {outcome?.kind === "done" ? (
+          <div className={`${styles.notice} ${styles.green}`} role="status" data-revoke-result="done" style={{ display: "grid", gap: 6 }}>
+            <span>
+              {outcome.revoked === 0
+                ? `No active My Jobs sessions made since this update were found for ${outcome.displayName}.`
+                : `Signed out ${outcome.revoked} active My Jobs session${outcome.revoked === 1 ? "" : "s"} for ${outcome.displayName}. Their jobs are unchanged.`}
+            </span>
+            <span style={{ fontWeight: 400 }}>{olderNote}</span>
+            <span style={{ fontWeight: 400 }}>{linkNote}</span>
+          </div>
+        ) : null}
+        {outcome?.kind === "refused" ? (
+          <div className={`${styles.notice} ${styles.red}`} role="alert" data-revoke-result="refused">
+            Not signed out: {outcome.message} No sessions were ended.
+          </div>
+        ) : null}
+        {outcome?.kind === "unconfirmed" ? (
+          <div className={`${styles.notice} ${styles.amber}`} role="alert" data-revoke-result="unconfirmed" style={{ display: "grid", gap: 10 }}>
+            <span>
+              Couldn&rsquo;t get confirmation from the server, so we don&rsquo;t know whether {outcome.profile.displayName}&rsquo;s phones were
+              signed out. Please try again.
+            </span>
+            <button type="button" className={styles.secondaryButton} disabled={busy} onClick={() => signOutPhones(outcome.profile)} data-revoke-retry>
+              {busy ? "Trying again…" : "Try again"}
+            </button>
+          </div>
+        ) : null}
+        {loadError ? (
+          <div className={`${styles.notice} ${styles.red}`} role="alert">
+            {loadError}
+          </div>
+        ) : null}
+        {confirming ? (
+          <section className={`${styles.card} ${styles.cardPad}`} style={{ display: "grid", gap: 12 }} data-revoke-confirm>
+            <h2 className={styles.sectionTitle} style={{ margin: 0 }}>
+              Sign out {confirming.displayName}&rsquo;s My Jobs sessions?
+            </h2>
+            <p style={{ margin: 0, fontSize: 14, color: "#33445C", lineHeight: 1.5 }}>
+              Phones signed in to My Jobs as {confirming.displayName} since this update are signed out straight away, including ones
+              that chose &ldquo;Remember me&rdquo;. Their jobs, pay and profile don&rsquo;t change.
+            </p>
+            <p style={{ margin: 0, fontSize: 13, color: "#5B6B80", lineHeight: 1.5 }} data-revoke-limits>
+              {olderNote} {linkNote}
+            </p>
+            <button type="button" className={styles.dangerButton} disabled={busy} onClick={() => signOutPhones(confirming)} data-revoke-go>
+              {busy ? "Signing out…" : `Sign out ${confirming.displayName}’s sessions`}
+            </button>
+            <button type="button" className={styles.secondaryButton} disabled={busy} onClick={() => setConfirming(null)}>
+              Cancel
+            </button>
+          </section>
+        ) : (
+          <section className={styles.card} style={{ overflow: "hidden" }}>
+            <p style={{ margin: 0, padding: "14px 16px 6px", fontSize: 14, color: "#33445C", lineHeight: 1.5 }}>
+              Choose a driver to sign out their My Jobs sessions.
+            </p>
+            {profiles === null ? <p className={styles.empty}>Loading…</p> : null}
+            {profiles && profiles.length === 0 && !loadError ? <p className={styles.empty}>No saved driver profiles yet.</p> : null}
+            {(profiles ?? []).map((p) => (
+              <button
+                key={p.profileKey}
+                type="button"
+                className={styles.row}
+                onClick={() => {
+                  setOutcome(null);
+                  setConfirming(p);
+                }}
+                data-revoke-profile={p.profileKey}
+              >
+                <span className={styles.rowBody}>
+                  <span className={styles.rowTitle} style={{ fontWeight: 700 }}>
+                    {p.displayName}
+                  </span>
+                </span>
+                <ChevronIcon size={18} />
+              </button>
+            ))}
+          </section>
+        )}
       </main>
     </>
   );
