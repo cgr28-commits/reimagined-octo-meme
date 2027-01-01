@@ -189,8 +189,8 @@
   transform: none;
 }
 
-/* A benefit: the whole frame. Waits out of sight on the right, slides in, and leaves to the left. Going back to
-   wait is not a movement, so it never crosses the frame on the way. */
+/* A slide: the whole frame. It settles down from just above as it fades in, over the one before, which stays put
+   underneath until it is covered (or fades away, back to the photograph). */
 .benefit {
   position: absolute;
   inset: 0;
@@ -203,17 +203,41 @@
   color: #ffffff;
   -webkit-text-fill-color: currentColor;
   visibility: hidden;
-  transform: translateX(100%);
+  opacity: 0;
+  transform: translateY(-16%);
 }
 .benefit[data-slide="in"] {
+  z-index: 1;
   visibility: visible;
+  opacity: 1;
   transform: none;
-  transition: transform var(--change) cubic-bezier(0.33, 0, 0.2, 1);
+  transition: opacity var(--change) ease-out, transform var(--change) cubic-bezier(0.22, 0.8, 0.3, 1);
 }
 .benefit[data-slide="out"] {
   visibility: hidden;
-  transform: translateX(-100%);
-  transition: transform var(--change) cubic-bezier(0.33, 0, 0.2, 1), visibility 0s linear var(--change);
+  opacity: 1;
+  transform: none;
+  transition: visibility 0s linear var(--change);
+}
+/* Its words go first, so two sets of words are never read through each other. */
+.benefit > * {
+  opacity: 0;
+}
+.benefit[data-slide="in"] > * {
+  opacity: 1;
+  transition: opacity 320ms ease-out 170ms;
+}
+.benefit[data-slide="out"] > * {
+  opacity: 0;
+  transition: opacity 160ms ease-out;
+}
+.stage[data-to-photo] .benefit[data-slide="out"] {
+  opacity: 0;
+  transition: opacity var(--change) ease-in-out, visibility 0s linear var(--change);
+}
+.journey {
+  padding: 0;
+  background: linear-gradient(120deg, #071e35, #0e2a41);
 }
 .icon {
   flex: none;
@@ -323,6 +347,7 @@
 /* Small to look at, 44px to touch. */
 .toggle {
   position: absolute;
+  z-index: 2;
   right: 5px;
   bottom: 5px;
   display: inline-flex;
@@ -372,7 +397,8 @@
   .card::before,
   .card + .card::after,
   .price,
-  .benefit[data-slide] {
+  .benefit[data-slide],
+  .benefit[data-slide] > * {
     transition: none;
   }
   .price {

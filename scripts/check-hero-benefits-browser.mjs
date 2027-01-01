@@ -7,9 +7,9 @@
  *
  * One page of each kind, at phone, tablet and desktop widths: the benefits lie exactly over the page's photograph, or in
  * a bar of the home page's shape where there is none; they move nothing on the page; no words are cut off or under the
- * pause button. Photograph, three benefits, photograph (or one benefit after another), until every one has had its turn.
- * Each fills the whole frame, comes in from the right and leaves to the left as the next arrives, with no gap between
- * them. Never a price, a pound sign or a discount, and the server is never asked for one. Pause holds; reduced motion
+ * pause button. First the journey in four pictures (owner, 1 Jan 2027), then the benefits: photograph, the four, photograph,
+ * three benefits, photograph (or one slide after another), until every one has had its turn. Each fills the whole frame and
+ * settles down from the top as it fades in over the one before. The journey's drawings move only while they show. Never a price, a pound sign or a discount, and the server is never asked for one. Pause holds; reduced motion
  * stays put and never slides; all gone once quote results show.
  *
  * The Google slide: the live rating and count, a lower rating with its stars part-filled, the last numbers kept by the
@@ -119,9 +119,13 @@ function drawn(strip) {
       if (!walk.currentNode.textContent.trim() || !walk.currentNode.parentElement.offsetParent) continue;
       const range = document.createRange();
       range.selectNodeContents(walk.currentNode);
-      for (const r of range.getClientRects()) if (r.width > 0) texts.push({ text: walk.currentNode.textContent, lines: range.getClientRects().length, size: parseFloat(getComputedStyle(walk.currentNode.parentElement).fontSize), ...box(r) });
+      for (const r of range.getClientRects()) if (r.width > 0) texts.push({ text: walk.currentNode.textContent, scene: Boolean(walk.currentNode.parentElement.closest('[data-scene]')), lines: range.getClientRects().length, size: parseFloat(getComputedStyle(walk.currentNode.parentElement).fontSize), ...box(r) });
     }
-    return { own, texts };
+    const scene = card.querySelector('[data-scene]');
+    const drawing = scene ? box(scene.getBoundingClientRect()) : null;
+    // A word of the journey's drawing stays inside it; its heading and line stay clear of it.
+    const astray = drawing ? texts.filter((t) => { const inside = t.scene; return inside ? t.left < drawing.left || t.right > drawing.right || t.top < drawing.top || t.bottom > drawing.bottom : t.right > drawing.left; }).map((t) => t.text) : [];
+    return { own, texts, astray };
   });
   return { photo: el.dataset.photo, intro: document.querySelector('#homepage-booking-intro > h1').getBoundingClientRect().bottom, quote: quote(), strip: box(el.getBoundingClientRect()), frame, button, words, over: over ? box(over.getBoundingClientRect()) : null, sideways: document.documentElement.scrollWidth > innerWidth + 0.5 };
 }
@@ -145,7 +149,8 @@ function fits(seen, at, size) {
   if (size[0] < 1200 && seen.photo !== 'none') assert.ok(Math.abs(seen.frame.plain - seen.frame.withCards) <= 0.5, `${at}: the quote card does not move`);
   assert.equal(seen.sideways, false, `${at}: no sideways scrolling`);
   assert.equal(seen.words.length, 1);
-  const [{ own, texts }] = seen.words;
+  const [{ own, texts, astray }] = seen.words;
+  assert.deepEqual(astray, [], `${at}: the drawing and the words keep to their own halves`);
   assert.ok(texts.length >= 2, `${at}: a benefit and its line`);
   for (const t of texts) {
     assert.ok(t.left >= own.left && t.right <= own.right && t.top >= own.top + 1 && t.bottom <= own.bottom - 1, `${at}: "${t.text}" is inside its frame (${JSON.stringify(t)} in ${JSON.stringify(own)})`);
@@ -154,6 +159,8 @@ function fits(seen, at, size) {
     assert.ok(t.right <= b.left || t.left >= b.right || t.bottom <= b.top || t.top >= b.bottom, `${at}: the pause button is clear of "${t.text}"`);
   }
 }
+/** The journey, in order: first on every page. */
+const STORY = ['story-book', 'story-driver', 'story-follow', 'story-arrive'];
 const ANY = ['cancel', 'door', 'driver', 'early', 'fixed', 'flight', 'prebooked', 'reviews', 'tracking', 'waiting'];
 const TO = ANY.filter((id) => !['flight', 'waiting'].includes(id));
 const FROM = ANY.filter((id) => !['door', 'early'].includes(id));
@@ -225,18 +232,22 @@ for (const [name, engine] of Object.entries(engines)) {
           }
           // Until every benefit has shown: three and then the photograph, or straight on where there is none.
           const found = new Set();
-          const inARow = photo === 'none' ? all.length : 3;
-          for (let round = 0; round < Math.ceil(all.length / inARow); round += 1) {
+          const bare = photo === 'none';
+          const everything = [...STORY, ...all];
+          const rounds = bare ? [everything.length] : [STORY.length, ...Array.from({ length: Math.ceil(all.length / 3) }, (_, i) => Math.min(3, all.length - i * 3))];
+          for (const [round, inARow] of rounds.entries()) {
             for (let n = 0; n < inARow; n += 1) {
-              const id = photo === 'none' && n === 0 ? await showing(page) : await next(page);
-              assert.ok(all.includes(id), `${at}: ${id} belongs on this page`);
+              const id = bare && n === 0 ? await showing(page) : await next(page);
+              assert.ok(everything.includes(id), `${at}: ${id} belongs on this page`);
+              if (round === 0 && n < STORY.length) assert.equal(id, STORY[n], `${at}: the journey first, in order`);
               found.add(id);
               fits(await page.evaluate(drawn, STRIP), `${at} ${id}`, size);
-              if ((home || ['fixed', 'prebooked', 'reviews'].includes(id)) && [320, 390, 820, 1440].includes(size[0])) await page.screenshot({ path: `${shots}/benefits-${name}-${size[0]}${path.replace(/\//g, '_')}${id}.png` });
+              if ((home || [...STORY, 'fixed', 'prebooked', 'reviews'].includes(id)) && [320, 390, 820, 1440].includes(size[0])) await page.screenshot({ path: `${shots}/benefits-${name}-${size[0]}${path.replace(/\//g, '_')}${id}.png` });
             }
-            if (photo !== 'none') assert.equal(await next(page), 'photo', `${at}: the photograph after three benefits`);
+            if (photo !== 'none') assert.equal(await next(page), 'photo', `${at}: the photograph after the journey and after every three benefits`);
           }
-          assert.deepEqual([...found].sort(), all, `${at}: every benefit has its turn`);
+          assert.deepEqual([...found].sort(), [...everything].sort(), `${at}: every slide has its turn`);
+          assert.equal(await page.locator(`${STRIP} [data-scene] :is(a, button, img, video, iframe)`).count(), 0, `${at}: the drawings are drawings: nothing to press or download`);
           assert.doesNotMatch(await page.locator(STRIP).textContent(), /£|\bfrom \d+\b(?! reviews)|%|\boffer|discount/i, `${at}: no price and no discount`);
           assert.equal(await page.locator('[data-starting-prices], [data-price-card]').count(), 0, `${at}: no price cards`);
           assert.deepEqual(asked, [], `${at}: no prices asked for`);
@@ -257,7 +268,7 @@ for (const [name, engine] of Object.entries(engines)) {
     ]) {
       const { context, page } = await openStill(browser, [390, 844], '/locations/', more);
       const ids = [await showing(page)];
-      for (let n = 0; n < 9; n += 1) ids.push(await next(page));
+      for (let n = 0; n < 13; n += 1) ids.push(await next(page));
       const slide = await page.evaluate(() => {
         const el = document.querySelector('[data-benefit="reviews"]');
         if (!el) return null;
@@ -291,7 +302,7 @@ for (const [name, engine] of Object.entries(engines)) {
       await page.locator(STRIP).evaluate((el) => el.scrollIntoView({ block: 'center' }));
       await page.waitForTimeout(150);
       if (await showing(page) === 'photo') await next(page);
-      for (let n = 0; n < all.length; n += 1) {
+      for (let n = 0; n < all.length + STORY.length + 4; n += 1) {
         const id = await showing(page);
         if (id !== 'photo') {
           const seen = await page.evaluate(drawn, STRIP);
@@ -301,6 +312,24 @@ for (const [name, engine] of Object.entries(engines)) {
         await next(page);
       }
       await context.close();
+    }
+    // The journey's drawings play while they show, hold while paused, and are finished pictures with less movement.
+    {
+      const state = (page, id) => page.evaluate((which) => document.querySelector(`[data-scene="${which}"]`).getAnimations({ subtree: true }).map((a) => a.playState), id);
+      const { context, page } = await open(browser, [390, 844], { path: '/locations/' });
+      await page.waitForSelector('[data-benefit="story-driver"][data-slide="in"]', { state: 'attached', timeout: 15_000 });
+      await page.waitForTimeout(900);
+      assert.ok((await state(page, 'story-driver')).includes('running'), `${name}: the drawing moves while it shows`);
+      assert.deepEqual(await state(page, 'story-follow'), [], `${name}: and not before its turn`);
+      await page.getByRole('button', { name: 'Pause the changing benefits' }).click();
+      await page.waitForTimeout(200);
+      assert.ok(!(await state(page, 'story-driver')).includes('running'), `${name}: Pause holds the drawing too`);
+      await context.close();
+      const still = await open(browser, [390, 844], { path: '/locations/', reducedMotion: 'reduce' });
+      await still.page.waitForSelector(`${STRIP} button`, { state: 'attached' });
+      assert.deepEqual(await state(still.page, 'story-book'), [], `${name}: less movement, no movement`);
+      assert.deepEqual(await still.page.evaluate(() => [...document.querySelectorAll('[data-scene="story-book"] span')].filter((el) => /^(Confirm booking|Booking confirmed)$/.test(el.textContent) && !el.querySelector('span')).map((el) => [el.textContent, getComputedStyle(el).opacity])), [['Confirm booking', '0'], ['Booking confirmed', '1']], `${name}: the finished picture`);
+      await still.context.close();
     }
     // Nothing changes while the visitor is on another tab.
     {
@@ -330,7 +359,10 @@ for (const [name, engine] of Object.entries(engines)) {
           const strip = document.querySelector('[data-hero-benefits]');
           if (strip) {
             const s = strip.getBoundingClientRect();
-            window.__frames.push([...strip.querySelectorAll('[data-slide]')].filter((el) => getComputedStyle(el).visibility === 'visible').map((el) => ({ id: el.dataset.benefit, left: el.getBoundingClientRect().left - s.left, width: s.width })));
+            window.__frames.push([...strip.querySelectorAll('[data-slide]')].filter((el) => getComputedStyle(el).visibility === 'visible').map((el) => {
+              const r = el.getBoundingClientRect();
+              return { id: el.dataset.benefit, slide: el.dataset.slide, side: r.left - s.left, down: r.top - s.top, height: s.height, opacity: Number(getComputedStyle(el).opacity) };
+            }));
           }
           requestAnimationFrame(look);
         };
@@ -339,15 +371,19 @@ for (const [name, engine] of Object.entries(engines)) {
       await page.waitForFunction(() => window.__changes.filter((c) => c.slide === 'in').length >= 4, null, { timeout: 30_000 });
       const { frames, changes } = await page.evaluate(() => ({ frames: window.__frames, changes: window.__changes }));
       const moving = frames.filter((f) => f.length === 2);
-      assert.ok(moving.length > 4, `${name}: one leaves as the next arrives`);
+      assert.ok(moving.length > 4, `${name}: one arrives over the other`);
       for (const f of moving) {
-        const [a, b] = f.sort((x, y) => x.left - y.left);
-        assert.ok(b.left - (a.left + a.width) <= 1.5, `${name}: no gap between them (${JSON.stringify(f)})`);
+        const under = f.find((x) => x.slide === 'out'), over = f.find((x) => x.slide === 'in');
+        assert.ok(under && over && under.opacity === 1 && Math.abs(under.down) < 0.5, `${name}: the one before stays whole underneath, so the frame is never empty (${JSON.stringify(f)})`);
       }
+      assert.ok(frames.flat().every((x) => Math.abs(x.side) < 0.5), `${name}: nothing moves in from the side`);
       const ins = changes.filter((c) => c.slide === 'in');
-      assert.ok(ins[1].at - ins[0].at > 4300 && ins[1].at - ins[0].at < 5400, `${name}: about four seconds to read a benefit (${ins[1].at - ins[0].at})`);
-      const path = frames.flat().filter((p) => p.id === ins[1].id).map((p) => Math.round(p.left));
-      assert.ok(path[0] > 0 && path.includes(0) && path.at(-1) < 0 && path.every((x, i) => !i || x <= path[i - 1]), `${name}: in from the right, out to the left, one way only`);
+      assert.ok(ins[1].at - ins[0].at > 4300 && ins[1].at - ins[0].at < 5400, `${name}: about four and a half seconds to each (${ins[1].at - ins[0].at})`);
+      const path = frames.flat().filter((x) => x.id === ins[1].id && x.slide === 'in');
+      assert.ok(path[0].down < -1 && path[0].down > -path[0].height * 0.2 && Math.abs(path.at(-1).down) < 0.5 && path.every((x, i) => !i || x.down >= path[i - 1].down - 0.5), `${name}: a short, gentle settle down from the top`);
+      assert.ok(path[0].opacity < 0.5 && path.at(-1).opacity === 1, `${name}: fading in`);
+      // The journey's drawings: moving while they show, still while paused.
+      await page.waitForFunction(() => document.querySelector('[data-benefit="story-follow"][data-slide="in"], [data-benefit="story-arrive"][data-slide="in"]') || window.__changes.length > 12, null, { timeout: 60_000 });
       await page.getByRole('button', { name: 'Pause the changing benefits' }).click();
       const held = await page.evaluate(() => window.__changes.length);
       await page.waitForTimeout(6500);
