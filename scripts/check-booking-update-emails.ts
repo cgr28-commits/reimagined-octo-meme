@@ -15,6 +15,7 @@
  *
  * Run: npx tsx scripts/check-booking-update-emails.ts
  */
+import { EXPRESS_DROP_OFF_PASSED_ON_NOTE } from "../shared/express-drop-off";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { EmailLedger } from "../workers/addresses/src/email-ledger-do";
@@ -170,11 +171,13 @@ const base = {
   passengers: 2, suitcases: 2, vehicle: "Estate Car (1–4 passengers)", isAirportTrip: true, airportCode: "BFS",
   amountPaid: "£45.00", paymentReference: "T3TESTREF", checkoutReference: "matni-test-ref", customerReference: "MAT-9100",
 } as PaidBookingReceipt;
+const PAID_ACCESS = "one way, paid Belfast terminal access";
 const fixtures: Array<[string, PaidBookingReceipt, Parameters<typeof buildUpdatedBookingConfirmationEmail>[2]]> = [
   ["one way, time changed", base, { manageUrl: MANAGE, whatChanged: ["Pickup time changed from 09:30 to 10:00"], fareNote: "No change to your fare" }],
   ["return, two changes, fare up", { ...base, returnJourney: true, returnDate: "2027-01-22", returnTime: "18:30", returnFlightNumber: "EZY124", amountPaid: "£85.00", childSeats: 1 } as PaidBookingReceipt, { manageUrl: MANAGE, whatChanged: ["Return journey added", "Child seat added"], fareNote: "Fare increased by £40.00" }],
   ["deposit + cash, owner resend", { ...base, amountPaid: "£15.00", paymentMethod: PAYMENT_METHOD_DEPOSIT_CASH, totalFare: 50.1, onlineAmountPaid: 15, cashBalanceDue: 35.1 } as PaidBookingReceipt, { fareNote: "No change to your fare" }],
   ["deposit + card balance", { ...base, amountPaid: "£20.00", paymentMethod: PAYMENT_METHOD_DEPOSIT_CARD_BALANCE, totalFare: 120, onlineAmountPaid: 20, cardBalanceDue: 100 } as PaidBookingReceipt, { manageUrl: MANAGE, whatChanged: ["Drop-off changed"], fareNote: "No change to your fare" }],
+  [PAID_ACCESS, { ...base, airportAccessOption: "express", expressDropOffSelected: true, expressDropOffFee: 5, expressDropOffAirport: "BFS" } as PaidBookingReceipt, { manageUrl: MANAGE, fareNote: "No change to your fare" }],
 ];
 
 async function main() {
@@ -197,6 +200,8 @@ async function main() {
       if (kv && /^(Pickup|Drop-off)$/.test(kv[1])) { assert.ok(b.text.includes(kv[2]), `${name}: ${line}`); continue; }
       if (kv && /date|time|Date|Time$/.test(kv[1])) { assert.ok(b.text.includes(kv[2].replace(/ \(UK local time\)$/, "")), `${name}: ${line}`); continue; }
       if (kv && /^Flight number for (going|collection)$/.test(kv[1])) { assert.ok(b.text.includes(`flight ${kv[2]}`), `${name}: ${line}`); continue; }
+      // Owner-approved 1 Jan 2027 (#1478): the Express note shows exactly when a Belfast terminal charge was paid.
+      if (line === EXPRESS_DROP_OFF_PASSED_ON_NOTE) { assert.equal(b.text.includes(line), name === PAID_ACCESS, `${name}: Express note only with a paid Belfast charge`); continue; }
       assert.ok(b.text.includes(line), `${name}: keeps "${line}"`);
     }
     assert.ok(PHONE.test(old.text), `${name}: (the existing email shows the landline)`);
