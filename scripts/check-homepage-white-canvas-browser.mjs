@@ -744,6 +744,40 @@ for (const [name, engine] of Object.entries(engines)) {
     }
     console.log(`     ${name}: ${exactCaptions} of ${captionsSeen} phone captions had room for their designed lines in this font and matched them`);
 
+    // The reviews badge beside the card: its rating was white on white (1 Jan 2027). Every word reads against its own
+    // background, on white pages and on the navy one. Google's numbers are invented.
+    for (const path of wordingOnly ? [] : ['/', '/locations/', '/locations/newry-airport-taxis/', '/transfers/business-class-dublin-airport/']) {
+      for (const width of [1200, 1440]) {
+        const at = `${name} ${width}px ${path} reviews badge`;
+        const context = await browser.newContext({ viewport: { width, height: 900 }, locale: 'en-GB' });
+        await skipCookieConsent(context);
+        await routeWithSchedulePricing(context, base);
+        await context.route('**/google-reviews/summary', (route) => route.fulfill({ json: { rating: 4.9, count: 31 }, headers: { 'Access-Control-Allow-Origin': '*' } }));
+        const page = await context.newPage();
+        await page.goto(`${base}${path}`);
+        const badge = page.locator('aside[data-desktop-quote-benefits] [data-reviews-panel]');
+        await badge.locator('[data-reviews-score] strong').waitFor();
+        const words = await badge.evaluate((el) => {
+          const parts = (css) => { const [r, g, b, a = 1] = css.match(/[\d.]+/g).map(Number); return { rgb: [r, g, b], a }; };
+          // What is painted behind the badge: its own ground over the page's, which is white or the navy hero.
+          const own = parts(getComputedStyle(el).backgroundColor);
+          const page = document.querySelector('main[data-white-quote]') ? [255, 255, 255] : [7, 28, 56];
+          const ground = own.rgb.map((c, i) => c * own.a + page[i] * (1 - own.a));
+          const light = (rgb) => { const [r, g, b] = rgb.map((c) => (c / 255 <= 0.03928 ? c / 255 / 12.92 : ((c / 255 + 0.055) / 1.055) ** 2.4)); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+          return [...el.querySelectorAll('[data-reviews-score] strong, [data-reviews-meta] > span')].filter((word) => word.getClientRects().length).map((word) => {
+            const style = getComputedStyle(word);
+            const [a, b] = [light(parts(style.webkitTextFillColor || style.color).rgb), light(ground)].sort((x, y) => y - x);
+            return { text: word.textContent, contrast: (a + 0.05) / (b + 0.05) };
+          });
+        });
+        assert.equal(words[0]?.text, '4.9', `${at}: the rating is there`);
+        for (const word of words) assert.ok(word.contrast >= 4.5, `${at}: "${word.text}" can be read (${word.contrast.toFixed(2)}:1)`);
+        if (width === 1440) await badge.screenshot({ path: `test-results/homepage-white-canvas/reviews-badge-${name}${path.replace(/\//g, '_')}.png` });
+        await context.close();
+      }
+    }
+    console.log(`PASS ${name}: the reviews badge's rating and count can be read on white and on navy`);
+
     // Business Class is built on the same hero and quote tool and keeps its own design (the other quote pages are
     // white too: scripts/check-white-quote-pages-browser.mjs).
     for (const width of wordingOnly ? [] : [390, 1280]) {
