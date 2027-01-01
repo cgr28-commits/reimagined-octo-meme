@@ -1,3 +1,4 @@
+import { ASSIGNMENT_FIELDS } from "./journey-authority";
 import {
   buildPickupDateTimeLocal,
   generateTrackingSessionToken,
@@ -338,11 +339,28 @@ export async function attachCalendarEventIdToTrackingJob(
   return true;
 }
 
+/**
+ * Many routes read a job, change one thing and save it all back (GPS, reminders, reviews, flights). If a driver was
+ * assigned or taken off in between, the newer assignment is kept (#1411). Does nothing until the lock writes versions.
+ */
+async function keepNewerAssignment(store: KVNamespace, record: TrackingJobRecord): Promise<void> {
+  const saved = await getTrackingJob(store, record.token).catch(() => null);
+  if (!saved?.assignmentVersion || saved.assignmentVersion <= (record.assignmentVersion ?? 0)) return;
+  const from = saved as unknown as Record<string, unknown>;
+  const to = record as unknown as Record<string, unknown>;
+  for (const key of ASSIGNMENT_FIELDS) {
+    if (from[key] === undefined) delete to[key];
+    else to[key] = from[key];
+  }
+  record.assignmentVersion = saved.assignmentVersion;
+}
+
 export async function saveTrackingJob(
   store: KVNamespace,
   record: TrackingJobRecord,
   options?: SaveTrackingJobOptions,
 ): Promise<void> {
+  await keepNewerAssignment(store, record);
   await store.put(jobKey(record.token), JSON.stringify(record), {
     expirationTtl: DAY_INDEX_TTL,
   });

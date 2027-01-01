@@ -53,8 +53,14 @@ import { syncDurableDriverPayFromTracking } from "./driver-pay-sync";
 import { getPaidBookingRecord, paidBookingStoreConfigured } from "./paid-booking-store";
 import { remainingCashDueGbp } from "../shared/deposit-cash";
 import { driverDetailsJobKey, sendCustomerDriverDetailsOnAccept } from "./customer-driver-details";
+import {
+  assignmentDetails, claimJourney, holderOfTracking, journeyLeg, journeyReference, NOBODY, portalHolds, sameHolder, staleCopy,
+  type AuthorityEnv,
+} from "./journey-authority";
+import { repairSavedJob, tellOwnerIfDown } from "./journey-authority-records";
 
 type Env = DriverAuthEnv &
+  AuthorityEnv &
   WorkerEmailEnv & {
     TRACKING_STORE?: KVNamespace;
     AERODATABOX_RAPIDAPI_KEY?: string;
@@ -340,6 +346,7 @@ export async function handleDriverAssignRequest(
   const identity = assignedProfile ? assignmentIdentityFromProfile(assignedProfile) : null;
 
   const now = new Date().toISOString();
+  const seen = holderOfTracking(record);
   record.assignedDriverName = identity?.driverFirstName || driverFirstName;
   record.assignmentStatus = "pending";
   record.assignedAt = now;
@@ -389,6 +396,19 @@ export async function handleDriverAssignRequest(
   if (assignedProfile) record.assignedDriverProfileKey = assignedProfile.profileKey;
   else delete record.assignedDriverProfileKey;
   stopDriverSharing(record);
+
+  // The lock decides first (#1411). Nothing is saved or sent unless this claim wins.
+  const leg = journeyLeg(record);
+  const claim = await claimJourney(env, {
+    reference: journeyReference(record), legs: [leg], to: holderOfTracking(record), details: assignmentDetails(record), actor: "owner", route: "driver.assign",
+    decide: (current) => portalHolds(current) ?? staleCopy(seen, current),
+    recorded: async () => seen,
+  });
+  if (!claim.ok) {
+    await repairSavedJob(env, record);
+    return jsonResponse({ error: claim.error }, claim.status, origin);
+  }
+  if (claim.versions[leg]) record.assignmentVersion = claim.versions[leg];
 
   await saveTrackingJob(env.TRACKING_STORE, record);
   await syncDurableDriverPayFromTracking(env.TRACKING_STORE, record);
@@ -442,6 +462,7 @@ export async function handleDriverAssignRequest(
       driverAssignmentStatus: "pending",
       driverAcceptToken: acceptToken,
       assignedLeg: record.journeyLeg === "return" ? "return" : "outbound",
+      assignmentVersions: claim.versions[leg] ? { [leg]: claim.versions[leg] } : undefined,
       assignedAt: now,
       driverAcceptedAt: undefined,
       driverDeclinedAt: undefined,
@@ -622,8 +643,21 @@ export async function handleDriverDeassignRequest(
     return jsonResponse({ error: "This job is not assigned to a driver" }, 409, origin);
   }
 
+  const seen = holderOfTracking(record);
+  const leg = journeyLeg(record);
+  const claim = await claimJourney(env, {
+    reference: journeyReference(record), legs: [leg], to: NOBODY, actor: "owner", route: "driver.deassign",
+    decide: (current) => (current.kind === "none" ? "done" : portalHolds(current) ?? staleCopy(seen, current)),
+    recorded: async () => seen,
+  });
+  if (!claim.ok) {
+    await repairSavedJob(env, record);
+    return jsonResponse({ error: claim.error }, claim.status, origin);
+  }
+
   await clearLinkedBookingAssignment(env.TRACKING_STORE, record);
   clearJobAssignment(record);
+  if (claim.versions[leg]) record.assignmentVersion = claim.versions[leg];
   await saveTrackingJob(env.TRACKING_STORE, record);
   await syncDurableDriverPayFromTracking(env.TRACKING_STORE, record);
   // Shared reservations (Stage 2c): the job is the owner's own again, so its time is his again.
@@ -689,6 +723,7 @@ export async function handleDriverAssignmentResponseRequest(
   }
 
   const now = new Date().toISOString();
+  const seen = holderOfTracking(record);
   if (action === "accept") {
     record.assignmentStatus = "accepted";
     record.acceptedAt = now;
@@ -699,6 +734,25 @@ export async function handleDriverAssignmentResponseRequest(
     delete record.acceptedAt;
     stopDriverSharing(record);
   }
+
+  // The lock decides first (#1411): only the driver being asked now can answer.
+  const leg = journeyLeg(record);
+  const claim = await claimJourney(env, {
+    reference: journeyReference(record), legs: [leg], to: holderOfTracking(record), details: assignmentDetails(record), actor: "driver", route: `driver.assignment.${action}`,
+    decide: (current) => {
+      if (action === "accept" && sameHolder(current, seen) && current.state === "accepted") return "done";
+      if (action === "decline" && current.kind === "none" && current.version > (record.assignmentVersion ?? 0) && current.claimId !== "first") return "done";
+      if (!sameHolder(current, seen) || current.state !== "offered") return "This job is no longer waiting for your answer. Refresh My Jobs.";
+      return record.assignmentVersion && current.claimId !== "first" && record.assignmentVersion !== current.version ? "This job has changed since you were asked. Refresh My Jobs and check it again." : null;
+    },
+    recorded: async () => seen,
+  });
+  if (!claim.ok) {
+    await tellOwnerIfDown(env, claim);
+    await repairSavedJob(env, record);
+    return jsonResponse({ error: claim.error }, claim.status, origin);
+  }
+  if (claim.versions[leg]) record.assignmentVersion = claim.versions[leg];
 
   await saveTrackingJob(env.TRACKING_STORE, record);
 

@@ -1,3 +1,4 @@
+import { jobsAsHeld } from "./journey-authority-records";
 import {
   buildPublicTrackUrl,
   customerJourneyLabel,
@@ -575,6 +576,8 @@ export async function handleDriverJobsRequest(
     jobs = await listTrackingJobsForDate(env.TRACKING_STORE, tripDate);
   }
 
+  // Shown as the lock has them, so an out-of-date copy can't show a driver someone else's job (#1411).
+  jobs = await jobsAsHeld(env as never, jobs);
   jobs = filterJobsForSession(jobs, session);
   // Golf test bookings stay out of the operational Jobs list.
   jobs = jobs.filter((job) => !job.paymentReference?.startsWith("GOLF-TEST-"));

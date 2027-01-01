@@ -15,6 +15,7 @@
  * reassignment to a different driver sends the new driver's details.
  */
 
+import { noticeOnce, type AuthorityEnv } from "./journey-authority";
 import { buildCustomerDriverDetailsEmail, type BookingJobRecord } from "../shared/booking-job";
 import { getOwnerAccountProfile } from "./owner-profile-store";
 import { getPaidBookingRecord, paidBookingStoreConfigured } from "./paid-booking-store";
@@ -59,7 +60,7 @@ export type CustomerDriverDetailsResult =
   | { sent: true }
   | { sent: false; reason: "owner" | "already_sent" | "no_customer_email" | "no_driver" | "no_store" | "send_failed" | "queued"; error?: string };
 
-type Env = WorkerEmailEnv & WhatsAppTemplateEnv & { TRACKING_STORE?: KVNamespace };
+type Env = WorkerEmailEnv & WhatsAppTemplateEnv & AuthorityEnv & { TRACKING_STORE?: KVNamespace };
 
 const MARKER_TTL_SECONDS = 60 * 60 * 24 * 400;
 
@@ -124,10 +125,24 @@ async function customerBoughtMeetGreet(
   return legPickupAirportAccessOption(paid, input.journeyLeg, airportCode) === "meet-greet";
 }
 
+/** Every route sends the customer's driver details through here, so the lock allows one per journey and driver (#1411). */
 export async function sendCustomerDriverDetailsOnAccept(
   env: Env,
   input: CustomerDriverDetailsInput,
 ): Promise<CustomerDriverDetailsResult> {
+  const marker = customerDriverDetailsMarkerKey(input.jobKey, { email: input.driverEmail, mobile: input.driverMobile, name: input.driverName });
+  return noticeOnce<CustomerDriverDetailsResult>(
+    env,
+    {
+      reference: input.paymentReference?.trim() || input.jobKey.replace(/:(outbound|return)$/, ""),
+      leg: /:return$/.test(input.jobKey) ? "return" : "outbound",
+      holderId: marker.slice(marker.lastIndexOf(":") + 1),
+    },
+    () => sendDriverDetails(env, input),
+  );
+}
+
+async function sendDriverDetails(env: Env, input: CustomerDriverDetailsInput): Promise<CustomerDriverDetailsResult> {
   const store = env.TRACKING_STORE;
   if (!store) return { sent: false, reason: "no_store" };
 

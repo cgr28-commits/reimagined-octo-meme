@@ -1,3 +1,4 @@
+import { authorityReport } from "./journey-authority";
 import { ADDRESS_CONFIRMATION_REASON, addressHasIrishPostcode, AUTOMATIC_LINK_EXCEPTION_ENDS, OUTSIDE_SERVICE_AREA_MESSAGE, OUTSIDE_SERVICE_AREA_REASON, QUOTE_LINK_CONFIRMATION_MESSAGE } from "../shared/ireland-service-area";
 import { serviceAreaEvidence } from "./service-area-evidence";
 import { normalizeQuoteAcquisitionSource, quoteAcquisitionSourceLabel } from "../shared/quote-acquisition-source";
@@ -6819,6 +6820,12 @@ export default {
 
     if (isEnsureTrackingPath(url.pathname) && request.method === "POST") {
       return handleEnsureTrackingRequest(request, env, origin);
+    }
+
+    // How the journey lock is doing (#1411): differences it noticed and customer notices with no clear answer.
+    if (url.pathname === "/owner/journey-authority" && request.method === "GET") {
+      if (!ownerAuthorized(request, env)) return Response.json({ error: "Unauthorized — owner access required" }, { status: 401, headers: corsHeaders(origin) });
+      return Response.json({ ok: true, ...(await authorityReport(env as never)) }, { headers: { "Cache-Control": "no-store", ...corsHeaders(origin) } });
     }
 
     if (isOwnerProfilePath(url.pathname) && request.method === "GET") {
