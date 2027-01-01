@@ -67,6 +67,7 @@ import { resolveWorkerBaseUrl } from "@/lib/worker-api";
 import { fetchOwnerAccountProfile } from "@/lib/tracking-api";
 import { isPreviewHost, sampleOwnerData } from "./owner-mobile-sample";
 import OwnerDriversScreen from "./OwnerDriversScreen";
+import OwnerAssignToMePanel from "../OwnerAssignToMePanel";
 import OwnerIncidentsScreen, { IncidentsBanner } from "./OwnerIncidentsScreen";
 import OwnerNotificationsScreen from "./OwnerNotificationsScreen";
 import OwnerReviewsScreen from "./OwnerReviewsScreen";
@@ -546,6 +547,7 @@ export default function OwnerMobileApp({
         loaded={loaded}
         onOpenLeg={openLeg}
         onOpenCalendar={() => onOpenTool("jobs", { returnTab: "bookings" })}
+        assignToMe={sample ? null : <OwnerAssignToMePanel ownerKey={ownerKey} onAssigned={() => void load()} />}
       />
     );
   } else if (tab === "inbox") {
@@ -907,12 +909,15 @@ function BookingsScreen({
   loaded,
   onOpenLeg,
   onOpenCalendar,
+  assignToMe,
 }: {
   bookings: MobilePaidBooking[];
   now: Date;
   loaded: boolean;
   onOpenLeg: (leg: OwnerOpsLeg) => void;
   onOpenCalendar: () => void;
+  /** "Assign to me" (#1411), shown above the upcoming list. */
+  assignToMe?: ReactNode;
 }) {
   const [day, setDay] = useState<DayFilter>("today");
   const [query, setQuery] = useState("");
@@ -1053,6 +1058,7 @@ function BookingsScreen({
         ) : null}
       </div>
       <main className={styles.main} style={{ gap: 10 }}>
+        {day === "upcoming" && !searching ? assignToMe : null}
         {!loaded ? <p className={styles.empty}>Loading bookings…</p> : null}
         {loaded && shown.length === 0 ? (
           <p className={styles.empty}>

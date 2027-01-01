@@ -1,5 +1,5 @@
 /**
- * "Assign to me" in the Driver App (#1411). Owner key only:
+ * "Assign to me" in the Owner Dashboard (#1411). Owner key only:
  *   GET  /owner/self-assign   his upcoming journeys: the ones he can take, the ones he has taken, and the rest with why not
  *   POST /owner/self-assign   {token, profileKey, expectedFarePence}: take one
  *
@@ -70,12 +70,12 @@ async function portalBlock(db: D1Like | undefined, reference: string, leg: Journ
     )
     .bind(reference, leg)
     .first<{ name: string }>();
-  if (live) return `${live.name} already has this journey in the Driver Portal. Take it back in the Owner Dashboard first.`;
+  if (live) return `${live.name} already has this journey in the Driver Portal. Take it back from them first.`;
   const offer = await db
     .prepare("SELECT id FROM job_offers WHERE booking_reference = ? AND leg = ? AND status = 'open' AND expires_at > ?")
     .bind(reference, leg, nowIso)
     .first<{ id: string }>();
-  return offer ? "This journey is on offer to drivers. Withdraw the offer in the Owner Dashboard first." : null;
+  return offer ? "This journey is on offer to drivers. Withdraw the offer first." : null;
 }
 
 /** An assignment recorded on the booking only (by email or the portal), not on the journey. */
@@ -84,7 +84,7 @@ async function bookingBlock(store: KVNamespace, reference: string, leg: JourneyL
   if (job?.driverAssignmentStatus !== "pending" && job?.driverAssignmentStatus !== "accepted") return null;
   // On a return booking the record names one journey's driver. Without a leg, it could be this one.
   if (returnJourney && job.assignedLeg && job.assignedLeg !== leg) return null;
-  return `${job.driverFirstName?.trim() || "Another driver"} already has this booking. Take it back in the Owner Dashboard first.`;
+  return `${job.driverFirstName?.trim() || "Another driver"} already has this booking. Take it back from them first.`;
 }
 
 async function bookingOf(store: KVNamespace, job: TrackingJobRecord): Promise<PaidBookingRecord | null> {
@@ -108,7 +108,7 @@ async function look(env: Env, store: KVNamespace, job: TrackingJobRecord, ownKey
   if (holder === "me") return { state: "mine", booking, ...fareFields };
   if (holder === "other") {
     const waiting = jobAssignmentStatus(job) === "pending" ? "has been asked to take" : "has";
-    return blocked(`${job.assignedDriverName?.trim() || "Another driver"} ${waiting} this journey. Take it back in the Owner Dashboard first.`);
+    return blocked(`${job.assignedDriverName?.trim() || "Another driver"} ${waiting} this journey. Take it back from them first.`);
   }
   const reference = booking.paymentReference;
   const elsewhere =
@@ -231,7 +231,7 @@ export async function handleOwnerSelfAssignRequest(request: Request, env: Env, o
     const profileKey = String(body.profileKey ?? "").trim().toLowerCase();
     if (!token || !profileKey) return respond({ error: "Missing journey or driver profile" }, 400);
     const profile = profiles.find((p) => p.profileKey.toLowerCase() === profileKey);
-    if (!profile) return respond({ error: "That isn't one of your own complete driver profiles. Check your profile in the Owner Dashboard." }, 403);
+    if (!profile) return respond({ error: "That isn't one of your own complete driver profiles. Check your driver profile." }, 403);
     const job = await getTrackingJob(store, token);
     if (!job) return respond({ error: "Job not found" }, 404);
 

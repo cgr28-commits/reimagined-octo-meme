@@ -1,0 +1,62 @@
+name: Owner Assign to me review
+# The Owner Dashboard's "Assign to me" (#1411): its rules on invented bookings, then the real panel by touch-sized
+# screens in Chrome's engine and Safari's. No secrets, no live service, fictional people only.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - 'shared/owner-self-assign.ts'
+      - 'shared/driver-pay-ledger.ts'
+      - 'workers/addresses/src/owner-self-assign-handlers.ts'
+      - 'workers/addresses/src/driver-assignment-handlers.ts'
+      - 'src/components/OwnerAssignToMePanel.tsx'
+      - 'src/components/OwnerAssignToMePanel.module.css'
+      - 'src/lib/owner-self-assign-api.ts'
+      - 'scripts/check-owner-assign-to-me.ts'
+      - 'scripts/check-owner-assign-to-me-browser.ts'
+      - '.github/workflows/owner-assign-to-me-review.yml'
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  assign-to-me:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        shell: bash ${{ github.workspace }}/scripts/ci/test-shell.sh {0}
+    if: github.event.pull_request.draft == false
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Who may use it, the fare, other drivers, repeats
+        run: node --import tsx scripts/check-owner-assign-to-me.ts
+      - run: npm install --no-save --package-lock=false playwright@1.58.2
+      - name: Reuse the test browsers downloaded by earlier runs
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-ms-playwright-${{ github.workflow }}-${{ hashFiles('package-lock.json') }}
+      - run: npx playwright install --with-deps chromium webkit
+      - name: The panel in Chrome's engine and Safari's
+        # A missing browser is a failure here, not a skipped check.
+        run: |
+          status=0
+          for engine in chromium webkit; do
+            ASSIGN_REQUIRE_BROWSER=1 ASSIGN_BROWSER=$engine node --import tsx scripts/check-owner-assign-to-me-browser.ts || status=1
+          done
+          exit "$status"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: owner-assign-to-me
+          path: test-results/owner-assign-to-me/
+          if-no-files-found: warn

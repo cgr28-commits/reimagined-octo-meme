@@ -1,11 +1,11 @@
 /**
- * "Assign to me" in the Driver App (#1411): the owner takes one of his own unassigned journeys.
+ * "Assign to me" in the Owner Dashboard (#1411): the owner takes one of his own unassigned journeys.
  *
  * His full fare is recorded beside the journey as his own work. It is never driver pay: nothing is
  * owed, paid, charged or transferred, and the driver payment ledger is not touched.
  *
  * Figures come only from the booking record. When they don't reconcile, there is no fare and the
- * journey can't be taken here: a wrong amount is worse than using the Owner Dashboard.
+ * journey can't be taken here: a wrong amount is worse than none.
  */
 import { gbpToPence } from "./gbp";
 import type { PaidBookingRecord } from "./paid-booking-record";
@@ -26,7 +26,7 @@ export type OwnerAllocation = {
 /** estimatedSplit: a return booking has no separate prices, so this is half the total. A guide only, never recorded. */
 export type FullFare = { ok: true; farePence: number; estimatedSplit: boolean } | { ok: false; reason: string };
 
-const FIGURES_UNCLEAR = "The payment figures on this booking need checking first. Use the Owner Dashboard.";
+const FIGURES_UNCLEAR = "The payment figures on this booking need checking first.";
 const near = (a: number, b: number) => Math.abs(a - b) <= 2;
 const pence = (value: unknown) => gbpToPence(parseOwnerMoneyGbp(value));
 
@@ -54,7 +54,7 @@ function agreedTotalPence(b: PaidBookingRecord, chargesPence: number): number | 
 /** The full fare of one journey. The two journeys of a return booking always add up to its total. */
 export function fullFareForLeg(b: PaidBookingRecord, leg: JourneyLeg): FullFare {
   if ((b.golfJourneyCount ?? 0) > 1 || (b.eventJourneyCount ?? 0) > 1 || b.golfMasterPaymentReference || b.eventMasterPaymentReference)
-    return { ok: false, reason: "This is one of several journeys sold at one price. Use the Owner Dashboard." };
+    return { ok: false, reason: "This is one of several journeys sold at one price, so its own fare isn't recorded." };
   const charges = ownerAirportChargeBreakdown(b as never);
   const chargesPence = gbpToPence(charges.airportChargesUsedGbp);
   const total = agreedTotalPence(b, chargesPence);
@@ -62,7 +62,7 @@ export function fullFareForLeg(b: PaidBookingRecord, leg: JourneyLeg): FullFare 
   if (!b.returnJourney) return leg === "outbound" ? { ok: true, farePence: total, estimatedSplit: false } : { ok: false, reason: FIGURES_UNCLEAR };
   // A refund can belong to either journey, so it is not guessed.
   if (pence(b.amountRefunded) || pence(b.refundDueAmount))
-    return { ok: false, reason: "Part of this return booking was refunded. Check its fare in the Owner Dashboard." };
+    return { ok: false, reason: "Part of this return booking was refunded. Check its fare first." };
 
   const split = (outbound: number, estimatedSplit: boolean): FullFare => ({
     ok: true,
@@ -106,7 +106,7 @@ export function selfAssignBlock(
     Boolean(booking.cancelledLegs?.includes(l)) || Boolean((l === "return" ? booking.returnCancelledAt : booking.outboundCancelledAt)?.trim());
   if (cancelled(leg)) return "This journey was cancelled.";
   if (booking.returnJourney && cancelled(leg === "return" ? "outbound" : "return"))
-    return "The other journey on this booking was cancelled. Check its fare in the Owner Dashboard.";
+    return "The other journey on this booking was cancelled. Check its fare first.";
   if (booking.pendingAmendment?.status === "awaiting_payment") return "A change to this booking is waiting for payment.";
   const date = leg === "return" ? booking.returnDate : booking.tripDate;
   const time = leg === "return" ? booking.returnTime : booking.tripTime;

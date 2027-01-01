@@ -2758,14 +2758,6 @@ export default function DriverPageClient({
       ? DEMO_DRIVER_NAME
       : driverName;
   const isOwnerView = viewRole === "owner";
-  // "Assign to me" (#1411), on the Driver App only. It needs the owner's own sign-in: the owner key entered here, or
-  // the one the Owner Dashboard remembers on this device. A driver's sign-in is never turned into the owner's.
-  const [rememberedOwnerKey, setRememberedOwnerKey] = useState("");
-  useEffect(() => {
-    if (!isOwnerPortal) setRememberedOwnerKey(readRememberedOwnerKey());
-  }, [isOwnerPortal]);
-  const assignToMeKey =
-    isOwnerPortal || isDemoDriverSession || isDemoOwnerSession ? "" : isOwnerView && savedKey ? savedKey : rememberedOwnerKey;
   const openNameBoardFromJob = useCallback(
     (passengerName: string) => {
       setNameBoardPrefill({ name: passengerName, requestId: Date.now() });
@@ -3357,7 +3349,6 @@ export default function DriverPageClient({
     window.sessionStorage.removeItem(keyStorage);
     window.localStorage.removeItem(DRIVER_PORTAL_SESSION_STORAGE_KEY);
     forgetRememberedOwnerKey();
-    setRememberedOwnerKey("");
     setSavedKey(null);
     setJobs([]);
     setPendingJobs([]);
@@ -3478,16 +3469,6 @@ export default function DriverPageClient({
               )}
             </p>
           </header>
-
-          {assignToMeKey ? (
-            <OwnerAssignToMePanel
-              ownerKey={assignToMeKey}
-              driverName={viewDriverName}
-              onAssigned={() => {
-                if (savedKey) void loadJobs(savedKey);
-              }}
-            />
-          ) : null}
 
           {!savedKey ? (
             isOwnerPortal && loading ? (
@@ -3841,6 +3822,9 @@ export default function DriverPageClient({
                 ownerKey={savedKey}
                 onOpenAvailability={() => setOwnerToolTab("availability")}
               />
+
+              {/* Owner Dashboard only, never the Driver App (#1411). */}
+              {isOwnerPortal && !isDemoOwnerSession ? <OwnerAssignToMePanel ownerKey={savedKey} /> : null}
 
               <OwnerPaidBookingsPanel
                 ownerKey={savedKey}

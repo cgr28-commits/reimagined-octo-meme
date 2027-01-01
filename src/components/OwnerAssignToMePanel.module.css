@@ -1,0 +1,29 @@
+/* Its own white card, so it reads the same on the phone dashboard and on the classic one. */
+.panel { background: #fff; color: #071c38; border: 1px solid #dce3ec; border-radius: 20px; padding: 16px; margin-bottom: 24px; }
+.panel p, .panel h2, .panel ul { margin: 0; }
+.head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.title { font-size: 16px; font-weight: 800; color: #071c38; }
+.small { font-size: 13px; line-height: 1.45; color: #4a5a70; }
+.body { font-size: 14px; line-height: 1.45; color: #2c3b52; overflow-wrap: anywhere; }
+.strong { font-size: 15px; font-weight: 800; color: #071c38; }
+.fare { font-size: 18px; font-weight: 800; color: #071c38; flex-shrink: 0; }
+.panel .notice, .panel .error { margin-top: 12px; border-radius: 14px; padding: 12px 14px; font-size: 14px; line-height: 1.45; color: #14532d; background: #e7f6ea; }
+.panel .error { color: #8a1c14; background: #fdeceb; }
+.list { list-style: none; padding: 0; margin-top: 14px; display: grid; gap: 12px; }
+.panel ul.list { margin-top: 14px; }
+.job { border: 1px solid #dce3ec; border-radius: 16px; padding: 14px; display: grid; gap: 10px; }
+.jobTop { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.details { min-width: 0; display: grid; gap: 3px; }
+.confirm { border-radius: 14px; background: #f0f9f2; border: 1px solid #b9e3c2; padding: 14px; display: grid; gap: 10px; }
+.points { padding-left: 18px; display: grid; gap: 5px; list-style: disc; }
+.actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.main, .plain { min-height: 48px; border-radius: 14px; padding: 0 18px; font-size: 15px; font-weight: 800; cursor: pointer; }
+.main { border: 0; background: #2fbf4a; color: #071c38; }
+.plain { border: 1px solid #dce3ec; background: #fff; color: #071c38; }
+.main:disabled, .plain:disabled { opacity: 0.55; cursor: default; }
+.main:focus-visible, .plain:focus-visible, .more summary:focus-visible, .select:focus-visible { outline: 3px solid #071c38; outline-offset: 2px; }
+.more { margin-top: 10px; }
+.more summary { min-height: 44px; padding: 12px 0; font-size: 14px; font-weight: 700; cursor: pointer; color: #071c38; }
+.pick { display: grid; gap: 6px; margin-top: 14px; font-size: 13px; color: #4a5a70; }
+.select { min-height: 48px; width: 100%; border: 1px solid #dce3ec; border-radius: 12px; padding: 0 12px; font-size: 16px; color: #071c38; background: #fff; }
+@media (max-width: 480px) { .job > .main { width: 100%; } }

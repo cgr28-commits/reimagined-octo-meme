@@ -1,5 +1,5 @@
 /**
- * "Assign to me" in the Driver App (#1411). The real handlers on in-memory storage and the real driver database schema.
+ * "Assign to me" in the Owner Dashboard (#1411). The real handlers on in-memory storage and the real driver database schema.
  * Fictional people only; every outside call is recorded and refused.
  * Run: npm run test:safe -- scripts/check-owner-assign-to-me.ts
  */
@@ -278,11 +278,15 @@ async function main() {
 
   // ── The page ─────────────────────────────────────────────────────────────────────────────────
   const page = readFileSync("src/app/driver/DriverPageClient.tsx", "utf8");
-  assert.match(page, /isOwnerPortal \|\| isDemoDriverSession \|\| isDemoOwnerSession \? "" : isOwnerView && savedKey \? savedKey : rememberedOwnerKey/);
-  assert.match(page, /forgetRememberedOwnerKey\(\);\s*setRememberedOwnerKey\(""\);/, "signing out hides it at once");
+  assert.equal(page.match(/<OwnerAssignToMePanel/g)?.length, 1);
+  assert.match(page, /\{isOwnerPortal && !isDemoOwnerSession \? <OwnerAssignToMePanel ownerKey=\{savedKey\} \/> : null\}/, "the classic dashboard only");
+  assert.ok(page.indexOf("<OwnerAssignToMePanel") > page.indexOf('id="owner-tool-panel-jobs"'));
+  assert.match(page, /\(isOwnerPortal \? readRememberedOwnerKey\(\) : ""\)/, "the Driver App never reads the remembered owner key");
+  assert.equal(page.match(/readRememberedOwnerKey\(\)/g)?.length, 2, "read in that one place (and defined once)");
+  assert.match(readFileSync("src/components/owner-mobile/OwnerMobileApp.tsx", "utf8"), /assignToMe=\{sample \? null : <OwnerAssignToMePanel/);
   assert.ok(!readFileSync("src/app/driver-portal/DriverPortalClient.tsx", "utf8").includes("OwnerAssignToMePanel"));
   assert.match(readFileSync("workers/addresses/src/index.ts", "utf8"), /isOwnerSelfAssignPath\(url\.pathname\)/);
-  ok("The page shows it only with the owner's own sign-in, and hides it on sign-out");
+  ok("It is in the Owner Dashboard only; the Driver App has no Assign to me and never reads the remembered owner key");
   console.log(`\ncheck-owner-assign-to-me: all ${passed} groups passed.`);
 }
 main().catch((error) => { console.error(error); process.exit(1); });
