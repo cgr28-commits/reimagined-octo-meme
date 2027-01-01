@@ -190,6 +190,15 @@ or structured data changes come with this correction. Not included, and each nee
 "Business Class Meet & Greet" card, because its text also generates the WhatsApp assistant's knowledge
 (`shared/whatsapp-knowledge.ts`, Worker code); and the out-of-date example emails in `public/email-previews/`.
 
+**Home page links to the Dublin city pages (owner, 1 Jan 2027):** Google was showing the home page, not the route pages,
+for "belfast to dublin taxi" and "dublin to belfast taxi". Asked about the freeze, the owner said "Can you make the changes
+regardless of SEO freeze" and chose "Homepage links only" over also changing the home page heading or title, or waiting
+until 24 January. One sentence only, in the home page's "Popular Belfast Airport Transfers" section
+(`src/components/PopularBelfastTransfers.tsx`): "Travelling between Belfast and Dublin city? See our Belfast to Dublin
+taxi and Dublin to Belfast taxi pages for door-to-door transfers to and from your Dublin hotel, home or office." The home
+page title, meta description, H1, design and quote form are unchanged, and the four route pages themselves are not
+touched. The wider freeze and the 7 January review stay in place for every other proposal.
+
 **Concerts & Events (owner, 7–8 Dec 2026):** the freeze is lifted only for (1) the artist / tour landing
 pages the owner publishes himself from Owner Dashboard → Tour pages, and (2) the `/events/` meta description
 used while the Events request pages are switched on (its title and H1 do not change). Both are off until the
