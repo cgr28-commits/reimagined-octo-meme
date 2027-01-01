@@ -772,7 +772,15 @@ for (const [name, engine] of Object.entries(engines)) {
         });
         assert.equal(words[0]?.text, '4.9', `${at}: the rating is there`);
         for (const word of words) assert.ok(word.contrast >= 4.5, `${at}: "${word.text}" can be read (${word.contrast.toFixed(2)}:1)`);
-        if (width === 1440) await badge.screenshot({ path: `test-results/homepage-white-canvas/reviews-badge-${name}${path.replace(/\//g, '_')}.png` });
+        // Nothing cut off, at the usual size and with the browser's text half as big again.
+        for (const size of ['100%', '150%']) {
+          await page.addStyleTag({ content: `html{font-size:${size} !important}` });
+          const cut = await badge.evaluate((el) => { const box = el.getBoundingClientRect(); return [...el.querySelectorAll('[data-reviews-stars], [data-reviews-score] strong, [data-reviews-meta] > span')].filter((w) => w.getClientRects().length).filter((w) => { const r = w.getBoundingClientRect(); return r.left < box.left || r.right > box.right + 0.5 || r.top < box.top - 0.5 || r.bottom > box.bottom + 0.5; }).map((w) => w.textContent); });
+          assert.deepEqual(cut, [], `${at}, text at ${size}: nothing outside the badge`);
+          if (width === 1440) await badge.screenshot({ path: `test-results/homepage-white-canvas/reviews-badge-${name}${path.replace(/\//g, '_')}${parseInt(size, 10)}.png` });
+        }
+        if (width === 1440) await page.setViewportSize({ width: 820, height: 1180 });
+        if (width === 1440) assert.equal(await badge.isVisible(), false, `${at}: desktop only, phones and tablets have their own`);
         await context.close();
       }
     }
