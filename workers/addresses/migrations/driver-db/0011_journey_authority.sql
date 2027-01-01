@@ -1,0 +1,58 @@
+-- One authority for who has a journey (#1411, #1464). One row per booking reference and leg.
+-- Additive: new tables only. Unused until JOURNEY_AUTHORITY is "record" or "enforce".
+
+CREATE TABLE IF NOT EXISTS journey_holders (
+  booking_reference TEXT NOT NULL,
+  leg TEXT NOT NULL CHECK (leg IN ('outbound','return')),
+  -- none: no driver. owner: the owner's own work. driver: assigned by email or in the dashboard.
+  -- portal_offer: on offer in the Driver Portal (holder_id = offer). portal: a portal driver has it (holder_id = job).
+  holder_kind TEXT NOT NULL CHECK (holder_kind IN ('none','owner','driver','portal_offer','portal')),
+  holder_id TEXT NOT NULL DEFAULT '',
+  holder_name TEXT NOT NULL DEFAULT '',
+  state TEXT NOT NULL CHECK (state IN ('open','offered','accepted')),
+  version INTEGER NOT NULL,
+  -- The claim that wrote this row. A batch whose claim lost can't match it, so it rolls back whole.
+  claim_id TEXT NOT NULL,
+  -- 1 once the row was written while claims were enforced. Such a row is honoured even in "record" mode.
+  enforced INTEGER NOT NULL DEFAULT 0,
+  -- The assignment as saved on the job, to repair an out-of-date copy. JSON.
+  details TEXT NOT NULL DEFAULT '{}',
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (booking_reference, leg)
+);
+
+-- Every change, in order, and the guard that makes a lost claim fail its whole batch.
+CREATE TABLE IF NOT EXISTS journey_claims (
+  claim_id TEXT NOT NULL,
+  booking_reference TEXT NOT NULL,
+  leg TEXT NOT NULL,
+  ok INTEGER NOT NULL CONSTRAINT journey_claim_lost CHECK (ok = 1),
+  from_kind TEXT NOT NULL, from_id TEXT NOT NULL, from_state TEXT NOT NULL,
+  to_kind TEXT NOT NULL, to_id TEXT NOT NULL, to_state TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  actor TEXT NOT NULL,
+  route TEXT NOT NULL,
+  -- "record" mode only: what would have been refused.
+  discrepancy TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (claim_id, leg)
+);
+CREATE INDEX IF NOT EXISTS journey_claims_journey ON journey_claims (booking_reference, leg, version);
+CREATE INDEX IF NOT EXISTS journey_claims_discrepancy ON journey_claims (created_at) WHERE discrepancy <> '';
+CREATE TRIGGER IF NOT EXISTS journey_claims_no_update BEFORE UPDATE ON journey_claims
+BEGIN SELECT RAISE(ABORT, 'journey history is permanent'); END;
+CREATE TRIGGER IF NOT EXISTS journey_claims_no_delete BEFORE DELETE ON journey_claims
+BEGIN SELECT RAISE(ABORT, 'journey history is permanent'); END;
+
+-- One customer notice per journey and driver. "unknown" (no clear answer from the provider) is never sent again by itself.
+CREATE TABLE IF NOT EXISTS journey_notices (
+  booking_reference TEXT NOT NULL,
+  leg TEXT NOT NULL,
+  holder_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  state TEXT NOT NULL CHECK (state IN ('claimed','sent','not_sent','unknown')),
+  reason TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (booking_reference, leg, holder_id, kind)
+);
