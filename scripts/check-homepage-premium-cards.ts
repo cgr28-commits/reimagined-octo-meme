@@ -25,7 +25,7 @@ assert.match(airports, /rounded-lg bg-emerald\/15 px-3 py-1 text-xs font-bold tr
 assert.doesNotMatch(airports, /bg-white\/\[0\.025\]/);
 assert.doesNotMatch(airports, /hover:border-white\/20/);
 
-const areas = read("src/components/AreasSection.tsx");
+const areas = read("src/components/AreasSection.tsx") + read("src/components/CoverageGroup.tsx");
 assert.match(areas, /scroll-mt-36 md:scroll-mt-28/);
 assert.match(areas, /rounded-xl border border-white\/10 bg-white\/5 px-5 py-4/);
 assert.match(areas, /rounded-2xl border border-white\/10 bg-white\/\[0\.03\]/);

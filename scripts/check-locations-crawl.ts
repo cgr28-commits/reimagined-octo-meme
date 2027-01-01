@@ -13,6 +13,7 @@ import {
   TOWN_HUB_PAGES,
   TRANSFER_ROUTE_PAGES,
 } from "../src/lib/location-pages";
+import { NI_COVERAGE } from "../src/lib/homepage-coverage";
 import { LOCATIONS_AIRPORT_LINKS, LOCATIONS_BELFAST_ROUTE_LINKS } from "../src/lib/locations-content";
 
 const SITE_HOST = "https://www.myairporttaxini.co.uk";
@@ -58,6 +59,7 @@ const locationsPage = read("src/app/locations/page.tsx");
 const hubPage = read("src/app/locations/[slug]/page.tsx");
 const routePage = read("src/app/transfers/[slug]/page.tsx");
 const areasSection = read("src/components/AreasSection.tsx");
+const coverageGroup = read("src/components/CoverageGroup.tsx");
 const footer = read("src/components/Footer.tsx");
 const robots = read("src/app/robots.ts");
 const sitemapScript = read("scripts/generate-sitemap.mjs");
@@ -122,8 +124,13 @@ console.log("\n=== Each town hub links to its 3 airport routes ===");
 console.log("\n=== Homepage and footer can reach the locations tree ===");
 {
   assert.ok(NAV_LINKS.some((link) => link.href === "/locations/"));
-  assert.match(areasSection, /getTownHubByAreaName/);
-  assert.match(areasSection, /href=\{`\/locations\/\$\{hub\.slug\}\/`\}/);
+  // The homepage lists live in homepage-coverage.ts; every town hub must be linked from them.
+  assert.match(areasSection, /locations=\{NI_COVERAGE\}/);
+  assert.match(areasSection, /locations=\{ROI_COVERAGE\}/);
+  assert.match(coverageGroup, /<Link key=\{location\.name\} href=\{location\.href\}/);
+  for (const hub of TOWN_HUB_PAGES) {
+    assert.ok(NI_COVERAGE.some((item) => item.href === `/locations/${hub.slug}/`), `homepage must link ${hub.slug}`);
+  }
   assert.match(areasSection, /href="\/locations\/"/);
   assert.match(footer, /TOWN_HUB_PAGES/);
   assert.match(footer, /href=\{`\/locations\/\$\{hub\.slug\}\/`\}/);
