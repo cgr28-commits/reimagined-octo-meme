@@ -13,7 +13,7 @@ import { DatabaseSync } from "node:sqlite";
 import { PRICE_OFFER_ACKNOWLEDGEMENT } from "../shared/price-offer";
 import { PRICE_OFFER_SETTINGS_KEY } from "../shared/price-offer-settings";
 import { DEFAULT_PROMO_SETTINGS } from "../shared/promo-code";
-import { promotionalOfferUntilLabel, type WebsiteQuoteOffer } from "../shared/promotional-offer";
+import { promotionalOfferDateExcluded, promotionalOfferUntilLabel, type WebsiteQuoteOffer } from "../shared/promotional-offer";
 import type { QuickQuoteRecord } from "../shared/quick-quote";
 import { QUOTE_CARD_BODY_MAX } from "../shared/whatsapp-quote-card";
 import { saveBelfastDublinOfferSettings } from "../workers/addresses/src/belfast-dublin-offer";
@@ -96,6 +96,8 @@ type Mode = "off" | "owner" | "on";
 type Env = ChannelEnv & { DRIVER_DB: ReturnType<typeof d1>; sqlite: DatabaseSync };
 type Setup = { general?: Mode; route?: Mode; percent?: number; website?: "on" | "off"; minutes?: number; explain?: Parameters<typeof channelEnv>[0]; card?: "on" | "off" };
 const YEAR = new Date().getUTCFullYear() + 1;
+/** The owner's excluded dates in these tests: Christmas and New Year, this season and next. */
+const EXCLUDED = [{ from: `${YEAR}-12-14`, to: `${YEAR + 1}-01-05`, label: "Christmas" }, { from: `${YEAR - 1}-12-14`, to: `${YEAR}-01-05`, label: "Christmas" }];
 async function envWith({ general = "on", route = "on", percent = 10, website = "off", minutes = 24 * 60, explain = {}, card = "on" }: Setup = {}): Promise<Env> {
   offset += 61_000;
   const env = (await channelEnv(explain, { driveCharge: true, liveHolidays: true, card })) as Env;
@@ -105,7 +107,7 @@ async function envWith({ general = "on", route = "on", percent = 10, website = "
   env.sqlite = new DatabaseSync(":memory:");
   for (const file of ["0005_promo_codes", "0010_promotional_offers"]) env.sqlite.exec(readFileSync(`workers/addresses/migrations/driver-db/${file}.sql`, "utf8"));
   env.DRIVER_DB = d1(env.sqlite);
-  await savePromoSettings(env.DRIVER_DB, { ...DEFAULT_PROMO_SETTINGS, blackoutDates: [{ from: `${YEAR}-12-14`, to: `${YEAR + 1}-01-05`, label: "Christmas" }, { from: `${YEAR - 1}-12-14`, to: `${YEAR}-01-05`, label: "Christmas" }], journeyBefore: null }, new Date());
+  await savePromoSettings(env.DRIVER_DB, { ...DEFAULT_PROMO_SETTINGS, blackoutDates: EXCLUDED, journeyBefore: null }, new Date());
   await savePromotionalOfferSettings(env.DRIVER_DB, { website, minutes, minimumVehicleFareGbp: 0 }, new Date());
   await switches(env, { general, route, percent, website });
   return Object.assign(env, {
@@ -118,6 +120,29 @@ async function switches(env: Env, { general = "on", route = "on", percent = 10, 
   await saveBelfastDublinOfferSettings(env.TRACKING_STORE, { website, whatsapp: route, percent });
 }
 const DAY = standardFareTestDate(20, "12:00"), LATER = standardFareTestDate(27, "12:00");
+/**
+ * Short notice on a fixed day, whatever today is: the synthetic clock is moved so the pickup, at 12:00 on `date`, is
+ * `hours` away, and put back afterwards. Without this the "20 hours away" journey followed the real calendar, and on
+ * a weekend, bank holiday or the Christmas period it became a request or lost the offer (failed on 1 Jan 2027).
+ */
+async function pickupHoursAway(date: string, hours: number, run: (t: Trip) => Promise<void>) {
+  const kept = offset;
+  offset += Date.parse(`${date}T12:00:00Z`) - hours * HOUR - clock();
+  try {
+    await run({ ...NEWRY, date, time: "12:00" });
+  } finally {
+    offset = kept;
+  }
+}
+/** The first ordinary weekday (standard fares, not a holiday) from `from` that is or is not in his excluded dates. */
+function shortNoticeDay(from: string, excluded: boolean): string {
+  let date = standardFareTestDate(0, "12:00", new RealDate(`${from}T00:00:00Z`));
+  for (let i = 0; promotionalOfferDateExcluded(date, EXCLUDED) !== excluded; i += 1) {
+    if (i > 60) throw new Error(`no ${excluded ? "excluded" : "eligible"} ordinary weekday from ${from}`);
+    date = standardFareTestDate(1, "12:00", new RealDate(`${date}T00:00:00Z`));
+  }
+  return date;
+}
 const pence = (gbp: number) => Math.round(gbp * 100);
 type Row = Record<string, string | number | null>;
 const rows = (env: Env) => env.sqlite.prepare("SELECT * FROM promotional_offers WHERE status <> 'withdrawn' ORDER BY issued_at").all() as Row[];
@@ -282,17 +307,31 @@ async function main() {
     assert.doesNotMatch(everything, new RegExp(`fixed fare[^\\n]*${(await byId(env, quote.promotionalOffer!.fullPriceQuoteId)).quotedAmountLabel}\\b(?!\\.)`), "the full price is never called the fixed fare to pay");
   });
 
-  await check("less than 24 hours away: 30 minutes, said on both channels", async () => {
-    const soon = new Date(clock() + 20 * HOUR).toISOString();
-    const t = { ...NEWRY, date: soon.slice(0, 10), time: soon.slice(11, 16) };
-    const env = await envWith();
-    const { quote, message } = await quoted(env, t);
-    if (!quote.promotionalOffer) return assert.match(t.date, /-(?:12|01)-/, "only his excluded dates have no offer"); // run over Christmas
-    const life = Date.parse(quote.expiresAt!) - Date.parse(quote.createdAt);
-    assert.equal(life, 30 * MINUTE);
-    assert.doesNotMatch(message.body, /2 hours/);
-    assert.match((await spoken(await envWith(), t)).say, /up to 30 minutes once I send/);
-  });
+  await check("less than 24 hours away: 30 minutes, said on both channels", () =>
+    pickupHoursAway(shortNoticeDay(DAY, false), 20, async (t) => {
+      const env = await envWith();
+      const { quote, message } = await quoted(env, t);
+      assert.ok(quote?.promotionalOffer, "an ordinary weekday 20 hours away has the offer");
+      const life = Date.parse(quote.expiresAt!) - Date.parse(quote.createdAt);
+      assert.equal(life, 30 * MINUTE);
+      assert.doesNotMatch(message.body, /2 hours/);
+      assert.match((await spoken(await envWith(), t)).say, /up to 30 minutes once I send/);
+    }));
+
+  await check("less than 24 hours away on his excluded dates: no offer on either channel", () =>
+    pickupHoursAway(shortNoticeDay(`${YEAR}-12-14`, true), 20, async (t) => {
+      assert.ok(promotionalOfferDateExcluded(t.date!, EXCLUDED));
+      const env = await envWith();
+      const [message] = await firstQuotation(env, taylor.whatsappId, draftOf(t) as never);
+      assert.match(message!.body, /fixed fare/);
+      assert.match(message!.body, /held for 2 hours/, "the ordinary short-notice hold, not the offer's 30 minutes");
+      assert.doesNotMatch(message!.body, OFFERED);
+      assert.doesNotMatch(message!.body, /% off/);
+      assert.deepEqual(rows(env), [], "nothing recorded");
+      const said = await spoken(await envWith(), t);
+      assert.equal(said.offer, undefined);
+      assert.doesNotMatch(said.say, /up to 30 minutes once I send|% off/);
+    }));
 
   await check("WhatsApp: \"too expensive\" after the offer brings no check and no second discount", async () => {
     const env = await envWith();
