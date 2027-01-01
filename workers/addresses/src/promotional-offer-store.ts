@@ -92,6 +92,48 @@ export async function promotionalOfferTaken(db: PromoDb, claim: Pick<Promotional
   return row != null;
 }
 
+/** A customer's own offer as it stands in the table: everything that changes when it follows a new quotation. */
+export type LivePromotionalOffer = Pick<PromotionalOfferClaim, "id" | "source" | "channel" | "contactHash" | "amounts" | "expiresAt">;
+
+/** This contact's own unused, unended WhatsApp or phone offer for this very journey (#1458), or null. */
+export async function ownLivePromotionalOffer(db: PromoDb, claim: Pick<PromotionalOfferClaim, "journeyKey" | "contactHash">, now: Date): Promise<LivePromotionalOffer | null> {
+  const row = await db
+    .prepare(
+      "SELECT id, channel, percent, original_pence, saving_pence, total_pence, expires_at FROM promotional_offers " +
+        "WHERE source = 'whatsapp' AND status = 'issued' AND journey_key = ? AND contact_hash = ? AND expires_at > ? LIMIT 1",
+    )
+    .bind(claim.journeyKey, claim.contactHash, now.toISOString())
+    .first<{ id: string; channel: "email" | "whatsapp"; percent: number; original_pence: number; saving_pence: number; total_pence: number; expires_at: string }>();
+  if (!row) return null;
+  return {
+    id: row.id, source: "whatsapp", channel: row.channel, contactHash: claim.contactHash, expiresAt: row.expires_at,
+    // The vehicle fare is not in the table, and nothing that puts a row back needs it.
+    amounts: { percent: row.percent, originalPence: row.original_pence, vehicleFarePence: row.original_pence, savingPence: row.saving_pence, totalPence: row.total_pence },
+  };
+}
+
+/**
+ * The one offer a journey has had goes on to another quotation for that journey: a changed time or party, or the right
+ * number in place of a wrong one. One statement, so there is never a second offer. The earlier link stops working because its
+ * id is gone. The deadline may only come nearer, a payment already started is never touched, and a new contact
+ * who has had an offer of their own is refused.
+ */
+export async function movePromotionalOffer(db: PromoDb, fromId: string, to: LivePromotionalOffer, now: Date, options: { /** Put back where it was: its own earlier deadline is not an extension. */ restore?: true } = {}): Promise<boolean> {
+  const at = now.toISOString();
+  const result = await db
+    .prepare(
+      "UPDATE promotional_offers SET id = ?, channel = ?, contact_hash = ?, percent = ?, original_pence = ?, saving_pence = ?, total_pence = ?, expires_at = ?, delivery = 'pending' " +
+        "WHERE id = ? AND source = 'whatsapp' AND status = 'issued' AND expires_at > ? AND (? OR expires_at >= ?) AND NOT EXISTS (" +
+        "SELECT 1 FROM promotional_offers AS other WHERE other.contact_hash = ? AND other.id <> ? AND other.status <> 'withdrawn' AND (other.pickup_date = promotional_offers.pickup_date OR other.issued_at > ?))",
+    )
+    .bind(
+      to.id, to.channel, to.contactHash, to.amounts.percent, to.amounts.originalPence, to.amounts.savingPence, to.amounts.totalPence, to.expiresAt,
+      fromId, at, options.restore ? 1 : 0, to.expiresAt, to.contactHash, fromId, new Date(now.getTime() - 86_400_000).toISOString(),
+    )
+    .run();
+  return changes(result) === 1;
+}
+
 /** The message was certainly not sent: the customer never had the offer and may ask again. */
 export async function withdrawPromotionalOffer(db: PromoDb, id: string): Promise<boolean> {
   return changes(await db.prepare("UPDATE promotional_offers SET status = 'withdrawn' WHERE id = ? AND status = 'issued'").bind(id).run()) === 1;

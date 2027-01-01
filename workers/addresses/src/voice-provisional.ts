@@ -15,6 +15,8 @@ import { voiceBookingToolsEnabled, VOICE_BOOKING_TOOLS_DISABLED_SAY } from "../s
 import { createBookingJobFromSubmission } from "./booking-job-handlers";
 import { consumeQuickQuoteCreateQuota, getQuickQuote } from "./quick-quote-store";
 
+import { spokenAmountLabel, voiceMemoKey, type VoiceQuoteMemo } from "./voice-offer";
+
 type Env = {
   TRACKING_STORE?: KVNamespace;
   BOOKING_COUNTER?: KVNamespace;
@@ -22,18 +24,10 @@ type Env = {
   VOICE_ENABLE_BOOKING_TOOLS?: string;
 };
 
-type VoiceQuoteMemo = {
-  amountLabel: string;
-  journeyLabel: string;
-  whenLabel: string;
-  heldFor: string;
-  bookingUrl?: string;
-};
-
 const MEMO_TTL_SECONDS = 3 * 60 * 60;
 const PROVISIONAL_PER_HOUR = 20;
 const DEDUP_TTL_SECONDS = 60 * 60 * 24 * 90;
-const memoKey = (id: string) => `voice:quote:${id}`;
+const memoKey = voiceMemoKey;
 const provisionalKey = (quoteId: string) => `voice:provisional:${quoteId}`;
 
 function reply(body: Record<string, unknown>, status = 200): Response {
@@ -144,6 +138,9 @@ export async function handleVoiceProvisionalBooking(request: Request, env: Env):
   }
 
   const origin = (env.SITE_ORIGIN?.trim() || "https://www.myairporttaxini.co.uk").replace(/\/+$/, "");
+  // Told an offer price (#1458): its own link is made by Send Booking Link, so the full-price one is not given out here.
+  const price = spokenAmountLabel(memo);
+  const linkFields = (link: string, smsText: string) => (memo.offer ? {} : { bookingLink: link, smsText });
   const bookingUrl = memo.bookingUrl || `${origin}${buildQuickQuoteCustomerUrl(quote.id)}`;
 
   if (existingRef && /^MATNI-\d+$/.test(existingRef)) {
@@ -151,10 +148,9 @@ export async function handleVoiceProvisionalBooking(request: Request, env: Env):
       ok: true,
       deduplicated: true,
       bookingReference: existingRef,
-      bookingLink: bookingUrl,
       paymentStatus: "awaiting_payment",
-      smsText: `My Airport Taxi NI: we've held your provisional booking ${existingRef} for ${memo.journeyLabel} on ${memo.whenLabel} at ${memo.amountLabel}. It is not paid yet. Check details and pay securely here: ${bookingUrl}`,
-      say: `We've already held provisional booking ${existingRef} for you at ${memo.amountLabel}. That's not paid or confirmed until payment is verified on our system — shall I send the secure link by text, WhatsApp or email? Your driver details follow closer to pickup.`,
+      ...linkFields(bookingUrl, `My Airport Taxi NI: we've held your provisional booking ${existingRef} for ${memo.journeyLabel} on ${memo.whenLabel} at ${memo.amountLabel}. It is not paid yet. Check details and pay securely here: ${bookingUrl}`),
+      say: `We've already held provisional booking ${existingRef} for you at ${price}. That's not paid or confirmed until payment is verified on our system — shall I send the secure link by text, WhatsApp or email? Your driver details follow closer to pickup.`,
     });
   }
 
@@ -217,10 +213,9 @@ export async function handleVoiceProvisionalBooking(request: Request, env: Env):
     ok: true,
     deduplicated: false,
     bookingReference,
-    bookingLink: bookingUrl,
     paymentStatus: "awaiting_payment",
-    price: quote.quotedAmountLabel,
-    smsText: `My Airport Taxi NI: we've held your provisional booking ${bookingReference} for ${memo.journeyLabel} on ${memo.whenLabel} at ${memo.amountLabel}. It is not paid yet. Check details and pay securely here: ${bookingUrl}`,
-    say: `We've held provisional booking ${bookingReference} for ${memo.amountLabel}. That's a hold only — not paid and not confirmed until payment is verified on our system. Shall I send you the secure link by text, WhatsApp or email? Your driver details follow closer to pickup.`,
+    price,
+    ...linkFields(bookingUrl, `My Airport Taxi NI: we've held your provisional booking ${bookingReference} for ${memo.journeyLabel} on ${memo.whenLabel} at ${memo.amountLabel}. It is not paid yet. Check details and pay securely here: ${bookingUrl}`),
+    say: `We've held provisional booking ${bookingReference} for ${price}. That's a hold only — not paid and not confirmed until payment is verified on our system. Shall I send you the secure link by text, WhatsApp or email? Your driver details follow closer to pickup.`,
   });
 }

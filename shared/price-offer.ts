@@ -1,9 +1,10 @@
 /**
- * The WhatsApp price-objection offer (issue #1398): its timing, what a customer's messages mean for it,
+ * The WhatsApp offer (issue #1398; with the quotation itself since #1458): the timing of one promised after "too expensive", what a customer's messages mean for it,
  * and its words. Whether a journey may have an offer, how much and until when are the shared rules in
  * promotional-offer.ts, which the website's offer (#1407) uses too.
  */
 import { formatOfferPence, promotionalOfferScope, promotionalOfferUntilLabel, type PromotionalOfferAmounts } from "./promotional-offer";
+import type { QuoteCardOffer } from "./whatsapp-quote-card";
 import { applyCustomerMessage, detectWhatsAppIntent, isWhatsAppNotNeeded, isWhatsAppPriceObjection, type WhatsAppConversation, type WhatsAppQuoteDraft } from "./whatsapp-quote-bot";
 
 /** How long after the objection the offer goes. */
@@ -144,13 +145,28 @@ export const PRICE_OFFER_STILL_CHECKING = "I'm still checking that fare for you.
 /** Non-breaking, so a phone never splits the date or the time. */
 const until = (expiresAt: string) => `${promotionalOfferUntilLabel(expiresAt).replace(/ /g, "\u00A0")}* (UK\u00A0time)`;
 
+const amountLines = (amounts: PromotionalOfferAmounts) =>
+  [`Original price: ${formatOfferPence(amounts.originalPence)}`, `You save: ${formatOfferPence(amounts.savingPence)}`, `New price: *${formatOfferPence(amounts.totalPence)}*`];
+/** What the percentage leaves out, when there is any, and whose offer it is. */
+const offerTerms = (amounts: PromotionalOfferAmounts) =>
+  `${amounts.originalPence > amounts.vehicleFarePence ? `${promotionalOfferScope(amounts)} ` : ""}Please book with this mobile number.`;
+
+/** The offer as it goes with the quotation itself (#1458): said first in the one quotation message, whose button is the offer's. */
+export function buildQuotationOffer(amounts: PromotionalOfferAmounts, expiresAt: string): QuoteCardOffer {
+  return {
+    lead: [[`*${amounts.percent}% off your vehicle fare*`, ...amountLines(amounts)].join("\n"), `*Offer valid until ${until(expiresAt)}`].join("\n\n"),
+    terms: offerTerms(amounts),
+    originalLabel: formatOfferPence(amounts.originalPence),
+  };
+}
+
 /** The offer first, each amount on its own line, then the deadline. One Book now button goes with it. */
 export function buildPriceOfferText(amounts: PromotionalOfferAmounts, expiresAt: string): string {
   return [
     `If you're happy to book your journey now, I can offer you *${amounts.percent}% off your vehicle fare*.`,
-    [`Original price: ${formatOfferPence(amounts.originalPence)}`, `You save: ${formatOfferPence(amounts.savingPence)}`, `New price: *${formatOfferPence(amounts.totalPence)}*`].join("\n"),
+    amountLines(amounts).join("\n"),
     `*Offer valid until ${until(expiresAt)}`,
-    `${amounts.originalPence > amounts.vehicleFarePence ? `${promotionalOfferScope(amounts)} ` : ""}Please book with this mobile number.`,
+    offerTerms(amounts),
   ].join("\n\n");
 }
 
