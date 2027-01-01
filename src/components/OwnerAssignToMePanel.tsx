@@ -112,11 +112,11 @@ export default function OwnerAssignToMePanel({ ownerKey, driverName, onAssigned 
 
       <div aria-live="polite">
         {notice ? <p className="mt-4 rounded-xl border border-emerald/40 bg-emerald/10 px-4 py-3 text-sm text-white">{notice}</p> : null}
-        {error ? <p className="mt-4 rounded-xl border border-red-400/30 bg-red-500/10 px-4 py-3 text-sm text-red-100">{error}</p> : null}
+        {error ? <p className="mt-4 rounded-xl border border-red-400/30 bg-red-500/10 px-4 py-3 text-sm text-white">{error}</p> : null}
       </div>
 
       {list && !list.profiles.length ? (
-        <p className="mt-4 text-sm text-amber-100">
+        <p className="mt-4 text-sm text-white/80">
           You need a complete driver profile of your own first: name, email, mobile and car, with the same email or mobile as your owner profile. Set it up in the Owner Dashboard.
         </p>
       ) : null}
@@ -196,7 +196,7 @@ export default function OwnerAssignToMePanel({ ownerKey, driverName, onAssigned 
             {blocked.map((job) => (
               <li key={job.token} className="rounded-xl border border-white/10 p-4">
                 {details(job)}
-                <p className="mt-2 text-sm text-amber-100">{job.reason}</p>
+                <p className="mt-2 text-sm text-white/80">{job.reason}</p>
               </li>
             ))}
           </ul>
