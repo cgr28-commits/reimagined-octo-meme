@@ -187,6 +187,8 @@ for (const [name, engine] of Object.entries(engines)) {
       await sideBySide(built.map((path) => async () => {
         const { context, page } = await open(browser, [390, 844], { path });
         await page.waitForTimeout(500);
+        // Over a photograph it is drawn once the page answers, which a busy machine can take a while to reach.
+        if (!NEVER.test(path) && await page.locator('[data-quote-presentation]').count()) await page.waitForSelector(`${STRIP} button`, { state: 'attached', timeout: 15_000 }).catch(() => {});
         const seen = await page.evaluate(() => {
           const bars = [...document.querySelectorAll('[data-hero-benefits]')], tool = document.querySelector('[data-quote-presentation]');
           const r = bars[0]?.getBoundingClientRect();
@@ -271,6 +273,45 @@ for (const [name, engine] of Object.entries(engines)) {
         assert.ok(Math.abs(cut - (5 - expected[2]) * 20) < 0.1, `${name} ${what}: stars filled to ${expected[2]} (${slide[3]})`);
         if (expected[2] === 4.6) { while (await showing(page) !== 'reviews') await next(page); await page.locator(STRIP).screenshot({ path: `${shots}/google-${name}-4.6.png` }); }
       }
+      await context.close();
+    }
+    // Larger text: with the browser's text half as big again, every slide still fits its frame, and the desktop list says
+    // when driver tracking applies.
+    for (const [path, all] of PAGES.filter(([path]) => CLOSELY.includes(path))) for (const size of [[320, 640], [390, 844], [820, 1180], [1280, 650], [1440, 900]]) {
+      const { context, page } = await openStill(browser, size, path);
+      if (size[0] >= 1200) {
+        const note = page.locator('[data-benefit-note]:visible');
+        assert.deepEqual(await note.allTextContents(), ['When shared by your driver'], `${name} ${path} ${size[0]}px: the tracking condition is on screen`);
+        const clear = await note.evaluate((el) => { const r = el.getBoundingClientRect(), p = el.closest('li').getBoundingClientRect(); return r.bottom <= p.bottom + 0.5 && r.right <= p.right + 0.5; });
+        assert.ok(clear, `${name} ${path} ${size[0]}px: inside its own row`);
+        await page.screenshot({ path: `${shots}/desktop-note-${name}-${size[0]}x${size[1]}${path.replace(/\//g, '_')}.png` });
+      }
+      await page.addStyleTag({ content: 'html{font-size:150% !important}' });
+      // Larger words above can push it below a short screen, where it rightly holds still.
+      await page.locator(STRIP).evaluate((el) => el.scrollIntoView({ block: 'center' }));
+      await page.waitForTimeout(150);
+      if (await showing(page) === 'photo') await next(page);
+      for (let n = 0; n < all.length; n += 1) {
+        const id = await showing(page);
+        if (id !== 'photo') {
+          const seen = await page.evaluate(drawn, STRIP);
+          const [{ own, texts }] = seen.words;
+          for (const t of texts) assert.ok(t.left >= own.left && t.right <= own.right && t.top >= own.top && t.bottom <= own.bottom, `${name} ${path} ${size[0]}px, text at 150%: "${t.text}" fits`);
+        }
+        await next(page);
+      }
+      await context.close();
+    }
+    // Nothing changes while the visitor is on another tab.
+    {
+      const { context, page } = await open(browser, [390, 844], { path: '/locations/' });
+      await page.waitForSelector(`${STRIP} button`, { state: 'attached' });
+      await page.evaluate(() => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }); document.dispatchEvent(new Event('visibilitychange')); });
+      const before = await page.evaluate(() => window.__changes.length);
+      await page.waitForTimeout(6000);
+      assert.equal(await page.evaluate(() => window.__changes.length), before, `${name}: still while the tab is in the background`);
+      await page.evaluate(() => { delete document.hidden; document.dispatchEvent(new Event('visibilitychange')); });
+      await page.waitForFunction((n) => window.__changes.length > n, before, { timeout: 8000 });
       await context.close();
     }
     // A bar with no photograph holds its place from the page's own HTML, so the quote tool never moves down.

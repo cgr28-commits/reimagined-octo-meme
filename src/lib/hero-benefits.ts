@@ -27,7 +27,7 @@ export const HERO_BENEFITS_FOR_TYPE: Record<JourneyBenefitType, HeroBenefitsFor>
 
 /** Owner, 31 Dec 2026: these two come early on every page, always with their conditions. Title of the first: 1 Jan 2027. */
 const PREBOOKED = { title: "Pre-booked for peace of mind", text: "Your transfer is arranged once confirmed." };
-const CANCEL = { title: "Free cancellation", text: "With at least 24 hours’ notice before your original pickup. T&Cs apply." };
+const CANCEL = { title: "Free cancellation", text: "Full refund if you cancel at least 24 hours before your original pickup. T&Cs apply." };
 const EARLY_FOR_CITY = "Book ahead for an early start.";
 
 /** Every benefit but the Google one, whose words are the live numbers. */

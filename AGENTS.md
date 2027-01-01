@@ -159,8 +159,8 @@ tool, except concert and events to have the animations bar above the quote tool.
 (`src/components/HeroBenefits.tsx`, words in `src/lib/hero-benefits.ts`), except concerts and events, and a saved quote. Never
 add one there, or a second to a page. Over a page's own photograph it lies on that photograph; a page without one gets a navy
 bar and no new picture. `/airports/` and `/airport-transfers-northern-ireland/` show the home page's three-airport picture.
-- His wording: "Pre-booked for peace of mind" (was "Guaranteed collection"), "Driver tracking" (always with the line that the
-  driver shares it) and "Fixed Price". The last two are also the headings beside and under the quote tool.
+- His wording: "Pre-booked for peace of mind" (was "Guaranteed collection"), "Driver tracking" (always with a visible line that
+  the driver shares it) and "Fixed Price". The last two are also the headings beside and under the quote tool.
 - The Google slide shows the live rating and count (`useGoogleReviewSummary`), never written in; with no rating there is no slide.
 - Presentation only: no title, meta description, H1, URL, canonical, link or structured data changes, and the slides' words
   are not in the pages' own HTML. Everything else in the freeze stands.

@@ -243,7 +243,8 @@ jobs:
       run:
         shell: bash ${{ github.workspace }}/scripts/ci/test-shell.sh {0}
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
-    timeout-minutes: 60
+    # Two engines, every page of the site, twice over (#1436).
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

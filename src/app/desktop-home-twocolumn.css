@@ -151,6 +151,18 @@
     border: 0 !important;
     box-shadow: none !important;
   }
+  /* The one condition shown under a title: "Driver tracking / When shared by your driver". */
+  [data-desktop-benefits-list] [data-benefit-note] {
+    display: block;
+    margin-top: 0.15rem;
+    font-size: 0.8125rem;
+    font-weight: 500;
+    line-height: 1.25;
+    color: rgba(255, 255, 255, 0.82);
+  }
+  main[data-white-quote] > .homepage-hero [data-desktop-benefits-list] [data-benefit-note] {
+    color: #334659;
+  }
   /* A page on the navy design with the moving benefits bar (HeroBenefits): the bar has row 2, so this list follows it. */
   html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main:not([data-white-quote]) > section.homepage-hero[data-desktop-split]:has([data-hero-benefits]):not(:has([data-quote-results], [data-checkout-aside])) #quote > aside[data-desktop-quote-benefits] {
     grid-row: 3 !important;

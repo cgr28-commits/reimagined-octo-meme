@@ -17,10 +17,12 @@ const read = (file: string) => readFileSync(file, "utf8");
 
 // 1. The words the owner approved.
 assert.deepEqual(heroBenefitText("prebooked", "any-airport"), { title: "Pre-booked for peace of mind", text: "Your transfer is arranged once confirmed." });
-assert.deepEqual(heroBenefitText("cancel", "any-airport"), { title: "Free cancellation", text: "With at least 24 hours’ notice before your original pickup. T&Cs apply." });
+assert.deepEqual(heroBenefitText("cancel", "any-airport"), { title: "Free cancellation", text: "Full refund if you cancel at least 24 hours before your original pickup. T&Cs apply." });
 assert.deepEqual(JOURNEY_BENEFIT_TEXT.fixed, { title: "Fixed Price", text: "The price you see is the price you pay." });
 assert.equal(JOURNEY_BENEFIT_TEXT.tracking.title, "Driver tracking");
 assert.match(JOURNEY_BENEFIT_TEXT.tracking.text, /when they share it/, "tracking is never promised: the driver shares it");
+assert.equal(JOURNEY_BENEFIT_TEXT.tracking.note, "When shared by your driver");
+assert.match(read("src/components/DesktopQuoteBenefits.tsx"), /\{note \? <small data-benefit-note>\{note\}<\/small> : null\}/, "the condition is on screen where only titles show");
 for (const [journey, list] of Object.entries(HERO_BENEFITS) as [HeroBenefitsFor, readonly HeroBenefitId[]][]) {
   assert.equal(new Set(list).size, list.length, `${journey}: each benefit once`);
   assert.deepEqual(list.slice(1, 4), ["prebooked", "cancel", "reviews"], `${journey}: these three early on`);
