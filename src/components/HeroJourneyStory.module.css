@@ -222,14 +222,77 @@
   }
 }
 
+/* Smaller still, which is a phone zoomed in: everything keeps its share of the bar, so no sentence is ever cut off. */
+@container (max-width: 299px) {
+  .words {
+    top: 3cqw;
+    left: 4cqw;
+    right: 47cqw;
+  }
+  .title {
+    font-size: 4.1cqw;
+  }
+  .text {
+    margin-top: 0.67cqw;
+    font-size: 3.5cqw;
+  }
+  .progress {
+    top: 1.6cqw;
+    left: 4cqw;
+    gap: 1.3cqw;
+  }
+  .progress i {
+    width: 4cqw;
+    height: 1cqw;
+  }
+  .card {
+    right: 9.7cqw;
+    width: 36.2cqw;
+    gap: 1cqw;
+    padding: 0 1.3cqw;
+  }
+  .place,
+  .confirm,
+  .done {
+    gap: 1cqw;
+    font-size: 3.35cqw;
+  }
+  .place svg {
+    width: 3.7cqw;
+    height: 3.7cqw;
+  }
+  .confirm,
+  .done {
+    min-height: 6cqw;
+  }
+  .onMap {
+    min-height: 5cqw;
+  }
+  .driver {
+    gap: 2.7cqw;
+  }
+  .face {
+    width: 8.7cqw;
+  }
+  .parked,
+  .arriving {
+    width: 13.4cqw;
+  }
+  .end {
+    width: 8cqw;
+    height: 8.7cqw;
+  }
+}
+
 /* ---------- The movement ---------- */
+/* One label is gone before the next appears, so two are never read through each other. */
 @keyframes stay-then-go {
   from, 48% { opacity: 1; }
-  to { opacity: 0; }
+  55%, to { opacity: 0; }
 }
 @keyframes come-after {
-  from, 52% { opacity: 0; transform: scale(0.94); }
-  to { opacity: 1; transform: none; }
+  from, 55% { opacity: 0; transform: scale(0.94); }
+  68%, to { opacity: 1; transform: none; }
 }
 @keyframes ripple {
   from { opacity: 0.75; transform: scale(0); }

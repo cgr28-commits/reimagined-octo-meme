@@ -392,6 +392,33 @@
   }
 }
 
+/* A phone zoomed in: the slides keep their share of the bar, so no sentence is ever cut off. */
+@container (max-width: 299px) {
+  .benefit:not(.journey) {
+    gap: 3.3cqw;
+    padding: 0 10cqw;
+  }
+  .benefit .icon {
+    width: 11.4cqw;
+  }
+  .benefit .stars {
+    height: 4.4cqw;
+  }
+  .benefit .title {
+    font-size: 5cqw;
+  }
+  .benefit .text {
+    margin-top: 1cqw;
+    font-size: 4cqw;
+  }
+  .toggle {
+    right: 1.3cqw;
+    width: 6.7cqw;
+    height: 6.7cqw;
+    bottom: calc(36% - 3.35cqw);
+  }
+}
+
 /* Movement kept down: stays on the photograph until Play is pressed, and then changes at once, with no slide. */
 @media (prefers-reduced-motion: reduce) {
   .card::before,

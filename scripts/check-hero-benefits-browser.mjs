@@ -313,6 +313,22 @@ for (const [name, engine] of Object.entries(engines)) {
       }
       await context.close();
     }
+    // A phone zoomed in, which to the page is a narrower phone: no sentence is cut off (owner, 1 Jan 2027).
+    for (const [path, all] of PAGES.filter(([path]) => CLOSELY.includes(path))) for (const width of [200, 240, 260, 280, 300, 340]) {
+      const { context, page } = await openStill(browser, [width, 640], path);
+      await page.locator(STRIP).evaluate((el) => el.scrollIntoView({ block: 'center' }));
+      await page.waitForTimeout(150);
+      if (await showing(page) === 'photo') await next(page);
+      for (let n = 0; n < all.length + STORY.length + 4; n += 1) {
+        const id = await showing(page);
+        if (id !== 'photo') {
+          const [{ own, texts }] = (await page.evaluate(drawn, STRIP)).words;
+          for (const t of texts) assert.ok(t.left >= own.left && t.right <= own.right && t.top >= own.top && t.bottom <= own.bottom, `${name} ${path} zoomed in to ${width}px: "${t.text}" fits`);
+        }
+        await next(page);
+      }
+      await context.close();
+    }
     // The journey's drawings play while they show, hold while paused, and are finished pictures with less movement.
     {
       const state = (page, id) => page.evaluate((which) => document.querySelector(`[data-scene="${which}"]`).getAnimations({ subtree: true }).map((a) => a.playState), id);
