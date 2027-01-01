@@ -69,6 +69,7 @@ export default function NorthernIrelandAirportTransfersPage() {
           navId="ni-airport-transfers"
           intro={firstSentence(NI_TRANSFERS_INTRO)}
           airportQuickPicks
+          threeAirportsPhoto
         />
         {/* Homepage "Book. Stay informed. Relax." showcase, once per hub, below the quote area (owner, 18 Dec 2026). */}
         <DriverUpdatesShowcase />
