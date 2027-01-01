@@ -16,6 +16,7 @@ import { setQuoteCount } from './playwright-quote-count.mjs';
 // Fictional journey between two public places.
 const PLACES = {
   city: { placeId: 'test-city', placeName: 'Belfast City Hall', formattedAddress: 'Belfast City Hall, Donegall Square N, Belfast BT1 5GS, UK', displayAddress: 'Belfast City Hall, Belfast BT1 5GS, UK', lat: 54.5965, lng: -5.9301, countryCode: 'GB', postalCode: 'BT1 5GS' },
+  bfs: { placeId: 'test-bfs', placeName: 'Belfast International Airport', formattedAddress: 'Belfast International Airport, Airport Rd, Aldergrove, Crumlin BT29 4AB, UK', displayAddress: 'Belfast International Airport, Crumlin BT29 4AB, UK', lat: 54.6575, lng: -6.2158, countryCode: 'GB', postalCode: 'BT29 4AB', types: ['airport'] },
   newry: { placeId: 'test-newry', placeName: 'Newry Town Hall', formattedAddress: 'Newry Town Hall, Bank Parade, Newry BT35 6HR, UK', displayAddress: 'Newry Town Hall, Newry BT35 6HR, UK', lat: 54.1756, lng: -6.3402, countryCode: 'GB', postalCode: 'BT35 6HR' },
 };
 import { standardFareTestDate } from './lib/standard-fare-date.ts';
@@ -43,7 +44,7 @@ const look = (page) => page.evaluate(() => {
   const shown = (el) => Boolean(el) && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
   const all = (sel) => [...document.querySelectorAll(sel)].filter(shown);
   const text = (el) => el?.innerText.replace(/\s+/g, ' ').trim() ?? null;
-  const buttons = all('button').map(text);
+  const buttons = all('button:not(:disabled)').map(text);
   return {
     cards: all('[data-vehicle-category]').map((card) => card.dataset.vehicleCategory),
     chosen: all('[data-vehicle-category][aria-pressed="true"]').map((card) => card.dataset.vehicleCategory),
@@ -59,6 +60,10 @@ const look = (page) => page.evaluate(() => {
     panel: text(all('[data-quote-result-card]')[0]),
     note: text(all('[data-vehicle-luggage-note]')[0]),
     lapsed: text(all('[data-vehicle-choice-lapsed]')[0]),
+    recommended: all('[data-vehicle-recommended-badge]').map((badge) => badge.closest('[data-vehicle-category]').dataset.vehicleCategory),
+    blocked: all('[data-vehicle-category][aria-disabled="true"]').map((card) => card.dataset.vehicleCategory),
+    confirm: all('[data-vehicle-card-status="confirm"]').map((line) => line.closest('[data-vehicle-category]').dataset.vehicleCategory),
+    clipped: all('[data-vehicle-category] *, [data-vehicle-luggage-note] *, [data-vehicle-confidence] *, [data-d2-sticky] *').filter((el) => el.scrollWidth > el.clientWidth + 1 && el.clientWidth > 0 && getComputedStyle(el).overflowX !== 'visible').map((el) => el.outerHTML.slice(0, 90)),
     party: /Your own vehicle|Your party only/i.test(document.body.innerText),
     seven: /7[ -]seater/i.test(all('[data-quote-vehicle-categories]').map(text).join(' ')),
     checkout: shown(document.getElementById('name')),
@@ -75,7 +80,7 @@ try {
     const mobile = width < 768;
     const context = await browser.newContext({ viewport: { width, height: mobile ? 844 : 950 }, isMobile: mobile, hasTouch: mobile, deviceScaleFactor: mobile ? 2 : 1, reducedMotion: 'reduce', locale: 'en-GB', timezoneId: 'Europe/London' });
     await skipCookieConsent(context);
-    const errors = []; const writes = []; const leads = []; const release = []; let hold = false;
+    const errors = []; const writes = []; const calculated = []; let sending = false; const requests = []; const sentTo = []; const trip = { metres: 62000, version: settings.version }; const leads = []; const release = []; let hold = false;
     await context.route('**/*', async (route) => {
       const req = route.request(); const u = new URL(req.url());
       const json = (body) => route.fulfill({ contentType: 'application/json', body: JSON.stringify(body) });
@@ -84,23 +89,24 @@ try {
         if (!file.startsWith(root + path.sep)) return route.abort();
         try { return await route.fulfill({ body: await fs.readFile(file), contentType: TYPES[path.extname(file)] || 'application/octet-stream' }); } catch { return route.fulfill({ status: 404, body: '' }); }
       }
-      if (u.pathname.includes('/route/v1/driving')) return json({ code: 'Ok', routes: [{ distance: 62000, duration: 2900, geometry: { coordinates: [[-5.9302, 54.5964], [-6.34, 54.18]], type: 'LineString' } }] });
+      if (u.pathname.includes('/route/v1/driving')) return json({ code: 'Ok', routes: [{ distance: trip.metres, duration: 2900, geometry: { coordinates: [[-5.9302, 54.5964], [-6.34, 54.18]], type: 'LineString' } }] });
       if (u.pathname.endsWith('/addresses')) {
         const id = u.searchParams.get('id');
-        const place = id === PLACES.newry.placeId || /newry/i.test(u.searchParams.get('q') || '') ? PLACES.newry : PLACES.city;
+        const place = id === PLACES.bfs.placeId || /international/i.test(u.searchParams.get('q') || '') ? PLACES.bfs : id === PLACES.newry.placeId || /newry/i.test(u.searchParams.get('q') || '') ? PLACES.newry : PLACES.city;
         return json(id ? { ...place, address: place.formattedAddress, provider: 'google' } : { suggestions: [{ id: place.placeId, label: place.formattedAddress, mainText: place.placeName, secondaryText: 'Northern Ireland' }] });
       }
       if (u.pathname === '/saved-quotes/settings') return json({ enabled: true, popupEnabled: false, popupDelaySeconds: 20, validityDays: 7, emailEnabled: true, whatsappEnabled: true });
-      if (u.pathname === '/pricing/public') return json({ config: toPublicOwnerPricingConfig(settings) });
+      if (u.pathname === '/pricing/public') return json({ config: toPublicOwnerPricingConfig(trip.version > 1 ? { ...settings, version: trip.version, terminalAccess: { ...settings.terminalAccess, alwaysIncluded: true } } : settings) });
       if (u.pathname === '/quote/availability') return json({ blocked: false, available: true, alternativeTimes: [] });
       if (u.pathname === '/quote/smart-journey') return json({ ok: true, offer: null });
       if (u.pathname.endsWith('/quote/calculate')) {
-        const j = req.postDataJSON();
+        const j = req.postDataJSON(); calculated.push(j);
         if (hold) await new Promise((go) => release.push(go));
         if (/minibus|executive/i.test(j.vehicleType)) return json({ ok: false, reason: 'personal_quote_required', message: 'On request' });
         const fare = (/estate/i.test(j.vehicleType) ? FARES.estate : FARES.saloon) * (j.returnJourney ? 2 : 1);
         return json({ ok: true, amount: fare, amountLabel: `£${fare}`, vehicleType: j.vehicleType, returnJourney: Boolean(j.returnJourney), journeyFareGbp: fare, airportFixedCostsGbp: 0, nightWeekendSurchargeGbp: 0, distanceKm: 62, durationMinutes: 48 });
       }
+      if (sending && req.method() === 'POST' && /a2a-quotes|bookings|checkout|payment/.test(u.pathname)) { sentTo.push(u.pathname); let body = {}; try { body = req.postDataJSON(); } catch {} requests.push(body); return json({ ok: true, success: true, reference: 'MATNI-AQ-ISOLATED-TEST', bookingReference: 'MATNI-AQ-ISOLATED-TEST', bookingSaved: true, emailSent: true, status: 'AWAITING_QUOTE' }); }
       if (req.method() === 'POST' && /"quoteTransactionId"/.test(req.postData() ?? '')) { leads.push(req.postData()); return json({ ok: true, recorded: true, emailed: true }); }
       if (req.method() === 'POST' && /checkout|bookings|payments|short-notice|saved-quotes/.test(u.pathname)) writes.push(u.pathname);
       return route.abort();
@@ -121,15 +127,18 @@ try {
       await page.locator('[data-vehicle-category]').filter({ visible: true }).first().waitFor();
       await settled();
     };
-    const choose = async (id) => { await page.locator(`[data-vehicle-category="${id}"]:visible`).click(); await settled(); };
-    try {
-      await page.goto(`${base}/`);
-      await page.locator('#pickup').waitFor(); await page.waitForTimeout(600);
-      for (const [id, text] of [['pickup', 'Belfast City Hall'], ['dropoff', 'Newry Town Hall']]) {
+    const fillRoute = async (route) => {
+      for (const [id, text] of route) {
         const input = page.locator(`#${id}`);
         await input.fill(text);
         await page.locator(`[id="${await input.getAttribute('aria-controls')}"]`).getByRole('button').first().click();
       }
+    };
+    const choose = async (id) => { await page.locator(`[data-vehicle-category="${id}"]:visible`).click(); await settled(); };
+    try {
+      await page.goto(`${base}/`);
+      await page.locator('#pickup').waitFor(); await page.waitForTimeout(600);
+      await fillRoute([['pickup', 'Belfast City Hall'], ['dropoff', 'Newry Town Hall']]);
       await ask(2, 2);
 
       // 1. Nothing is chosen for the customer, and nothing lets them go on as if it were.
@@ -147,7 +156,8 @@ try {
       assert.match(now.estate, /Luggage guide 4 large suitcases \+ 3 small bags/, `${width}: Estate guide`);
       assert.match(now.executive, /Luggage guide 2 large suitcases \+ 3 small bags/, `${width}: Business Class guide`);
       assert.deepEqual(now.guides, [true, true, true, true], `${width}: every card has a luggage guide`);
-      assert.match(now.note, /guide, not a guarantee/, `${width}: luggage note`);
+      assert.equal(now.note, 'Luggage guide Bag sizes vary. Capacity is a guide only. Please contact us before booking if you have oversized or unusual luggage.', `${width}: luggage note`);
+      assert.deepEqual([now.recommended, now.blocked, now.confirm, now.clipped], [['saloon'], [], [], []], `${width}: Saloon recommended for 2 and 2, nothing blocked or cut off`);
       assert.match(now.minibus, /8-Seater Minibus \(Minivan\).*Up to 8 passengers/, `${width}: 8-seater`);
       assert.equal(now.party, false, `${width}: private-party line gone`);
       assert.equal(now.seven, false, `${width}: no 7-seater wording`);
@@ -201,14 +211,56 @@ try {
       await ask(3, 3); now = await look(page);
       assert.deepEqual(now.chosen, [], `${width}: a Saloon that no longer fits is not swapped for another car`);
       assert.match(now.lapsed ?? '', /choose again/i, `${width}: asked to choose again`);
-      assert.ok(!now.cards.includes('saloon'), `${width}: Saloon not offered for 3 large suitcases`);
+      assert.deepEqual(now.cards, ['saloon', 'estate', 'executive', 'minibus'], `${width}: all four still shown for 3 suitcases`);
+      assert.deepEqual([now.recommended, now.confirm, now.blocked], [['estate'], ['saloon', 'executive'], []], `${width}: Estate recommended, the others to confirm`);
       assert.ok(!now.goOn.some((label) => /^(continue|book)/i.test(label)), `${width}: no Continue until chosen again`);
       await page.locator('[data-quote-vehicle-options-heading]').evaluate((el) => { el.scrollIntoView({ block: 'start' }); scrollBy(0, -110); });
       await shot('4-choose-again');
+      // Over the guide: the customer may still choose it, as a request. No price, booking or payment.
+      const asked = calculated.length;
+      await choose('saloon'); now = await look(page);
+      assert.deepEqual([now.chosen, now.lapsed, now.money], [['saloon'], null, []], `${width}: Saloon over its guide is chosen, with no price`);
+      assert.ok(now.goOn.every((label) => !/^(continue|book|save|email)/i.test(label)), `${width}: no booking or saving: ${now.goOn}`);
+      assert.match(`${now.sticky ?? ''} ${now.panel ?? ''}`, /On request|TBC/, `${width}: no fare claimed`);
+      assert.ok(calculated.slice(asked).every((j) => !(/saloon|executive/i.test(j.vehicleType) && j.suitcases > 2)), `${width}: never asks for an instant price for it`);
+      await page.locator('[data-vehicle-category="saloon"]:visible').evaluate((el) => { el.scrollIntoView({ block: 'start' }); scrollBy(0, -110); });
+      await shot('5-over-guide');
+      await page.getByRole('button', { name: 'Confirm luggage space' }).filter({ visible: true }).first().click();
+      await page.locator('#name').waitFor({ state: 'visible' }); await settled();
+      const ask2 = await page.locator('#quote').innerText();
+      assert.ok(!/£\s?\d/.test(ask2) && !/pay (now|£)|card payment/i.test(ask2), `${width}: the request form has no price or payment`);
+      await shot('6-over-guide-request', { fullPage: true });
+      // Sent as a request that names the vehicle and the suitcases, with no price. Fictional customer, nothing leaves the test.
+      if (width === 390 || width === 1440) {
+        await page.locator('#name').fill('Alex Example'); await page.locator('#mobile').fill('07700900123'); await page.locator('#email').fill('alex@example.com');
+        await page.locator('input[type="checkbox"]').filter({ visible: true }).first().check({ force: true });
+        sending = true;
+        await page.getByRole('button', { name: /submit quote request/i }).filter({ visible: true }).first().click();
+        await page.waitForFunction(() => /request/i.test(document.getElementById('bookingRequestResult')?.innerText ?? ''), null, { timeout: 15000 });
+        await settled();
+        const received = page.locator('#bookingRequestResult');
+        assert.match(await received.innerText(), /received[\s\S]*thank you[\s\S]*reference: MATNI-AQ-ISOLATED-TEST/i, `${width}: the customer can read that the request was received`);
+        if (!mobile) assert.equal(await received.locator('h2').evaluate((el) => getComputedStyle(el).color), 'rgb(255, 255, 255)', `${width}: and its heading shows on navy`);
+        const request = requests.find((r) => r.booking?.vehicle);
+        assert.match(request.booking.vehicle, /Saloon/, `${width}: the request names the chosen vehicle`);
+        assert.deepEqual([request.booking.suitcases, request.booking.passengers, request.booking.estimatedPrice ?? null], [3, 3, null], `${width}: with the party and no price`);
+        assert.ok(requests.some((r) => /more suitcases than the Saloon.*confirm the space/.test(JSON.stringify(r))), `${width}: the owner's email says what to confirm`);
+        assert.ok(!sentTo.some((pathname) => /checkout|payment/.test(pathname)), `${width}: no payment started: ${sentTo}`);
+        pass(`${width}px: over the guide goes as a request, never a booking`);
+        await shot('6b-request-sent');
+        sending = false; await page.goto(`${base}/`); await page.locator('#pickup').waitFor(); await page.waitForTimeout(600);
+        await fillRoute([['pickup', 'Belfast City Hall'], ['dropoff', 'Newry Town Hall']]); await ask(3, 3);
+      } else await page.locator('[data-back-to-quote]:visible').first().click();
+      await page.locator('[data-vehicle-category="estate"]:visible').waitFor();
       await choose('estate'); now = await look(page);
       assert.deepEqual([now.chosen, now.lapsed], [['estate'], null]);
+      assert.match(`${now.sticky ?? ''} ${now.panel ?? ''}`, /£72/, `${width}: a vehicle that fits goes back to its own price`);
       await ask(8, 2); now = await look(page);
-      assert.deepEqual([now.cards, now.chosen], [['minibus'], []], `${width}: even the only vehicle is the customer's choice`);
+      assert.deepEqual([now.cards, now.chosen, now.blocked, now.recommended], [['saloon', 'estate', 'executive', 'minibus'], [], ['saloon', 'estate', 'executive'], ['minibus']], `${width}: 8 passengers: only the 8-seater can be chosen, and it is still the customer's choice`);
+      await page.locator('[data-vehicle-category="saloon"]:visible').click({ force: true }); await settled();
+      assert.deepEqual((await look(page)).chosen, [], `${width}: too few seats can never be chosen`);
+      await page.locator('[data-quote-vehicle-options-heading]').evaluate((el) => { el.scrollIntoView({ block: 'start' }); scrollBy(0, -110); });
+      await shot('7-eight-passengers');
       await ask(2, 2); now = await look(page);
       assert.deepEqual(now.chosen, []);
       assert.deepEqual(now.money, [], `${width}: no price again until they choose`);
@@ -221,6 +273,46 @@ try {
       assert.match(await page.locator('body').innerText(), /Estate \(Station Wagon\)/, `${width}: booking vehicle`);
       assert.match(await page.locator('body').innerText(), /£72/, `${width}: booking fare`);
       pass(`${width}px: booking keeps the chosen vehicle and fare`);
+
+      // 6. A short airport journey with the owner's settings loaded: the request-only vehicles' starting prices, prominent
+      // once chosen and never on a card or before a choice. Then the same screens with 150% text.
+      trip.metres = 24000; trip.version = 2;
+      await page.goto(`${base}/`); await page.locator('#pickup').waitFor(); await page.waitForTimeout(600);
+      await fillRoute([['pickup', 'Belfast City Hall'], ['dropoff', 'Belfast International Airport']]);
+      await ask(2, 2); now = await look(page);
+      assert.deepEqual(now.money, [], `${width}: no starting price before a choice`);
+      for (const [id, gbp] of [['executive', settings.executive.minimumFareGbp], ['minibus', 70]]) {
+        await choose(id); now = await look(page);
+        assert.match(`${now.sticky ?? ''} ${now.panel ?? ''}`, new RegExp(`From £${gbp}\\b`), `${width}: ${id} From £${gbp}: ${now.sticky} ${now.panel}`);
+        assert.match(await page.locator('#quote').innerText(), /Subject to availability/, `${width}: subject to availability`);
+        assert.deepEqual([now.onCards, now.clipped], [[], []], `${width}: nothing on the cards or cut off`);
+        await shot(`8-from-${id}`);
+      }
+      await choose('saloon'); now = await look(page);
+      assert.deepEqual([...new Set(now.money)].filter((m) => m === '£70' || m === `£${settings.executive.minimumFareGbp}`), [], `${width}: no starting price left behind`);
+      const bottom = page.locator('[data-vehicle-luggage-note]:visible');
+      await bottom.evaluate((el) => { el.scrollIntoView({ block: 'start' }); scrollBy(0, -130); });
+      await shot('9-guide-and-confidence');
+      await page.evaluate(() => { document.documentElement.style.fontSize = '150%'; }); await settled(); now = await look(page);
+      assert.equal(now.overflow, false, `${width}: no sideways scrolling with 150% text`);
+      // Measured as drawn: a card hides what runs past its edge, so scrollWidth alone would miss it.
+      const cut = await page.evaluate(() => [...document.querySelectorAll('[data-vehicle-category]')].filter((card) => card.getClientRects().length).flatMap((card) => {
+        const edge = card.getBoundingClientRect().right;
+        const range = document.createRange();
+        return [...card.querySelectorAll('span')].filter((el) => !el.children.length && el.textContent.trim() && getComputedStyle(el).visibility === 'visible').filter((el) => { range.selectNodeContents(el); return range.getBoundingClientRect().right > edge; }).map((el) => `${card.dataset.vehicleCategory}: ${el.textContent}`);
+      }));
+      // Phones and tablets. The shared 1200px+ two-column layout narrows its list at 150% text with or without this change.
+      if (width < 1200) assert.deepEqual(cut, [], `${width}: no card text cut off with 150% text`);
+      if (width < 1200) {
+        const bar = await page.evaluate(() => {
+          const right = (sel) => { const el = document.querySelector(`[data-d2-sticky] ${sel}`); const r = document.createRange(); r.selectNodeContents(el); return { text: r.getBoundingClientRect().right, cut: el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflowX !== 'visible' }; };
+          return { button: document.querySelector('#quote-book-now-button').getBoundingClientRect().left, label: right('[data-d2-sticky-label]'), details: right('[data-d2-price-details]') };
+        });
+        assert.ok(bar.label.text <= bar.button && bar.details.text <= bar.button && !bar.label.cut && !bar.details.cut, `${width}: the bar's name and Price details are clear of Continue: ${JSON.stringify(bar)}`);
+      }
+      await bottom.evaluate((el) => { el.scrollIntoView({ block: 'start' }); scrollBy(0, -180); }); await shot('10-large-text-guide');
+      await page.locator('[data-vehicle-category="estate"]:visible').evaluate((el) => { el.scrollIntoView({ block: 'start' }); scrollBy(0, -180); }); await shot('10-large-text-cards');
+      pass(`${width}px: starting prices, luggage guide and 150% text`);
       assert.deepEqual(errors, [], `${width}: page errors`);
       assert.deepEqual(writes, [], `${width}: no bookings, messages or payments`);
     } catch (error) { await shot('failure', { fullPage: true }); throw error; } finally { await context.close(); }

@@ -10,11 +10,13 @@ import GoogleReviewsBadge from "@/components/GoogleReviewsBadge";
 import {
   ESTATE_VEHICLE,
   EXECUTIVE_VEHICLE,
+  VEHICLE_NOT_SUITABLE_CARD_MESSAGE,
   MINIBUS_VEHICLE,
   SALOON_VEHICLE,
-  VEHICLE_NOT_SUITABLE_CARD_MESSAGE,
   enabledVehicleTypesForQuote,
+  luggageNeedsConfirming,
   suitableVehicleTypesForParty,
+  vehicleSeatsParty,
 } from "@/lib/vehicle-selection";
 import {
   ESTATE_CUSTOMER_NAME,
@@ -32,8 +34,14 @@ import { QuoteCrownIcon, QuoteLuggageIcon } from "@/components/quote-vehicle-lin
 /** Asked for wherever a customer tries to go on without choosing. */
 export const CHOOSE_VEHICLE_MESSAGE = "Please choose your vehicle to continue.";
 const VEHICLE_CHOICE_LAPSED_MESSAGE = "Your earlier vehicle no longer suits this journey. Please choose again.";
-const LUGGAGE_GUIDE_NOTE =
-  "Luggage is a guide, not a guarantee. What fits depends on the size and shape of your bags. Contact us before booking if yours are oversized or unusual.";
+/** Owner, 1 Jan 2027 (#1466). */
+const LUGGAGE_GUIDE_NOTE = {
+  title: "Luggage guide",
+  lines: [
+    "Bag sizes vary. Capacity is a guide only.",
+    "Please contact us before booking if you have oversized or unusual luggage.",
+  ],
+} as const;
 
 /**
  * Card wording only, as a guide (owner, 31 Dec 2026, #1454). The quote form counts suitcases, not small bags, so the
@@ -132,7 +140,7 @@ export default function QuoteVehicleCategories({
   onSelectVehicle,
   publicMinibusEnabled = true,
   publicExecutiveEnabled = true,
-  hideUnsuitable = false,
+  recommendedVehicle = null,
   requestQuoteVehicles = [],
   heading,
   desktopTopNotice,
@@ -153,8 +161,8 @@ export default function QuoteVehicleCategories({
   onSelectVehicle?: (vehicle: (typeof CATEGORIES)[number]["vehicle"]) => void;
   publicMinibusEnabled?: boolean;
   publicExecutiveEnabled?: boolean;
-  /** Homepage quote results list only vehicles that fit this party. */
-  hideUnsuitable?: boolean;
+  /** The vehicle that best suits the party: a badge only. It never chooses for the customer (#1466). */
+  recommendedVehicle?: string | null;
   requestQuoteVehicles?: readonly string[];
   /** Visible list heading (mobile Design 2 uses "Choose your vehicle"). */
   heading?: string;
@@ -192,14 +200,10 @@ export default function QuoteVehicleCategories({
           publicExecutiveEnabled,
         })
       : enabled;
-  const options = CATEGORIES.filter((option) =>
-    enabled.some((vehicle) => vehicle === option.vehicle),
-  ).filter(
-    (option) => !hideUnsuitable || suitable.some((vehicle) => vehicle === option.vehicle),
-  );
-  if (options.length === 0) return null;
-  if (minibusFirst) options.sort((a, b) => Number(b.id === "minibus") - Number(a.id === "minibus"));
   const benefitsBelow = benefitsUnderSelected;
+  // Always all four, in this order, whatever the party or luggage (owner, 1 Jan 2027, #1466).
+  const options = [...CATEGORIES];
+  if (minibusFirst) options.sort((a, b) => Number(b.id === "minibus") - Number(a.id === "minibus"));
   // Book with confidence (owner, 14 Nov 2026): reassurance with the vehicle choice.
   const confidenceBox = (
     <div data-vehicle-confidence>
@@ -232,7 +236,7 @@ export default function QuoteVehicleCategories({
         {confidenceInclusions.map((line) => (
           <li key={line.text} data-vehicle-confidence-inclusion={line.icon} className="min-w-0 max-w-full !whitespace-normal">
             <InclusionIcon icon={line.icon} />
-            <span>{line.text}</span>
+            <span>{keepPlaceNames(line.text)}</span>
           </li>
         ))}
         <li data-vehicle-confidence-driver-contact className="min-w-0 max-w-full !whitespace-normal">
@@ -273,19 +277,20 @@ export default function QuoteVehicleCategories({
         aria-label="Vehicle options for this journey"
       >
         {options.map((option) => {
-          const fits = suitable.some((vehicle) => vehicle === option.vehicle);
+          const offered = enabled.some((vehicle) => vehicle === option.vehicle);
+          const seats = passengers == null || vehicleSeatsParty(option.vehicle, passengers);
+          // Over the luggage guide: still the customer's choice, as a request we confirm first.
+          const confirmLuggage =
+            offered && passengers != null && suitcases != null &&
+            luggageNeedsConfirming(option.vehicle, passengers, suitcases);
+          const fits = offered && (confirmLuggage || suitable.some((vehicle) => vehicle === option.vehicle));
+          const recommended = fits && !confirmLuggage && recommendedVehicle === option.vehicle;
           const isSelected = fits && selectedVehicle === option.vehicle;
-          // The minibus is only "needed" when no car fits the party; desktop hides it otherwise.
-          const notNeeded =
-            option.vehicle === MINIBUS_VEHICLE &&
-            !isSelected &&
-            suitable.some((vehicle) => vehicle !== MINIBUS_VEHICLE);
           return (
             <div
               key={option.id}
               role="listitem"
               className="min-w-0"
-              data-vehicle-not-needed={notNeeded ? "true" : undefined}
               data-vehicle-request-row={fits && requestQuoteVehicles.includes(option.vehicle) ? "true" : undefined}
             >
               {isSelected && selectedOfferFirst ? selectedOffer : null}
@@ -293,6 +298,7 @@ export default function QuoteVehicleCategories({
                 type="button"
                 data-vehicle-category={option.id}
                 data-vehicle-suitable={fits ? "true" : "false"}
+                data-vehicle-recommended={recommended ? "true" : undefined}
                 aria-pressed={isSelected}
                 aria-disabled={!fits}
                 disabled={!fits}
@@ -315,6 +321,7 @@ export default function QuoteVehicleCategories({
                   />
                   <span data-vehicle-option-copy className="min-w-0">
                     <span data-vehicle-name className="block text-[0.95rem] font-bold leading-tight text-navy tracking-[-0.02em]">
+                      {recommended ? <span data-vehicle-recommended-badge>Recommended</span> : null}
                       {option.title.replace(/ \(.*$/, "")}{" "}
                       {/* The bracketed part stays together. */}
                       <span data-vehicle-name-bracket className="whitespace-nowrap">
@@ -357,6 +364,17 @@ export default function QuoteVehicleCategories({
                         ? EXECUTIVE_INSTANT_DESCRIPTION
                         : DESKTOP_DESCRIPTIONS[option.id]}
                     </span>
+                    {!fits ? (
+                      <span data-vehicle-card-status="unavailable">
+                        {!offered ? "Not available to book online" : !seats ? "Not enough seats for your group" : VEHICLE_NOT_SUITABLE_CARD_MESSAGE}
+                      </span>
+                    ) : confirmLuggage ? (
+                      <span data-vehicle-card-status="confirm">
+                        {isSelected
+                          ? "Your suitcases are over this vehicle’s guide. Send a request and we’ll confirm the space and your price before you pay."
+                          : "Over the luggage guide. We’ll confirm the space first."}
+                      </span>
+                    ) : null}
                   </span>
                   {fits && requestQuoteVehicles.includes(option.vehicle) ? (
                     <span className="hidden" data-vehicle-desktop-request>
@@ -399,11 +417,6 @@ export default function QuoteVehicleCategories({
                     />
                   )}
                 </span>
-                {fits ? null : (
-                  <span className="block text-[0.72rem] font-semibold leading-tight text-navy">
-                    {VEHICLE_NOT_SUITABLE_CARD_MESSAGE}
-                  </span>
-                )}
               </button>
               {isSelected && !selectedOfferFirst ? selectedOffer : null}
               {isSelected && selectedFooter ? (
@@ -413,9 +426,10 @@ export default function QuoteVehicleCategories({
           );
         })}
       </div>
-      <p data-vehicle-luggage-note style={{ order: 99 }} className="px-1 text-[0.8rem] font-medium leading-snug text-navy">
-        {LUGGAGE_GUIDE_NOTE}
-      </p>
+      <div data-vehicle-luggage-note style={{ order: 99 }}>
+        <p data-vehicle-luggage-note-title>{LUGGAGE_GUIDE_NOTE.title}</p>
+        {LUGGAGE_GUIDE_NOTE.lines.map((line) => <p key={line}>{line}</p>)}
+      </div>
       {benefitsBelow ? (
         <div data-vehicle-selected-benefits style={{ order: 100 }}>
           {confidenceBox}
@@ -424,6 +438,12 @@ export default function QuoteVehicleCategories({
       ) : null}
     </div>
   );
+}
+
+/** An airport's name stays on one line; the rest of the sentence wraps around it. */
+function keepPlaceNames(text: string): ReactNode {
+  return text.split(/(Belfast International|Belfast City Airport|Dublin Airport|Meet & Greet|Business Class)/).map((part, index) =>
+    index % 2 ? <span key={index} className="whitespace-nowrap">{part}</span> : part);
 }
 
 function InclusionIcon({ icon }: { icon: ConfidenceInclusionLine["icon"] }) {

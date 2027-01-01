@@ -324,13 +324,13 @@ const QuoteResultShowcase = forwardRef<HTMLDivElement, QuoteResultShowcaseProps>
         <div data-quote-result-price>
           {requestQuote ? (
             <div data-quote-manual-state>
-              <p className="text-[0.72rem] font-bold uppercase tracking-[0.16em] text-navy">{priceLabel}</p>
+              <p className="text-[0.72rem] font-bold uppercase tracking-[0.16em] text-navy">{startingPrice ? "Starting price" : priceLabel}</p>
               <div className="mt-0.5 flex min-h-8 items-center justify-center" data-quote-fare-status="on-request">
-                <span className="font-sans text-[clamp(1.85rem,1rem+3.4vw,2.35rem)] font-extrabold leading-none tracking-[-0.04em] text-navy tabular-nums">TBC</span>
+                <span className="font-sans text-[clamp(1.85rem,1rem+3.4vw,2.35rem)] font-extrabold leading-none tracking-[-0.04em] text-navy tabular-nums">{startingPrice ? `From ${startingPrice}` : "TBC"}</span>
               </div>
               {startingPrice ? (
                 <p data-quote-starting-price className="mt-1 text-sm font-semibold leading-snug">
-                  From {startingPrice}. A starting price, not the fare for this journey. Subject to availability.
+                  A starting price, not the fare for this journey. Subject to availability.
                 </p>
               ) : null}
             </div>

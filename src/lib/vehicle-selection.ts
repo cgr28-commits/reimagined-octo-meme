@@ -83,6 +83,29 @@ export function vehicleFitsParty(
   return bags <= SALOON_MAX_LARGE_SUITCASES;
 }
 
+/** Seats only, whatever the luggage. The licensed passenger limit is never negotiable. */
+export function vehicleSeatsParty(vehicle: string, passengers: number): boolean {
+  return vehicleFitsParty(vehicle, passengers, 0);
+}
+
+/**
+ * Enough seats, but more suitcases than the vehicle's guide (owner, 1 Jan 2027, #1466). The customer may still choose
+ * it: it goes to him as a request, so the luggage is confirmed before any price or payment. Never an instant booking.
+ */
+export function luggageNeedsConfirming(vehicle: string, passengers: number, suitcases: number): boolean {
+  return vehicleSeatsParty(vehicle, passengers) && !vehicleFitsParty(vehicle, passengers, suitcases);
+}
+
+/** The smallest vehicle that fits this party, for the "Recommended" badge. None when that vehicle is not offered. */
+export function recommendedVehicleForParty(
+  passengers: number,
+  suitcases: number,
+  options?: { publicMinibusEnabled?: boolean; publicExecutiveEnabled?: boolean },
+): VehicleType | null {
+  const smallest = selectVehicleForParty(passengers, suitcases);
+  return suitableVehicleTypesForParty(passengers, suitcases, options).includes(smallest) ? smallest : null;
+}
+
 /** Every publicly enabled category, including ones that cannot take this party. */
 export function enabledVehicleTypesForQuote(options?: {
   publicMinibusEnabled?: boolean;
