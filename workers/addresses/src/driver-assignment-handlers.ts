@@ -108,6 +108,7 @@ function clearJobAssignment(record: TrackingJobRecord): void {
   delete record.driverPayStatusUpdatedAt;
   delete record.driverPayDriverProfileKey;
   delete record.driverPayDriverName;
+  delete record.ownerAllocation;
   stopDriverSharing(record);
 }
 
@@ -343,6 +344,8 @@ export async function handleDriverAssignRequest(
   record.assignedDriverName = identity?.driverFirstName || driverFirstName;
   record.assignmentStatus = "pending";
   record.assignedAt = now;
+  // Handed to a driver: it is no longer recorded as the owner's own work (#1411).
+  delete record.ownerAllocation;
   delete record.acceptedAt;
   delete record.declinedAt;
   // Snapshot operational driver details onto the tracking job (immutable for this journey).
