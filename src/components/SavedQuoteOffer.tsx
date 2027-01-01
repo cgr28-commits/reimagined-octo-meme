@@ -29,7 +29,7 @@ export type ClaimedQuoteOffer = {
  * An offer this page never got hold of. "given": the server has recorded one for this journey, which doesn't prove the
  * message arrived. "uncertain": no answer at all. Neither is ever called sent or received.
  */
-export type UnsettledOffer = { kind: "given" | "uncertain"; totalPence: number; fullPence: number; /** When it must have ended by. */ until: number };
+export type UnsettledOffer = { kind: "given" | "uncertain"; totalPence: number; fullPence: number; /** The latest it could still stand; the message has the real deadline. */ until: number };
 const NOTHING_ARRIVED = "If nothing arrives in a few minutes, message us on WhatsApp @belfasttaxi and we’ll help.";
 
 /** "Offer valid until Wednesday 30 December, 10:30am (UK time)": the date, the time and "(UK time)" each stay whole. */
@@ -68,7 +68,7 @@ export function SavedQuoteOfferPanel({ offer, claimed, unsettled = null, atBooki
     return (
       <section data-saved-quote-offer="unsettled" data-sqo-at={atBooking ? "booking" : undefined} aria-label="Your offer" role="status">
         <p data-sqo="title">Your offer may have been sent</p>
-        <p data-sqo="text">Please check your messages. The link there books this journey at {formatOfferPence(unsettled.totalPence)}. {unsettled.kind === "given" ? NOTHING_ARRIVED : ""}</p>
+        <p data-sqo="text">Please check your messages. The link there is for your original quote, at {formatOfferPence(unsettled.totalPence)}, until the time it gives. Later changes aren’t included. {unsettled.kind === "given" ? NOTHING_ARRIVED : ""}</p>
         {unsettled.kind === "uncertain" && offer ? <button type="button" data-sqo-open aria-haspopup="dialog" onClick={onOpen}>Ask for it again</button> : null}
       </section>
     );
@@ -144,7 +144,7 @@ export function SavedQuoteOfferDialog({ offer, settings, atBooking = false, type
       const unknown = !alreadySent && (unanswered || !(err instanceof SaveQuoteRefused));
       if (alreadySent || unknown) onUnsettled(alreadySent ? "given" : "uncertain");
       setError(
-        alreadySent && unanswered ? `Your offer may have been sent. Please check your messages and use the link there. ${NOTHING_ARRIVED}`
+        alreadySent ? `Your offer may have been sent. Please check your messages and use the link there. ${NOTHING_ARRIVED}`
         : unknown ? "We lost the connection, so we don’t know whether your offer was sent. Please check your messages before trying again."
         : err instanceof Error ? err.message : "Something went wrong. Please try again.");
       sending.current = false;
@@ -205,14 +205,13 @@ export function UnsettledOfferDialog({ unsettled, totalPence, onClose, onFullPri
   onClose: () => void;
   onFullPrice: () => void;
 }) {
-  const changed = totalPence !== unsettled.fullPence;
   return (
     <QuoteActionDialog title="Before you pay the full price" onClose={onClose}>
       <div className="space-y-4 text-sm text-white" data-unsettled-offer-dialog>
         <p>
-          Your offer for this journey may already have been sent. The link in that message books it at <strong>{formatOfferPence(unsettled.totalPence)}</strong> instead of {formatOfferPence(unsettled.fullPence)}.
+          Your offer may already have been sent. The link in that message is for your original quote, at <strong>{formatOfferPence(unsettled.totalPence)}</strong> instead of {formatOfferPence(unsettled.fullPence)}, until the time it gives. Later changes aren’t included.
         </p>
-        {changed ? <p data-unsettled-changed>You’ve changed your options since. That message doesn’t include the change, and your total here is now {formatOfferPence(totalPence)}.</p> : null}
+        {totalPence !== unsettled.fullPence ? <p data-unsettled-changed>Your total here is now {formatOfferPence(totalPence)}.</p> : null}
         {unsettled.kind === "given" ? <p>{NOTHING_ARRIVED}</p> : null}
         <button type="button" className="btn-primary w-full" onClick={onClose}>I’ll check my messages</button>
         <button type="button" data-pay-full-price className="min-h-12 w-full rounded-xl border-2 border-white/25 px-3 text-base font-semibold text-white" onClick={onFullPrice}>Book at {formatOfferPence(totalPence)} instead</button>

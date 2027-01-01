@@ -388,7 +388,8 @@ try {
       assert.ok(dearer > price, 'the paid drop-off is in the total');
       await page.getByRole('checkbox', { name: /confirm the updated price/ }).check({ force: true });
       await payButton(page).click();
-      assert.match(await page.locator('[data-unsettled-changed]').textContent(), /doesn’t include the change/);
+      assert.match(await page.locator('[data-unsettled-changed]').textContent(), new RegExp(`now £${dearer}`));
+      assert.match(await page.locator('[data-unsettled-offer-dialog]').textContent(), /original quote.*until the time it gives\. Later changes aren’t included/);
       assert.deepEqual(await page.evaluate(faultsIn, '[data-unsettled-offer-dialog]'), []);
       await page.screenshot({ path: `${SHOTS}/${engine}-details-lost-3-${width}.png` });
       const says2 = Number((await page.locator('[data-pay-full-price]').textContent()).match(/£([\d.,]*\d)/)[1].replace(/,/g, ''));
@@ -440,10 +441,23 @@ try {
       assert.equal(toPayments(posts), 0);
       // Closed without choosing: the next press asks again.
       await page.getByRole('button', { name: 'Close' }).click();
-      assert.equal(await page.locator('[data-saved-quote-offer="unsettled"]:visible').count(), 1);
+      // A free extra: the total is the same, so the words must still say the message doesn't have it.
+      await page.getByRole('button', { name: /Request a child seat/ }).click();
+      await page.getByRole('button', { name: '1', exact: true }).filter({ visible: true }).first().click();
+      await page.locator('#child-seat-notes').fill('2-year-old, child seat');
+      assert.match(await page.locator('[data-saved-quote-offer="unsettled"]:visible').textContent(), /original quote.*Later changes aren’t included/);
+      assert.deepEqual(await page.evaluate(faultsIn, box), []);
+      assert.equal(await full(page), price);
       await payButton(page).click();
       await page.locator('[data-unsettled-offer-dialog]').waitFor();
-      await page.locator('[data-pay-full-price]').click();
+      assert.match(await page.locator('[data-unsettled-offer-dialog]').textContent(), /Later changes aren’t included/);
+      assert.equal(await page.locator('[data-unsettled-changed]').count(), 0);
+      await page.getByRole('button', { name: 'Close' }).click();
+      // Past the longest an offer can stand there is nothing left to ask about, and the full price books.
+      await page.evaluate(() => { const now = Date.now.bind(Date); Date.now = () => now() + 25 * 3600000; });
+      await payButton(page).click();
+      await page.waitForTimeout(600);
+      assert.equal(await page.locator('[data-unsettled-offer-dialog]').count(), 0, 'an ended offer is not asked about');
       assert.deepEqual(await paid(page), [price]);
       await done();
     });
@@ -760,7 +774,7 @@ try {
       await page.locator('[data-saved-quote-offer-dialog] input').fill(casey.email);
       await page.locator('[data-offer-send]').click();
       await page.locator('[data-saved-quote-offer-dialog] [role="alert"]').waitFor();
-      assert.match(await page.locator('[data-saved-quote-offer-dialog] [role="alert"]').textContent(), /already been sent for this journey/);
+      assert.match(await page.locator('[data-saved-quote-offer-dialog] [role="alert"]').textContent(), /may have been sent\..*If nothing arrives/);
       await shot(page, `refused-${width}`, '[data-saved-quote-offer-dialog]');
       await page.getByRole('button', { name: 'Close' }).click();
       await continueButton(page).click();
