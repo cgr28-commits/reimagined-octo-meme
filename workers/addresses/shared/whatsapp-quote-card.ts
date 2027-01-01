@@ -9,6 +9,7 @@
  *   customer still gets if the picture cannot be made or sent.
  * - Benefits come from the one shared source (shared/quote-benefits.ts).
  */
+import { ESTATE_CUSTOMER_NAME, EXECUTIVE_CUSTOMER_NAME, MINIBUS_CUSTOMER_NAME, SALOON_CUSTOMER_NAME } from "./vehicle-display";
 import { QUOTE_CARD_LOGO } from "./quote-card-logo";
 import {
   QuoteCardCanvas,
@@ -117,10 +118,10 @@ export function quoteCardPlaceLabel(address: string | null | undefined, airportC
  */
 function vehicleLabel(journey: QuoteCardJourney): string {
   const raw = (journey.vehicleType?.trim() || journey.vehicleChoice?.trim() || "").toLowerCase();
-  if (/business|executive/.test(raw)) return "Business Class";
-  if (/minibus|7|seven/.test(raw)) return "7 Seater";
-  if (/estate/.test(raw)) return "Estate";
-  if (/saloon/.test(raw)) return "Saloon";
+  if (/business|executive/.test(raw)) return EXECUTIVE_CUSTOMER_NAME;
+  if (/minibus|[78]|seven|eight/.test(raw)) return MINIBUS_CUSTOMER_NAME;
+  if (/estate/.test(raw)) return ESTATE_CUSTOMER_NAME;
+  if (/saloon/.test(raw)) return SALOON_CUSTOMER_NAME;
   return "";
 }
 

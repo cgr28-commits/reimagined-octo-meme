@@ -34,7 +34,7 @@ async function main() {
   for (const vehicle of ["Standard Saloon (1–4 passengers)", "Estate Car (1–4 passengers)", "Executive Saloon (1–4 passengers)"]) {
     assert.equal(publicMinibusRequiresPersonalQuote(vehicle, personal), false);
   }
-  assert.ok(diffOwnerPricingSettings(defaults, personal).some(change => change.setting === "7 Seater Minibus quote mode"));
+  assert.ok(diffOwnerPricingSettings(defaults, personal).some(change => change.setting === "8-Seater Minibus quote mode"));
   // Real save/read round trip, rather than only checking normalization.
   await saveOwnerPricingSettings(store, personal, "test-owner");
   const loaded = await getOwnerPricingSettings(store);

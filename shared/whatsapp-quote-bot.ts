@@ -1148,7 +1148,7 @@ export function validateWhatsAppDraft(
       clear: ["returnDate"],
     };
   }
-  // Up to 7 passengers get an instant 7 Seater price (as on the website); bigger groups go to the team.
+  // Up to 8 passengers are priced by the booking system, or handed to the team when the minibus is on request; bigger groups go to the team.
   const largest = Math.max(draft.passengers ?? 0, draft.returnJourney ? (draft.returnPassengers ?? 0) : 0);
   if (largest > WHATSAPP_MAX_PASSENGERS) {
     return {
@@ -1205,12 +1205,12 @@ export function buildWhatsAppBookingBenefits(journey: WhatsAppBenefitsJourney, n
   return [`*What's included:*`, ...formatQuoteBenefitLines(quoteBenefitsForQuotedJourney(journey, now))].join("\n");
 }
 
-/** Largest group the chat prices itself: a 7 Seater carries up to 7. */
+/** Largest group the chat prices itself: the 8-Seater Minibus carries up to 8. */
 export const WHATSAPP_MAX_PASSENGERS = QUICK_QUOTE_MINIBUS_MAX_PASSENGERS;
 /** The public quote tool's top suitcase choice for the 7 Seater ("5 or more"). */
 const SEVEN_SEATER_SUITCASE_CAP = 5;
 
-/** 5–7 passengers, or more than 4 suitcases, need the 7 Seater (cars take up to 4 and 4). */
+/** 5–8 passengers, or more than 4 suitcases, need the 8-Seater Minibus (cars take up to 4 and 4). */
 export function whatsAppNeedsSevenSeater(passengers?: number, suitcases?: number): boolean {
   return (passengers ?? 0) > QUICK_QUOTE_SALOON_MAX_PASSENGERS || (suitcases ?? 0) > QUICK_QUOTE_SALOON_MAX_PASSENGERS;
 }
@@ -1351,7 +1351,7 @@ export function buildWhatsAppQuoteReply(input: {
   sevenSeater?: boolean;
 }): string {
   const priceLine = input.sevenSeater
-    ? `Your fixed price in a *7 Seater* is *${input.amountLabel}* ✅`
+    ? `Your fixed price in an *8-Seater Minibus* is *${input.amountLabel}* ✅`
     : `Your fixed price is *${input.amountLabel}* ✅`;
   const toBook =
     input.scheduleChosen === false
@@ -1398,7 +1398,7 @@ export function buildWhatsAppLargeGroupRequestReply(fromGbp: number | null = nul
 }
 
 export const WHATSAPP_SEVEN_SEATER_HANDOFF_REPLY =
-  "Thanks! For your group we'll arrange our 7 Seater. A member of our team will reply here with a price shortly.";
+  "Thanks! For your group we'll check our 8-Seater Minibus is available. A member of our team will reply here with a price shortly.";
 
 /** Two one-way prices: the return group needs a different vehicle from the outward group. */
 export function buildWhatsAppSplitQuoteReply(input: {
@@ -1416,7 +1416,7 @@ export function buildWhatsAppSplitQuoteReply(input: {
   requestOnly?: boolean;
   scheduleChosen?: boolean;
 }): string {
-  const vehicle = (sevenSeater: boolean) => (sevenSeater ? "7 Seater" : "car");
+  const vehicle = (sevenSeater: boolean) => (sevenSeater ? "8-Seater Minibus" : "car");
   const blocks = input.legs.map((leg) => {
     const title = leg.leg === "return" ? "Return journey" : "Outward journey";
     const who = leg.passengers != null ? `${leg.passengers} ${leg.passengers === 1 ? "passenger" : "passengers"}, ` : "";

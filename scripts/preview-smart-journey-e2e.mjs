@@ -18,6 +18,7 @@
  *
  * Needs: PREVIEW_WORKER_URL, PREVIEW_OWNER_KEY, PREVIEW_TESTER_EMAIL, the built site in ./out.
  */
+import { chooseVehicle } from './playwright-choose-vehicle.mjs';
 import http from "node:http";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
@@ -366,7 +367,7 @@ async function main() {
       await setQuoteCount(page, "suitcases", 1);
       await page.locator("#date").fill(DAY);
       await page.locator("#time").fill(time);
-      await page.getByRole("button", { name: /Get My Fixed Price/ }).last().click();
+      await page.getByRole("button", { name: /Get My Fixed Price/ }).last().click(); await chooseVehicle(page);
       await page.getByRole("button", { name: /Continue (?:with|to booking)|BOOK THIS TRANSFER/i }).first().waitFor({ timeout: 60_000 });
       await page.screenshot({ path: `${SHOTS}/${engine}-1-normal-quote.png` });
       const next = page.getByRole("button", { name: /Continue to booking/i }).first();

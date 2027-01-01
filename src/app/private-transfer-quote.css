@@ -1,45 +1,5 @@
 /* Private transfer wording on the quote results (owner, 21 Dec 2026, PR #1290: C1 and C2).
    Kept out of globals.css so the homepage roomy block stays the last block there. */
-/* C1 (owner, 21 Dec 2026): private transfer wording on the quote results. Wording only.
-   The label under each vehicle price may wrap to two short lines rather than widen the price column. */
-[data-vehicle-desktop-price] > [data-vehicle-price-label] {
-  display: block;
-  max-width: 6.75rem;
-  white-space: normal;
-  text-align: right;
-  line-height: 1.15;
-}
-/* Phones and tablets: one line inside the chosen vehicle's card, under its price. Desktop shows it under the fare
-   in the journey panel instead. */
-[data-vehicle-private-note] {
-  display: block;
-  margin-top: 0.5rem;
-  text-align: right;
-  font-size: 0.84rem;
-  font-weight: 700;
-  line-height: 1.2;
-  color: #071c38;
-}
-@media (min-width: 1200px) {
-  [data-vehicle-private-note] { display: none !important; }
-}
-@media (max-width: 1199.98px) {
-  /* Two short lines ("Fixed private" / "transfer price") keep the price column as narrow as possible. */
-  [data-vehicle-desktop-price] > [data-vehicle-price-label] { max-width: 5.75rem; }
-}
-/* Narrowest phones: the chosen vehicle's price and its two-line label sit on their own row under the details,
-   so the longer label never squeezes the passenger and luggage lines. */
-@media (max-width: 339.98px) {
-  @layer base {
-    html:root:root:root:root:root:root:root[data-mobile-d3] [data-d2="vehicle"] [data-vehicle-category][aria-pressed="true"] [data-vehicle-option-layout] {
-      grid-template-columns: minmax(0, 1fr) !important;
-      grid-template-areas: "art" "copy" "action" !important;
-    }
-    html:root:root:root:root:root:root:root[data-mobile-d3] [data-d2="vehicle"] [data-vehicle-category][aria-pressed="true"] [data-vehicle-option-layout] > [data-vehicle-desktop-price] {
-      justify-self: end !important;
-    }
-  }
-}
 /* C2: the longer per-person line ("£63.75 each for your group of 4") wraps inside the sticky bar's summary
    instead of widening it, so "Continue to booking details" stays on the same row. */
 [data-d2-sticky] [data-d2-sticky-summary] > [data-event-fare-share] {
@@ -48,3 +8,69 @@
   min-width: 100%;
   text-wrap: balance;
 }
+/* #1454: the customer chooses the vehicle. Until they do, the bar and the desktop panel say so and show no price. */
+[data-d2-sticky] [data-d2-sticky-choose] {
+  display: block;
+  font-size: 0.92rem;
+  font-weight: 700;
+  line-height: 1.25;
+  color: #071c38;
+  text-wrap: balance;
+}
+/* On its own line, so the guide reads "2 standard 23kg suitcases + 3 small bags" without awkward breaks on phones. */
+[data-vehicle-luggage-guide] { display: block; font-weight: 700; }
+/* #1454 (owner, 1 Jan 2027): no price on any vehicle card. Phones and tablets: "Select" where the price was, so the
+   cards that can be chosen read like the ones on request. In the base layer because the cards' own rules are. */
+@media (max-width: 1199.98px) {
+  @layer base {
+    html:root:root:root:root:root:root:root[data-mobile-d3] [data-d2="vehicle"] [role="listitem"]:not([data-vehicle-request-row]) [data-vehicle-category][aria-pressed="false"] [data-vehicle-desktop-select] {
+      grid-area: action !important;
+      display: inline-flex !important;
+      align-items: center;
+      justify-content: center;
+      justify-self: end;
+      align-self: center;
+      min-height: 2.5rem;
+      padding: 0 0.875rem;
+      border: 1.5px solid #071c38;
+      border-radius: 0.75rem;
+      background: #fff;
+      color: #071c38 !important;
+      -webkit-text-fill-color: #071c38;
+      font-size: 0.875rem;
+      font-weight: 800;
+    }
+  }
+}
+/* Phones: under the text, as "Request availability" is, so the luggage guide keeps the full width. */
+@media (max-width: 767.98px) {
+  @layer base {
+    html:root:root:root:root:root:root:root[data-mobile-d3] [data-d2="vehicle"] [role="listitem"]:not([data-vehicle-request-row]) [data-vehicle-category][aria-pressed="false"] [data-vehicle-option-layout] { grid-template-columns: var(--vehicle-art, 5.5rem) minmax(0, 1fr) !important; grid-template-areas: "art copy" ". action" !important; }
+    html:root:root:root:root:root:root:root[data-mobile-d3] [data-d2="vehicle"] [role="listitem"]:not([data-vehicle-request-row]) [data-vehicle-category][aria-pressed="false"] [data-vehicle-desktop-select] { justify-self: start; }
+  }
+}
+/* Desktop: the 10% offer and the fare comparison are in the navy price panel, each in its own light box. */
+@media (min-width: 1200px) {
+  html #quote-results-summary [data-quote-result-card] section[data-saved-quote-offer] { margin: 0.5rem 0 0 !important; padding: 0.45rem 0.75rem 0.5rem; }
+  [data-quote-result-card] section[data-saved-quote-offer="open"] { display: block; }
+  html [data-quote-result-card] section[data-saved-quote-offer] button[data-sqo-open] { width: 100%; padding-inline: 0.5rem; font-size: 0.9rem !important; }
+  html #quote-results-summary [data-quote-result-card] section[data-fare-comparison] { margin: 0.9rem 0 0 !important; }
+}
+@media (min-width: 375px) and (max-width: 389.98px) { [data-vehicle-option-layout] { --vehicle-art: 4.75rem; } }
+@media (min-width: 340px) and (max-width: 374.98px) { [data-vehicle-option-layout] { --vehicle-art: 4.25rem; } }
+@media (max-width: 339.98px) { [data-vehicle-option-layout] { --vehicle-art: 4.75rem; } }
+/* Laptop windows: when the panel holds the offer (and, from 30 days ahead, the deposit line as well), Continue stays on
+   screen with it. Spacing only, plus the "Fixed price" line, which the page's own heading already says. */
+@media (min-width: 1200px) and (max-height: 820px) {
+  html:root:root:root #quote-results-summary [data-quote-result-card]:has(section[data-saved-quote-offer]) > [data-results-included] { display: none !important; }
+  html:root:root:root #quote-results-summary [data-quote-result-card]:has(section[data-saved-quote-offer]) [data-quote-result-main-action] { margin-top: 0.55rem !important; }
+  html:root:root:root #quote-results-summary [data-quote-result-card]:has(section[data-saved-quote-offer]) [data-quote-result-main-action] button { min-height: 2.875rem !important; padding-block: 0.5rem !important; }
+}
+@media (min-width: 1200px) and (max-height: 720px) {
+  :is(.homepage-hero, [data-hub-quote]) .quote-flow[data-quote-results="ready"] #quote-results-summary > [data-quote-result-card]:has(section[data-saved-quote-offer]) { top: min(6.25rem, calc(100dvh - var(--rc-h, 0px) - 0.75rem)) !important; }
+  html:root:root:root #quote-results-summary [data-quote-result-card]:has(section[data-saved-quote-offer]) [data-results-journey] { padding-top: 0.5rem !important; padding-bottom: 0.35rem !important; }
+  html:root:root:root #quote-results-summary [data-quote-result-card] section[data-saved-quote-offer] { margin-top: 0.3rem !important; padding-block: 0.3rem 0.35rem; }
+  html:root:root:root #quote-results-summary [data-quote-result-card] section[data-saved-quote-offer] :is([data-sqo="small"], button[data-sqo-open]) { margin-top: 0.2rem !important; }
+}
+/* The bar is the same height before and after a vehicle is chosen, so nothing jumps on the first tap. */
+@media (max-width: 1199.98px) { [data-d2-sticky-state="choose"] [data-d2-sticky-summary] { padding-bottom: 0.35rem; } }

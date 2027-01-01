@@ -31,7 +31,7 @@ export type RecommendationVehicle = (typeof RECOMMENDATION_VEHICLES)[number];
 export const RECOMMENDATION_VEHICLE_LABELS: Record<RecommendationVehicle, string> = {
   saloon: "Saloon",
   estate: "Estate",
-  seven_seater: "7-seater",
+  seven_seater: "8-seater",
   business: "Business Class",
 };
 /** Existing passenger limits, reused. */

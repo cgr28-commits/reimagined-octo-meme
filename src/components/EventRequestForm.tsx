@@ -670,7 +670,7 @@ export default function EventRequestForm({ event = null }: Props) {
                 <option key={n} value={String(n)}>{n}</option>
               ))}
             </select>
-            <span id={id("passengers-hint")} className={hintClass}>Up to {EVENT_REQUEST_MAX_PASSENGERS}. For 8 or more, please contact us.</span>
+            <span id={id("passengers-hint")} className={hintClass}>Up to {EVENT_REQUEST_MAX_PASSENGERS}. For 9 or more, please contact us.</span>
             {err("passengers")}
           </div>
           {airportSelected ? (

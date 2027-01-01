@@ -712,6 +712,7 @@ import {
   PUBLIC_MINIBUS_UNAVAILABLE_MESSAGE,
   ownerPricingEngineOptions,
   publicMinibusAllowed,
+  publicMaxPassengers,
   publicVehicleRequiresPersonalQuote,
   MINIBUS_PERSONAL_QUOTE_CODE,
   vehiclePersonalQuoteMessage,
@@ -3459,7 +3460,7 @@ async function preparePaymentRequest(
           returnTime: booking.returnTime,
         });
     const paymentRouteMiles = routeMetrics.distanceKm * 0.621371;
-    if (publicVehicleRequiresPersonalQuote(booking.vehicle, pricing, false, paymentRouteMiles)) {
+    if (publicVehicleRequiresPersonalQuote(booking.vehicle, pricing, false, paymentRouteMiles, Number(booking.passengers))) {
       return json({ error: vehiclePersonalQuoteMessage(booking.vehicle, pricing, paymentRouteMiles), code: MINIBUS_PERSONAL_QUOTE_CODE }, 409, origin);
     }
     const requoteMinibusOn = pricing.minibus.publicEnabled === true;
@@ -3587,7 +3588,7 @@ async function preparePaymentRequest(
         vehicleType,
         pricing,
         ownerMode: false,
-        maxPassengers: pricing.minibus.publicEnabled ? 7 : 4,
+        maxPassengers: publicMaxPassengers(pricing.minibus.publicEnabled),
       });
       if (!requote.ok && requote.reason === "vehicle_unavailable") {
         return json(
@@ -3862,7 +3863,7 @@ async function preparePaymentRequest(
           vehicleType,
           pricing,
           ownerMode: false,
-          maxPassengers: pricing.minibus.publicEnabled ? 7 : 4,
+          maxPassengers: publicMaxPassengers(pricing.minibus.publicEnabled),
         });
         if (legQuote.ok) {
           let outboundLeg = legQuote.outboundOneWayBeforeAccessGbp;
@@ -4240,7 +4241,7 @@ async function preparePaymentRequest(
   const bookingRouteKm = Number((booking as { routeDistanceKm?: unknown }).routeDistanceKm);
   const bookingRouteMiles = Number.isFinite(bookingRouteKm) && bookingRouteKm > 0 ? bookingRouteKm * 0.621371 : null;
   if (!quickQuoteId && !a2aQuoteToken && !shortNoticeToken && !personalQuoteCode &&
-      publicVehicleRequiresPersonalQuote(booking.vehicle, paymentPricing, false, bookingRouteMiles)) {
+      publicVehicleRequiresPersonalQuote(booking.vehicle, paymentPricing, false, bookingRouteMiles, Number(booking.passengers))) {
     return json({ error: vehiclePersonalQuoteMessage(booking.vehicle, paymentPricing, bookingRouteMiles), code: MINIBUS_PERSONAL_QUOTE_CODE }, 409, origin);
   }
   const paymentMinibusOn = paymentPricing.minibus.publicEnabled === true;

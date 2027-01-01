@@ -8,6 +8,7 @@
  * Worker is answered by the Worker's own code with in-memory storage; email, WhatsApp, maps and cards are stand-ins.
  * Fictional customers only.   PLAYWRIGHT_BROWSER=webkit: the Safari engine.   SHOTS=<folder>: keeps the pictures.
  */
+import { chooseVehicle } from './playwright-choose-vehicle.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { chromium, webkit } from 'playwright';
@@ -133,7 +134,7 @@ async function start(browser, env, { width, height = width < 768 ? 844 : width <
   await page.locator('#time').fill('12:00', { force: true });
   // As a customer does on a short laptop screen: scroll only until the button can be pressed, not half the page past it.
   if (width >= 1200) await page.getByRole('button', { name: /Get My Fixed Price/ }).last().evaluate((el) => window.scrollTo(0, Math.max(0, el.getBoundingClientRect().bottom + scrollY - innerHeight + 10)));
-  await page.getByRole('button', { name: /Get My Fixed Price/ }).last().click();
+  await page.getByRole('button', { name: /Get My Fixed Price/ }).last().click(); await chooseVehicle(page);
   await page.locator('[data-quote-fare-status="ready"]').waitFor({ state: 'attached' });
   await page.waitForTimeout(900);
   return { page, context, posts, lookups, settled, cutOff, done: async () => { assert.deepEqual(errors, [], 'no page errors'); await context.close(); } };
@@ -220,7 +221,8 @@ try {
       await done();
     });
   }
-  // Seen without scrolling (#1435). 664px and 548px: what Safari leaves of an iPhone's screen, and of a small one. The emailed
+  // Seen without scrolling (#1435). Desktop: in the price panel, between the total and Continue, never on a vehicle card (#1454).
+  // Phones and tablets: on top of the chosen vehicle. 664px and 548px: what Safari leaves of an iPhone's screen, and of a small one. The emailed
   // code is off, as it is on the site.
   for (const [width, height] of [[320, 548], [360, 640], [390, 664], [430, 740], [820, 1100], [1024, 700], [1280, 650], [1440, 800]].filter(([w]) => !only || only.includes(w))) {
     await check(`${width}×${height}: the offer is on the first screen, with the price, and above everything else`, async () => {
@@ -236,13 +238,16 @@ try {
           count: shown('[data-saved-quote-offer]').length, uncovered, target: Math.round(button.height),
           onScreen: r.top >= 0 && r.bottom <= innerHeight, continueOnScreen: Boolean(go) && go.top >= 0 && go.bottom <= innerHeight,
           vehicle: item?.querySelector('[data-vehicle-category][aria-pressed="true"]')?.getAttribute('data-vehicle-category') ?? null,
+          inPanel: Boolean(offer.closest('[data-quote-result-card]')),
           aboveBenefits: shown('[data-vehicle-selected-benefits]').every((el) => r.bottom <= el.getBoundingClientRect().top + 1 || item !== el.closest('[role="listitem"]')),
         };
       });
       const now = await seen();
       assert.ok(now.target >= 44, `the button is ${now.target}px tall`);
       delete now.target;
-      assert.deepEqual(now, { count: 1, uncovered: true, onScreen: true, continueOnScreen: true, vehicle: 'saloon', aboveBenefits: true });
+      // How close it is, for the next time something is added above the button. Logged only.
+      if (width >= 1200) console.log(`room under Continue at ${width}×${height}: ${await page.evaluate(() => Math.round(innerHeight - document.querySelector('#quote-book-now-button').getBoundingClientRect().bottom))}px`);
+      assert.deepEqual(now, { count: 1, uncovered: true, onScreen: true, continueOnScreen: true, vehicle: width >= 1200 ? null : 'saloon', inPanel: width >= 1200, aboveBenefits: true });
       assert.deepEqual(await page.evaluate(faultsIn, box), []);
       await page.screenshot({ path: `${SHOTS}/${engine}-first-screen-${width}.png` });
       // It goes with the vehicle that is chosen.
@@ -251,7 +256,7 @@ try {
       await page.waitForFunction((was) => document.querySelector('[data-quote-fare-status="ready"]')?.textContent.trim() !== was, saloon);
       await page.locator(`${box}:visible`).waitFor();
       const estate = await seen();
-      assert.deepEqual([estate.count, estate.vehicle], [1, 'estate']);
+      assert.deepEqual([estate.count, estate.vehicle, estate.inPanel], [1, width >= 1200 ? null : 'estate', width >= 1200]);
       assert.deepEqual(await page.evaluate(faultsIn, box), [], 'read as easily with Estate');
       await shot(page, `first-screen-estate-${width}`);
       await done();

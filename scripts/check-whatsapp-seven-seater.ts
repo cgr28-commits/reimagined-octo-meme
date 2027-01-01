@@ -49,28 +49,29 @@ check("6 passengers is no longer handed to the team", () => {
   assert.equal(validateWhatsAppDraft({ ...groupOfSix, returnJourney: false, passengers: 7 }, now), null);
 });
 
-check("more than 7 still goes to the team", () => {
-  const problem = validateWhatsAppDraft({ ...groupOfSix, returnJourney: false, passengers: 8 }, now);
+check("8 is asked for as normal; more than 8 goes to the team", () => {
+  assert.equal(validateWhatsAppDraft({ ...groupOfSix, returnJourney: false, passengers: 8 }, now), null);
+  const problem = validateWhatsAppDraft({ ...groupOfSix, returnJourney: false, passengers: 9 }, now);
   assert.ok(problem?.handoff);
-  assert.match(problem!.message, /more than 7/);
+  assert.match(problem!.message, /more than 8/);
   const back = validateWhatsAppDraft({ ...groupOfSix, passengers: 4, returnPassengers: 9 }, now);
   assert.ok(back?.handoff);
 });
 
-check("5–7 passengers or 5+ cases price the 7 Seater; 4 and 4 stay in a car", () => {
+check("5–7 passengers or 5+ cases price the 8-Seater; 4 and 4 stay in a car", () => {
   assert.equal(whatsAppNeedsSevenSeater(4, 4), false);
   assert.equal(whatsAppNeedsSevenSeater(5, 0), true);
   assert.equal(whatsAppNeedsSevenSeater(2, 6), true);
   const body = whatsAppDraftToQuoteBody({ ...groupOfSix, returnJourney: false }, now);
   assert.equal(body.vehicleChoice, "Minibus");
   assert.equal(body.passengers, 6);
-  assert.equal(body.suitcases, 5, "the website's top 7 Seater luggage choice is 5+");
+  assert.equal(body.suitcases, 5, "the website's top 8-Seater luggage choice is 5+");
   const car = whatsAppDraftToQuoteBody({ ...groupOfSix, returnJourney: false, passengers: 3, suitcases: 2 }, now);
   assert.equal(car.vehicleChoice, "Saloon");
   assert.equal(car.suitcases, 2);
 });
 
-check("Tríona: 6 out in the 7 Seater, 4 back in a car → two one-way quotes with the right legs", () => {
+check("Tríona: 6 out in the 8-Seater, 4 back in a car → two one-way quotes with the right legs", () => {
   const legs = whatsAppQuoteLegs(groupOfSix);
   assert.equal(legs.length, 2);
   const [out, back] = legs;
@@ -160,9 +161,9 @@ check("summary shows the return group only when it differs", () => {
   assert.doesNotMatch(buildWhatsAppSummary(same), /Return:\* \d+ passengers/);
 });
 
-check("price messages name the 7 Seater; split reply has both prices and links", () => {
-  assert.match(buildWhatsAppQuoteReply({ amountLabel: "£344", bookingUrl: "https://x", sevenSeater: true }), /7 Seater\* is \*£344/);
-  assert.doesNotMatch(buildWhatsAppQuoteReply({ amountLabel: "£150", bookingUrl: "https://x" }), /7 Seater/);
+check("price messages name the 8-Seater; split reply has both prices and links", () => {
+  assert.match(buildWhatsAppQuoteReply({ amountLabel: "£344", bookingUrl: "https://x", sevenSeater: true }), /8-Seater Minibus\* is \*£344/);
+  assert.doesNotMatch(buildWhatsAppQuoteReply({ amountLabel: "£150", bookingUrl: "https://x" }), /8-Seater/);
   const reply = buildWhatsAppSplitQuoteReply({
     legs: [
       { leg: "outbound", amountLabel: "£344", bookingUrl: "https://a", passengers: 6, sevenSeater: true, linkHours: 24 },
@@ -170,11 +171,11 @@ check("price messages name the 7 Seater; split reply has both prices and links",
     ],
     journey: { airportCode: "DUB", fromAirport: false, returnJourney: true },
   });
-  assert.match(reply, /Outward journey\* \(6 passengers, 7 Seater\): \*£344/);
+  assert.match(reply, /Outward journey\* \(6 passengers, 8-Seater Minibus\): \*£344/);
   assert.match(reply, /Return journey\* \(4 passengers, car\): \*£270/);
   assert.match(reply, /https:\/\/a[\s\S]*https:\/\/b/);
   assert.doesNotMatch(reply, /undefined|Mercedes/);
   console.log("\n--- Split price message ---\n" + reply + "\n");
 });
 
-console.log(`\n${passed} 7 Seater WhatsApp checks passed`);
+console.log(`\n${passed} 8-Seater WhatsApp checks passed`);

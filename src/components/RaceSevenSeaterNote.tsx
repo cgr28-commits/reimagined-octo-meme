@@ -12,5 +12,5 @@ export default function RaceSevenSeaterNote({ eventId }: { eventId: string }) {
     void fetchInstantQuote({ eventId }, c.signal).then((s) => setFull(s?.sevenSeater ?? null));
     return () => c.abort();
   }, [eventId]);
-  return <>{full ? full.replace(/^7-Seater: /, "") : "Subject to availability"}</>;
+  return <>{full ? full.replace(/^8-Seater: /, "") : "Subject to availability"}</>;
 }

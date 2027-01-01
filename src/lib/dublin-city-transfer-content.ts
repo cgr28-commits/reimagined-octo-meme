@@ -80,7 +80,7 @@ export const DUBLIN_CITY_TRANSFER_PAGE = {
     {
       question: "Which vehicle should I choose?",
       answer:
-        "Enter everyone travelling and every suitcase before choosing a vehicle. A Saloon suits up to four passengers with standard luggage, an Estate gives extra boot space, and a 7-Seater Minibus is offered for larger groups when available.",
+        "Enter everyone travelling and every suitcase before choosing a vehicle. A Saloon suits up to four passengers with standard luggage, an Estate gives extra boot space, and an 8-Seater Minibus is offered for larger groups when available.",
     },
   ],
 } as const;

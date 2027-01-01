@@ -19,7 +19,7 @@ import styles from "./SocialCentre.module.css";
 export type ComposerSeed = { topic?: SocialTopic; season?: SeasonId; plannedFor?: string | null; link?: "page-button" | "external"; origin?: "owner" | "idea" };
 
 const SEASON_LABEL: Record<SeasonId, string> = { christmas: "Christmas", "new-year": "New year", spring: "Spring", summer: "Summer", "half-term": "Half-term", autumn: "Autumn" };
-const VEHICLES: Array<[SocialFareRequest["vehicle"], string, number]> = [["saloon", "Saloon", 4], ["estate", "Estate", 4], ["business", "Business Class", 3], ["minibus", "7-seater", 7]];
+const VEHICLES: Array<[SocialFareRequest["vehicle"], string, number]> = [["saloon", "Saloon", 4], ["estate", "Estate", 4], ["business", "Business Class", 3], ["minibus", "8-seater", 8]];
 
 function blank(topic: SocialTopic, plannedFor: string | null, tags: string[]): SocialContent {
   return { topic, title: "", caption: "", hashtags: tags, link: { mode: "page-button" }, graphic: { kicker: "", heading: "", rows: [], footnote: "", photo: "" }, platforms: ["facebook"], plannedFor, fare: null, review: null };

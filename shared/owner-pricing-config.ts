@@ -27,6 +27,7 @@ import {
 import { RETURN_JOURNEY_DISCOUNT_RATE } from "./return-journey-discount";
 import { NIGHT_WEEKEND_SURCHARGE_RATE } from "./night-weekend-surcharge";
 import { DEFAULT_EXECUTIVE_MULTIPLIER, isExecutiveVehicle } from "./executive-vehicle";
+import { MAX_PASSENGERS, MINIBUS_INSTANT_MAX_PASSENGERS, MINIBUS_MAX_PASSENGERS } from "./passenger-limits";
 
 /** Business Class: instant price from this one-way road distance up; under it is request-only (owner, 15 Nov 2026). */
 export const DEFAULT_BUSINESS_CLASS_INSTANT_FROM_MILES = 50;
@@ -88,7 +89,7 @@ export const DEFAULT_PUBLIC_MINIBUS_ENABLED = false;
 
 export const PUBLIC_MINIBUS_UNAVAILABLE_CODE = "vehicle_unavailable";
 export const PUBLIC_MINIBUS_UNAVAILABLE_MESSAGE =
-  "7 Seater Minibus is currently unavailable for online booking. Please choose another vehicle or contact us.";
+  "8-Seater Minibus is currently unavailable for online booking. Please choose another vehicle or contact us.";
 
 export const PRICE_CHANGED_CODE = "fare_mismatch";
 export const PRICE_CHANGED_MESSAGE = "The price for this journey has been updated.";
@@ -101,7 +102,7 @@ export const BANK_HOLIDAY_BEHAVIOUR_NOTE =
   "Daytime bank holidays are not an extra surcharge. There is no separate Bank Holiday calendar. Saturday and Sunday already qualify as Weekend. A weekday bank-holiday daytime journey is charged at the standard weekday rate unless another enabled premium applies.";
 
 export const MINIBUS_LUGGAGE_DECISION_NOTE =
-  "When public 7 Seater Minibus is ON, the public selector allows 0–7 large bags and 1–7 passengers. 5–7 passengers and 5–7 large bags require 7 Seater Minibus; Saloon/Estate keep their existing 1–4 passenger and 0–2 / 3–4 suitcase rules. 7 passengers + 7 large bags is accepted as a Minibus quote only — physical fit of every 7-seat vehicle for that combination has not been validated and is not treated as a Request Quote rule.";
+  "When public 8-Seater Minibus is ON, the public selector allows 0–7 large bags and 1–8 passengers. 5–8 passengers and 5–7 large bags require 8-Seater Minibus; Saloon/Estate keep their existing 1–4 passenger and 0–2 / 3–4 suitcase rules. 8 passengers + 7 large bags is accepted as a Minibus quote only — physical fit of every 8-seat vehicle for that combination has not been validated and is not treated as a Request Quote rule.";
 
 export type OwnerPricingSchemaVersion = typeof OWNER_PRICING_SCHEMA_VERSION;
 
@@ -529,7 +530,7 @@ export function validateOwnerPricingInput(
   }
 
   if (minibusRaw.requestQuote != null && typeof minibusRaw.requestQuote !== "boolean") {
-    reject(errors, "minibus.requestQuote", "7-Seater quote mode must be instant price or personal quote.");
+    reject(errors, "minibus.requestQuote", "8-Seater quote mode must be instant price or personal quote.");
   }
 
   if (executiveRaw.requestQuote != null && typeof executiveRaw.requestQuote !== "boolean") {
@@ -539,12 +540,12 @@ export function validateOwnerPricingInput(
   const minibusMultiplier = readRate(minibusRaw.multiplier, "minibus.multiplier", errors);
   if (minibusMultiplier != null) {
     if (minibusMultiplier <= 0) {
-      reject(errors, "minibus.multiplier", "7 Seater multiplier must be greater than zero.");
+      reject(errors, "minibus.multiplier", "8-Seater multiplier must be greater than zero.");
     } else if (minibusMultiplier < 1 || minibusMultiplier > 3) {
       reject(
         errors,
         "minibus.multiplier",
-        "7 Seater multiplier must be between 1.00 and 3.00. Invalid values are rejected, not adjusted.",
+        "8-Seater multiplier must be between 1.00 and 3.00. Invalid values are rejected, not adjusted.",
       );
     }
   }
@@ -1160,9 +1161,9 @@ const DIFF_LABELS: Record<(typeof DIFF_PATHS)[number], string> = {
   "saloon.floorMiles": "Saloon floor distance",
   "saloon.knots": "Saloon distance rates",
   "estate.upliftGbp": "Estate uplift",
-  "minibus.publicEnabled": "7 Seater Minibus offer online",
-  "minibus.requestQuote": "7 Seater Minibus quote mode",
-  "minibus.multiplier": "7 Seater Minibus multiplier",
+  "minibus.publicEnabled": "8-Seater Minibus offer online",
+  "minibus.requestQuote": "8-Seater Minibus quote mode",
+  "minibus.multiplier": "8-Seater Minibus multiplier",
   "executive.requestQuote": "Business Class quote mode",
   "executive.instantFromMiles": "Business Class instant-price distance",
   "executive.publicEnabled": "Offer Executive online",
@@ -1265,7 +1266,7 @@ export function isPublicMinibusVehicle(vehicleType: string | null | undefined): 
 }
 
 export function publicMaxPassengers(publicMinibusEnabled: boolean): number {
-  return publicMinibusEnabled === true ? 7 : 4;
+  return publicMinibusEnabled === true ? MINIBUS_MAX_PASSENGERS : MAX_PASSENGERS;
 }
 
 export function publicMaxSuitcases(publicMinibusEnabled: boolean): number {
@@ -1516,7 +1517,7 @@ export function publicMinibusRequiresPersonalQuote(
   return !ownerMode && isPublicMinibusVehicle(vehicleType) && settings.minibus.requestQuote === true;
 }
 export const MINIBUS_PERSONAL_QUOTE_CODE = "personal_quote_required";
-export const MINIBUS_PERSONAL_QUOTE_MESSAGE = "Please request a personal quote for your 7 Seater Minibus journey. We’ll confirm your fare before payment.";
+export const MINIBUS_PERSONAL_QUOTE_MESSAGE = "Please request a personal quote for your 8-Seater Minibus journey. We’ll confirm your fare before payment.";
 
 /** Business Class instant-price distance (miles): instant at this distance or more. 0 = any distance. */
 export function businessClassInstantFromMiles(
@@ -1546,15 +1547,18 @@ export function businessClassShortJourneyNeedsQuote(
 /**
  * Each public vehicle follows its own mode; owner-priced payment links are exempt.
  * `journeyMiles` (one-way road miles) applies the Business Class distance rule.
+ * `passengers`: a party of eight is always a request, even if the minibus is switched to instant prices.
  */
 export function publicVehicleRequiresPersonalQuote(
   vehicleType: string | null | undefined,
   settings: OwnerPricingSettings | PublicOwnerPricingConfig,
   ownerMode = false,
   journeyMiles?: number | null,
+  passengers?: number | null,
 ): boolean {
   if (ownerMode) return false;
   if (publicMinibusRequiresPersonalQuote(vehicleType, settings)) return true;
+  if (isPublicMinibusVehicle(vehicleType) && Number(passengers) > MINIBUS_INSTANT_MAX_PASSENGERS) return true;
   if (!isExecutiveVehicle(vehicleType)) return false;
   return settings.executive.requestQuote === true || businessClassShortJourneyNeedsQuote(settings, journeyMiles);
 }

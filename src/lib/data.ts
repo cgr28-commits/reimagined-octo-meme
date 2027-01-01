@@ -398,7 +398,7 @@ export const WHY_CHOOSE_US = [
   {
     title: "Business Class Meet & Greet",
     description:
-      "Business Class airport pickups include Meet & Greet in arrivals with a name board and luggage assistance. Saloon, Estate and 7 Seater pickups use the agreed airport pickup point. Share your flight number when you book.",
+      "Business Class airport pickups include Meet & Greet in arrivals with a name board and luggage assistance. Saloon, Estate and 8-Seater pickups use the agreed airport pickup point. Share your flight number when you book.",
   },
   {
     title: "60 minutes airport waiting",
@@ -416,9 +416,9 @@ export const WHY_CHOOSE_US = [
       "Request a transfer online any time — including early mornings, late nights, bank holidays and Christmas. Bookings are confirmed in advance for your chosen pickup time.",
   },
   {
-    title: "Cars and 7-seater airport transfers",
+    title: "Cars and 8-seater airport transfers",
     description:
-      "Choose Saloon, Estate, Business Class or a 7 Seater Minibus when available. Saloon and Estate carry up to 4 passengers, Business Class up to 3 and the minibus up to 7; enter your travel date, time, passengers and luggage for a suitable vehicle and a fixed quote.",
+      "Choose Saloon, Estate, Business Class or an 8-Seater Minibus when available. Saloon and Estate carry up to 4 passengers, Business Class up to 3 and the minibus up to 8; enter your travel date, time, passengers and luggage for a suitable vehicle and a fixed quote.",
   },
 ] as const;
 
@@ -486,7 +486,7 @@ export const FAQS = [
   {
     question: "How many passengers can I book for?",
     answer:
-      "Cars carry up to 4 passengers. A 7 Seater Minibus carries up to 7 when available. Enter your travel date and time with your passenger and suitcase numbers; the quote recommends a vehicle and shows the options available for your booking.",
+      "Cars carry up to 4 passengers. An 8-Seater Minibus carries up to 8 when available. Enter your travel date and time with your passenger and suitcase numbers; the quote recommends a vehicle and shows the options available for your booking.",
   },
   {
     question: "Are tolls included?",
@@ -632,7 +632,7 @@ export const MINIBUS_PARTNER_NOTE =
 /** Short guidance kept for ops/docs — not shown in the public quote UI. */
 export const VEHICLE_BOOKING_GUIDANCE = [
   "1–4 passengers: Saloon or Estate instant quote where eligible. Pay online by card to confirm.",
-  "Cars carry up to 4 passengers; the 7 Seater Minibus carries up to 7 when enabled and available.",
+  "Cars carry up to 4 passengers; the 8-Seater Minibus carries up to 8 when enabled and available.",
 ] as const;
 
 export {

@@ -1,5 +1,6 @@
 // Run: PLAYWRIGHT_EXECUTABLE_PATH=/path/to/chromium node --import tsx scripts/check-deferred-quote-flights-browser.cjs
 // All API responses are intercepted. No live requests, customer messages or payments are made.
+const chooseVehicle = async (...args) => (await import('./playwright-choose-vehicle.mjs')).chooseVehicle(...args);
 const {chromium}=require('playwright'),assert=require('assert/strict'),fs=require('fs'),path=require('path'),{spawn}=require('child_process');
 const root=path.resolve(__dirname,'..'),harness=path.join(root,'src/app/flight-stage-check/page.tsx');
 if(fs.existsSync(harness))throw new Error('Refusing to replace an existing test route');
@@ -29,7 +30,7 @@ let browser;let publicSummary,requestCount=0;const payments=[],errors=[],submitt
   for(const airport of ['BFS','BHD','DUB'])for(const returning of [false,true])for(const vehicle of vehicles){
    await p.goto('http://127.0.0.1:3092/flight-stage-check?from='+airport+'&to=HOME');await p.locator('#quote-section-passengers').waitFor();const consent=p.getByRole('button',{name:'Essential only',exact:true});if(await consent.isVisible())await consent.click();await p.waitForTimeout(100);
    await p.evaluate(({date,retDate,returning})=>window.dispatchEvent(new CustomEvent('quote-prefill-draft',{detail:{passengers:1,suitcases:1,returnJourney:returning,tripDate:date,tripTime:'12:00',returnDate:retDate,returnTime:'12:00'}})),{date,retDate,returning});
-   await p.getByRole('button',{name:'Get My Fixed Price',exact:false}).click();await p.locator('[data-quote-result-card]').waitFor();await p.locator('[data-vehicle-category='+vehicle+']').click();await p.locator('[data-quote-manual-state]').waitFor();await p.locator('#quote-book-now-button').click();
+   await p.getByRole('button',{name:'Get My Fixed Price',exact:false}).click(); await chooseVehicle(p);await p.locator('[data-quote-result-card]').waitFor();await p.locator('[data-vehicle-category='+vehicle+']').click();await p.locator('[data-quote-manual-state]').waitFor();await p.locator('#quote-book-now-button').click();
    await p.getByPlaceholder('John Smith').waitFor();assert.equal(await p.locator('#goingFlightNumber,#collectionFlightNumber,[id$="-flight-details"]').count(),0);
    await p.getByPlaceholder('John Smith').fill('Test Customer');await p.getByPlaceholder('07xxx xxxxxx').fill('07700900123');await p.getByPlaceholder('you@example.com').fill('test@example.com');await p.getByRole('checkbox',{name:/I agree to the/}).check();
    const before=requestCount;await p.getByRole('button',{name:'Submit Quote Request',exact:true}).click();await p.locator('#bookingRequestResult').waitFor();assert.equal(requestCount,before+1);assert.equal(submitted.at(-1).booking.flightNumber,'');

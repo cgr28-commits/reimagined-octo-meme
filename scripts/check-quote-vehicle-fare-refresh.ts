@@ -342,10 +342,10 @@ console.log("\n=== Phone and tablet booking bar keeps one height and one layout 
 {
   const card = read("src/components/QuoteCard.tsx");
   // The bar tells the stylesheet which state it is in, and nothing else.
-  assert.match(card, /data-d2-sticky-state=\{isVehiclePersonalQuote \? "request" : vehicleStepTotal != null \? "price" : "pending"\}/);
+  assert.match(card, /data-d2-sticky-state=\{!vehicleChosen \? "choose" : isVehiclePersonalQuote \? "request" : vehicleStepTotal != null \? "price" : "pending"\}/);
   // "Save my quote" is usable only beside a price; otherwise its row stays, invisible and switched off.
-  assert.match(card, /const stickySaveQuoteUsable = Boolean\(liveQuote\) && !isVehiclePersonalQuote;/);
-  assert.match(card, /data-unavailable=\{stickySaveQuoteUsable \? undefined : "true"\}\s*aria-hidden=\{stickySaveQuoteUsable \? undefined : true\}\s*style=\{stickySaveQuoteUsable \? undefined : \{ visibility: "hidden" \}\}/);
+  assert.match(card, /const stickySaveQuoteUsable = vehicleChosen && Boolean\(liveQuote\) && !isVehiclePersonalQuote;/);
+  assert.match(card, /data-unavailable=\{stickySaveQuoteUsable \? undefined : "true"\}\s*aria-hidden=\{stickySaveQuoteUsable \|\| requestStartingPrice \? undefined : true\}\s*style=\{stickySaveQuoteUsable \? undefined : \{ visibility: "hidden" \}\}/);
   assert.match(card, /data-d3-sticky-send-quote\s*disabled=\{!stickySaveQuoteUsable\}/, "a hidden Save my quote must not be pressable");
 
   const css = read("src/app/mobile-quote-results-compact.css");

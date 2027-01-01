@@ -237,7 +237,7 @@ export default function OwnerA2aQuotesPanel({ ownerKey }: OwnerA2aQuotesPanelPro
         returnJourney: quote.returnJourney,
         returnDate: quote.returnJourney ? journeyDraft.returnDate.trim() : "",
         returnTime: quote.returnJourney ? journeyDraft.returnTime.trim() : "",
-        passengers: Math.max(1, Math.min(7, Number(journeyDraft.passengers) || 1)),
+        passengers: Math.max(1, Math.min(8, Number(journeyDraft.passengers) || 1)),
         suitcases: Math.max(0, Math.min(20, Number(journeyDraft.suitcases) || 0)),
         ...(journeyDistance ? { journeyDistance } : {}),
         ...(journeyDuration ? { journeyDuration } : {}),

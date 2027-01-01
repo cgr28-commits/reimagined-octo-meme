@@ -5,10 +5,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { eventFareShareLabel } from "../shared/event-fare-share";
-import { PRIVATE_TRANSFER_NOTE, PRIVATE_TRANSFER_PRICE_LABEL } from "../src/lib/private-transfer-copy";
+import { PRIVATE_TRANSFER_PRICE_LABEL } from "../src/lib/private-transfer-copy";
 
 assert.equal(PRIVATE_TRANSFER_PRICE_LABEL, "Fixed private transfer price");
-assert.equal(PRIVATE_TRANSFER_NOTE, "Your own vehicle. Your party only.");
 
 // C2: even and uneven splits; "About" kept for amounts that don't divide exactly.
 assert.equal(eventFareShareLabel(256, { eventTransfer: true, passengers: 4 }), "£64 each for your group of 4");
@@ -31,21 +30,23 @@ assert.equal(
   readFileSync("shared/event-fare-share.ts", "utf8"),
 );
 
-// Instant results use the new label and note; manual/request-quote cards keep their own wording.
+// Instant results use the label; manual/request-quote cards keep their own wording.
 const quoteCard = readFileSync("src/components/QuoteCard.tsx", "utf8");
-assert.match(quoteCard, /priceLabel=\{PRIVATE_TRANSFER_PRICE_LABEL\}\s+privateTransferNote=\{PRIVATE_TRANSFER_NOTE\}/);
+assert.match(quoteCard, /priceLabel=\{PRIVATE_TRANSFER_PRICE_LABEL\}/);
 assert.doesNotMatch(quoteCard, /"Your fixed transfer price"/);
 
-// The total stays the primary price: the note and the per-person figure sit after the fare.
+// The total stays the primary price: the per-person figure sits after the fare.
 const showcase = readFileSync("src/components/QuoteResultShowcase.tsx", "utf8");
-const fareAt = showcase.indexOf("{formattedPrice}");
-assert.ok(fareAt > 0 && showcase.indexOf("data-private-transfer-note") > fareAt);
-assert.ok(showcase.indexOf("data-event-fare-share") > showcase.indexOf("data-private-transfer-note"));
+assert.ok(showcase.indexOf("{formattedPrice}") > 0 && showcase.indexOf("data-event-fare-share") > showcase.indexOf("{formattedPrice}"));
 
-// Phones, tablets and desktop vehicle list: the chosen vehicle carries the label; the others keep "fixed price".
+// No price, and so no price label, on any vehicle card (owner, 1 Jan 2027, #1454).
 const categories = readFileSync("src/components/QuoteVehicleCategories.tsx", "utf8");
-assert.match(categories, /isSelected \? PRIVATE_TRANSFER_PRICE_LABEL : "fixed price"/);
-assert.match(categories, /<span data-vehicle-private-note>\{PRIVATE_TRANSFER_NOTE\}<\/span>/);
+assert.doesNotMatch(categories, /£|desktopPrices|PRICE_LABEL|"fixed price"|From \{/);
+// Removed from the whole quote screen, with its space (owner, 31 Dec 2026, #1448).
+const styles = readFileSync("src/app/private-transfer-quote.css", "utf8");
+for (const source of [quoteCard, showcase, categories, styles, readFileSync("src/lib/private-transfer-copy.ts", "utf8")]) {
+  assert.doesNotMatch(source, /Your party only|PRIVATE_TRANSFER_NOTE|private-transfer-note|vehicle-private-note|privateTransferNote/);
+}
 const css = readFileSync("src/app/globals.css", "utf8");
 assert.doesNotMatch(css, /content: "fixed price"/, "the old CSS-only label is gone");
 

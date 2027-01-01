@@ -87,7 +87,7 @@ export function buildEventQuotationBrandedEmail(record: BespokeQuoteRecord, quot
     summary: { title: "Your request", rows: [...sharedRows(record), ["Quoted price", both ? `${amount} for both journeys` : amount], ["Reference", record.reference]] },
     ...waitingSection(record),
     note: `Your booking is only confirmed once payment has been completed and we have confirmed it.${
-      record.journey.groupVehicleRequested ? " Group and 7-seater vehicles remain subject to availability until confirmed." : ""
+      record.journey.groupVehicleRequested ? " Group and 8-seater vehicles remain subject to availability until confirmed." : ""
     }`,
     button: { label: "View your quotation", url: quoteUrl },
     closingParagraphs: ["Please keep this link private — it is personal to your request."],

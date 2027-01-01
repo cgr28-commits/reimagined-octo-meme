@@ -1805,7 +1805,7 @@ function SettingsView({ ownerKey, data, onSaved }: { ownerKey: string; data: SjS
 const VEHICLES: { id: SjVehicleClass; label: string }[] = [
   { id: "standard", label: "Standard saloon" },
   { id: "estate", label: "Estate" },
-  { id: "seven_seater", label: "7-Seater" },
+  { id: "seven_seater", label: "8-Seater" },
   { id: "business", label: "Business Class" },
 ];
 

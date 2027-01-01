@@ -339,7 +339,7 @@ export function checkBrandRules(c: Pick<SocialContent, "topic" | "caption" | "ha
   if (/\bBT\d{1,2}\s?\d[A-Z]{2}\b/i.test(text)) out.push(stop("postcode", "A full postcode is in this post. Use the town or area instead."));
   if (/\bMAT-?[A-Z0-9]{3,}\b/.test(text) || /\bbooking (?:ref|reference|number)\b/i.test(text)) out.push(stop("booking-reference", "Booking references must never be published."));
   if (/\bhigh[- ]spec/i.test(text)) out.push(stop("high-spec", "“High-spec” isn’t wording we use for the vehicles."));
-  if (/\b(?:vito|v-?class|mercedes)\b/i.test(text) && /\b(?:7|seven)[- ]?seat|minibus|group/i.test(text)) out.push(stop("seven-seater-make", "The 7-seater’s make is never named."));
+  if (/\b(?:vito|v-?class|mercedes)\b/i.test(text) && /\b(?:7|seven|8|eight)[- ]?seat|minibus|group/i.test(text)) out.push(stop("seven-seater-make", "The 8-seater’s make is never named."));
   if (/24\s?\/\s?7|24 hours a day|round the clock/i.test(text) && !/book(?:ing)? online 24\s?\/\s?7|online booking 24\s?\/\s?7/i.test(text)) out.push(stop("24-7", "Only “book online 24/7” is accurate. Drivers aren’t promised 24/7."));
   if (/\b(?:surcharge|uplift|vat)\b/i.test(text)) out.push(stop("pricing-wording", "Leave surcharge and VAT wording out of posts. Show the full website fare only."));
   if (/\b(?:cheapest|lowest price|best price|unbeatable|beat any (?:price|quote)|guaranteed availability|number one|no\.? ?1 taxi)\b/i.test(text)) out.push(stop("unproven-claim", "This claim can’t be backed up. Remove it."));
@@ -509,7 +509,7 @@ export function cleanFareRequest(v: unknown, now: Date): { ok: true; value: Soci
   if (returnJourney && (!realDate(returnDate) || !LOCAL_TIME.test(returnTime) || `${returnDate}T${returnTime}` <= `${date}T${time}`)) return { ok: false, error: "Choose a return date and time after the outward journey." };
   const vehicle = (["saloon", "estate", "business", "minibus"] as const).find((x) => x === r.vehicle);
   if (!vehicle) return { ok: false, error: "Choose a vehicle." };
-  const most = vehicle === "minibus" ? 7 : vehicle === "business" ? 3 : 4;
+  const most = vehicle === "minibus" ? 8 : vehicle === "business" ? 3 : 4;
   const passengers = Math.floor(Number(r.passengers));
   const suitcases = Math.floor(Number(r.suitcases));
   if (!(passengers >= 1 && passengers <= most)) return { ok: false, error: `Choose between 1 and ${most} passengers for that vehicle.` };

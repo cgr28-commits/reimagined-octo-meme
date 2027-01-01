@@ -12,6 +12,7 @@
  * - No phone numbers and no customer names are drawn.
  */
 import { formatPartialRegistration } from "./partial-registration";
+import { ESTATE_CUSTOMER_NAME, EXECUTIVE_CUSTOMER_NAME, MINIBUS_CUSTOMER_NAME, SALOON_CUSTOMER_NAME } from "./vehicle-display";
 import { matchServedAirportCode } from "./served-airports";
 import type { PictureCardKind } from "./whatsapp-picture-cards";
 import {
@@ -75,10 +76,10 @@ function airportCode(label: string | null | undefined): string | null {
 
 function vehicleName(raw: string | null | undefined): string {
   const value = (raw ?? "").trim().toLowerCase();
-  if (/business|executive/.test(value)) return "Business Class";
-  if (/minibus|7|seven/.test(value)) return "7 Seater";
-  if (/estate/.test(value)) return "Estate";
-  if (/saloon/.test(value)) return "Saloon";
+  if (/business|executive/.test(value)) return EXECUTIVE_CUSTOMER_NAME;
+  if (/minibus|[78]|seven|eight/.test(value)) return MINIBUS_CUSTOMER_NAME;
+  if (/estate/.test(value)) return ESTATE_CUSTOMER_NAME;
+  if (/saloon/.test(value)) return SALOON_CUSTOMER_NAME;
   return "";
 }
 

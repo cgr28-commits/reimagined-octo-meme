@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import { chromium, webkit } from 'playwright';
 const engine=process.env.PLAYWRIGHT_BROWSER || 'chromium';
 import { evaluateAirportPickupReminder } from '../shared/airport-pickup-reminder';
-const result=evaluateAirportPickupReminder({customerName:'Alex Example',customerEmail:'alex@example.invalid',pickupLabel:'Belfast International Airport',dropoffLabel:'12 High Street, Belfast',tripDate:'2026-10-02',tripTime:'16:30',journeyLeg:'outbound',isFromAirport:true,airportCode:'BFS',outboundAirportAccessOption:'express',bookingStatus:'confirmed',operationalStatus:'confirmed',customerReference:'MAT-1001'},new Date('2026-10-02T13:00:00Z'));
+const result=evaluateAirportPickupReminder({customerName:'Alex Example',customerEmail:'alex@example.invalid',pickupLabel:'Belfast International Airport',dropoffLabel:'12 High Street, Belfast',tripDate:'2026-10-02',tripTime:'16:30',journeyLeg:'outbound',isFromAirport:true,airportCode:'BFS',outboundAirportAccessOption:'express',bookingStatus:'confirmed',operationalStatus:'confirmed',customerReference:'MAT-0101'},new Date('2026-10-02T13:00:00Z'));
 assert.ok(result.eligible);
 const output=`test-results/homepage-booking/${engine}`;
 await fs.mkdir(output,{recursive:true});
@@ -28,7 +28,7 @@ try {
   assert.equal(await page.locator('img[alt^="Belfast City Airport Express"]').count(),0);
   assert.equal(await page.locator('img[alt="My Airport Taxi NI"]').evaluate(img=>img.naturalWidth),600);
   assert.ok(await page.getByText('Thank you, Alex',{exact:true}).isVisible());
-  assert.ok(await page.getByText('MAT-1001',{exact:true}).first().isVisible());
+  assert.ok(await page.getByText('MAT-0101',{exact:true}).first().isVisible());
   assert.ok(await page.getByRole('link',{name:'Manage Your Booking',exact:true}).isVisible());
   assert.ok(await page.getByRole('link',{name:'Save My Airport Taxi NI to Contacts',exact:true}).isVisible());
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
