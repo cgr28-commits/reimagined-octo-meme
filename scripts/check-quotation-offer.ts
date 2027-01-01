@@ -440,7 +440,7 @@ async function main() {
     const said = await spoken(env);
     const full = await byId(env, said.quoteId);
     assert.match(said.say, /^The fixed price is normally \d+ pounds(?: \d+)? one way\. We have 10 percent off the vehicle fare at the moment, so you'd pay \d+ pounds(?: \d+)?, and that's everything included\./);
-    assert.match(said.say, /That offer lasts for up to 24 hours once I send your booking link, and it's a quotation until you pay\. Shall I send the link by WhatsApp or email\?$/);
+    assert.match(said.say, /The offer lasts for up to 24 hours once I send your booking link, and it's a quotation until you pay\. Shall I send the link by WhatsApp or email\?$/);
     assert.deepEqual([said.offer, said.offerPercent, said.fullPrice, said.bookingLink, said.smsText, rows(env).length], [true, 10, full.quotedAmountLabel, undefined, undefined, 0]);
     const sent = templates.length;
     const done = await sendTo(env, said.quoteId, alex);

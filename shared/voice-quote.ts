@@ -283,7 +283,7 @@ export function voiceQuoteSay(input: {
   // The customer books on the link; the website and the dashboard settings decide the rest,
   // and the booking is confirmed when the confirmation email arrives.
   if (input.offer) {
-    parts.push(`That offer lasts for up to ${input.offer.lasts} once I send your booking link, and it's a quotation until you pay. Shall I send the link by WhatsApp or email?`);
+    parts.push(`The offer lasts for up to ${input.offer.lasts} once I send your booking link, and it's a quotation until you pay. Shall I send the link by WhatsApp or email?`);
   } else if (input.requestOnly) {
     parts.push(
       "You book it on the secure link, and your booking is confirmed once you receive our confirmation email. Shall I send the link by WhatsApp or email?",
