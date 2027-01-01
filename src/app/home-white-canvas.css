@@ -729,6 +729,7 @@
     backdrop-filter: none !important;
     color: #0a2642 !important;
   }
+  html:not([data-mobile-d3]) main[data-white-quote] > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > aside[data-desktop-quote-benefits] [data-reviews-panel] [data-reviews-score] strong,
   html:not([data-mobile-d3]) main[data-white-quote] > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > aside[data-desktop-quote-benefits] [data-reviews-panel] [data-reviews-meta],
   html:not([data-mobile-d3]) main[data-white-quote] > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > aside[data-desktop-quote-benefits] [data-reviews-panel] [data-reviews-meta] span {
     color: #0a2642 !important;
