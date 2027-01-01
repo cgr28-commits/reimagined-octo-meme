@@ -143,9 +143,9 @@ export async function notePromotionalOfferDelivery(db: PromoDb, id: string, deli
   await db.prepare("UPDATE promotional_offers SET delivery = ? WHERE id = ?").bind(delivery, id).run();
 }
 
-export async function promotionalOfferContact(db: PromoDb, id: string): Promise<{ contactHash: string; status: string } | null> {
-  const row = await db.prepare("SELECT contact_hash, status FROM promotional_offers WHERE id = ?").bind(id).first<{ contact_hash: string; status: string }>();
-  return row ? { contactHash: row.contact_hash, status: row.status } : null;
+export async function promotionalOfferContact(db: PromoDb, id: string): Promise<{ contactHash: string; status: string; delivery: string } | null> {
+  const row = await db.prepare("SELECT contact_hash, status, delivery FROM promotional_offers WHERE id = ?").bind(id).first<{ contact_hash: string; status: string; delivery: string }>();
+  return row ? { contactHash: row.contact_hash, status: row.status, delivery: row.delivery } : null;
 }
 
 /** How long an unfinished attempt to make a payment page may keep an offer from a second try. */

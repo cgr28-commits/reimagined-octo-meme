@@ -21,6 +21,7 @@ import worker from "../workers/addresses/src/index";
 import { getOwnerPricingSettings, saveOwnerPricingSettings } from "../workers/addresses/src/owner-pricing-store";
 import { savePromoSettings } from "../workers/addresses/src/promo-store";
 import { savePromotionalOfferSettings } from "../workers/addresses/src/promotional-offer-store";
+import { getBookingJob, listAllBookingJobs } from "../workers/addresses/src/booking-job-store";
 import { getWhatsAppFollowUp } from "../workers/addresses/src/whatsapp-follow-up";
 import { sendWhatsAppFollowUpNow } from "../workers/addresses/src/whatsapp-handlers";
 import { isolatedShortNoticeCoordinator } from "./fixtures/payment-coordinator";
@@ -44,7 +45,7 @@ const pages: { id: string; amount: number; reference: string }[] = [];
 const emails: { to: string; subject: string; text: string; html: string }[] = [];
 const templates: { to: string; name: string; body: string[]; link: string }[] = [];
 /** Next answers to an email or an approved message: a status refuses, "network" gives no answer. */
-const emailAnswers: number[] = [], templateAnswers: Array<number | "network"> = [];
+const emailAnswers: Array<number | "network"> = [], templateAnswers: Array<number | "network"> = [];
 /** Paid look-ups: every map or route request. */
 let lookups = 0;
 globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
@@ -53,6 +54,7 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
   if (/googleapis|route\/v1|osrm/.test(url.href)) lookups += 1;
   if (url.hostname === "api.resend.com") {
     const refused = emailAnswers.shift();
+    if (refused === "network") throw new Error("socket closed");
     if (refused) return Response.json({ message: "refused" }, { status: refused });
     const mail = body() as { to: string | string[]; subject: string; text?: string; html?: string };
     emails.push({ to: String(mail.to), subject: mail.subject, text: mail.text ?? "", html: mail.html ?? "" });
@@ -567,14 +569,104 @@ async function main() {
     assert.ok(mail.text.includes(third.price) && mail.text.includes(third.fullPrice) && /could no longer be given/.test(mail.text));
   });
 
-  await check("a provisional booking on the phone says the offer price, never gives the full-price link, and is not called paid", async () => {
+  await check("a booking held on the phone: one record and one reference, always at the price its link charges, through to payment", async () => {
+    const hold = (env: Env, quoteId: string) => call(env, "/voice/provisional-booking", { quoteId, name: alex.name, email: alex.email, mobile: alex.mobile, termsAccepted: "yes" }).then((r) => r.body);
     const env = await envWith();
     const said = await spoken(env);
-    const held = (await call(env, "/voice/provisional-booking", { quoteId: said.quoteId, name: alex.name, email: alex.email, mobile: alex.mobile, termsAccepted: "yes" })).body;
-    assert.equal(held.ok, true, JSON.stringify(held));
-    assert.deepEqual([held.price, held.bookingLink, held.smsText, held.paymentStatus], [said.price, undefined, undefined, "awaiting_payment"]);
-    assert.ok(held.say.includes(said.price));
-    assert.equal((await sendTo(env, said.quoteId, alex)).ok, true, "and the link can still be sent");
+    const held = await hold(env, said.quoteId);
+    // Nothing is claimed yet, so the hold is at the full price, and both are said.
+    assert.deepEqual([held.ok, held.price, held.bookingLink, held.smsText, held.paymentStatus], [true, said.fullPrice, undefined, undefined, "awaiting_payment"]);
+    assert.ok(held.say.includes(`for ${said.fullPrice}. Your offer price of ${said.price} starts once I've sent your booking link.`), held.say);
+    const job = async (e: Env = env, reference: string = held.bookingReference) => (await getBookingJob(e.TRACKING_STORE, reference))!;
+    assert.deepEqual([(await job()).quotedPrice, (await job()).status], [said.fullPrice, "awaiting_payment"]);
+    // The link is claimed and sent: the same record now says what that link charges, and which quotation it is.
+    assert.equal((await sendTo(env, said.quoteId, alex)).ok, true);
+    const quote = await byId(env, templates.at(-1)!.link);
+    const now = await job();
+    assert.deepEqual([now.id, now.quotedPrice, now.quoteTransactionId], [held.bookingReference, quote.quotedAmountLabel, `voice_${said.quoteId.slice(0, 40)}`]);
+    assert.ok(now.message!.includes(`quote ${quote.id}, ${said.price} until`) && now.message!.includes(`then ${said.fullPrice}`));
+    const again = await hold(env, said.quoteId);
+    assert.deepEqual([again.deduplicated, again.bookingReference], [true, held.bookingReference]);
+    assert.ok(again.say.includes(`at ${said.price}.`) && !again.say.includes("starts once"));
+    // Paid on that link: exactly the held price, and still one record.
+    const paid = await pay(env, quote, alex);
+    assert.equal(paid.status, 200, JSON.stringify(paid.body));
+    assert.equal(`£${pages.at(-1)!.amount.toFixed(2)}`.replace(".00", ""), (await job()).quotedPrice!.replace(/(\.\d)$/, "$10"));
+    assert.deepEqual((await listAllBookingJobs(env.TRACKING_STORE)).map((j) => j.id), [held.bookingReference]);
+
+    // The message is refused, or the offer can't be given: the hold is at the full price again, and is never called the offer's.
+    const refused = await envWith();
+    const second = await spoken(refused), held2 = await hold(refused, second.quoteId);
+    templateAnswers.push(400);
+    assert.equal((await sendTo(refused, second.quoteId, alex)).ok, false);
+    assert.deepEqual([(await job(refused, held2.bookingReference)).quotedPrice, / Offer link/.test((await job(refused, held2.bookingReference)).message!)], [second.fullPrice, false]);
+    await switches(refused, { general: "off" });
+    assert.equal((await sendTo(refused, second.quoteId, alex)).offerEnded, true);
+    const after = await hold(refused, second.quoteId);
+    assert.ok(after.say.includes(`at ${second.fullPrice}.`) && !after.say.includes(second.price));
+    assert.ok(after.bookingLink.endsWith(second.quoteId), "and the full-price link may be given again");
+    assert.equal((await job(refused, held2.bookingReference)).quotedPrice, second.fullPrice);
+    // Made after the link went: at the offer's price from the start.
+    const later = await envWith();
+    const third = await spoken(later);
+    await sendTo(later, third.quoteId, alex);
+    const held3 = await hold(later, third.quoteId);
+    assert.deepEqual([held3.price, (await job(later, held3.bookingReference)).quotedPrice], [third.price, third.price]);
+  });
+
+  await check("two quotations for one journey, phone and WhatsApp in turn: the latest request always has the working link, and there is one offer", async () => {
+    const env = await envWith();
+    const { quoteId } = await spoken(env, NEWRY, { callerNumber: `+${taylor.whatsappId}` });
+    await sendTo(env, quoteId, taylor);
+    const phone = await byId(env, templates.at(-1)!.link);
+    offset += 2 * MINUTE;
+    const chat = await quoted(env);
+    assert.ok(chat.quote.promotionalOffer);
+    assert.equal((await pay(env, phone, taylor)).status, 410, "the chat has it now");
+    // The first call's link is asked for again: never the dead one.
+    offset += MINUTE;
+    const before = templates.length;
+    assert.equal((await sendTo(env, quoteId, taylor)).ok, true);
+    assert.equal(templates.length, before + 1);
+    const again = await byId(env, templates.at(-1)!.link);
+    assert.notEqual(again.id, phone.id);
+    assert.deepEqual([rows(env).length, again.expiresAt], [1, phone.expiresAt], "one offer, and its first deadline");
+    assert.equal((await pay(env, chat.quote, taylor)).status, 410);
+    assert.equal((await pay(env, again, taylor)).status, 200);
+    // Two calls about the same journey before either link is sent: the second caller can't be given it, and the first keeps it.
+    const two = await envWith();
+    const a = await spoken(two), b = await spoken(two);
+    await sendTo(two, a.quoteId, alex);
+    assert.equal((await sendTo(two, b.quoteId, casey)).offerEnded, true);
+    await sendTo(two, a.quoteId, alex);
+    const memo = (await two.TRACKING_STORE.get(`voice:quote:${a.quoteId}`, "json")) as { claimed: { quoteId: string } };
+    assert.equal((await pay(two, await byId(two, memo.claimed.quoteId), alex)).status, 200);
+  });
+
+  await check("Olivia's email: no clear answer keeps the offer and its link good; a refusal frees it; the table unreadable changes nothing", async () => {
+    for (const [answer, kept] of [["network", 1], [500, 1], [422, 0]] as const) {
+      const env = await envWith();
+      const { quoteId } = await spoken(env);
+      emailAnswers.push(answer);
+      const told = await confirmed(env, { quoteId, email: alex.email, name: alex.name, channel: "email" });
+      assert.equal(told.ok, false);
+      assert.deepEqual(rows(env).map((r) => [r.channel, r.delivery]), kept ? [["email", "uncertain"]] : [], String(answer));
+      // If it did arrive, its link works for that address. After another try elsewhere, only the newest does.
+      const memo = (await env.TRACKING_STORE.get(`voice:quote:${quoteId}`, "json")) as { claimed?: { quoteId: string } };
+      if (kept) assert.equal((await pay(env, await byId(env, memo.claimed!.quoteId), alex)).status, 200);
+      else assert.equal(memo.claimed, undefined);
+    }
+    const env = await envWith();
+    const { quoteId } = await spoken(env);
+    await sendTo(env, quoteId, alex);
+    const sent = templates.at(-1)!.link, before = templates.length, table = env.DRIVER_DB;
+    (env as { DRIVER_DB: unknown }).DRIVER_DB = { prepare: () => { throw new Error("down"); } };
+    const told = await sendTo(env, quoteId, alex);
+    assert.deepEqual([told.ok, templates.length], [false, before]);
+    assert.match(told.say, /couldn't check that offer just now/);
+    env.DRIVER_DB = table;
+    assert.equal((await sendTo(env, quoteId, alex)).ok, true);
+    assert.equal((await pay(env, await byId(env, sent), alex)).status, 200);
   });
 
   await check("no table, no key, or settings that can't be read: ordinary quotations on both channels", async () => {

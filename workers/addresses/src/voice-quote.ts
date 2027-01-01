@@ -32,7 +32,7 @@ import { linkOutcome, sendQuoteLinkWhatsApp, tripWhen, type WhatsAppTemplateEnv 
 import { markVoiceLinkSent } from "./voice-followup";
 import { checkVoiceRecipient, cleanVoiceField, voiceWhatsAppMobile } from "./voice-recipient";
 import { voiceBookingToolsEnabled, VOICE_BOOKING_TOOLS_DISABLED_SAY } from "../shared/voice-live-gates";
-import { sendEmail, type WorkerEmailEnv } from "./worker-email";
+import { trySendEmail, type WorkerEmailEnv } from "./worker-email";
 import { spokenAmountLabel, voiceLinkFor, VOICE_MEMO_TTL_SECONDS, voiceMemoKey, type VoiceLink, type VoiceQuoteMemo } from "./voice-offer";
 import { atOfferPrice, checkPriceOffer, whatsAppOfferPermission } from "./price-offer";
 import { anyOffer, offerDb } from "./promotional-offer";
@@ -337,7 +337,7 @@ const AFTER_LINK_RECEIPT = {
 async function emailBookingLink(
   env: Env,
   input: { email: string; name: string; memo: VoiceQuoteMemo; link: VoiceLink },
-): Promise<{ ok: true } | { ok: false; error: string }> {
+): Promise<{ ok: true } | { ok: false; error: string; uncertain?: boolean }> {
   const { link } = input, bookingUrl = link.bookingUrl;
   const first = input.name.trim().split(/\s+/)[0] || "there";
   const subject = `Your transfer booking link — My Airport Taxi NI`;
@@ -364,7 +364,7 @@ async function emailBookingLink(
   ].join("\n");
   const htmlBody = `<p>Hi ${first},</p><p>Your fixed price for <strong>${input.memo.journeyLabel}</strong>${whenPart} is <strong>${link.amountLabel}</strong>${held}.</p>${offerLines.map((line) => `<p>${line}</p>`).join("")}<p><a href="${bookingUrl}">${input.memo.whenLabel ? "Check your details and complete booking" : "Choose your date and time and complete booking"}</a></p><p>My Airport Taxi NI</p>`;
   try {
-    await sendEmail(env, {
+    const sent = await trySendEmail(env, {
       to: input.email,
       toName: input.name || undefined,
       subject,
@@ -373,7 +373,7 @@ async function emailBookingLink(
       requireHtml: true,
       customerDelivery: true,
     });
-    return { ok: true };
+    return sent.sent ? { ok: true } : { ok: false, error: sent.error ?? "email_failed", uncertain: sent.uncertain };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : "email_failed" };
   }
@@ -453,8 +453,8 @@ export async function handleVoiceSendLink(request: Request, env: Env & WhatsAppT
 
   if (recipientChannel === "email") {
     const mailed = await emailBookingLink(env, { email: recipient.email!, name, memo, link });
-    // No answer from the email service counts as not sent here, as it always has: nothing else can tell.
-    await link.settle(mailed.ok ? "accepted" : "not_sent");
+    // Refused: the offer is free again. No clear answer: it may have arrived, so its link stays good until another place is given.
+    await link.settle(mailed.ok ? "accepted" : mailed.uncertain ? "uncertain" : "not_sent");
     if (!mailed.ok) {
       console.log(JSON.stringify({ event: "voice_send_link_email_failed", error: mailed.error }));
       await linkFailed("email_failed", "email");

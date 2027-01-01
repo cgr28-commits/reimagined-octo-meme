@@ -65,6 +65,8 @@ export type EmailSendResult = {
   resendId?: string;
   /** True when the accepted send included a hidden owner BCC. */
   ownerBcc?: boolean;
+  /** Not sent as far as we know, but Resend gave no answer or a server error, so it may have arrived. */
+  uncertain?: boolean;
 };
 
 const DEFAULT_BOOKING_EMAIL = "bookings@myairporttaxini.co.uk";
@@ -412,7 +414,7 @@ export async function trySendEmail(
   const resendAttempt = { ownerBcc: false };
   warnIfOwnerCopyUnavailable(env, options);
   const providers = buildProviderChain(env, options, resendAttempt);
-  let lastError: unknown = null;
+  let lastError: unknown = null, uncertain = false;
 
   for (const provider of providers) {
     try {
@@ -424,13 +426,15 @@ export async function trySendEmail(
       };
     } catch (error) {
       lastError = error;
+      // Resend gave no answer, or a server error: it may have taken the message all the same.
+      if (provider.label.startsWith("resend") && !(error instanceof ResendRequestError && error.rejection.status < 500)) uncertain = true;
       console.error(`Email via ${provider.label} failed`, error);
     }
   }
 
   const detail =
     lastError instanceof Error ? lastError.message : "All email providers failed";
-  return { sent: false, error: detail };
+  return { sent: false, error: detail, ...(uncertain ? { uncertain: true } : {}) };
 }
 
 /**

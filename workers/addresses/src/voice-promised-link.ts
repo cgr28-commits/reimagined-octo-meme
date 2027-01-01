@@ -8,7 +8,7 @@
  * (no mobile, quote expired, WhatsApp refused), the owner is emailed the details instead.
  */
 import { linkOutcome, sendQuoteLinkWhatsApp, whatsAppRecipient, type WhatsAppTemplateEnv } from "./whatsapp-templates";
-import { spokenAmountLabel, voiceLinkFor, voiceMemoKey, type VoiceQuoteMemo } from "./voice-offer";
+import { claimedOfferNow, spokenAmountLabel, voiceLinkFor, voiceMemoKey, type VoiceQuoteMemo } from "./voice-offer";
 import type { PromoEnv } from "./promo-store";
 import { sendEmail, type WorkerEmailEnv } from "./worker-email";
 
@@ -40,8 +40,8 @@ export async function sendPromisedQuoteLink(
   let result: PromisedLinkResult;
   if (!memo?.bookingUrl) result = "no_quote";
   else if (!input.mobile) result = "no_mobile";
-  // The offer's link did go out on the call, to whoever they asked for. A second one would close it.
-  else if (memo.claimed) result = "already_sent";
+  // The offer's link did go out on the call, to whoever they asked for. A second one would close it. Can't tell: the owner hears about it below.
+  else if (await claimedOfferNow(env, memo).then((claim) => claim?.delivery === "accepted", () => false)) result = "already_sent";
   else {
     const link = await voiceLinkFor(env, store, quoteId, { ...memo, bookingUrl: memo.bookingUrl }, { channel: "whatsapp", contact: input.mobile, callerPhone: input.mobile });
     // Never another price than the one they were told: the owner hears about it instead.

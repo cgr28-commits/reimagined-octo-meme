@@ -36,6 +36,7 @@ import {
   movePromotionalOffer,
   notePromotionalOfferDelivery,
   ownLivePromotionalOffer,
+  promotionalOfferContact,
   promotionalOfferStats,
   promotionalOfferTaken,
   readPromotionalOfferSettings,
@@ -346,7 +347,7 @@ export async function issueSpokenPriceOffer(
   spoken: SpokenPriceOffer,
   to: { channel: "whatsapp" | "email"; contact: string; callerPhone: string; follows?: LivePromotionalOffer },
   now = new Date(Date.now()),
-): Promise<{ ok: true; quote: QuickQuoteRecord } | { ok: false; reason: string }> {
+): Promise<{ ok: true; quote: QuickQuoteRecord; follows?: LivePromotionalOffer } | { ok: false; reason: string }> {
   const no = (reason: string) => ({ ok: false as const, reason });
   try {
     const db = offerDb(env), store = env.TRACKING_STORE;
@@ -367,9 +368,12 @@ export async function issueSpokenPriceOffer(
     const contactHash = await promotionalOfferContactHash(to.channel, to.channel === "whatsapp" ? `+${to.contact.replace(/\D/g, "")}` : to.contact, secretOf(env));
     if (!contactHash) return no("unclear");
     const identity = { journeyKey: spoken.journeyKey, placeKey: spoken.placeKey, pickupDate: j.outboundDate.trim(), contactHash };
-    const follows = to.follows;
+    // Theirs from this call, unless a newer quotation has taken it over since (the WhatsApp chat, or another call): then the one they
+    // hold now for this journey. The latest request always has the working link, and there is only ever one.
+    const held = to.follows ? await promotionalOfferContact(db, to.follows.id) : null;
+    const follows = (held?.status === "issued" ? to.follows : null) ?? (await ownLivePromotionalOffer(db, identity, now)) ?? undefined;
     const quote = await issueWhatsAppPriceOffer(env, full, { amounts: spoken.amounts, expiresAt: follows && follows.expiresAt < expiresAt ? follows.expiresAt : expiresAt, identity, follows }, now, to.channel);
-    return quote ? { ok: true, quote } : no("already_had_one");
+    return quote ? { ok: true, quote, follows } : no("already_had_one");
   } catch (err) {
     console.error(JSON.stringify({ event: "phone_offer_check_failed", error: err instanceof Error ? err.message : String(err) }));
     return no("not_known");

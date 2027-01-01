@@ -11,8 +11,9 @@ import { promotionalOfferUntilLabel } from "../shared/promotional-offer";
 import { buildQuickQuoteCustomerUrl, type QuickQuoteRecord } from "../shared/quick-quote";
 import { spokenGbp } from "../shared/voice-quote";
 import { issueSpokenPriceOffer, settleWhatsAppPriceOffer, type SpokenPriceOffer } from "./price-offer";
-import { promotionalOfferContactHash, secretOf } from "./promotional-offer";
-import type { LivePromotionalOffer } from "./promotional-offer-store";
+import { getBookingJob, saveBookingJob } from "./booking-job-store";
+import { offerDb, promotionalOfferContactHash, secretOf } from "./promotional-offer";
+import { promotionalOfferContact, type LivePromotionalOffer } from "./promotional-offer-store";
 import type { PromoEnv } from "./promo-store";
 import { getQuickQuote } from "./quick-quote-store";
 
@@ -28,7 +29,7 @@ export type VoiceQuoteMemo = {
   /** Claimed, for the contact the link went to. */
   claimed?: ClaimedOffer;
 };
-type ClaimedOffer = { live: LivePromotionalOffer; quoteId: string };
+type ClaimedOffer = { live: LivePromotionalOffer; quoteId: string; amountLabel: string };
 export const VOICE_MEMO_TTL_SECONDS = 3 * 60 * 60;
 export const voiceMemoKey = (id: string) => `voice:quote:${id}`;
 const saveMemo = (store: KVNamespace, quoteId: string, memo: VoiceQuoteMemo) => store.put(voiceMemoKey(quoteId), JSON.stringify(memo), { expirationTtl: VOICE_MEMO_TTL_SECONDS });
@@ -49,6 +50,35 @@ export type VoiceLink = {
 
 /** "£51.30": the price the caller was told, for the owner's alerts. */
 export const spokenAmountLabel = (memo: VoiceQuoteMemo): string => (memo.offer ? `£${(memo.offer.amounts.totalPence / 100).toFixed(memo.offer.amounts.totalPence % 100 ? 2 : 0)}` : memo.amountLabel);
+
+/** What the offers table says about this call's offer now: the only answer that counts, as another quotation may have taken it over. Throws when it can't be read. */
+export async function claimedOfferNow(env: Env, memo: VoiceQuoteMemo, now = new Date(Date.now())): Promise<{ contactHash: string; delivery: string } | null> {
+  const live = memo.claimed?.live, db = offerDb(env);
+  if (!live || Date.parse(live.expiresAt) <= now.getTime()) return null;
+  if (!db) throw new Error("no offers table");
+  const claim = await promotionalOfferContact(db, live.id);
+  return claim && (claim.status === "issued" || claim.status === "checkout") ? claim : null;
+}
+
+/** The booking held on the phone for this quotation, if there is one. */
+export const provisionalKey = (quoteId: string) => `voice:provisional:${quoteId}`;
+/**
+ * A held booking says the price its link charges: the offer's once the link is claimed, and the full one again if it isn't sent
+ * after all. Same record, same reference. Only while it is still waiting for payment.
+ */
+async function priceHeldBooking(store: KVNamespace, quoteId: string, amountLabel: string, note: string): Promise<void> {
+  try {
+    const reference = await store.get(provisionalKey(quoteId));
+    const job = reference ? await getBookingJob(store, reference) : null;
+    if (!job || job.status !== "awaiting_payment" || job.sentQuoteReference) return;
+    const message = (job.message ?? "").replace(/ Offer link: .*$/s, "");
+    await saveBookingJob(store, { ...job, quotedPrice: amountLabel, message: `${message}${note ? ` Offer link: ${note}` : ""}` });
+  } catch (error) {
+    console.error(JSON.stringify({ event: "voice_hold_price_not_updated", error: error instanceof Error ? error.message : String(error) }));
+  }
+}
+
+const CHECK_FAILED = { ok: false as const, say: "I'm sorry, I couldn't check that offer just now. Would you like me to try again?" };
 
 /** Whole hours, or the minutes, that are really left: never more than there is. Under an hour, to the nearest minute. */
 function timeLeft(expiresAt: string, now: Date): string {
@@ -79,30 +109,45 @@ export async function voiceLinkFor(
     settle,
   });
   const before = memo.claimed;
-  if (before && Date.parse(before.live.expiresAt) > now.getTime()) {
-    const contactHash = await promotionalOfferContactHash(to.channel, to.channel === "whatsapp" ? `+${to.contact}` : to.contact, secretOf(env));
-    // The same link to the same place again (a repeated request): never a second offer.
-    const sent = contactHash && contactHash === before.live.contactHash ? await getQuickQuote(store, before.quoteId) : null;
-    if (sent?.status === "open") return link(sent, async () => undefined);
+  const contactHash = await promotionalOfferContactHash(to.channel, to.channel === "whatsapp" ? `+${to.contact}` : to.contact, secretOf(env));
+  if (before) {
+    let claim: Awaited<ReturnType<typeof claimedOfferNow>>;
+    try {
+      claim = await claimedOfferNow(env, memo, now);
+    } catch {
+      return CHECK_FAILED;
+    }
+    // The same link to the same place again (a repeated request), while the table still says it is theirs: never a second offer.
+    const sent = claim && contactHash && contactHash === claim.contactHash ? await getQuickQuote(store, before.quoteId) : null;
+    if (sent && sent.status !== "cancelled" && sent.status !== "paid") {
+      // A refusal this time says nothing about the first one, which may have arrived.
+      return link(sent, async (outcome) => { if (outcome === "accepted") await settleWhatsAppPriceOffer(offerEnv, sent, outcome); });
+    }
   }
   const full = await getQuickQuote(store, quoteId);
   const issued = full ? await issueSpokenPriceOffer(offerEnv, full, memo.offer, { ...to, follows: before?.live }, now) : { ok: false as const, reason: "not_open" };
+  if (!issued.ok && issued.reason === "not_known") return CHECK_FAILED;
   if (!issued.ok) {
     console.log(JSON.stringify({ event: "voice_offer_not_given", reason: issued.reason, idSuffix: quoteId.slice(-6) }));
     const { offer: _offer, claimed: _claimed, ...ordinary } = memo;
     await saveMemo(store, quoteId, ordinary);
+    await priceHeldBooking(store, quoteId, memo.amountLabel, "");
     return {
       ok: false,
       say: `I'm sorry, I can't apply that offer to this booking after all. The full fixed price is ${spokenGbp(memo.offer.amounts.originalPence / 100)}. Would you still like me to send you the link for that?`,
     };
   }
   const { quote } = issued, held = quote.promotionalOffer!;
-  const contactHash = await promotionalOfferContactHash(to.channel, to.channel === "whatsapp" ? `+${to.contact}` : to.contact, secretOf(env));
-  const claimed: ClaimedOffer = { quoteId: quote.id, live: { id: held.claimId, source: "whatsapp", channel: to.channel, contactHash, amounts: held.amounts, expiresAt: quote.expiresAt! } };
+  const claimed: ClaimedOffer = { quoteId: quote.id, amountLabel: quote.quotedAmountLabel, live: { id: held.claimId, source: "whatsapp", channel: to.channel, contactHash, amounts: held.amounts, expiresAt: quote.expiresAt! } };
   // Kept before anything is sent, so a repeated request finds it.
   await saveMemo(store, quoteId, { ...memo, claimed });
+  const note = (offer: ClaimedOffer) => `quote ${offer.quoteId}, ${offer.amountLabel} until ${promotionalOfferUntilLabel(offer.live.expiresAt, now)}, then ${memo.amountLabel} on the original link.`;
+  await priceHeldBooking(store, quoteId, quote.quotedAmountLabel, note(claimed));
   return link(quote, async (outcome) => {
-    await settleWhatsAppPriceOffer(offerEnv, quote, outcome, before?.live);
-    if (outcome === "not_sent") await saveMemo(store, quoteId, { ...memo, claimed: before });
+    await settleWhatsAppPriceOffer(offerEnv, quote, outcome, issued.follows);
+    if (outcome !== "not_sent") return;
+    const back = before && issued.follows?.id === before.live.id ? before : undefined;
+    await saveMemo(store, quoteId, { ...memo, claimed: back });
+    await priceHeldBooking(store, quoteId, back?.amountLabel ?? memo.amountLabel, back ? note(back) : "");
   });
 }

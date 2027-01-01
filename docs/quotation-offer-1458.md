@@ -37,6 +37,9 @@ new price and exact deadline. Book now is the offer's own link. The offer is cla
 3. **It can't be given after all** (switched off, already had one, no longer free): nothing is sent. She says so, gives the full price, and asks whether to send that link.
 
 - A corrected number or email takes the same offer over, and the first link stops.
+- Before a link is used again, the offers table is asked. If the WhatsApp chat has taken the offer over since, the latest request gets the working link, to the same deadline. If the table can't be read, nothing is sent and she offers to try again.
+- **An email with no clear answer** keeps its offer and link. A definite refusal frees it.
+- **A booking held on the phone** is one record under one reference. It is at the full price until the offer's link is claimed, then at the offer's, and back again if that isn't sent. As before this change, paying makes the paid booking under its own reference and the hold stays "awaiting payment".
 - The approved WhatsApp message is unchanged: the price, and how long it is held, with no offer wording, because Meta approved it as a service message. The booking page it opens shows the saving and deadline.
 - A promised link sent after the call follows the same rules. If the offer can't be given, the owner is emailed both prices instead.
 - While an offer applies, Get Quote leaves out `bookingLink` and `smsText`, which are the full-price ones. Olivia speaks only `say`. **No change is needed in fonio.**

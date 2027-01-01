@@ -12,12 +12,13 @@ import { formatBookingReference, STARTING_BOOKING_REF } from "../shared/booking-
 import { buildQuickQuoteCustomerUrl, isQuickQuoteExpired } from "../shared/quick-quote";
 import { voiceMobile } from "../shared/voice-booking";
 import { voiceBookingToolsEnabled, VOICE_BOOKING_TOOLS_DISABLED_SAY } from "../shared/voice-live-gates";
+import type { PromoEnv } from "./promo-store";
 import { createBookingJobFromSubmission } from "./booking-job-handlers";
 import { consumeQuickQuoteCreateQuota, getQuickQuote } from "./quick-quote-store";
 
-import { spokenAmountLabel, voiceMemoKey, type VoiceQuoteMemo } from "./voice-offer";
+import { claimedOfferNow, provisionalKey, spokenAmountLabel, voiceMemoKey, type VoiceQuoteMemo } from "./voice-offer";
 
-type Env = {
+type Env = PromoEnv & {
   TRACKING_STORE?: KVNamespace;
   BOOKING_COUNTER?: KVNamespace;
   SITE_ORIGIN?: string;
@@ -28,7 +29,6 @@ const MEMO_TTL_SECONDS = 3 * 60 * 60;
 const PROVISIONAL_PER_HOUR = 20;
 const DEDUP_TTL_SECONDS = 60 * 60 * 24 * 90;
 const memoKey = voiceMemoKey;
-const provisionalKey = (quoteId: string) => `voice:provisional:${quoteId}`;
 
 function reply(body: Record<string, unknown>, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -139,7 +139,10 @@ export async function handleVoiceProvisionalBooking(request: Request, env: Env):
 
   const origin = (env.SITE_ORIGIN?.trim() || "https://www.myairporttaxini.co.uk").replace(/\/+$/, "");
   // Told an offer price (#1458): its own link is made by Send Booking Link, so the full-price one is not given out here.
-  const price = spokenAmountLabel(memo);
+  // Until then the hold is at the full price, and both are said. Once claimed, and still good, it is at the offer's.
+  const claimed = memo.claimed && (await claimedOfferNow(env, memo).catch(() => null)) ? memo.claimed : null;
+  const price = claimed?.amountLabel ?? quote.quotedAmountLabel;
+  const offerSay = memo.offer && !claimed ? ` Your offer price of ${spokenAmountLabel(memo)} starts once I've sent your booking link.` : "";
   const linkFields = (link: string, smsText: string) => (memo.offer ? {} : { bookingLink: link, smsText });
   const bookingUrl = memo.bookingUrl || `${origin}${buildQuickQuoteCustomerUrl(quote.id)}`;
 
@@ -150,7 +153,7 @@ export async function handleVoiceProvisionalBooking(request: Request, env: Env):
       bookingReference: existingRef,
       paymentStatus: "awaiting_payment",
       ...linkFields(bookingUrl, `My Airport Taxi NI: we've held your provisional booking ${existingRef} for ${memo.journeyLabel} on ${memo.whenLabel} at ${memo.amountLabel}. It is not paid yet. Check details and pay securely here: ${bookingUrl}`),
-      say: `We've already held provisional booking ${existingRef} for you at ${price}. That's not paid or confirmed until payment is verified on our system — shall I send the secure link by text, WhatsApp or email? Your driver details follow closer to pickup.`,
+      say: `We've already held provisional booking ${existingRef} for you at ${price}.${offerSay} That's not paid or confirmed until payment is verified on our system — shall I send the secure link by text, WhatsApp or email? Your driver details follow closer to pickup.`,
     });
   }
 
@@ -181,7 +184,7 @@ export async function handleVoiceProvisionalBooking(request: Request, env: Env):
       passengers: journey.passengers,
       suitcases: journey.suitcases,
       vehicle: mapVehicle(journey.vehicleType),
-      estimatedPrice: quote.quotedAmountLabel,
+      estimatedPrice: price,
       isAirportTrip: Boolean(journey.airportCode),
       airportCode: journey.airportCode ?? undefined,
       isFromAirport: journey.fromAirport === true,
@@ -216,6 +219,6 @@ export async function handleVoiceProvisionalBooking(request: Request, env: Env):
     paymentStatus: "awaiting_payment",
     price,
     ...linkFields(bookingUrl, `My Airport Taxi NI: we've held your provisional booking ${bookingReference} for ${memo.journeyLabel} on ${memo.whenLabel} at ${memo.amountLabel}. It is not paid yet. Check details and pay securely here: ${bookingUrl}`),
-    say: `We've held provisional booking ${bookingReference} for ${price}. That's a hold only — not paid and not confirmed until payment is verified on our system. Shall I send you the secure link by text, WhatsApp or email? Your driver details follow closer to pickup.`,
+    say: `We've held provisional booking ${bookingReference} for ${price}.${offerSay} That's a hold only — not paid and not confirmed until payment is verified on our system. Shall I send you the secure link by text, WhatsApp or email? Your driver details follow closer to pickup.`,
   });
 }
