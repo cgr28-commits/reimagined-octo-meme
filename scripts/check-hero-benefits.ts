@@ -10,7 +10,7 @@
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { parseGoogleReviewSummary } from "../src/lib/google-review-summary";
-import { HERO_BENEFITS, HERO_BENEFITS_FOR_TYPE, STORY, STORY_TEXT, firstStep, heroBenefitText, heroSlides, nextStep, storyEnds, type HeroBenefitId, type HeroBenefitsFor, type HeroSlideId } from "../src/lib/hero-benefits";
+import { HERO_BENEFITS, HERO_BENEFITS_FOR_TYPE, STORY, STORY_TEXT, firstStep, heroBenefitText, heroSlides, nextStep, storyEnd, type HeroBenefitId, type HeroBenefitsFor, type HeroSlideId } from "../src/lib/hero-benefits";
 import { JOURNEY_BENEFIT_TEXT } from "../src/lib/journey-benefits";
 
 const read = (file: string) => readFileSync(file, "utf8");
@@ -24,11 +24,11 @@ assert.match(JOURNEY_BENEFIT_TEXT.tracking.text, /when they share it/, "tracking
 assert.equal(JOURNEY_BENEFIT_TEXT.tracking.note, "When shared by your driver");
 assert.match(read("src/components/DesktopQuoteBenefits.tsx"), /\{note \? <small data-benefit-note>\{note\}<\/small> : null\}/, "the condition is on screen where only titles show");
 // The journey, in the owner's words (1 Jan 2027). Illustrative: no time, price, name or promise of live tracking.
-assert.deepEqual(STORY.map((id) => STORY_TEXT[id].title), ["Book with confidence", "Know who is collecting you", "Follow your driver", "Door to destination"]);
-assert.equal(STORY_TEXT["story-follow"].text, "See their location when live sharing is available.");
+assert.deepEqual(STORY.map((id) => STORY_TEXT[id].title), ["Book with confidence", "Know your driver", "Follow your driver", "Door to destination"]);
+assert.equal(STORY_TEXT["story-follow"].text, "When live sharing is available");
 const story = read("src/components/HeroJourneyStory.tsx");
 assert.doesNotMatch(JSON.stringify(STORY_TEXT) + story.replace(/\/\*[\s\S]*?\*\//g, ""), /£|fetch|https?:|<img|<video|<a |<button|guarantee|minutes|\bhours?\b/i);
-assert.deepEqual([storyEnds("to-airport").end, storyEnds("from-airport").end, storyEnds("to-city").end, storyEnds("station").end], ["airport", "home", "city", "station"], "no airport on a city journey");
+assert.deepEqual([storyEnd("to-airport"), storyEnd("from-airport"), storyEnd("to-city"), storyEnd("station")], ["airport", "home", "city", "station"], "no airport on a city journey");
 for (const [journey, list] of Object.entries(HERO_BENEFITS) as [HeroBenefitsFor, readonly HeroBenefitId[]][]) {
   assert.equal(new Set(list).size, list.length, `${journey}: each benefit once`);
   assert.deepEqual(list.slice(1, 4), ["prebooked", "cancel", "reviews"], `${journey}: these three early on`);

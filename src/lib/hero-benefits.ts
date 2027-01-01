@@ -32,19 +32,18 @@ export const HERO_BENEFITS_FOR_TYPE: Record<JourneyBenefitType, HeroBenefitsFor>
 /** Everything a page shows, in order: the journey, then its benefits. */
 export const heroSlides = (journey: HeroBenefitsFor): readonly HeroSlideId[] => [...STORY, ...HERO_BENEFITS[journey]];
 
-/** The owner's words. Live tracking only ever "when available", and no promise of when the driver's details come. */
+/** Short enough to read at a glance. Live tracking only ever "when available", and no promise of when the details come. */
 export const STORY_TEXT: Record<StoryId, { title: string; text: string }> = {
-  "story-book": { title: "Book with confidence", text: "Get a fixed-price quote. Choose your vehicle and confirm." },
-  "story-driver": { title: "Know who is collecting you", text: "Your driver details are sent before your journey." },
-  "story-follow": { title: "Follow your driver", text: "See their location when live sharing is available." },
-  "story-arrive": { title: "Door to destination", text: "Relax. We take care of the drive." },
+  "story-book": { title: "Book with confidence", text: "Choose your vehicle and book" },
+  "story-driver": { title: "Know your driver", text: "Driver details sent before pickup" },
+  "story-follow": { title: "Follow your driver", text: "When live sharing is available" },
+  "story-arrive": { title: "Door to destination", text: "Sit back and enjoy the journey" },
 };
-/** Where the illustrated journey starts and ends, so it suits the page it is on. */
-export function storyEnds(journey: HeroBenefitsFor): { from: string; to: string; start: "home" | "airport"; end: "home" | "airport" | "city" | "station" } {
-  if (journey === "from-airport") return { from: "Airport terminal", to: "Your door", start: "airport", end: "home" };
-  if (journey === "to-city" || journey === "from-city") return { from: "Your door", to: "Your destination", start: "home", end: "city" };
-  if (journey === "station") return { from: "Your door", to: "The station", start: "home", end: "station" };
-  return { from: "Your door", to: "Airport terminal", start: "home", end: "airport" };
+/** What the car arrives at in the last picture, so it suits the page it is on. */
+export function storyEnd(journey: HeroBenefitsFor): "home" | "airport" | "city" | "station" {
+  if (journey === "from-airport") return "home";
+  if (journey === "to-city" || journey === "from-city") return "city";
+  return journey === "station" ? "station" : "airport";
 }
 
 /** Owner, 31 Dec 2026: these two come early on every page, always with their conditions. Title of the first: 1 Jan 2027. */

@@ -9,7 +9,7 @@
  * a bar of the home page's shape where there is none; they move nothing on the page; no words are cut off or under the
  * pause button. First the journey in four pictures (owner, 1 Jan 2027), then the benefits: photograph, the four, photograph,
  * three benefits, photograph (or one slide after another), until every one has had its turn. Each fills the whole frame and
- * settles down from the top as it fades in over the one before. The journey's drawings move only while they show. Never a price, a pound sign or a discount, and the server is never asked for one. Pause holds; reduced motion
+ * comes down from the top, pushing the one before out at the bottom. The journey's drawings move only while they show. Never a price, a pound sign or a discount, and the server is never asked for one. Pause holds; reduced motion
  * stays put and never slides; all gone once quote results show.
  *
  * The Google slide: the live rating and count, a lower rating with its stars part-filled, the last numbers kept by the
@@ -124,7 +124,7 @@ function drawn(strip) {
     const scene = card.querySelector('[data-scene]');
     const drawing = scene ? box(scene.getBoundingClientRect()) : null;
     // A word of the journey's drawing stays inside it; its heading and line stay clear of it.
-    const astray = drawing ? texts.filter((t) => { const inside = t.scene; return inside ? t.left < drawing.left || t.right > drawing.right || t.top < drawing.top || t.bottom > drawing.bottom : t.right > drawing.left; }).map((t) => t.text) : [];
+    const astray = drawing ? texts.filter((t) => { const inside = t.scene; return inside ? t.left < drawing.left || t.right > drawing.right || t.top < drawing.top || t.bottom > drawing.bottom : drawing.right > drawing.left && t.left < drawing.right; }).map((t) => t.text) : [];
     return { own, texts, astray };
   });
   return { photo: el.dataset.photo, intro: document.querySelector('#homepage-booking-intro > h1').getBoundingClientRect().bottom, quote: quote(), strip: box(el.getBoundingClientRect()), frame, button, words, over: over ? box(over.getBoundingClientRect()) : null, sideways: document.documentElement.scrollWidth > innerWidth + 0.5 };
@@ -313,20 +313,33 @@ for (const [name, engine] of Object.entries(engines)) {
       }
       await context.close();
     }
-    // A phone zoomed in, which to the page is a narrower phone: no sentence is cut off (owner, 1 Jan 2027).
-    for (const [path, all] of PAGES.filter(([path]) => CLOSELY.includes(path))) for (const width of [200, 240, 260, 280, 300, 340]) {
-      const { context, page } = await openStill(browser, [width, 640], path);
-      await page.locator(STRIP).evaluate((el) => el.scrollIntoView({ block: 'center' }));
-      await page.waitForTimeout(150);
-      if (await showing(page) === 'photo') await next(page);
-      for (let n = 0; n < all.length + STORY.length + 4; n += 1) {
-        const id = await showing(page);
-        if (id !== 'photo') {
-          const [{ own, texts }] = (await page.evaluate(drawn, STRIP)).words;
-          for (const t of texts) assert.ok(t.left >= own.left && t.right <= own.right && t.top >= own.top && t.bottom <= own.bottom, `${name} ${path} zoomed in to ${width}px: "${t.text}" fits`);
+    // Every word of every slide on show, on phones of every width, zoomed in, on their side, and with only the text made
+    // larger (owner, 1 Jan 2027: "The sentences on the animation cut off").
+    for (const path of CLOSELY) for (const [width, height] of [[200, 640], [240, 640], [280, 640], [300, 640], [320, 640], [360, 740], [375, 667], [390, 844], [430, 932], [844, 390], [820, 1180], [1280, 650], [1440, 900]]) for (const larger of [1, 1.3, 1.5, 2]) {
+      const { context, page } = await openStill(browser, [width, height], path);
+      const faults = await page.evaluate(async (by) => {
+        const bar = document.querySelector('[data-hero-benefits]'), slides = [...bar.querySelectorAll('[data-benefit]')];
+        if (by !== 1) {
+          const lines = [...bar.querySelectorAll('[data-words] > span')];
+          const sizes = lines.map((el) => parseFloat(getComputedStyle(el).fontSize) / Number(getComputedStyle(el).getPropertyValue('--fit') || 1));
+          lines.forEach((el, i) => el.style.setProperty('font-size', `calc(${sizes[i] * by}px * var(--fit, 1))`));
+          window.dispatchEvent(new Event('resize'));
         }
-        await next(page);
-      }
+        await new Promise((done) => setTimeout(done, 60));
+        const found = [], pause = bar.querySelector('button').getBoundingClientRect();
+        for (const slide of slides) {
+          slide.style.cssText += ';transform:none !important;transition:none !important';
+          const own = slide.getBoundingClientRect(), picture = slide.querySelector('[data-scene]')?.getBoundingClientRect();
+          const walk = document.createTreeWalker(slide.querySelector('[data-words]'), NodeFilter.SHOW_TEXT);
+          while (walk.nextNode()) {
+            const range = document.createRange(), size = parseFloat(getComputedStyle(walk.currentNode.parentElement).fontSize);
+            range.selectNodeContents(walk.currentNode);
+            for (const r of range.getClientRects()) if (r.left < own.left || r.right > own.right || r.top < own.top || r.bottom > own.bottom || (picture?.width && r.left < picture.right) || (r.right > pause.left && r.left < pause.right && r.bottom > pause.top && r.top < pause.bottom) || (innerWidth >= 320 && size < 11.5)) found.push(`${slide.dataset.benefit}: "${walk.currentNode.textContent}" ${size}px`);
+          }
+        }
+        return [...new Set(found)];
+      }, larger);
+      assert.deepEqual(faults, [], `${name} ${path} ${width}x${height}, text ${larger * 100}%: every word on show and readable`);
       await context.close();
     }
     // The journey's drawings play while they show, hold while paused, and are finished pictures with less movement.
@@ -344,7 +357,7 @@ for (const [name, engine] of Object.entries(engines)) {
       const still = await open(browser, [390, 844], { path: '/locations/', reducedMotion: 'reduce' });
       await still.page.waitForSelector(`${STRIP} button`, { state: 'attached' });
       assert.deepEqual(await state(still.page, 'story-book'), [], `${name}: less movement, no movement`);
-      assert.deepEqual(await still.page.evaluate(() => [...document.querySelectorAll('[data-scene="story-book"] span')].filter((el) => /^(Confirm booking|Booking confirmed)$/.test(el.textContent) && !el.querySelector('span')).map((el) => [el.textContent, getComputedStyle(el).opacity])), [['Confirm booking', '0'], ['Booking confirmed', '1']], `${name}: the finished picture`);
+      assert.equal(await still.page.evaluate(() => getComputedStyle(document.querySelector('[data-scene="story-book"] [class*=tick]')).opacity), '1', `${name}: the finished picture`);
       await still.context.close();
     }
     // Nothing changes while the visitor is on another tab.
@@ -390,14 +403,13 @@ for (const [name, engine] of Object.entries(engines)) {
       assert.ok(moving.length > 4, `${name}: one arrives over the other`);
       for (const f of moving) {
         const under = f.find((x) => x.slide === 'out'), over = f.find((x) => x.slide === 'in');
-        assert.ok(under && over && under.opacity === 1 && Math.abs(under.down) < 0.5, `${name}: the one before stays whole underneath, so the frame is never empty (${JSON.stringify(f)})`);
+        assert.ok(under && over && under.opacity === 1 && over.opacity === 1 && Math.abs(over.down + over.height - under.down) < 1.5, `${name}: edge to edge, so the frame is never empty and no words lie over others (${JSON.stringify(f)})`);
       }
       assert.ok(frames.flat().every((x) => Math.abs(x.side) < 0.5), `${name}: nothing moves in from the side`);
       const ins = changes.filter((c) => c.slide === 'in');
       assert.ok(ins[1].at - ins[0].at > 4300 && ins[1].at - ins[0].at < 5400, `${name}: about four and a half seconds to each (${ins[1].at - ins[0].at})`);
       const path = frames.flat().filter((x) => x.id === ins[1].id && x.slide === 'in');
-      assert.ok(path[0].down < -1 && path[0].down > -path[0].height * 0.2 && Math.abs(path.at(-1).down) < 0.5 && path.every((x, i) => !i || x.down >= path[i - 1].down - 0.5), `${name}: a short, gentle settle down from the top`);
-      assert.ok(path[0].opacity < 0.5 && path.at(-1).opacity === 1, `${name}: fading in`);
+      assert.ok(path[0].down < -path[0].height * 0.5 && Math.abs(path.at(-1).down) < 0.5 && path.every((x, i) => !i || x.down >= path[i - 1].down - 0.5), `${name}: down from the top, and never back up`);
       // The journey's drawings: moving while they show, still while paused.
       await page.waitForFunction(() => document.querySelector('[data-benefit="story-follow"][data-slide="in"], [data-benefit="story-arrive"][data-slide="in"]') || window.__changes.length > 12, null, { timeout: 60_000 });
       await page.getByRole('button', { name: 'Pause the changing benefits' }).click();

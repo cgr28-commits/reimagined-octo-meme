@@ -1,7 +1,7 @@
 "use client";
 
 import { ShieldCheck } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { googleReviewsAriaLabel, useGoogleReviewSummary } from "@/lib/google-review-summary";
 import { STORY_TEXT, firstStep, heroBenefitText, heroSlides, nextStep, type HeroBenefitsFor, type HeroSlideId, type StoryId } from "@/lib/hero-benefits";
 import { withBasePath } from "@/lib/paths";
@@ -18,7 +18,7 @@ import styles from "./HeroStartingPrices.module.css";
  * First the illustrated journey from booking to arrival (HeroJourneyStory; owner, 1 Jan 2027), then the benefits. On a
  * page with a photograph above its quote tool, the photograph shows in between, and after every three benefits, and
  * everything lies exactly over its frame. On a page without one: a navy bar of the same shape, one slide after another.
- * Each is a panel the size of the whole frame that settles gently down from the top as it fades in over the one before.
+ * Each is a panel the size of the whole frame that comes down from the top and pushes the one before out at the bottom.
  *
  * The words are in src/lib/hero-benefits.ts. The Google slide shows the live rating and count that the reviews badge
  * on the same page already asks for (one request between them); with no valid rating the slide is left out.
@@ -33,6 +33,30 @@ const CHANGE_MS = 600;
 const FIRST_MS = 1000;
 
 const isStory = (id: HeroSlideId): id is StoryId => id in STORY_TEXT;
+
+/**
+ * Every word of every slide is always on show. Where a slide does not fit its frame (a phone zoomed in, or larger text
+ * chosen in the browser) its picture gives way to the words first, and only then do the words get smaller. The four
+ * steps of the journey change together, so they stay alike.
+ */
+function fitWords(strip: HTMLElement) {
+  const slides = [...strip.querySelectorAll<HTMLElement>("[data-benefit]")];
+  const story = slides.filter((slide) => isStory(slide.dataset.benefit as HeroSlideId));
+  const over = (slide: HTMLElement) => {
+    const words = slide.querySelector<HTMLElement>("[data-words]")!;
+    const room = slide.clientHeight - parseFloat(getComputedStyle(slide).paddingTop) - 8;
+    return words.offsetHeight > room || words.scrollWidth > words.clientWidth + 1 || words.offsetLeft < 6 || words.offsetLeft + words.offsetWidth > slide.clientWidth - 24;
+  };
+  for (const group of [story, ...slides.filter((slide) => !story.includes(slide)).map((slide) => [slide])]) {
+    for (const slide of group) {
+      slide.removeAttribute("data-plain");
+      slide.style.removeProperty("--fit");
+    }
+    if (!group.some(over)) continue;
+    for (const slide of group) slide.setAttribute("data-plain", "");
+    for (let fit = 95; fit >= 30 && group.some(over); fit -= 5) for (const slide of group) slide.style.setProperty("--fit", String(fit / 100));
+  }
+}
 
 /** Five stars, filled to the actual rating: 4.6 fills four and six tenths. */
 function Stars({ rating }: { rating: number }) {
@@ -63,6 +87,22 @@ export default function HeroBenefits({ journey, photo }: { journey: HeroBenefits
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) setPlaying(false);
     setReady(true);
   }, []);
+
+  // Before anything is painted, and again when the frame changes size or the page's own letters arrive.
+  useLayoutEffect(() => {
+    const bar = strip.current;
+    if (!ready || !bar) return;
+    const fit = () => fitWords(bar);
+    fit();
+    const watcher = new ResizeObserver(fit);
+    watcher.observe(bar);
+    document.fonts?.ready.then(fit);
+    window.addEventListener("resize", fit);
+    return () => {
+      watcher.disconnect();
+      window.removeEventListener("resize", fit);
+    };
+  }, [ready, hasRating, journey]);
 
   // Nothing moves while the frame is off the screen or the tab is in the background.
   useEffect(() => {
@@ -99,7 +139,7 @@ export default function HeroBenefits({ journey, photo }: { journey: HeroBenefits
           return <li key={id}>{`${title}. ${text}`}</li>;
         })}
       </ul>
-      <div className={styles.stage} aria-hidden="true" data-to-photo={step.now === null ? "" : undefined}>
+      <div className={styles.stage} aria-hidden="true">
         {list.map((id, n) => {
           const slide = step.now === n ? "in" : step.before === n ? "out" : "wait";
           if (isStory(id)) {
@@ -113,7 +153,7 @@ export default function HeroBenefits({ journey, photo }: { journey: HeroBenefits
             return hasRating ? (
               <div key={id} className={styles.benefit} data-benefit={id} data-slide={slide}>
                 <span className={`${styles.icon} ${styles.google}`}><img src={withBasePath("/images/google-g.svg")} alt="" width={36} height={36} /></span>
-                <span className={styles.words}>
+                <span className={styles.words} data-words="">
                   <Stars rating={Number(summary.rating)} />
                   <span className={styles.title}>{summary.rating} Google rating</span>
                   <span className={styles.text}>{summary.count ? `${summary.count} Google reviews` : "From our Google reviews"}</span>
@@ -126,7 +166,7 @@ export default function HeroBenefits({ journey, photo }: { journey: HeroBenefits
           return (
             <div key={id} className={styles.benefit} data-benefit={id} data-slide={slide}>
               <span className={styles.icon}><Icon aria-hidden="true" strokeWidth={2.2} /></span>
-              <span className={styles.words}>
+              <span className={styles.words} data-words="">
                 <span className={styles.title}>{title}</span>
                 <span className={styles.text}>{text}</span>
               </span>
