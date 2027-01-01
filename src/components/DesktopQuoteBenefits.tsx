@@ -6,7 +6,8 @@ import { useJourneyBenefits } from "./JourneyBenefits";
 /**
  * Shared desktop quote panel (1200px+). Phones and tablets keep their compact benefits.
  * Six benefits for the page's journey type (src/lib/journey-benefits.ts). Only titles are
- * visible in the split layout, so keep optional services labelled there.
+ * visible in the split layout. "Driver tracking" is the owner's wording (1 Jan 2027); its condition, that the driver
+ * shares their location, is in the line beneath it, which screen readers and the moving benefits give.
  */
 export default function DesktopQuoteBenefits() {
   const benefits = useJourneyBenefits("desktop");

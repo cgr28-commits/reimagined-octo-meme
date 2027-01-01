@@ -136,36 +136,37 @@ for (const { name } of PICTURES) {
   }
 }
 
-// 3. The home page shows the three-airport picture; the airport index and two directional Dublin Airport pages
-//    show the two-airport one; nothing else shows either.
+// 3. The home page, the two airport hubs and the pages with starting prices show the three-airport picture;
+//    nothing shows the two-airport one.
 {
   const home = code("src/app/page.tsx");
   check(/import \{ THREE_AIRPORTS_HERO \} from "@\/lib\/homepage-desktop-hero";/.test(home), "src/app/page.tsx no longer imports THREE_AIRPORTS_HERO");
   check(/<HeroSlideshow\b[^>]*\bheroBackground=\{THREE_AIRPORTS_HERO\}[^>]*\/>/.test(home), "the home page no longer hands HeroSlideshow its own picture (heroBackground={THREE_AIRPORTS_HERO})");
   check(!home.includes("HOMEPAGE_DESKTOP_HERO") && !home.includes(baseName), "the home page names the two-airport picture again: it shows the three-airport one");
-  // Owner, 27 Dec 2026: main Airport Transfers page only uses the same phone/tablet and desktop photo.
-  const hub = code("src/app/airports/page.tsx");
-  check(/import \{ HOMEPAGE_DESKTOP_HERO \} from "@\/lib\/homepage-desktop-hero";/.test(hub), "airport hub must reuse the homepage desktop image constant");
-  const hubHero = /<HeroSlideshow\b[^>]*\/>/.exec(hub)?.[0] ?? "";
-  check(hubHero.includes("desktopRoomy") && hubHero.includes("heroBackground={HOMEPAGE_DESKTOP_HERO}") && hubHero.includes("heroBackgroundFrom={1200}"), "airport hub must show the shared phone/tablet photo and desktop-only responsive picture");
-  check(hubHero.includes('heading="Airport transfers"') && hubHero.includes("airportQuickPicks"), "airport hub must keep its own heading and airport quick-picks");
-  check(hub.includes("AIRPORTS_FRAMED_PHOTO_PRELOAD.href") && hub.includes("AIRPORTS_FRAMED_PHOTO_PRELOAD.media"), "airport hub must preload its framed phone picture only on phones");
-  check(!hub.includes("THREE_AIRPORTS_HERO") && !hub.includes(homeName), "airport hub shows the three-airport picture: that is the home page's until the owner says otherwise");
+  // Owner, 31 Dec 2026 (#1436): the two airport hubs show the home page's framed three-airport picture, which
+  // HeroSlideshow gives them (and preloads on phones). The two-airport picture is kept, and no page shows it.
+  for (const file of ["src/app/airports/page.tsx", "src/app/airport-transfers-northern-ireland/page.tsx"]) {
+    const hub = code(file);
+    const hubHero = /<HeroSlideshow\b[^>]*\/>/.exec(hub)?.[0] ?? "";
+    check(hubHero.includes("threeAirportsPhoto") && hubHero.includes("airportQuickPicks"), `${file} must keep the three-airport picture and its airport quick-picks`);
+    check(!hub.includes("FRAMED_PHOTO_PRELOAD") && !hub.includes("heroBackground"), `${file} must leave the picture and its preload to HeroSlideshow`);
+  }
+  check(code("src/app/airports/page.tsx").includes('heading="Airport transfers"'), "airport hub must keep its own heading");
   // The white home page (#1386) frames the smallest copy on phones and tablets: its stylesheet and its phone
   // preload name that one file, and section 5 holds them to it.
-  const others = walk(join(root, "src")).filter((file) => file !== "src/app/page.tsx" && file !== "src/app/airports/page.tsx" && file !== "src/lib/homepage-desktop-hero.ts" && file !== "src/app/white-quote-pages.css" && !WHITE_HOME_PAGE_FILES.includes(file));
+  const others = walk(join(root, "src")).filter((file) => file !== "src/app/page.tsx" && file !== "src/lib/homepage-desktop-hero.ts" && file !== "src/app/white-quote-pages.css" && !WHITE_HOME_PAGE_FILES.includes(file));
   // The two Dublin Airport pages' entries name the three-airport picture (owner, 31 Dec 2026), and no entry the other.
   const identity = code("src/lib/landing-identity.ts");
   check(identity.split("heroBackground: THREE_AIRPORTS_HERO").length === 3 && !identity.includes(homeName), "landing-identity.ts must give the three-airport picture to exactly two pages, by its shared name");
   for (const slug of ["belfast-to-dublin-airport", "dublin-airport-to-belfast"]) {
     check(getLandingIdentity(slug)?.heroBackground === THREE_AIRPORTS_HERO, `${slug} no longer shows the three-airport picture`);
   }
-  // HeroSlideshow gives it to a page with starting prices, and to no other. check-starting-fares.ts names those pages.
+  // HeroSlideshow gives it to a page with starting prices and to the two airport hubs, and to no other. check-starting-fares.ts names those pages.
   const slideshow = code("src/components/HeroSlideshow.tsx");
-  check(slideshow.split("THREE_AIRPORTS_HERO").length === 3 && slideshow.includes("const airportsPhoto = Boolean(startingPrices);") && slideshow.includes("const heroBackground = airportsPhoto ? THREE_AIRPORTS_HERO : ownBackground;") && !slideshow.includes(homeName), "HeroSlideshow must give the three-airport picture to pages with starting prices only");
+  check(slideshow.split("THREE_AIRPORTS_HERO").length === 3 && slideshow.includes("const airportsPhoto = Boolean(startingPrices) || threeAirportsPhoto;") && slideshow.includes("const heroBackground = airportsPhoto ? THREE_AIRPORTS_HERO : ownBackground;") && !slideshow.includes(homeName), "HeroSlideshow must give the three-airport picture to pages with starting prices and the two airport hubs only");
   for (const file of others) {
     const text = code(file);
-    check(!text.includes("HOMEPAGE_DESKTOP_HERO") && !text.includes(baseName), `${file} uses the two-airport picture: it is for the airport hub only`);
+    check(!text.includes("HOMEPAGE_DESKTOP_HERO") && !text.includes(baseName), `${file} uses the two-airport picture: no page shows it any more`);
     if (file !== "src/lib/landing-identity.ts" && file !== "src/components/HeroSlideshow.tsx") check(!text.includes("THREE_AIRPORTS_HERO") && !text.includes(homeName), `${file} uses the three-airport picture: it is for the home page and the pages with starting prices only`);
   }
 }
@@ -303,18 +304,19 @@ if (existsSync(builtHome)) {
   check(!picture.includes("belfast-international-homepage"), "built home page: the hero still offers the shared default photograph");
   check((picture.match(/media="\(min-width: 768px\)"/g) ?? []).length === 3, "built home page: the hero photograph must still load only from 768px up (three sources)");
   check(picture.split(`sizes="${sizes}"`).length - 1 === 3 && !picture.includes('sizes="100vw"'), `built home page: the three sources must carry the width hint "${sizes}"`);
-  const builtHub = join(root, "out/airports/index.html");
-  if (existsSync(builtHub)) {
+  for (const hub of ["airports", "airport-transfers-northern-ireland"]) {
+    const builtHub = join(root, `out/${hub}/index.html`);
+    if (!existsSync(builtHub)) continue;
     const html = readFileSync(builtHub, "utf8");
     const hubPicture = /<picture>(?:(?!<\/picture>)[\s\S])*homepage-hero-photo(?:(?!<\/picture>)[\s\S])*<\/picture>/.exec(html)?.[0] ?? "";
     for (const width of widths) {
       for (const ext of ["avif", "webp", "jpg"]) {
-        check(hubPicture.includes(`/images/hero/optimized/${baseName}-${width}.${ext} ${width}w`), `built airport hub: missing responsive ${width}.${ext}`);
+        check(hubPicture.includes(`/images/hero/optimized/${homeName}-${width}.${ext} ${width}w`), `built airport hub: missing responsive ${width}.${ext}`);
       }
     }
     check((hubPicture.match(/media="\(min-width: 1200px\)"/g) ?? []).length === 3, "built airport hub: desktop photo must not download on phone or tablet");
     check(hubPicture.split(`sizes="${sizes}"`).length - 1 === 3, "built airport hub: desktop responsive width hint missing");
-    check(!html.includes(homeName), "built airport hub: it shows the three-airport picture, which is the home page's");
+    check(!html.includes(baseName), "built airport hub: it still asks for the two-airport picture");
   }
   const other = join(root, "out/long-distance-transfers/index.html");
   if (existsSync(other)) {
@@ -330,4 +332,4 @@ if (failures.length) {
   for (const failure of failures) console.error(`  - ${failure}`);
   process.exit(1);
 }
-console.log(`Homepage desktop hero check passed: ${homeName} on the home page and the pages with starting prices, ${baseName} on the airport hub, each at ${widths.join(", ")} pixels, width hint "${sizes}"${existsSync(builtHome) ? ", built pages included" : ""}.`);
+console.log(`Homepage desktop hero check passed: ${homeName} on the home page, the pages with starting prices and the two airport hubs, each at ${widths.join(", ")} pixels, width hint "${sizes}"${existsSync(builtHome) ? ", built pages included" : ""}.`);

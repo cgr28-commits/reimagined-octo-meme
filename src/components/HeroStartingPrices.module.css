@@ -49,6 +49,85 @@
   }
 }
 
+/* A page with a photograph of its own (HeroBenefits, data-photo="own"): its frame is a little taller, 5:2 on phones
+   and 3:1 above (white-quote-pages.css), so the same pull-back is 40% and a third of the width. */
+.strip[data-photo="own"] {
+  aspect-ratio: 5 / 2;
+}
+@media (max-width: 767.98px) {
+  :global(html[data-mobile-d3] main[data-white-quote] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside]))) .strip[data-photo="own"] {
+    margin-top: calc(-40% - 12px);
+  }
+}
+@media (min-width: 768px) {
+  .strip[data-photo="own"] {
+    aspect-ratio: 3 / 1;
+  }
+}
+@media (min-width: 768px) and (max-width: 1199.98px) {
+  :global(html[data-mobile-d3] main[data-white-quote] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside]))) .strip[data-photo="own"] {
+    margin-top: calc(-33.3333% - 18px);
+  }
+}
+
+/* A page with no photograph (data-photo="none"): a bar of its own, in the same place and the home page's shape. */
+.strip[data-photo="none"] {
+  background: #071c38;
+}
+@media (max-width: 767.98px) {
+  :global(html[data-mobile-d3] main > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside]))) .strip[data-photo="none"] {
+    display: block;
+    order: 3;
+    margin: 12px 0 0;
+    border-radius: 12px;
+  }
+}
+@media (min-width: 768px) and (max-width: 1199.98px) {
+  :global(html[data-mobile-d3] main > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside]))) .strip[data-photo="none"] {
+    display: block;
+    order: 3;
+    margin: 18px 0 0;
+    border-radius: 16px;
+  }
+}
+/* The one navy page (Business Class to Dublin Airport) keeps its heading and card in their older order, straight
+   after one another; a fine line lifts the bar off the navy around it. */
+:global(main:not([data-white-quote]) > .homepage-hero) .strip[data-photo="none"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  border-radius: inherit;
+}
+@media (max-width: 767.98px) {
+  :global(html[data-mobile-d3] main:not([data-white-quote]) > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside]))) .strip[data-photo="none"] {
+    order: 2;
+    margin: 0 0 12px;
+  }
+}
+@media (min-width: 768px) and (max-width: 1199.98px) {
+  :global(html[data-mobile-d3] main:not([data-white-quote]) > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside]))) .strip[data-photo="none"] {
+    order: 1;
+    margin: 0 0 18px;
+  }
+}
+@media (min-width: 1200px) {
+  :global(html:not([data-mobile-d3]) main:not([data-white-quote]) > .homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside]))) .strip[data-photo="none"] {
+    display: block;
+    grid-column: 1;
+    grid-row: 2;
+    width: 100%;
+    max-width: 40rem;
+    border-radius: 18px;
+  }
+}
+/* Without JavaScript nothing would ever fill it. */
+@media (scripting: none) {
+  .strip[data-photo="none"][data-photo] {
+    display: none !important;
+  }
+}
+
 .stage,
 .cards {
   position: absolute;
@@ -150,6 +229,21 @@
   width: 56%;
   height: 56%;
 }
+/* The Google slide: Google's own "G" on white, and its stars above the rating. */
+.google {
+  background: #ffffff;
+}
+.google img {
+  width: 58%;
+  height: 58%;
+}
+.stars {
+  display: block;
+  height: clamp(13px, 4.4cqw, 25px);
+  width: auto;
+  aspect-ratio: 5 / 1;
+  margin: 0 auto clamp(2px, 0.9cqw, 6px);
+}
 .words {
   min-width: 0;
   text-align: center;
@@ -171,7 +265,6 @@
   color: #bcd6ee;
   text-wrap: balance;
 }
-
 .route {
   font-size: clamp(10px, 3.05cqw, 15px);
   font-weight: 600;

@@ -504,8 +504,8 @@
   /* Four short captions, each on lines that read as phrases: "Fixed price, / no meter", "Flight / monitoring",
      "Up to 60 mins / free airport / waiting", "Free / cancellation / up to 24 hrs". The row is as wide as the
      card and each column's share follows its caption's longest line in the site's own font (65, 64, 78 and
-     72px at 12px). A caption is at most 6.69 times its text size wide: "Up to 60 mins" needs 6.52 and fits,
-     "Fixed price, no" needs 6.86 and does not, so "no" stays with "meter" on any phone. Under 342px the text
+     72px at 12px). A caption is at most 6.69 times its text size wide: "Up to 60 mins" needs 6.52 and fits.
+     "Fixed Price" (owner, 1 Jan 2027; it was "Fixed price, no meter") is one line in the same column. Under 342px the text
      steps down a little (11.1px at 320px) so each caption's longest line still fits its column. */
   [data-mobile-d3] main[data-white-quote] > .homepage-hero:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-d2="journey"] [data-d2-benefits] {
     left: -15px !important;

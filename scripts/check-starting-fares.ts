@@ -219,11 +219,13 @@ async function main() {
     }
     assert.equal(photo.match(/aspect-ratio: 32 \/ 9/g)?.length, 3);
     assert.equal(css.match(/aspect-ratio: 32 \/ 9;/g)?.length, 1);
+    // A page with its own, taller photograph, and a bar with none, are below that and held by check-hero-benefits.ts.
+    const framed = css.slice(0, css.indexOf("/* A page with a photograph of its own"));
     assert.match(photo, /max-width: 40rem !important;\s*\/\* The same 32:9 frame/);
     assert.match(css, /max-width: 40rem/);
     // Prices only while the photograph is there: gone with quote results and checkout.
-    assert.equal(css.match(/display: block;\n    (order: 3|grid-column: 1)/g)?.length, 3);
-    assert.equal(css.match(/:not\(:has\(\[data-quote-results\], \[data-checkout-aside\]\)\)/g)?.length, 3);
+    assert.equal(framed.match(/display: block;\n    (order: 3|grid-column: 1)/g)?.length, 3);
+    assert.equal(framed.match(/:not\(:has\(\[data-quote-results\], \[data-checkout-aside\]\)\)/g)?.length, 3);
     // The same frame, picture and phone preload on the eleven other pages, which HeroSlideshow gives them.
     assert.equal(photo.match(/main\[data-white-quote\] > \.homepage-hero\[data-page-photo="airports"\]/g)?.length, 2, "phones and tablets");
     // The cards name the airports left to right as the picture shows them.
@@ -239,14 +241,7 @@ async function main() {
     for (const file of readdirSync("src", { recursive: true }) as string[]) {
       if (/\.tsx?$/.test(file) && !/components\/HeroStartingPrices\.tsx$/.test(file)) assert.doesNotMatch(readFileSync(`src/${file}`, "utf8"), /<HeroStartingPrices|from ["'][^"']*\/HeroStartingPrices["']/, file);
     }
-    assert.match(benefits, /if \(!ready\) return null;/, "no words are in the page's own HTML, so search engines read the page as before");
-    assert.match(benefits, /data-nosnippet/);
-    // Flight monitoring and airport waiting only where a journey can start at an airport.
-    for (const line of benefits.match(/"(?:to-airport|to-city|from-city)": \[.*\]/g)!) assert.doesNotMatch(line, /flight|waiting/);
-    assert.equal(benefits.match(/"(?:to-airport|to-city|from-city)": \[.*\]/g)!.length, 3);
-    assert.match(benefits, /Guaranteed collection", text: "Once your booking is confirmed\."/);
-    assert.match(benefits, /Free cancellation", text: "With at least 24 hours’ notice before your original pickup\. T&Cs apply\."/);
-    for (const line of benefits.match(/"(?:any-airport|to-airport|from-airport|to-city|from-city)": \[.*\]/g)!) assert.match(line, /\["\w+", "guaranteed", "cancel"/, "both in the first three");
+    // The words, their order and where they show: scripts/check-hero-benefits.ts.
   });
 
   await check("a reply that makes no sense shows no price", () => {

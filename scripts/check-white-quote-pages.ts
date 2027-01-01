@@ -68,6 +68,9 @@ const AIRPORT_PRICE_PAGES = [
   "/transfers/dublin-airport-to-belfast/", "/transfers/dublin-to-belfast/", "/transfers/belfast-to-dublin-city/",
 ];
 
+/** The two airport hubs show the same framed picture (owner, 31 Dec 2026, #1436). */
+const AIRPORT_HUBS = ["/airports/", "/airport-transfers-northern-ireland/"];
+
 console.log("\n=== 2. The pages ===");
 const TEMPLATES = [
   "src/app/airport-transfers-northern-ireland/page.tsx",
@@ -162,8 +165,8 @@ console.log("\n=== 4. Built site (when present) ===");
       assert.equal(/<main[^>]*\sdata-home-white/.test(html), url === "/", `${url}: the home page's own hook is on the home page only`);
       const photo = /data-page-photo="(own|picture|airports)"/.exec(html)?.[1];
       if (photo === "own") assert.ok(/--design3-hero-image:/.test(html) || url === "/transfers/belfast-to-derry/", `${url}: has the photograph it frames`);
-      if (photo === "picture") assert.equal(url, "/airports/", `${url}: the two-airport picture is for the airports hub`);
-      assert.equal(photo === "airports", AIRPORT_PRICE_PAGES.includes(url), `${url}: the home page's framed picture is for the eleven pages with starting prices`);
+      assert.notEqual(photo, "picture", `${url}: no page shows the two-airport picture any more`);
+      assert.equal(photo === "airports", [...AIRPORT_PRICE_PAGES, ...AIRPORT_HUBS].includes(url), `${url}: the home page's framed picture is for the eleven airport and Dublin pages and the two airport hubs`);
     }
     console.log(`OK  ${white.length} built pages, ${white.filter((page) => /data-page-photo=/.test(page.html)).length} with a photograph of their own`);
   }

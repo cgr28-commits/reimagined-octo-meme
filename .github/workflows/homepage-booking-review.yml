@@ -47,6 +47,8 @@ on:
       - 'src/lib/keep-together.ts'
       - 'scripts/check-homepage-white-canvas-browser.mjs'
       - 'src/components/HeroBenefits.tsx'
+      - 'src/lib/hero-benefits.ts'
+      - 'src/app/desktop-home-twocolumn.css'
       - 'src/components/HeroStartingPrices.tsx'
       - 'src/components/HeroStartingPrices.module.css'
       - 'src/lib/starting-fares-api.ts'
@@ -218,7 +220,6 @@ jobs:
             node --import tsx scripts/check-address-early-typing-browser.mjs || status=1
             node --import tsx scripts/check-journey-benefits-browser.mjs || status=1
             node --import tsx scripts/check-homepage-white-canvas-browser.mjs || status=1
-            node --import tsx scripts/check-hero-benefits-browser.mjs || status=1
             node --import tsx scripts/check-email-logo-browser.mjs || status=1
             node --import tsx scripts/check-payment-confirmation-browser.mjs || status=1
           done
@@ -271,6 +272,8 @@ jobs:
           python3 -m http.server 3000 --directory out &
           status=0
           for engine in chromium webkit; do
+            # Here and not in browser-review, which is close to its time limit: this one also reads every page (#1436).
+            PLAYWRIGHT_BROWSER="$engine" node --import tsx scripts/check-hero-benefits-browser.mjs || status=1
             PLAYWRIGHT_BROWSER="$engine" node --import tsx scripts/check-white-quote-pages-browser.mjs || status=1
             PLAYWRIGHT_BROWSER="$engine" node --import tsx scripts/check-white-quote-results-browser.mjs || status=1
           done
@@ -281,5 +284,7 @@ jobs:
           name: white-quote-pages
           path: |
             test-results/white-quote-pages/
+            test-results/homepage-white-canvas/
+            test-results/hero-benefits-pages.json
             test-results/white-quote-results/
           if-no-files-found: warn
