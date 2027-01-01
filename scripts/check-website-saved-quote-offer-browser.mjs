@@ -65,8 +65,8 @@ function faultsIn(selector) {
   return faults;
 }
 
-async function start(browser, env, { width, height = width < 768 ? 844 : width < 1200 ? 1180 : 900, scale = 1, url = '/', date = nextDate(), from = HOME, to = 'BFS', place: where = { lat: 54.66, lng: -5.67, countryCode: 'GB', postalCode: 'BT20 3AA' } }) {
-  const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: width < 768 ? 2 : 1, isMobile: width < 768, hasTouch: width < 1200, reducedMotion: 'reduce', locale: 'en-GB', timezoneId: 'Europe/London', serviceWorkers: 'block' });
+async function start(browser, env, { width, height = width < 768 ? 844 : width < 1200 ? 1180 : 900, scale = 1, url = '/', date = nextDate(), from = HOME, to = 'BFS', locale = 'en-GB', place: where = { lat: 54.66, lng: -5.67, countryCode: 'GB', postalCode: 'BT20 3AA' } }) {
+  const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: width < 768 ? 2 : 1, isMobile: width < 768, hasTouch: width < 1200, reducedMotion: 'reduce', locale, timezoneId: 'Europe/London', serviceWorkers: 'block' });
   await skipCookieConsent(context);
   const errors = [], posts = [], lookups = [];
   const answer = async (route) => {
@@ -239,7 +239,7 @@ try {
       const total = page.locator('[data-d2-pay-total] dd:visible, [data-checkout-sticky-total] [data-checkout-total-amount]:visible').first();
       assert.equal((await total.textContent()).trim(), full, 'the ordinary total is unchanged until it is claimed');
       const wording = await page.locator('#quote, main').first().innerText();
-      assert.match(wording, /Your booking is confirmed once you pay\./);
+      assert.match(wording, /Your booking is confirmed once your payment is complete\./);
       assert.doesNotMatch(wording, /is reserved for your selected/);
       await page.waitForTimeout(300);
       await page.screenshot({ path: `${SHOTS}/${engine}-details-1-top-${tag}.png` });
@@ -261,7 +261,11 @@ try {
       assert.equal(posts.slice(before).filter((p) => p.path === '/payments').length, 0, 'nothing was paid on the way');
       assert.equal(emails.filter((e) => /10% off/.test(e.subject)).length, 1, 'one message');
       assert.deepEqual([await page.locator('input[autocomplete="name"]').first().inputValue(), await page.locator('input[autocomplete="email"]').inputValue(), await page.locator('input[autocomplete="tel"]').inputValue()], [alex.name, alex.email, alex.mobile], 'nothing to type twice');
-      assert.match(await page.locator('main').innerText(), /Your booking is confirmed once you pay\./);
+      assert.match(await page.locator('main').innerText(), /Your booking is confirmed once your payment is complete\./);
+      const fare = page.getByText('Fixed fare', { exact: true }).locator('xpath=following-sibling::p[1]');
+      assert.equal((await fare.textContent()).trim(), offerPrice);
+      assert.deepEqual(await fare.evaluate((el) => [/manrope/i.test(getComputedStyle(el).fontFamily.split(',')[0]), Number(getComputedStyle(el).fontWeight) >= 700]), [true, true], 'the price is in the quote screen\'s type');
+      assert.match(await page.locator('#book-quote-date').inputValue(), /^\d{1,2} [A-Z][a-z]{2,3} \d{4}$/, 'the month is in words');
       await shot(page, `details-4-booking-${tag}`, '[data-offer-summary]');
       for (const tick of await page.locator('input[type="checkbox"]:visible').all()) if (/terms/i.test(await tick.evaluate((el) => el.closest('label')?.textContent ?? el.parentElement?.textContent ?? ''))) await tick.check({ force: true });
       await page.getByRole('button', { name: /Confirm Booking & Pay/ }).click();
@@ -286,6 +290,137 @@ try {
       await off.page.locator('form input[type="email"]:visible').first().waitFor();
       assert.equal(await off.page.locator(box).count(), 0, 'switched off');
       await off.done();
+    });
+  }
+  for (const width of [390, 1440].filter((w) => !only || only.includes(w))) {
+    const details = async (env, options = {}) => {
+      const started = await start(browser, env, { width, ...options });
+      await continueButton(started.page).click();
+      await started.page.locator(`${box}:visible`).waitFor();
+      return started;
+    };
+    const toPayments = (posts) => posts.filter((p) => p.path === '/payments').length;
+    const claims = (posts) => posts.filter((p) => p.path === '/saved-quotes' && p.body.claimOffer).length;
+    const payButton = (page) => page.getByRole('button', { name: /^Pay £/ }).filter({ visible: true }).first();
+    const tickTerms = async (page) => { for (const tick of await page.locator('input[type="checkbox"]:visible').all()) if (/terms/i.test(await tick.evaluate((el) => el.closest('label')?.textContent ?? ''))) await tick.check({ force: true }); };
+    const fill = async (page) => {
+      await page.locator('input[autocomplete="name"]:visible').first().fill(alex.name);
+      await page.locator('input[type="tel"]:visible').first().fill(alex.mobile);
+      await page.locator('form input[type="email"]:visible').first().fill(alex.email);
+      await tickTerms(page);
+    };
+
+    await check(`${width}px: details page, the answer is slow: one claim however often it is pressed, and the full price can't be paid meanwhile`, async () => {
+      const { page, context, posts, done } = await details(await offerEnv());
+      await fill(page);
+      let release;
+      const held = new Promise((resolve) => { release = resolve; });
+      await context.route('**/saved-quotes', async (route) => { if (route.request().method() === 'POST') await held; return route.fallback(); });
+      await page.locator('[data-sqo-open]:visible').click();
+      await page.evaluate(() => { const send = document.querySelector('[data-offer-send]'); send.click(); send.click(); send.click(); });
+      await page.waitForTimeout(300);
+      assert.ok(await page.getByRole('button', { name: 'Close' }).isDisabled(), 'it stays open until the answer');
+      await page.keyboard.press('Escape');
+      assert.equal(await page.locator('[data-saved-quote-offer-dialog]').count(), 1);
+      // Straight at the button behind it, and the form's own Enter key.
+      await payButton(page).evaluate((el) => { el.click(); el.closest('form')?.requestSubmit(); });
+      await page.waitForTimeout(900);
+      assert.equal(toPayments(posts), 0, 'nothing is paid at the full price');
+      release();
+      await page.waitForURL(/\/book-quote\/\?id=/);
+      await page.locator('[data-offer-summary]').waitFor();
+      assert.deepEqual([claims(posts), toPayments(posts), emails.filter((e) => /10% off/.test(e.subject)).length], [1, 0, 1]);
+      // Back: the page they left never offers to take the full price for the claimed journey by itself.
+      await page.goBack();
+      await page.waitForTimeout(1500);
+      assert.equal(toPayments(posts), 0);
+      assert.equal(await payButton(page).count(), 0, 'no full-price Pay button is waiting');
+      await done();
+    });
+
+    await check(`${width}px: details page, the connection drops: it says so, nothing is paid, and the full price still books`, async () => {
+      const { page, context, posts, done } = await details(await offerEnv());
+      await fill(page);
+      const full = (await payButton(page).textContent()).match(/£[\d.,]*\d/)[0];
+      await context.route('**/saved-quotes', (route) => (route.request().method() === 'POST' ? route.abort() : route.fallback()));
+      await page.locator('[data-sqo-open]:visible').click();
+      await page.locator('[data-offer-send]').click();
+      await page.locator('[data-saved-quote-offer-dialog] [role="alert"]').waitFor();
+      assert.deepEqual([claims(posts), toPayments(posts), emails.length], [0, 0, 0]);
+      await page.getByRole('button', { name: 'Close' }).click();
+      await payButton(page).click();
+      for (let i = 0; i < 60 && !checkouts.length; i += 1) await page.waitForTimeout(100);
+      assert.equal(checkouts.length, 1);
+      assert.equal(checkouts[0].amount, Number(full.slice(1).replace(/,/g, '')), 'the full price on the button');
+      await done();
+    });
+
+    await check(`${width}px: details page, everything chosen there goes with them, on a phone set to the United States`, async () => {
+      const { page, posts, done } = await details(await offerEnv(), { locale: 'en-US' });
+      await fill(page);
+      await page.locator('select[name="heardAbout"]').selectOption({ index: 1 });
+      const heard = await page.locator('select[name="heardAbout"]').inputValue();
+      await page.getByRole('checkbox', { name: /occasional offers/ }).check({ force: true });
+      await page.locator('[data-sqo-open]:visible').click();
+      await page.locator('[data-offer-send]').click();
+      await page.waitForURL(/\/book-quote\/\?id=/);
+      await page.locator('[data-offer-summary]').waitFor();
+      for (const typed of [alex.email, alex.mobile.replace(/\s/g, ''), alex.name.split(' ')[0]]) assert.ok(!decodeURIComponent(page.url()).replace(/[\s+]/g, '').toLowerCase().includes(typed.toLowerCase()), 'nothing they typed is in the address');
+      assert.ok(await page.getByRole('checkbox', { name: /occasional offers/ }).isChecked(), 'their own choice, shown so it can be changed');
+      assert.equal(await page.getByRole('checkbox', { name: /terms/i }).isChecked(), false, 'the terms are agreed again at the new price');
+      const iso = posts.find((p) => p.path === '/saved-quotes').body;
+      const date = JSON.stringify(iso).match(/"(?:tripDate|outboundDate)":"(\d{4})-(\d\d)-(\d\d)"/);
+      const words = `${Number(date[3])} ${new Date(`${date[1]}-${date[2]}-15T12:00:00Z`).toLocaleString('en-GB', { month: 'short', timeZone: 'UTC' })} ${date[1]}`;
+      assert.equal(await page.getByLabel('Pickup date').inputValue(), words);
+      assert.equal(await page.getByLabel('Pickup time').inputValue(), '12:00');
+      assert.ok((await page.locator('main').innerText()).includes(`${words} at 12:00 (UK time)`));
+      await shot(page, `details-us-${width}`, '#book-quote-date');
+      await tickTerms(page);
+      await page.getByRole('button', { name: /Confirm Booking & Pay/ }).click();
+      await page.waitForURL(/checkout\.sumup\.com/);
+      const { booking } = posts.find((p) => p.path === '/payments').body;
+      assert.deepEqual([booking.heardAbout, booking.marketingOptIn, booking.tripDate, booking.tripTime], [heard, true, `${date[1]}-${date[2]}-${date[3]}`, '12:00']);
+      await done();
+    });
+
+    await check(`${width}px: details page, no browser storage: still claimed and booked, typed again`, async () => {
+      const started = await start(browser, await offerEnv(), { width });
+      const { page, done } = started;
+      await continueButton(page).click();
+      await page.locator(`${box}:visible`).waitFor();
+      const block = () => Object.defineProperty(window, 'sessionStorage', { configurable: true, get() { throw new DOMException('blocked', 'SecurityError'); } });
+      await page.addInitScript(block);
+      await page.evaluate(block);
+      await page.locator('[data-sqo-open]:visible').click();
+      await page.locator('[data-saved-quote-offer-dialog] input').fill(alex.email);
+      await page.locator('[data-offer-send]').click();
+      await page.waitForURL(/\/book-quote\/\?id=/);
+      await page.locator('[data-offer-summary]').waitFor();
+      assert.equal(await page.locator('input[autocomplete="name"]').first().inputValue(), '');
+      await done();
+    });
+
+    await check(`${width}px: details page, a paid drop-off and a journey going back: the offer always matches the total beside it, or isn't there`, async () => {
+      const { page, done } = await details(await offerEnv());
+      const agree = async () => {
+        const total = (await page.locator('[data-d2-pay-total] dd:visible, [data-checkout-sticky-total] [data-checkout-total-amount]:visible').first().textContent()).trim();
+        const shown = page.locator(`${box}:visible [data-sqo="prices"]`);
+        if (await shown.count()) assert.equal(amounts(await shown.textContent())[1], total);
+        return total;
+      };
+      const before = await agree();
+      const terminal = page.getByText('Terminal Drop-off', { exact: true }).filter({ visible: true }).first();
+      if (await terminal.count()) {
+        await terminal.click();
+        await page.waitForTimeout(1500);
+        assert.notEqual(await agree(), before, 'the paid drop-off is in the total');
+      }
+      assert.equal(await page.locator('[data-website-fare-comparison]:visible, [data-fare-comparison]:visible').count(), 0, 'the fare comparison stays on the quote screen');
+      await page.getByRole('button', { name: /Back to your quote/ }).first().click();
+      await page.locator(`${box}:visible`).first().waitFor();
+      assert.equal(await page.locator(`${box}:visible`).count(), 1, 'once on the quote screen');
+      assert.match(await page.locator('[data-sqo-open]:visible').textContent(), /send me my quote/);
+      await done();
     });
   }
   // Seen without scrolling (#1435). Desktop: in the price panel, between the total and Continue, never on a vehicle card (#1454).

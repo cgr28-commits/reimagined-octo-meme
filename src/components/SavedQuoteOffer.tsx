@@ -8,7 +8,7 @@
  * Every figure comes from the server. Styled by its own attributes (src/app/saved-quote-offer.css),
  * like the fare comparison, because the quote pages recolour ordinary text.
  */
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import QuoteActionDialog from "@/components/QuoteActionDialog";
 import type { BuildSaveQuotePayloadResult } from "@/lib/save-quote-payload";
 import { saveQuote, type SaveQuoteResult } from "@/lib/saved-quote-api";
@@ -65,13 +65,15 @@ export function SavedQuoteOfferPanel({ offer, claimed, atBooking = false, onOpen
   );
 }
 
-export function SavedQuoteOfferDialog({ offer, settings, atBooking = false, typed, buildPayload, onClose, onClaimed }: {
+export function SavedQuoteOfferDialog({ offer, settings, atBooking = false, typed, buildPayload, onBusyChange, onClose, onClaimed }: {
   offer: WebsiteQuoteOffer;
   settings: SaveQuoteSettings;
   atBooking?: boolean;
   /** What they have already typed on the booking details page. */
   typed?: { email: string; mobile: string };
   buildPayload: () => BuildSaveQuotePayloadResult;
+  /** True from the moment it is asked for until the server answers. */
+  onBusyChange: (busy: boolean) => void;
   onClose: () => void;
   onClaimed: (claimed: ClaimedQuoteOffer, contact: { email?: string; mobile?: string }) => void;
 }) {
@@ -82,12 +84,15 @@ export function SavedQuoteOfferDialog({ offer, settings, atBooking = false, type
   const [contact, setContact] = useState({ email: typed?.email ?? "", whatsapp: typed?.mobile ?? "" });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const sending = useRef(false);
 
   async function send() {
-    if (busy) return;
+    if (sending.current) return;
     const built = buildPayload();
     if (!built.ok) { setError(built.message); return; }
     const to = contact[channel].trim();
+    sending.current = true;
+    onBusyChange(true);
     setBusy(true);
     setError("");
     try {
@@ -100,6 +105,7 @@ export function SavedQuoteOfferDialog({ offer, settings, atBooking = false, type
         offerTotalPence: offer.totalPence,
       });
       if (!saved.offer) throw new Error("We couldn’t add the offer. Your fixed price is unchanged and you can still book it.");
+      onBusyChange(false);
       onClaimed(
         { offer: saved.offer, token: saved.token, message: saved.offerMessage === "sent" ? "sent" : "not_confirmed", sentTo: to },
         channel === "email" ? { email: to } : { mobile: to },
@@ -107,6 +113,8 @@ export function SavedQuoteOfferDialog({ offer, settings, atBooking = false, type
     } catch (err) {
       const slow = err instanceof Error && /Timeout|Abort/.test(err.name);
       setError(slow ? "That took too long, so we don’t know whether it was sent. Please check your messages before trying again." : err instanceof Error ? err.message : "Something went wrong. Please try again.");
+      sending.current = false;
+      onBusyChange(false);
       setBusy(false);
     }
   }
@@ -155,14 +163,26 @@ export function SavedQuoteOfferDialog({ offer, settings, atBooking = false, type
   );
 }
 
-/** Carries what they just typed to the booking page in this browser tab only, never in the address. */
-const contactKey = (quoteId: string) => `mat-offer-contact:${quoteId}`;
-export function rememberOfferContact(quoteId: string, contact: { name?: string; email?: string; mobile?: string }): void {
-  try { sessionStorage.setItem(contactKey(quoteId), JSON.stringify(contact)); } catch { /* they type it again */ }
-}
-export function recallOfferContact(quoteId: string): { name?: string; email?: string; mobile?: string } {
+/**
+ * What they typed on the page where they claimed the offer, for that quotation's booking page. In this browser tab only,
+ * never in the address or a log, and dropped when the offer ends. Terms are always agreed again, at the new price.
+ */
+export type OfferContact = { name?: string; email?: string; mobile?: string; heardAbout?: string; marketingOptIn?: boolean; noReviewRequest?: boolean };
+const CONTACT_PREFIX = "mat-offer-contact:";
+export function rememberOfferContact(quoteId: string, contact: OfferContact, until: string): void {
   try {
-    const raw = JSON.parse(sessionStorage.getItem(contactKey(quoteId)) ?? "{}") as Record<string, unknown>;
-    return { ...(typeof raw.name === "string" ? { name: raw.name } : {}), ...(typeof raw.email === "string" ? { email: raw.email } : {}), ...(typeof raw.mobile === "string" ? { mobile: raw.mobile } : {}) };
+    for (const key of Object.keys(sessionStorage)) if (key.startsWith(CONTACT_PREFIX)) sessionStorage.removeItem(key);
+    sessionStorage.setItem(CONTACT_PREFIX + quoteId, JSON.stringify({ ...contact, until }));
+  } catch { /* they type it again */ }
+}
+export function forgetOfferContact(quoteId: string): void {
+  try { sessionStorage.removeItem(CONTACT_PREFIX + quoteId); } catch { /* nothing was kept */ }
+}
+export function recallOfferContact(quoteId: string): OfferContact {
+  try {
+    const raw = JSON.parse(sessionStorage.getItem(CONTACT_PREFIX + quoteId) ?? "{}") as Record<string, unknown>;
+    if (!(Date.parse(String(raw.until)) > Date.now())) { forgetOfferContact(quoteId); return {}; }
+    const text = (key: string) => (typeof raw[key] === "string" ? (raw[key] as string) : undefined);
+    return { name: text("name"), email: text("email"), mobile: text("mobile"), heardAbout: text("heardAbout"), marketingOptIn: raw.marketingOptIn === true, noReviewRequest: raw.noReviewRequest === true };
   } catch { return {}; }
 }

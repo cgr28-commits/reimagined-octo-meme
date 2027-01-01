@@ -295,6 +295,7 @@ import {
   buildOpenWebsiteFareBreakdown,
 } from "@/components/QuoteFareTrust";
 import { WebsiteFareComparisonPanel } from "@/components/WebsiteFareComparison";
+import type { WebsiteQuoteOffer } from "../../shared/promotional-offer";
 import { rememberOfferContact, SavedQuoteOfferDialog, SavedQuoteOfferPanel, type ClaimedQuoteOffer } from "@/components/SavedQuoteOffer";
 import { websiteFareComparisonFor } from "../../shared/website-fare-comparison";
 import ShortNoticeRequestReceived from "@/components/ShortNoticeRequestReceived";
@@ -3566,6 +3567,8 @@ function QuoteCard({
 
   // The optional 10% offer (#1407): claimed for one exact journey, vehicle and party on this page.
   const [offerDialogOpen, setOfferDialogOpen] = useState(false);
+  /** The offer now being sent for, until the server answers. Nothing is paid at the full price meanwhile. */
+  const offerBeingClaimedRef = useRef<WebsiteQuoteOffer | null>(null);
   const [claimedOffer, setClaimedOffer] = useState<(ClaimedQuoteOffer & { journeyKey: string }) | null>(null);
   const [, setClaimedOfferClock] = useState(0);
   const claimedOfferUntil = claimedOffer?.offer.expiresAt ?? null;
@@ -5685,7 +5688,16 @@ function QuoteCard({
       ? PAYMENT_METHOD_DEPOSIT_CARD_BALANCE
       : PAYMENT_METHOD_FULL_ONLINE;
 
+  /** The offer was asked for or claimed on this page: it is only ever paid at the offer price, on its own booking page. */
+  function goesOnWithOffer(): boolean {
+    if (offerBeingClaimedRef.current) return true;
+    const claimed = currentClaimedOffer();
+    if (claimed) continueWithClaimedOffer(claimed);
+    return Boolean(claimed);
+  }
+
   async function handlePayNow() {
+    if (goesOnWithOffer()) return;
     if (previewPaymentsDisabled()) {
       setPaymentError(PREVIEW_PAYMENTS_DISABLED_MESSAGE);
       return;
@@ -6688,12 +6700,7 @@ function QuoteCard({
 
   async function submitCheckoutForm() {
     setSubmitError("");
-    // The offer was claimed on this page: it is only ever paid at the offer price, on its own booking page.
-    const claimed = currentClaimedOffer();
-    if (claimed) {
-      continueWithClaimedOffer(claimed);
-      return;
-    }
+    if (goesOnWithOffer()) return;
     if (!vehicleChosen) {
       askForVehicleChoice();
       return;
@@ -8885,8 +8892,10 @@ function QuoteCard({
           ) : payNow && liveQuote ? (
             <div className="space-y-2 sm:space-y-3">
               {!isAvailabilityRequest && !activeOpenCheckout ? (
-                <p className="text-xs leading-relaxed text-white/70">
-                  Your booking is confirmed once you pay.
+                <p className="text-balance text-xs leading-relaxed text-white/70">
+                  {selectedDepositCash || selectedCardBalance
+                    ? "Your booking is confirmed once your deposit is paid."
+                    : "Your booking is confirmed once your payment is complete."}
                 </p>
               ) : null}
               {paymentError && !isCustomerSmartAvailabilityBlockMessage(paymentError) ? (
@@ -9674,8 +9683,8 @@ function QuoteCard({
    * The whole amount on screen, only when it is an ordinary instant price that can be booked now for exactly these
    * addresses. Null for anything else: a promo, Smart Journey or personal price, a request, a price still loading.
    */
-  function ordinaryPriceOnScreen(route: { pickup: string; dropoff: string }): number | null {
-    if (!vehicleChosen || quoteStep > 2 || !quoteResultsReady || paymentAmount == null) return null;
+  function ordinaryPriceOnScreen(route: { pickup: string; dropoff: string }, step = 1): number | null {
+    if (!vehicleChosen || quoteStep !== step || !quoteResultsReady || paymentAmount == null) return null;
     if (route.pickup !== pickupAddress.trim() || route.dropoff !== dropoffAddress.trim()) return null;
     if (
       !openWebsiteFareBreakdown || testChargeAmount != null || appliedPersonalQuote || appliedPromo || smartJourneyActive ||
@@ -9694,10 +9703,13 @@ function QuoteCard({
     return JSON.stringify([pickupAddress.trim(), dropoffAddress.trim(), tripDate.trim(), tripTime.trim(), returnJourney, String(quoteVehicle), effectivePassengers ?? passengers, suitcases]);
   }
 
+  /** The two places the offer shows: the quote screen and the booking details page. The fare comparison stays on the first. */
+  const offerStep = quoteStep === 2 ? 2 : 1;
+
   /** The offer this customer has claimed, while it stands and the price beside it is the one it came from. */
   function currentClaimedOffer(): ClaimedQuoteOffer | null {
     if (!claimedOffer || claimedOffer.journeyKey !== offerJourneyKey() || !(Date.parse(claimedOffer.offer.expiresAt) > Date.now())) return null;
-    const total = ordinaryPriceOnScreen({ pickup: pickupAddress.trim(), dropoff: dropoffAddress.trim() });
+    const total = ordinaryPriceOnScreen({ pickup: pickupAddress.trim(), dropoff: dropoffAddress.trim() }, offerStep);
     return total != null && Math.round(total * 100) === claimedOffer.offer.originalPence ? claimedOffer : null;
   }
   const claimedOfferSavingGbp = () => (currentClaimedOffer()?.offer.savingPence ?? 0) / 100;
@@ -9709,7 +9721,7 @@ function QuoteCard({
     if (claimedOffer?.journeyKey === offerJourneyKey() || bookingMeetGreetActive || childSeats > 0) return null;
     // Booking details: never beside a payment page already made, or a changed fare still to be agreed.
     if (quoteStep !== 1 && (openCheckout || paymentLoading || paymentUncertain || submitted || homepageFareChanged)) return null;
-    const total = ordinaryPriceOnScreen(offer);
+    const total = ordinaryPriceOnScreen(offer, offerStep);
     return total != null && Math.round(total * 100) === offer.originalPence ? offer : null;
   }
 
@@ -9730,7 +9742,8 @@ function QuoteCard({
   }
 
   function renderSavedQuoteOfferDialog() {
-    const offer = offerDialogOpen ? openQuoteOffer() : null;
+    // While it is being sent the box stays as it was, whatever else on the page refreshes: the answer is never lost.
+    const offer = offerDialogOpen ? offerBeingClaimedRef.current ?? openQuoteOffer() : null;
     return offer ? (
       <SavedQuoteOfferDialog
         offer={offer}
@@ -9738,11 +9751,15 @@ function QuoteCard({
         atBooking={quoteStep !== 1}
         typed={quoteStep !== 1 ? { email: customerEmail.trim(), mobile: customerMobile.trim() } : undefined}
         buildPayload={() => buildSaveQuotePayload()}
+        onBusyChange={(busy) => { offerBeingClaimedRef.current = busy ? offer : null; }}
         onClose={() => setOfferDialogOpen(false)}
         onClaimed={(claimed, contact) => {
           // From the booking details page: everything already typed there goes with them.
-          const typed = quoteStep === 1 ? {} : { name: customerName.trim(), email: customerEmail.trim(), mobile: customerMobile.trim() };
-          rememberOfferContact(claimed.offer.quickQuoteId, { ...typed, ...contact });
+          const typed = quoteStep === 1 ? {} : {
+            name: customerName.trim(), email: customerEmail.trim(), mobile: customerMobile.trim(), heardAbout,
+            marketingOptIn, noReviewRequest: reviewNoticeFields().reviewNotice === "no_thanks",
+          };
+          rememberOfferContact(claimed.offer.quickQuoteId, { ...typed, ...contact }, claimed.offer.expiresAt);
           setClaimedOffer({ ...claimed, journeyKey: offerJourneyKey() });
           setOfferDialogOpen(false);
           if (quoteStep !== 1) continueWithClaimedOffer(claimed);
