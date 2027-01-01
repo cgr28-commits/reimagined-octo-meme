@@ -1,3 +1,5 @@
+import { parseWebsiteFareComparison, type WebsiteFareComparison } from "../../shared/website-fare-comparison";
+import { parseWebsiteQuoteOffer, type WebsiteQuoteOffer } from "../../shared/promotional-offer";
 import type { OwnerFareBreakdown } from "./owner-fare-breakdown";
 import { resolveWorkerBaseUrl } from "@/lib/worker-api";
 import { withRequestDeadline } from "@/lib/request-deadline";
@@ -80,6 +82,10 @@ export type QuickQuoteCalculateResult =
       emptyRunNormalAmountGbp?: number;
       /** Empty Run: a cheaper pickup time (estimate; re-quote at that time). */
       emptyRunOffer?: EmptyRunTimeOfferPublic;
+      /** Festive meter comparison for the quote screen (#1405). Present only while the owner's switch is on. */
+      fareComparison?: WebsiteFareComparison;
+      /** The optional 10% saved-quote offer (#1407). Present only while the owner's switch is on. */
+      savedQuoteOffer?: WebsiteQuoteOffer;
       /** Owner-only itemised fare breakdown (present only for owner-key requests). */
       ownerFareBreakdown?: OwnerFareBreakdown;
     }
@@ -168,6 +174,8 @@ async function calculateServerQuoteOnce(
   journey: QuickQuoteJourney &
     QuickQuoteRoutePayload & {
       vehicleChoice?: QuickQuoteVehicleChoice;
+      includeFareComparison?: boolean;
+      includeSavedQuoteOffer?: boolean;
     },
   ownerKey?: string,
   signal?: AbortSignal,
@@ -190,6 +198,10 @@ async function calculateServerQuoteOnce(
         quoteProtocol: "optional-terminal-access-v4",
         // Owner-only itemised breakdown; the Worker ignores it without a valid owner key.
         ...(ownerKey?.trim() ? { includeOwnerFareBreakdown: true } : {}),
+        // Only the public quote card asks for the festive comparison (#1405).
+        ...(!ownerKey?.trim() && journey.includeFareComparison === true ? { includeFareComparison: true } : {}),
+        // And for the optional 10% offer (#1407).
+        ...(!ownerKey?.trim() && journey.includeSavedQuoteOffer === true ? { includeSavedQuoteOffer: true } : {}),
       }),
       cache: "no-store",
       signal,
@@ -228,8 +240,12 @@ async function calculateServerQuoteOnce(
       }
     : undefined;
 
+  const fareComparison = parseWebsiteFareComparison(payload.fareComparison);
+  const savedQuoteOffer = parseWebsiteQuoteOffer(payload.savedQuoteOffer);
   return {
     ok: true,
+    ...(fareComparison ? { fareComparison } : {}),
+    ...(savedQuoteOffer ? { savedQuoteOffer } : {}),
     amount: Number(payload.amount),
     preserveBfsMinimumPence: payload.preserveBfsMinimumPence === true,
     amountLabel: String(payload.amountLabel ?? ""),
@@ -351,12 +367,27 @@ export async function createOwnerQuickQuote(
   };
 }
 
+/** A 10% offer that has ended (#1407), with the same journey at its full price while that still stands. */
+export class QuoteOfferEndedError extends Error {
+  constructor(message: string, readonly fullPrice: { url: string; amountLabel: string } | null) {
+    super(message);
+    this.name = "QuoteOfferEndedError";
+  }
+}
+
 export async function fetchQuickQuoteById(id: string): Promise<QuickQuotePublicSummary> {
   const response = await fetch(
     `${WORKER_BASE}/quick-quotes/by-id?id=${encodeURIComponent(id.trim())}`,
     { headers: { Accept: "application/json" }, cache: "no-store" },
   );
   const payload = await parseJson(response);
+  if (payload.offerEnded === true) {
+    const full = (payload.fullPrice ?? null) as { url?: unknown; amountLabel?: unknown } | null;
+    throw new QuoteOfferEndedError(
+      String(payload.error || "This offer has ended."),
+      typeof full?.url === "string" && typeof full.amountLabel === "string" ? { url: full.url, amountLabel: full.amountLabel } : null,
+    );
+  }
   if (!response.ok) {
     throw new Error(
       String(
@@ -394,7 +425,7 @@ export async function rescheduleQuickQuote(
 
 /** A transient route/provider error retries once without changing fare or journey inputs. */
 export async function calculateServerQuote(
-  journey: QuickQuoteJourney & QuickQuoteRoutePayload & { vehicleChoice?: QuickQuoteVehicleChoice },
+  journey: QuickQuoteJourney & QuickQuoteRoutePayload & { vehicleChoice?: QuickQuoteVehicleChoice; includeFareComparison?: boolean; includeSavedQuoteOffer?: boolean },
   ownerKey?: string,
   signal?: AbortSignal,
 ): Promise<QuickQuoteCalculateResult> {

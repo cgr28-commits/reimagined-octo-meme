@@ -1,3 +1,4 @@
+import { chooseVehicle } from './playwright-choose-vehicle.mjs';
 import { setQuoteCount } from "./playwright-quote-count.mjs";
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -39,9 +40,9 @@ try {
     await setQuoteCount(page, 'suitcases', 0);
     await page.locator('#date').fill(new Date(Date.now()+7*86400000).toISOString().slice(0,10));
     await page.locator('#time').fill('12:00');
-    await page.getByRole('button',{name:/Get My Fixed Price/}).last().click();
+    await page.getByRole('button',{name:/Get My Fixed Price/}).last().click(); await chooseVehicle(page);
     await page.getByRole('button',{name:/BOOK THIS TRANSFER|Continue (?:with|to booking)/i}).waitFor();
-    await page.locator('[data-vehicle-category][aria-pressed="true"]:visible').getByText(/^£[\d,]+(?:\.\d{2})?$/).first().waitFor();
+    await page.locator('[data-d2-sticky-price]:visible, [data-quote-result-price]:visible').getByText(/^£[\d,]+(?:\.\d{2})?$/).first().waitFor();
     await page.locator('[data-quote-results="ready"]').scrollIntoViewIfNeeded();
     await page.screenshot({path:`test-results/greater-belfast-ireland/${engine}/${width}-${destination}.png`});
     await page.getByRole('button',{name:/BOOK THIS TRANSFER|Continue (?:with|to booking)/i}).click();

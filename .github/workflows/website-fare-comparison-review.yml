@@ -1,0 +1,82 @@
+name: Website fare comparison review
+# "Fixed fare vs metered fare" on the quote screen (#1405): the published build in Chrome's engine and Safari's,
+# answered by the Worker's own quote route with in-memory storage and a stand-in map. No live service, no secrets.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - 'shared/website-fare-comparison.ts'
+      - 'shared/fare-explanation.ts'
+      - 'shared/fare-explanation-settings.ts'
+      - 'shared/ni-taxi-meter.ts'
+      - 'shared/irish-taxi-meter.ts'
+      - 'shared/fare-comparison-card.ts'
+      - 'shared/quote-clarity.ts'
+      - 'workers/addresses/src/website-fare-comparison.ts'
+      - 'workers/addresses/src/fare-explanation.ts'
+      - 'workers/addresses/src/ecb-rate.ts'
+      - 'workers/addresses/src/quote-handlers.ts'
+      - 'src/components/WebsiteFareComparison.tsx'
+      - 'src/components/QuoteCard.tsx'
+      - 'src/components/QuoteVehicleCategories.tsx'
+      - 'src/app/website-fare-comparison.css'
+      - 'scripts/check-website-fare-comparison.ts'
+      - 'scripts/check-irish-meter-comparison.ts'
+      - 'scripts/check-website-fare-comparison-browser.mjs'
+      - 'scripts/lib/fare-explanation-harness.ts'
+      - '.github/workflows/website-fare-comparison-review.yml'
+permissions:
+  contents: read
+
+concurrency:
+  # A newer push to the same pull request cancels this run; the newest commit always gets every check.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  website-fare-comparison:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        shell: bash ${{ github.workspace }}/scripts/ci/test-shell.sh {0}
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci && npm ci --prefix workers/addresses
+      - run: node scripts/sync-worker-shared.mjs
+      - run: node --import tsx scripts/check-website-fare-comparison.ts
+      - run: node --import tsx scripts/check-irish-meter-comparison.ts
+      - name: Build static export
+        run: |
+          for attempt in 1 2 3; do
+            GITHUB_PAGES=true npm run build && exit 0
+            echo "build attempt ${attempt} failed; retrying..."
+            sleep $((attempt * 5))
+          done
+          exit 1
+      - run: npm install --no-save --package-lock=false playwright@1.58.2
+      - name: Reuse the test browsers downloaded by earlier runs
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-ms-playwright-${{ github.workflow }}-${{ hashFiles('package-lock.json') }}
+      - run: npx playwright install --with-deps chromium webkit
+      - name: The quote screen on phones, tablets and desktop, in both engines
+        run: |
+          python3 -m http.server 3000 --directory out &
+          status=0
+          for engine in chromium webkit; do
+            PLAYWRIGHT_BROWSER="$engine" node --import tsx scripts/check-website-fare-comparison-browser.mjs || status=1
+          done
+          exit "$status"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: website-fare-comparison
+          path: test-results/website-fare-comparison/
+          if-no-files-found: warn

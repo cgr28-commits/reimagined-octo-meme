@@ -164,11 +164,12 @@ export function isRetriableWhatsAppHttpStatus(status: number): boolean {
 }
 
 /**
- * WhatsApp answered and definitely did not take the message, so another form of it may be sent.
- * A server error or a timeout answer (5xx, 408) is not a refusal: the message may have been taken.
+ * WhatsApp answered and definitely did not take the message, so another form of it may be sent: a bad
+ * request, sign-in or permission, unknown address, too large, wrong type, not allowed, or too many
+ * requests. Anything else (5xx, 408, a gateway's own code, no answer) may have been taken.
  */
 export function whatsAppRejected(error: string | undefined): boolean {
-  return /^HTTP 4(?!08)\d{2}\b/.test(error ?? "");
+  return /^HTTP (?:400|401|403|404|413|415|422|429)\b/.test(error ?? "");
 }
 
 const SEND_MAX_ATTEMPTS = 3;

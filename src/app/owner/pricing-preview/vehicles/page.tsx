@@ -3,8 +3,8 @@ import PreviewVehicleCardsClient from "@/components/PreviewVehicleCardsClient";
 import { SITE } from "@/lib/data";
 
 export const metadata: Metadata = {
-  title: `7 Seater vehicle preview | ${SITE.name}`,
-  description: "Preview-only 7 Seater Minibus vehicle cards. Not live booking availability.",
+  title: `8-Seater vehicle preview | ${SITE.name}`,
+  description: "Preview-only 8-Seater Minibus vehicle cards. Not live booking availability.",
   robots: {
     index: false,
     follow: false,

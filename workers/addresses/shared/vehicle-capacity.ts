@@ -35,14 +35,14 @@ export const LUGGAGE_CAPACITY_CONFIRMATION_HEADING =
   "Luggage capacity confirmation required";
 
 export const LUGGAGE_CAPACITY_CONFIRMATION_BODY =
-  "With this number of passengers and standard suitcases (23kg), we need to confirm the available 7 Seater has sufficient luggage space before you book.";
+  "With this number of passengers and standard suitcases (23kg), we need to confirm the available 8-Seater has sufficient luggage space before you book.";
 
 export const LUGGAGE_CAPACITY_CONFIRMATION_CTA = "Request Capacity Confirmation";
 
 export const LUGGAGE_CAPACITY_OWNER_REASON = "Luggage capacity confirmation";
 
 export const LUGGAGE_CAPACITY_RECEIVED_BODY =
-  "We’ll confirm the available 7 Seater has sufficient luggage space, then email you a secure payment link if we can fulfil the journey. No payment has been taken.";
+  "We’ll confirm the available 8-Seater has sufficient luggage space, then email you a secure payment link if we can fulfil the journey. No payment has been taken.";
 
 export type LuggageExactnessOptions = {
   /** false = customer selected 5+ (five or more). true/omitted = exact count. */

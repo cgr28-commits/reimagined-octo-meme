@@ -98,7 +98,31 @@ const PROTECTED: Array<[string, string]> = [
   // amounts out once (src/lib/website-return-legs.ts) and passes them to the breakdown in four places. Display only:
   // 22 added lines, none removed; no price, tracking, attribution, conversion, payment, Save My Quote or golf changes;
   // scripts/check-website-return-legs.ts asserts where the rows are used.
-  ["src/components/QuoteCard.tsx", "702ebc9dbacf8b8e303877a5d19a45602d5dcc3c6b45c2143593a390eb2bbd7f"],
+  // #1405, 30 Dec 2026 (draft; merging needs the owner's separate approval): the festive "Fixed fare vs metered fare"
+  // box under the selected vehicle. The card asks the quote service for it, keeps it with the fare it came with and
+  // shows it only beside that exact total. Display only, off by default; no price, tracking, attribution, conversion,
+  // payment, Save My Quote or golf change; scripts/check-website-fare-comparison.ts and its browser check assert it.
+  // #1407, 30 Dec 2026 (draft; merging needs the owner's separate approval): the optional 10% saved-quote offer, off by
+  // default. The card asks the quote service for it, shows it only beside that exact ordinary price, opens its own
+  // email / WhatsApp picker, and once claimed shows the server's offer price on this screen and sends Continue to that
+  // quotation's own booking page. The card works out no price and its payment step is unchanged. No tracking,
+  // attribution, conversion or golf change; scripts/check-website-saved-quote-offer.ts and its browser check assert it.
+  // #1419 (owner, 30 Dec 2026): that offer's row in the price summary names its own percentage, not always "10%".
+  // Owner, 30 Dec 2026 (#1395; draft, merging needs his separate approval): vehicle names, the 8-passenger minibus limit
+  // (eight is always a request) and "From" prices on request-only cards. No fare, tracking, attribution, conversion,
+  // payment or golf change; scripts/check-vehicle-names-8-seater.ts asserts it.
+  // #1451, 31 Dec 2026 (draft; merging needs the owner's separate approval): when the quote service says a journey leaves
+  // the island of Ireland, or that an address needs confirming, the card shows that reason in place of "couldn't load your price" and offers no retry for
+  // that journey. No price, tracking, attribution, conversion, payment, Save My Quote or golf change;
+  // scripts/check-ireland-only-quotes.ts asserts it.
+  // Owner, 31 Dec 2026 (#1454, #1448; draft, merging needs his separate approval): the customer chooses the vehicle, so
+  // nothing is preselected and booking, saving and the offer wait for a choice; the private-party line is removed. No
+  // fare, tracking, attribution, conversion, payment or golf change; scripts/check-vehicle-choice-browser.mjs asserts it.
+  // #1454, second part (owner, 1 Jan 2027: "I don’t think the site should show a price unless the customer selects a vehicle";
+  // draft, merging needs his separate approval): no price on the vehicle cards, the offer and fare comparison move into the
+  // desktop price panel, and the starting price shows only for the chosen request-only vehicle. Where figures are shown, not
+  // what they are: no fare, tracking, attribution, conversion, payment or golf change; check-vehicle-choice-browser.mjs.
+  ["src/components/QuoteCard.tsx", "318215d230fc78986b0a526f114874633e934e8fb77884271e244c8152955e76"],
   // Email migration stage 3 (owner order, 8 Dec 2026: branded paid confirmations): one routing hook
   // around the existing customer confirmation send, plus two imports. No tracking, pricing,
   // payment or Ads code changed; scripts/check-paid-confirmation.ts asserts the hook.
@@ -108,8 +132,11 @@ const PROTECTED: Array<[string, string]> = [
   // reservations are enforced. No Ads, golf or tracking code changed; check-smart-journey-stage2c asserts it.
   ["workers/addresses/src/finalize-paid-checkout.ts", "70cf5e82dd62b806dc21f4e0fa43726c42cc675b571e8baa733aeafcf9934f40"],
   ["workers/addresses/src/payment-provider.ts", "077b5d8e0e49edaf7a285a919349047c426320420af37ecbeebbcc7cab605a47"],
-  ["src/components/BespokeRequestForm.tsx", "aecd88dd0d9053a736ec0030e61770ec914a39b27906556cab9e45bc8c764005"],
-  ["src/lib/bespoke-public.ts", "fd40228e060246fd530520733af262e76d470c0268e43e27d3ff0917b186194b"],
+  // Owner, 30 Dec 2026 (#1395; draft, merging needs his separate approval): vehicle names, the 8-passenger minibus limit
+  // (eight is always a request) and "From" prices on request-only cards. No fare, tracking, attribution, conversion,
+  // payment or golf change; scripts/check-vehicle-names-8-seater.ts asserts it.
+  ["src/components/BespokeRequestForm.tsx", "a97145ab01079bf27dd3537287d7181dba42c52923b8e1b6a892f679370b701b"],
+  ["src/lib/bespoke-public.ts", "fa155eca678960162304bc80c5447bc13ff7f3c2e9524595b319e01e8856d923"],
   // Owner-approved 7 Dec 2026 (Concerts & Events rename): one fallback label only.
   // Events project, 8 Dec 2026 (separate driver jobs per journey): two added lines only, an
   // import and one <OwnerEventJourneys /> element. Display-only; that component renders nothing
@@ -149,7 +176,15 @@ const PROTECTED: Array<[string, string]> = [
   ["shared/open-website-payment-fares.ts", "5462889a6c52db7056a977f9324b1a7dbbca824bba3dc5768024921ab9250004"],
   // Owner request 19 Dec 2026 (same switch): adds terminalAccess.alwaysIncluded (stored only when on, so saved
   // settings are unchanged while off) and its change-history row. No other pricing value or rule changed.
-  ["shared/owner-pricing-config.ts", "52a4c895995215207c5209d1d9eb9053ab062aeaa9226eda89121a15ead25618"],
+  // Owner request 30 Dec 2026 (Belfast city centre ↔ Belfast City Airport price; go-live needs Colin's approval): adds
+  // the cityCentreFare setting, off by default, and its change-history rows. No other pricing value or rule changed;
+  // scripts/check-city-centre-fare.ts asserts that every fare is identical while it is off.
+  // Owner request 31 Dec 2026 (the same for Belfast International, £57; go-live needs Colin's approval): adds the
+  // bfsCityCentreFare setting, off by default, and its change-history rows. Same check, same assertion.
+  // Owner, 30 Dec 2026 (#1395; draft, merging needs his separate approval): vehicle names, the 8-passenger minibus limit
+  // (eight is always a request) and "From" prices on request-only cards. No fare, tracking, attribution, conversion,
+  // payment or golf change; scripts/check-vehicle-names-8-seater.ts asserts it.
+  ["shared/owner-pricing-config.ts", "2c1fad73c805ffa6556c3d881ffe04f0af1a3120a08362136348cd60a4317edf"],
   ["shared/postcode-pricing.ts", "80722a0448d1560d33fcf9187254d8e70f2a045119fe1bc5531fc48bdfae593e"],
   // Owner request 20 Dec 2026 (pricing investigation, go-live needs Colin's approval): a 0% special-date rule
   // (his "City Hall normal price" rule for 22 Dec) is no longer skipped, so it can lift the Christmas rate.

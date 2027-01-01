@@ -10,6 +10,7 @@ import { validFareMinute } from "../shared/special-date-fares";
  * - force Minibus via vehicleChoice / vehicleType using existing multipliers
  */
 
+import { isAnyCityCentreFareOn } from "../shared/city-centre-fare";
 import { normalizeDerryCorridor } from "../shared/corridor-fares";
 import { corsHeaders } from "../shared/google-places";
 import {
@@ -34,7 +35,11 @@ import { emptyRunPreviewForced, evaluateEmptyRunSafely } from "./empty-run-handl
 import { buildEmptyRunPriceSnapshot, type EmptyRunPriceSnapshot } from "../shared/empty-run-record";
 import { noteDriveChargeMiss, type DriveChargeMonitorEnv } from "./drive-charge-monitor";
 import { resolveJourneyAirportFees } from "../shared/airport-fixed-costs";
-import { signQuoteReceipt, LEGACY_QUOTE_RECEIPT_FORMAT, QUOTE_RECEIPT_FORMAT } from "./quote-receipt";
+import type { RoutePointSource } from "../shared/route-metrics-resolver";
+import { cityOfResolvedPoint, type CityEnd } from "../shared/belfast-dublin-ends";
+import { websiteFareComparison, type WebsiteQuoteFacts } from "./website-fare-comparison";
+import { websiteQuoteOffer } from "./promotional-offer";
+import { signQuoteReceipt, verifyQuoteReceipt, LEGACY_QUOTE_RECEIPT_FORMAT, QUOTE_RECEIPT_FORMAT } from "./quote-receipt";
 import { isProfitabilityProtectionActive } from "../../../src/lib/owner-profitability-settings";
 import {
   isDublinAirportCode,
@@ -84,8 +89,11 @@ import {
 import {
   resolveWorkerTripRouteMetrics,
   resolveWorkerTripRouteMetricsForPayment,
+  type ResolvedRouteEnds,
 } from "./resolve-route-metrics";
 import { parseClientRouteMetrics } from "./parse-route-metrics";
+import { ADDRESS_CONFIRMATION_MESSAGE, ADDRESS_CONFIRMATION_REASON, addressStatesGreatBritain, OUTSIDE_SERVICE_AREA_MESSAGE, OUTSIDE_SERVICE_AREA_REASON } from "../shared/ireland-service-area";
+import { serviceAreaEvidence } from "./service-area-evidence";
 import { resolveAirportTransferIntent } from "../shared/airport-transfer-intent";
 import { resolvePaymentAirportContextFromAddresses } from "../shared/open-website-payment-fares";
 import { calculateAirportToAirportQuote, formatQuote } from "../../../src/lib/quote";
@@ -198,13 +206,22 @@ type CachedQuoteRoute = {
   metrics: { distanceKm: number; durationMinutes: number };
   pickup: { lat: number; lng: number } | null;
   dropoff: { lat: number; lng: number } | null;
+  /** How each position was found. Kept with the route so a reused one says the same as a fresh one. */
+  pickupSource: RoutePointSource | null;
+  dropoffSource: RoutePointSource | null;
   storedAt: number;
 };
 
 /** Same addresses, another vehicle: reuse the worker route instead of calling OSRM again. */
 const QUOTE_ROUTE_REUSE_MS = 10 * 60 * 1000;
 const quoteRouteCache = new Map<string, CachedQuoteRoute>();
-const quoteRouteInflight = new Map<string, Promise<CachedQuoteRoute | null>>();
+/** Why the addresses themselves stop a price (#1451). */
+type AddressRefusal = "outside_service_area" | "address_mismatch";
+type QuoteRouteLookup = { route: CachedQuoteRoute | null; refusal: AddressRefusal | null };
+const quoteRouteInflight = new Map<string, Promise<QuoteRouteLookup>>();
+/** Journeys already refused for their addresses, so pricing each vehicle doesn't pay for the lookup again. */
+const quoteRefusalCache = new Map<string, { at: number; refusal: AddressRefusal }>();
+const QUOTE_REFUSAL_CACHE_MAX = 500;
 
 function quoteRouteReuseKey(input: {
   pickupAddress: string;
@@ -231,7 +248,7 @@ type QuoteRouteInput = {
 };
 
 /** Looks up both addresses and the road route now. Doesn't read or fill the shared cache. */
-async function lookUpQuoteRoute(input: QuoteRouteInput): Promise<CachedQuoteRoute | null> {
+async function lookUpQuoteRoute(input: QuoteRouteInput): Promise<QuoteRouteLookup> {
   const outcome = await resolveWorkerTripRouteMetricsForPayment({
     pickupAddress: input.pickupAddress,
     dropoffAddress: input.dropoffAddress,
@@ -240,25 +257,40 @@ async function lookUpQuoteRoute(input: QuoteRouteInput): Promise<CachedQuoteRout
     googlePlacesApiKey: input.googlePlacesApiKey,
     getAddressApiKey: input.getAddressApiKey,
   });
-  if (!outcome.ok) return null;
-  return {
+  if (!outcome.ok) {
+    const { reason } = outcome;
+    return { route: null, refusal: reason === "outside_service_area" || reason === "address_mismatch" ? reason : null };
+  }
+  return { refusal: null, route: {
     metrics: outcome.metrics,
     pickup: outcome.pickup ?? null,
     dropoff: outcome.dropoff ?? null,
+    pickupSource: outcome.pickupSource ?? null,
+    dropoffSource: outcome.dropoffSource ?? null,
     storedAt: Date.now(),
-  };
+  } };
 }
 
+/** Null when there is no route to price, which includes any journey with an end outside the island (#1451). */
 export async function resolveProtectedQuoteRoute(input: QuoteRouteInput): Promise<CachedQuoteRoute | null> {
+  return (await protectedQuoteRouteLookup(input)).route;
+}
+
+async function protectedQuoteRouteLookup(input: QuoteRouteInput): Promise<QuoteRouteLookup> {
   const key = quoteRouteReuseKey(input);
   const cached = quoteRouteCache.get(key);
-  if (cached && Date.now() - cached.storedAt < QUOTE_ROUTE_REUSE_MS) return cached;
+  if (cached && Date.now() - cached.storedAt < QUOTE_ROUTE_REUSE_MS) return { route: cached, refusal: null };
+  const refused = quoteRefusalCache.get(key);
+  if (refused && Date.now() - refused.at < QUOTE_ROUTE_REUSE_MS) return { route: null, refusal: refused.refusal };
   const existing = quoteRouteInflight.get(key);
   if (existing) return existing;
   const promise = (async () => {
     const resolved = await lookUpQuoteRoute(input);
-    if (!resolved) return null;
-    quoteRouteCache.set(key, resolved);
+    if (resolved.route) quoteRouteCache.set(key, resolved.route);
+    else if (resolved.refusal) {
+      if (quoteRefusalCache.size >= QUOTE_REFUSAL_CACHE_MAX) quoteRefusalCache.clear();
+      quoteRefusalCache.set(key, { at: Date.now(), refusal: resolved.refusal });
+    }
     return resolved;
   })().finally(() => {
     if (quoteRouteInflight.get(key) === promise) quoteRouteInflight.delete(key);
@@ -287,6 +319,17 @@ export type QuoteCalculateInternals = {
    * fare it did not change, profitability protection and Smart Journey prices. Changes no fare.
    */
   onTravelInFare?: (inFare: boolean) => void;
+  /**
+   * Told which city the server resolved each end of the journey to, for the Belfast and Dublin meter
+   * illustration (shared/belfast-dublin-ends.ts): "belfast", "dublin" or null. Null unless the server
+   * found the end by looking up its address text itself. Never a position or an address. Changes no fare.
+   */
+  onResolvedCities?: (ends: { pickup: CityEnd | null; dropoff: CityEnd | null }) => void;
+  /**
+   * For the 10% offers' checks (#1398, #1407): where the server placed the two ends, and whether the owner's
+   * profit protection set this fare, which is then not one to reduce. Never stored or sent, and changes no fare.
+   */
+  onOfferFacts?: (facts: { ends: { pickup: { lat: number; lng: number } | null; dropoff: { lat: number; lng: number } | null }; profitProtected: boolean }) => void;
 };
 const quoteInternals = new WeakMap<object, QuoteCalculateInternals>();
 export function withQuoteInternals<T extends object>(env: T, internals: QuoteCalculateInternals): T {
@@ -387,13 +430,36 @@ export async function handleQuoteCalculateRequest(
   const serverRouting =
     protectionActive ||
     isPositioningChargeActive(pricingForRoute.profitability) ||
-    normalizeDerryCorridor(pricingForRoute.derryCorridor).enabled;
+    normalizeDerryCorridor(pricingForRoute.derryCorridor).enabled ||
+    isAnyCityCentreFareOn(pricingForRoute);
   let routeMetricsSource: "worker" | "client" | "none" = "none";
+  // Both ends must be on the island of Ireland (#1451). While the server routes, it places both ends itself below.
+  // While it does not, a route or position from the browser is only priced when the server already knows both ends are
+  // on the island. It never pays for a lookup to find out: the customer confirms the address, or the owner quotes.
+  const ends = [
+    { address: pickupAddress, placeId: pickupPlaceId, lat: pickupLat, lng: pickupLng },
+    { address: dropoffAddress, placeId: dropoffPlaceId, lat: dropoffLat, lng: dropoffLng },
+  ].map(({ address, placeId, lat, lng }) => {
+    // A missing position can arrive as null, which reads as 0: not a place.
+    const claimed = Number.isFinite(lat) && Number.isFinite(lng) && !(lat === 0 && lng === 0) ? { lat, lng } : null;
+    const evidence = serverRouting
+      ? addressStatesGreatBritain(address) ? "outside" as const : "unknown" as const
+      : serviceAreaEvidence({ address, placeId, claimed });
+    return { claimed, evidence };
+  });
+  let refusal: AddressRefusal | null = ends.some((end) => end.evidence === "outside") ? "outside_service_area" : null;
+  if (!refusal && !serverRouting && ends.some((end) => end.evidence === "unknown" && (clientMetrics || end.claimed))) {
+    return json({ ok: false, reason: ADDRESS_CONFIRMATION_REASON, message: ADDRESS_CONFIRMATION_MESSAGE }, 422, origin);
+  }
   let routeMetrics = serverRouting ? null : clientMetrics;
   let serverPickup: { lat: number; lng: number } | null = null;
   let serverDropoff: { lat: number; lng: number } | null = null;
+  /** The two ends the route was measured between and how each was found. Only read for onResolvedCities. */
+  let resolvedEnds: ResolvedRouteEnds | null = null;
   let routeReused = false;
-  if (serverRouting) {
+  if (refusal) {
+    routeMetrics = null;
+  } else if (serverRouting) {
     const routeKey = quoteRouteReuseKey({
       pickupAddress,
       dropoffAddress,
@@ -405,7 +471,7 @@ export async function handleQuoteCalculateRequest(
       !internals?.comparison &&
       (quoteRouteInflight.has(routeKey) ||
         (cachedBefore != null && Date.now() - cachedBefore.storedAt < QUOTE_ROUTE_REUSE_MS));
-    const resolved = await (internals?.comparison ? lookUpQuoteRoute : resolveProtectedQuoteRoute)({
+    const lookup = await (internals?.comparison ? lookUpQuoteRoute : protectedQuoteRouteLookup)({
       pickupAddress,
       dropoffAddress,
       pickupPlaceId,
@@ -413,11 +479,16 @@ export async function handleQuoteCalculateRequest(
       googlePlacesApiKey: env?.GOOGLE_PLACES_API_KEY,
       getAddressApiKey: env?.GETADDRESS_API_KEY,
     });
+    refusal = lookup.refusal;
+    const resolved = lookup.route;
     if (resolved) {
       routeMetrics = resolved.metrics;
       routeMetricsSource = "worker";
       serverPickup = resolved.pickup;
       serverDropoff = resolved.dropoff;
+      if (resolved.pickup && resolved.dropoff) {
+        resolvedEnds = { pickup: resolved.pickup, dropoff: resolved.dropoff, pickupSource: resolved.pickupSource, dropoffSource: resolved.dropoffSource };
+      }
     }
   } else if (routeMetrics) {
     routeMetricsSource = "client";
@@ -427,19 +498,27 @@ export async function handleQuoteCalculateRequest(
       dropoffAddress,
       pickupPlaceId,
       dropoffPlaceId,
-      pickupLat: Number.isFinite(pickupLat) ? pickupLat : null,
-      pickupLng: Number.isFinite(pickupLng) ? pickupLng : null,
-      dropoffLat: Number.isFinite(dropoffLat) ? dropoffLat : null,
-      dropoffLng: Number.isFinite(dropoffLng) ? dropoffLng : null,
+      pickupLat: ends[0]!.claimed?.lat ?? null,
+      pickupLng: ends[0]!.claimed?.lng ?? null,
+      dropoffLat: ends[1]!.claimed?.lat ?? null,
+      dropoffLng: ends[1]!.claimed?.lng ?? null,
       googlePlacesApiKey: env?.GOOGLE_PLACES_API_KEY,
       getAddressApiKey: env?.GETADDRESS_API_KEY,
       trustClientCoordinates: true,
+      onFailure: (reason) => { refusal = reason === "outside_service_area" || reason === "address_mismatch" ? reason : null; },
+      ...(internals?.onResolvedCities ? { onResolvedEnds: (ends: ResolvedRouteEnds) => { resolvedEnds = ends; } } : {}),
     });
     if (routeMetrics) {
       routeMetricsSource = "worker";
     }
   }
   const routeReadyAt = Date.now();
+
+  if (refusal) {
+    return json(refusal === "address_mismatch"
+      ? { ok: false, reason: ADDRESS_CONFIRMATION_REASON, message: ADDRESS_CONFIRMATION_MESSAGE }
+      : { ok: false, reason: OUTSIDE_SERVICE_AREA_REASON, message: OUTSIDE_SERVICE_AREA_MESSAGE }, 422, origin);
+  }
 
   if (!routeMetrics) {
     return json(
@@ -598,7 +677,7 @@ export async function handleQuoteCalculateRequest(
   // One-way road miles: Business Class has an instant price from the owner's distance
   // up (default 50 miles); shorter journeys are request-only.
   const journeyMilesForRules = drivingMilesFromKm(routeMetrics.distanceKm);
-  if (publicVehicleRequiresPersonalQuote(resolved.vehicleType, pricing, ownerMode, journeyMilesForRules)) {
+  if (publicVehicleRequiresPersonalQuote(resolved.vehicleType, pricing, ownerMode, journeyMilesForRules, passengers)) {
     return json(
       {
         ok: false,
@@ -751,7 +830,7 @@ export async function handleQuoteCalculateRequest(
     });
     internals?.onDriveToPickup?.({
       reason: positioning.reason,
-      corridorFareUsed: result.ok && typeof result.corridorSaloonFareGbp === "number",
+      corridorFareUsed: result.ok && (typeof result.corridorSaloonFareGbp === "number" || typeof result.cityCentreSaloonFareGbp === "number"),
     });
   }
 
@@ -883,6 +962,21 @@ export async function handleQuoteCalculateRequest(
     });
   }
 
+  const resolvedCities = (): { pickup: CityEnd | null; dropoff: CityEnd | null } => {
+    // An end counts only when the server found it by looking up the address text itself ("geocode").
+    // Never a position sent with the request, and never a place id the request supplied: the id's
+    // position is real, but that it belongs to this address is the caller's word.
+    const ends = resolvedEnds as ResolvedRouteEnds | null;
+    const fromItsOwnText = (point: { lat: number; lng: number } | undefined, source: RoutePointSource | null | undefined) =>
+      point && source === "geocode" ? point : null;
+    return {
+      pickup: cityOfResolvedPoint(fromItsOwnText(ends?.pickup, ends?.pickupSource)),
+      dropoff: cityOfResolvedPoint(fromItsOwnText(ends?.dropoff, ends?.dropoffSource)),
+    };
+  };
+  if (result.ok && internals?.onResolvedCities) internals.onResolvedCities(resolvedCities());
+  if (result.ok) internals?.onOfferFacts?.({ ends: { pickup: serverPickup, dropoff: serverDropoff }, profitProtected: profitabilityApplied });
+
   if (result.ok && internals?.onTravelInFare) {
     const chargeable = appliedPositioningChargeGbp > 0 && !profitabilityApplied && !emptyRun?.applied && quoteInput;
     const withoutTravel = chargeable ? calculateAuthoritativeWebsiteQuote({ ...quoteInput!, positioningChargeGbp: 0 }) : null;
@@ -967,6 +1061,9 @@ export async function handleQuoteCalculateRequest(
   const corridorSaloonFareGbp =
     typeof quoteBody.corridorSaloonFareGbp === "number" ? quoteBody.corridorSaloonFareGbp : null;
   delete quoteBody.corridorSaloonFareGbp;
+  const cityCentreSaloonFareGbp =
+    typeof quoteBody.cityCentreSaloonFareGbp === "number" ? quoteBody.cityCentreSaloonFareGbp : null;
+  delete quoteBody.cityCentreSaloonFareGbp;
   if (ownerMode && body.includeOwnerFareBreakdown === true && result.ok) {
     try {
       quoteBody.ownerFareBreakdown = buildOwnerFareBreakdown({
@@ -984,6 +1081,7 @@ export async function handleQuoteCalculateRequest(
         airportFixedCostsGbp: result.airportFixedCostsGbp,
         profitabilityProtectionApplied: profitabilityApplied,
         corridorSaloonFareGbp,
+        cityCentreSaloonFareGbp,
       });
     } catch (error) {
       console.warn(`[owner-fare-breakdown] ${error instanceof Error ? error.message : "failed"}`);
@@ -1019,6 +1117,8 @@ export async function handleQuoteCalculateRequest(
         preserveBfsMinimumPence: Boolean(result.preserveBfsMinimumPence),
         distanceKm: routeMetrics.distanceKm,
         durationMinutes: routeMetrics.durationMinutes,
+        // Only signed after the server placed both ends itself and found them on the island (#1451).
+        serviceAreaChecked: true,
         // A special price carries what payment needs to check it is still available.
         ...(emptyRun?.applied && emptyRunSnapshot ? { emptyRun: emptyRunSnapshot } : {}),
       },
@@ -1071,6 +1171,60 @@ export async function handleQuoteCalculateRequest(
 
   if (!quoteBody.depositCash && !ownerMode) {
     quoteBody.depositCash = publicDepositCashOffer(result.amount, defaultDepositCashSettings());
+  }
+
+  // Website quote screen (#1405): the quote page asks for it. Only beside an ordinary fare that the server
+  // routed and signed itself, on a day the owner has not closed. Nothing is added while his switch is off.
+  if (
+    body.includeFareComparison === true && !ownerMode && !internals && !legacyQuote &&
+    typeof quoteBody.quoteReceipt === "string" && routeMetricsSource === "worker" && !emptyRun?.applied &&
+    (quoteBody.ownerAvailability as { blocked?: boolean } | undefined)?.blocked !== true
+  ) {
+    // The fare's own expiry, read back from the receipt just signed.
+    const signed = await verifyQuoteReceipt(quoteBody.quoteReceipt, env?.QUOTE_RECEIPT_SECRET?.trim() ?? "", Date.now());
+    const comparison = signed.ok && await websiteFareComparison(env?.TRACKING_STORE, {
+      receiptExp: signed.claims.exp,
+      pricing: pricingForRoute,
+      quote: quoteBody as WebsiteQuoteFacts["quote"],
+      journey: {
+        pickupAddress, dropoffAddress, passengers, suitcases, returnJourney,
+        outboundDate: schedule.outboundDate, outboundTime: schedule.outboundTime,
+        returnDate: schedule.returnDate, returnTime: schedule.returnTime,
+      },
+      airports: {
+        airportCode, fromAirport: Boolean(fromAirport), isAirportToAirport: Boolean(isAirportToAirport),
+        pickupAirportCode: addressAirport.ok ? addressAirport.context.pickupAirportCode : null,
+        dropoffAirportCode: addressAirport.ok ? addressAirport.context.dropoffAirportCode : null,
+      },
+      cities: resolvedCities(),
+    });
+    if (comparison) quoteBody.fareComparison = comparison;
+  }
+
+  // The 10% saved-quote offer (#1407): figures for the quote page to show, beside an ordinary one-way fare
+  // that the server routed and signed itself. Nothing is added while the owner's switch is off.
+  if (
+    body.includeSavedQuoteOffer === true && !ownerMode && !internals && !legacyQuote &&
+    typeof quoteBody.quoteReceipt === "string" && routeMetricsSource === "worker" && !emptyRun?.applied &&
+    !profitabilityApplied && (quoteBody.ownerAvailability as { blocked?: boolean } | undefined)?.blocked !== true
+  ) {
+    const offer = await websiteQuoteOffer(env as Parameters<typeof websiteQuoteOffer>[0], {
+      pricing: pricingForRoute,
+      quote: quoteBody as WebsiteQuoteFacts["quote"],
+      journey: {
+        pickupAddress, dropoffAddress, passengers, suitcases, returnJourney,
+        outboundDate: schedule.outboundDate, outboundTime: schedule.outboundTime,
+        returnDate: schedule.returnDate, returnTime: schedule.returnTime,
+      },
+      airports: {
+        airportCode, fromAirport: Boolean(fromAirport), isAirportToAirport: Boolean(isAirportToAirport),
+        pickupAirportCode: addressAirport.ok ? addressAirport.context.pickupAirportCode : null,
+        dropoffAirportCode: addressAirport.ok ? addressAirport.context.dropoffAirportCode : null,
+      },
+      ends: { pickup: serverPickup, dropoff: serverDropoff },
+      noticeHours: Number(quoteBody.minimumBookingNoticeHours ?? 24),
+    });
+    if (offer) quoteBody.savedQuoteOffer = offer;
   }
 
   if (env?.TRACKING_STORE && !internals?.comparison) {

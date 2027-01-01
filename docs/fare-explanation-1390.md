@@ -83,17 +83,35 @@ Covered: the "Quote saved" email only. Not covered: owner-priced request quotati
 link, the owner's own copy of quote emails (requested 29 Dec, 22:13; a separate small draft), and price objections that arrive by email (#1396). An owner-typed price keeps no route figures, so no meter
 figure could be given there without guessing. These would be a separate change; approval and payment rules stay as they are.
 
+## 2a. Comparison cards (#1416, 30 Dec 2026)
+
+This replaces the earlier wording and the second festive WhatsApp message. The website, WhatsApp and the "Quote saved"
+email use one source, `buildFareComparisonCard` in `shared/fare-explanation.ts`.
+
+- **WhatsApp quotation, festive date:** one message. The picture shows both prices, the tariff and the limits; the caption repeats them as text. The footer gives the stored expiry.
+- **When the picture cannot show every word whole:** the ordinary picture, with the comparison in the caption.
+- **When the caption cannot fit in 1,024 characters, or WhatsApp refuses the picture message:** the ordinary quotation with its stored expiry, then one short note with the comparison. The note has no link or second Book now button. A shortened address always says so.
+- **Unclear delivery:** a festive quotation, its note and the price-objection reply are asked for once in each form. Only a definite refusal (400, 401, 403, 404, 413, 415, 422, 429) allows another form. A 5xx, a timeout, no answer or an acceptance without a message id sends nothing more, and the owner's chat record says "Delivery unconfirmed", not "not delivered". Other messages keep their existing rules.
+- **24/7:** WhatsApp and email say "24/7 service · guaranteed collection once confirmed". The website box keeps the owner's design wording.
+- **WhatsApp price objection:** the same trigger, offer sentence and button; shorter wording.
+- **Email:** a box of real text under the existing Book now button. Without a figure it holds three short points.
+- **Olivia:** unchanged.
+
+Tests: `scripts/check-fare-comparison-cards.ts`, `scripts/check-fare-comparison-email-browser.mjs`.
+
 ## 3. Belfast and Dublin
 
 > Your fixed fare: £238
 >
-> Illustrative NI meter fare:
+> Illustrative NI metered fare:
 > £200–£208
-> Based on the NI maximum meter tariff for Mon 18 Jan at 09:30: Rate 1 (weekday daytime), 0 to 30 minutes' waiting. Tolls
-> and airport charges are not included (they are in your fixed fare). This applies Northern Ireland rates to the whole
-> route as an example. It is not an actual Irish or cross-border fare.
+> Weekday daytime tariff · 0–30 min waiting
+> NI tariff illustration only, not a cross-border fare. Excludes tolls and airport charges.
 
 - **Which journeys:** each end is a Belfast city address (BT1 to BT17, or "Belfast" named as the city), Belfast International, Belfast City Airport, a Dublin city address (Eircode D01 to D24 and D6W, or "Dublin" named as the city) or Dublin Airport, and the calculator measured 130 to 230 km. Lisburn, Newry, Swords, Dundalk, Cork and unclear addresses get no figure.
+- **An end held by its name only (30 Dec 2026).** "Belfast City Hall", a hotel, or a street with no postcode cannot be verified from its words, so a plain Belfast to Dublin journey got no figure (the owner's own New Year's Day test). For such an end, and only where the words cannot tell, the position the server found by looking up the address text itself, when it priced the journey, now counts: within 6 km of Belfast City Hall is Belfast, within 6 km of O'Connell Bridge is Dublin (`shared/belfast-dublin-ends.ts`). The circle is the central area, not the council boundary: Holywood, Glengormley, Dunmurry, Dundonald, Lisburn, Swords, Blackrock and Tallaght are all outside. Only "belfast" or "dublin" is kept with the quotation's figures, never the position, and nothing new is returned to a browser. A position sent with a request, or the position of a place id a request supplied, is never used: such an end needs its postcode or its city in words.
+- **What the words say is never overridden.** No figure when the address has a full postcode outside BT1 to BT17 or a full Eircode outside Dublin city (either decides even if "Belfast" or "Dublin" follows as a label), another airport, words that name the other side of the border, or when the words name one city and the server placed the address in the other. A quotation priced before this change holds nothing resolved and reads exactly as before. Tests: `scripts/check-belfast-dublin-ends.ts`.
+- **Still taken at its word.** With no postcode or Eircode, "Belfast" or "Dublin" as its own part of the address verifies the end, as it has since #1399. That includes a place in the county or on the outskirts ("Swords, Dublin"). The 130 to 230 km route check is the only other guard there.
 - **The figure:** the rate at the booked local time, including the bank-holiday and Christmas rates. A return adds the two journeys, each at its own rate. No toll or airport charge is added. 
 - **In practice.** Belfast City Hall to Dublin Airport, Saloon, on the same basis as the table in section 1. The reverse is £5 more.
 

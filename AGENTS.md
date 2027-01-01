@@ -111,6 +111,49 @@ Newcastle's already has. Nothing else: no route page title, meta description, UR
 data or body text changes. Exact before/after wording and the live date are recorded in the pull request, so the change can
 be measured in Search Console. The wider freeze and the 7 January review stay in place for every other proposal.
 
+**Home page starting prices (owner, 30 Dec 2026, PR #1422):** a limited exception to the freeze and to the "no public
+'from £' price" rule, for the home page photograph only. The prices (`src/components/HeroStartingPrices.tsx`) are worked out
+live by the Worker (`/pricing/starting-fares`) from the owner's pricing settings; none is ever written into a page, and with
+no reliable price the photograph stays alone. No title, meta description, H1, URL, link or structured data changes, and
+`scripts/check-no-public-from-prices.ts` is unchanged: a fixed public price anywhere is still not allowed.
+
+**Airport page starting prices (owner, 31 Dec 2026, PR #1424):** the same limited exception, extended to exactly eleven more
+pages and no others: `/airports/` belfast-international, belfast-city, dublin and city-of-derry; and `/transfers/`
+belfast-to-belfast-international, belfast-to-belfast-city, belfast-to-dublin-airport, belfast-to-city-of-derry,
+dublin-airport-to-belfast, dublin-to-belfast and belfast-to-dublin-city. They show the home page's three-airport photograph in
+place of their own, the live prices for the page's own journey and, there and on the home page, the approved benefits
+(`src/lib/journey-benefits.ts`). No title, meta description, H1, URL, canonical, link or structured data changes. Everything
+else in the freeze stands. The owner accepted that this interrupts the Belfast ⇄ Dublin measurement that began on 27 Dec 2026:
+compare those four pages only from the day this went live.
+
+**Vehicle names, 8-Seater Minibus and request starting prices (owner, 30 Dec 2026, #1395):** a limited exception. Asked
+about the two 7-seater pages under the freeze, the owner answered "change regardless of SEO". He confirmed the exact
+wording list recorded on pull request #1429 on 30 Dec 2026. It is a narrow exception: nothing else in the freeze changes.
+- Names: Saloon (Sedan), Estate (Station Wagon), Business Class (Executive Sedan) and 8-Seater Minibus
+  (Minivan). `shared/vehicle-display.ts` is the one source; stored vehicle identifiers never change.
+- 7-seater wording becomes 8-seater wherever it appears, including the titles, meta descriptions, H1s, links and FAQs of
+  `/transfers/7-seater-airport-transfers-belfast/`, `/transfers/belfast-to-dublin-airport-7-seater/` and the pages that
+  mention the vehicle. The page addresses do not change: this host cannot redirect them.
+- The minibus carries up to eight passengers, not counting the driver. Eight is always a request, never an instant price.
+- "From" prices for the request-only vehicles on the quote screen only, beside the total once that vehicle is chosen and never on
+  its card (`shared/request-starting-prices.ts`): Business Class is the dashboard's minimum fare, read live; the 8-seater is the owner's £70. `scripts/check-no-public-from-prices.ts`
+  is unchanged. No other page's SEO may change, and the 7 January review stays in place.
+- **The customer chooses the vehicle (owner, 31 Dec 2026, #1454).** Nothing is preselected on any quote page, and no total,
+  offer, Continue, Save or payment appears until a vehicle is chosen. A choice that still fits is kept; one that no longer fits
+  is asked for again, never swapped. Do not bring back an automatic choice.
+- **No price until a vehicle is chosen (owner, 1 Jan 2027):** "I don’t think the site should show a price unless the customer
+  selects a vehicle. Once selected the price appears on the right hand side." No vehicle card ever shows a price. The chosen
+  vehicle's fare, offer and breakdown are in the right-hand panel on desktop and the bottom bar on phones and tablets.
+- Every vehicle card carries a "Luggage guide", described as a guide and not a guarantee. Saloon is 2 standard 23kg suitcases +
+  3 small bags; Estate is 4 large suitcases + 3 small bags and Business Class is 2 large suitcases + 3 small bags (owner, 1 Jan 2027).
+  The 8-seater says space is confirmed on request. The quote form counts suitcases only, so the fit rules are unchanged.
+- "Your own vehicle. Your party only." is removed from the quote screen (owner, #1448).
+
+**No prices in the animations (owner, 31 Dec 2026):** "I need the prices removed from all the animations as a priority". The
+home page and the eleven pages above show the photograph and benefits only (`src/components/HeroBenefits.tsx`): no price, no
+discount, and no request for one. `HeroStartingPrices` and the Worker's prices stay, unused, for a dashboard switch he may
+want later; do not put them back without his approval. No title, meta description, H1, URL, link or structured data changes.
+
 **Belfast ⇄ Dublin route pages (owner, 26 Dec 2026):** a limited exception for one release on the four Belfast ⇄ Dublin
 pages (`/transfers/belfast-to-dublin-airport/`, `/transfers/dublin-airport-to-belfast/`, `/transfers/belfast-to-dublin-city/`,
 `/transfers/dublin-to-belfast/`). Asked whether to lift the freeze for this one release and build the fixes as a draft pull

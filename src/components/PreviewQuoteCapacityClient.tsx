@@ -53,7 +53,7 @@ export default function PreviewQuoteCapacityClient({
         </p>
         <h1 className="text-2xl font-bold">Public passenger and luggage selectors</h1>
         <p className="text-sm text-white/70">
-          Isolated preview. This does not change live customer pricing. Offer 7 Seater Minibus
+          Isolated preview. This does not change live customer pricing. Offer 8-Seater Minibus
           Online is {enabled ? "ON" : "OFF"} on this page only.
         </p>
         <div className="flex flex-wrap gap-3 text-sm">
@@ -96,7 +96,7 @@ export default function PreviewQuoteCapacityClient({
               <span className="font-semibold">{vehicleShortLabel(vehicle)}</span>
               {requiresMinibus(passengers ?? 0, suitcases ?? 0)
                 ? enabled
-                  ? " — 7 Seater Minibus required."
+                  ? " — 8-Seater Minibus required."
                   : " — not offered while Minibus is OFF."
                 : null}
             </p>
@@ -106,7 +106,7 @@ export default function PreviewQuoteCapacityClient({
           {exampleFare ? (
             <div className="mt-4 rounded-xl border border-white/12 bg-white/[0.05] px-4 py-4" data-preview-minibus-fare>
               <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-emerald">
-                7 Seater Minibus
+                8-Seater Minibus
               </p>
               <p className="mt-1 font-sans text-4xl font-extrabold tracking-tight text-white">
                 £{exampleFare.minibusQuotedGbp.toFixed(2)}
@@ -119,7 +119,7 @@ export default function PreviewQuoteCapacityClient({
           ) : null}
           {enabled && vehicle && requiresMinibus(passengers ?? 0, suitcases ?? 0) ? (
             <p className="mt-4 text-sm text-emerald" data-preview-minibus-bookable>
-              This 7 Seater load can use instant quote and payment when live. Luggage is recorded as selected.
+              This 8-Seater load can use instant quote and payment when live. Luggage is recorded as selected.
             </p>
           ) : null}
         </section>

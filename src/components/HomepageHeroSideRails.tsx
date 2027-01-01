@@ -50,21 +50,21 @@ const BUSINESS_CLASS_CARDS: readonly RailCard[] = [
 const VEHICLE_CARDS: readonly RailCard[] = [
   {
     key: "estate",
-    label: "Estate car",
+    label: "Estate (Station Wagon)",
     image: withBasePath("/images/hero/optimized/estate-dublin-960.webp"),
     title: "Plenty of luggage? Book an estate",
-    text: "Up to 4 passengers with room for 4 large suitcases and 2 small bags. Choose Estate on your quote.",
+    text: "Up to 4 passengers with room for 4 large suitcases and 3 small bags. Choose Estate on your quote.",
     href: "/#quote",
     cta: "Get an estate price",
   },
   {
     key: "seven-seater",
-    label: "7-seater",
+    label: "8-seater",
     image: withBasePath("/images/hero/optimized/seven-seater-dublin-960.webp"),
-    title: "Travelling as a group? Up to 7 in one vehicle",
-    text: "Families and groups stay together, with room for the luggage. See the price online; available on request, subject to confirmation.",
+    title: "Travelling as a group? Up to 8 in one vehicle",
+    text: "Families and groups stay together. Available on request: we confirm the vehicle, luggage space and your fixed price before you pay.",
     href: "/transfers/belfast-to-dublin-airport-7-seater/",
-    cta: "See the 7-seater",
+    cta: "See the 8-seater",
   },
 ];
 
@@ -205,7 +205,7 @@ export default function HomepageHeroSideRails() {
       />
       <RotatingRail
         side="vehicles"
-        label="Estate car and 7-seater"
+        label="Estate car and 8-seater"
         cards={VEHICLE_CARDS}
         active={vehiclePick ?? tick % VEHICLE_CARDS.length}
         onPick={setVehiclePick}

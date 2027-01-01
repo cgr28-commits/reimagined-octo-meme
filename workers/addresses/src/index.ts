@@ -1,6 +1,10 @@
+import { ADDRESS_CONFIRMATION_REASON, addressHasIrishPostcode, AUTOMATIC_LINK_EXCEPTION_ENDS, OUTSIDE_SERVICE_AREA_MESSAGE, OUTSIDE_SERVICE_AREA_REASON, QUOTE_LINK_CONFIRMATION_MESSAGE } from "../shared/ireland-service-area";
+import { serviceAreaEvidence } from "./service-area-evidence";
 import { normalizeQuoteAcquisitionSource, quoteAcquisitionSourceLabel } from "../shared/quote-acquisition-source";
 import { handleOwnerPictureCards } from "./whatsapp-picture-card-settings";
 import { handleOwnerFareExplanation } from "./fare-explanation";
+import { handleOwnerBelfastDublinOffer, isOwnerBelfastDublinOfferPath } from "./belfast-dublin-offer";
+import { handleOwnerPriceOffer } from "./price-offer";
 import { PREVIEW_WRITE_BLOCKED_CODE, PREVIEW_WRITE_BLOCKED_MESSAGE, previewWriteReachedLive } from "../shared/preview-write-guard";
 import { handleOwnerWhatsAppCentre, isWhatsAppCentrePath } from "./whatsapp-message-centre";
 import { handleOwnerSaveOurDetails, processDueSaveOurDetails } from "./save-our-details";
@@ -12,6 +16,7 @@ import { sendGuestWifiEmailViaCentre, sendGuestWifiTestEmail } from "./tap-wifi-
 import { GUEST_WIFI_EMAIL_TYPE } from "../shared/tap-wifi-email";
 import { getTrackingJob as getTrackingJobForTapWifi } from "./tracking-store";
 import { getPaidBookingRecord as getPaidBookingRecordForTapWifi } from "./paid-booking-store";
+import { isAnyCityCentreFareOn } from "../shared/city-centre-fare";
 import { normalizeDerryCorridor } from "../shared/corridor-fares";
 import {
   handleQuoteFormRequest,
@@ -195,6 +200,7 @@ import {
 import {
   buildCheckoutReference,
   createSumUpHostedCheckout,
+  earlierPaymentPage,
   getSumUpCheckout,
   isSumUpCheckoutPaid,
 } from "../shared/sumup-checkout";
@@ -631,6 +637,7 @@ import {
   isQuickQuoteExpired,
   resolveQuickQuoteCheckoutAmount,
   toQuickQuotePublicSummary,
+  type QuickQuoteRecord,
 } from "../shared/quick-quote";
 import {
   composeFareWithExpressDropOff,
@@ -668,6 +675,20 @@ import { handlePromoRequest, isPromoPath } from "./promo-handlers";
 import { handleChristmasVideoRequest, isChristmasVideoPath } from "./christmas-video-stats";
 import { savedQuotePricingFor } from "./owner-pricing-store";
 import { promoDb, runPromoRetention } from "./promo-store";
+import { runPromotionalOfferRetention } from "./promotional-offer-store";
+import {
+  bookingOfferFields,
+  checkOfferForPayment,
+  endedOfferReply,
+  freeOfferFromClosedPage,
+  handleOwnerPromotionalOffer,
+  holdOfferForPayment,
+  isOwnerPromotionalOfferPath,
+  keepOfferForPayment,
+  letOfferGo,
+  type OfferCheckout,
+} from "./promotional-offer";
+import { OFFER_CHECK_FAILED_MESSAGE, OFFER_ENDED_MESSAGE, OFFER_IN_USE_MESSAGE } from "../shared/promotional-offer";
 import {
   PROMO_NOT_WITH_RETURN_DISCOUNT_MESSAGE,
   normalizePromoCode,
@@ -692,6 +713,7 @@ import {
   PUBLIC_MINIBUS_UNAVAILABLE_MESSAGE,
   ownerPricingEngineOptions,
   publicMinibusAllowed,
+  publicMaxPassengers,
   publicVehicleRequiresPersonalQuote,
   MINIBUS_PERSONAL_QUOTE_CODE,
   vehiclePersonalQuoteMessage,
@@ -710,6 +732,7 @@ import {
   isPublicPricingConfigPath,
   loadOwnerPricingOrDefault,
 } from "./owner-pricing-handlers";
+import { handleStartingFares, isStartingFaresPath } from "./starting-fares";
 import {
   handleOwnerProfitabilityTestRequest,
   isOwnerProfitabilityTestPath,
@@ -821,6 +844,8 @@ type Env = {
   DRIVER_DB?: D1Like;
   /** Optional pepper for hashed emails / IPs in the promo-code tables. Set once; never change. */
   PROMO_HASH_SECRET?: string;
+  /** The 10% offers' own key (#1407, #1398), and theirs only. Without it there is no offer. See promotional-offer.ts. */
+  SAVED_QUOTE_OFFER_HASH_SECRET?: string;
   /** Optional GPS audit retention override (seconds, min 30 days). */
   TRACKING_GPS_HISTORY_TTL_SECONDS?: string;
   /** Per-booking refund serialization (Durable Object). */
@@ -2510,6 +2535,10 @@ async function preparePaymentRequest(
       origin,
     );
   }
+  /** A quotation carrying a 10% offer (#1407): held just before a payment page or request is made. */
+  let offerQuote: QuickQuoteRecord | null = null;
+  let offerHold: OfferCheckout | null = null;
+  let closedOfferCheckoutId: string | undefined;
   /** Set once the code is checked and held for this checkout (see reservePromoForCheckout). */
   let promoReservation: { code: string; key: string } | null = null;
   let promoTerms: PromoTerms | null = null;
@@ -2781,13 +2810,19 @@ async function preparePaymentRequest(
     }
     if (isQuickQuoteExpired(record) || record.status === "expired" || record.status === "cancelled") {
       return json(
-        { error: "This quote link has expired. Please contact My Airport Taxi NI for a new quote." },
+        record.promotionalOffer
+          ? (await endedOfferReply(env, record)) ?? { error: OFFER_ENDED_MESSAGE }
+          : { error: "This quote link has expired. Please contact My Airport Taxi NI for a new quote." },
         410,
         origin,
       );
     }
     if (!booking) {
       return json({ error: "Missing customer booking details for this quote." }, 400, origin);
+    }
+    if (record.promotionalOffer) {
+      const allowed = await checkOfferForPayment(env, record, booking);
+      if (!allowed.ok) return json({ error: allowed.error, code: allowed.code }, allowed.status, origin);
     }
     const qqVehicleChoice = parseQuickQuoteVehicleChoice(
       record.journey.vehicleChoice ?? record.journey.vehicleType,
@@ -2885,6 +2920,24 @@ async function preparePaymentRequest(
     // Prefer locked journey from KV for fare; customer contact comes from booking.
     const j = record.journey;
 
+    // A link priced automatically before #1451 is paid online only when the server knows both ends are on the island.
+    // One exception, because the customer already has the price: a full Irish postcode in the address. It is not proof
+    // of where the journey goes. It covers only links made before AUTOMATIC_LINK_EXCEPTION_ENDS, never a new one.
+    // Stored positions came from a browser, so they can only count against it. Otherwise
+    // the customer is asked to contact us. No lookup is made and nothing is cancelled. A price the owner set himself
+    // is his decision and stays payable.
+    if (record.pricingSource === "website-pricing-engine" && !record.serviceAreaChecked) {
+      const route = j.diaryRoute;
+      const sentBefore1451 = Date.parse(record.createdAt) < Date.parse(AUTOMATIC_LINK_EXCEPTION_ENDS);
+      const ends = [[j.pickupAddress, route?.pickupLat, route?.pickupLng], [j.dropoffAddress, route?.dropoffLat, route?.dropoffLng]] as const;
+      const known = ends.map(([address, lat, lng]) => {
+        const evidence = serviceAreaEvidence({ address, claimed: typeof lat === "number" && typeof lng === "number" ? { lat, lng } : null });
+        return evidence === "unknown" && sentBefore1451 && addressHasIrishPostcode(address) ? "island" : evidence;
+      });
+      if (known.includes("outside")) return json({ error: OUTSIDE_SERVICE_AREA_MESSAGE, code: OUTSIDE_SERVICE_AREA_REASON }, 409, origin);
+      if (known.includes("unknown")) return json({ error: QUOTE_LINK_CONFIRMATION_MESSAGE, code: ADDRESS_CONFIRMATION_REASON }, 409, origin);
+    }
+
     // Quick Quotes are owner-approved and stored in KV. Use the stored base fare for
     // both website-priced and manual quotes — do not re-run the website engine here
     // (route-less recalculation can return no_fare for valid long-distance links).
@@ -2900,8 +2953,9 @@ async function preparePaymentRequest(
     // Customer Express choice only — fee/total recomputed from journey + selection.
     // Never trust a customer-supplied amount or Express fee.
     // Quoted with the owner's "always include" switch on: the access charge cannot be removed.
+    // A 10% offer is one exact price, so its access choice is the one it was issued with (#1407).
     const customerExpressSelected = j.terminalAccessIncluded === true || parseCustomerExpressDropOffSelected(
-      body.expressDropOffSelected ?? booking?.expressDropOffSelected,
+      record.promotionalOffer ? j.expressDropOffSelected === true : body.expressDropOffSelected ?? booking?.expressDropOffSelected,
       j.expressDropOffSelected !== false,
     );
     const checkoutPricing = resolveQuickQuoteCheckoutAmount(record, customerExpressSelected);
@@ -2979,7 +3033,10 @@ async function preparePaymentRequest(
       tripLabel: quickQuoteTripLabel(j),
       // Owner record of a booking paid at an Empty Run special price (Phase 0).
       ...emptyRunBookingFields,
+      // And of one booked at a 10% offer price (#1407).
+      ...bookingOfferFields(record),
     };
+    if (record.promotionalOffer) offerQuote = record;
 
     const quickQuoteClosed = await blockedOwnerNoAvailabilityResponse(env, origin, booking);
     if (quickQuoteClosed) return quickQuoteClosed;
@@ -2991,8 +3048,30 @@ async function preparePaymentRequest(
     );
     if (quickQuoteBlocked) return quickQuoteBlocked;
 
+    // A 10% offer lasts longer than a payment page. Only when the card provider is certain that its page closed unpaid does
+    // the offer go on a new one. Any doubt stops here: nothing is released, and no second page is made. Every step can be
+    // repeated: a try that fails part way leaves the closed page on the quotation, so the next one finds it again.
+    if (offerQuote && record.checkoutId && record.paymentUrl) {
+      try {
+        const page = await earlierPaymentPage(apiKey, record.checkoutId);
+        if (page === "paid") return json({ error: "This booking is already paid." }, 409, origin);
+        if (page === "unclear") return json({ error: OFFER_CHECK_FAILED_MESSAGE, code: "offer_check_failed" }, 503, origin);
+        // Open, and only just read: the same page, with no second look that could fail and end in another one.
+        if (page === "open") return json({ ok: true, paymentUrl: record.paymentUrl, checkoutId: record.checkoutId, checkoutReference: record.checkoutReference }, 200, origin);
+        if (page === "closed_unpaid") {
+          // The time first, and only what that very page held; then the offer, only if that very page still has it.
+          if (record.checkoutReference) await releaseExpiredCheckout(env as never, { reference: record.checkoutReference, checkoutId: record.checkoutId });
+          await freeOfferFromClosedPage(env, record, record.checkoutId);
+          closedOfferCheckoutId = record.checkoutId;
+        }
+      } catch (error) {
+        console.error("[promotional-offer] earlier payment page not checked", error instanceof Error ? error.message : "");
+        return json({ error: OFFER_CHECK_FAILED_MESSAGE, code: "offer_check_failed" }, 503, origin);
+      }
+    }
+
     // Reuse unpaid checkout when present and amount still matches.
-    if (record.checkoutId && record.paymentUrl) {
+    if (record.checkoutId && record.paymentUrl && !offerQuote) {
       try {
         const existingCheckout = await getSumUpCheckout(apiKey, record.checkoutId);
         if (isSumUpCheckoutPaid(existingCheckout)) {
@@ -3055,6 +3134,7 @@ async function preparePaymentRequest(
         // Saved before the 5% return discount was retired? Re-price with the rate it was quoted at.
         pricing: savedQuotePricingFor(await loadOwnerPricingOrDefault(env), sq),
         env,
+        airportToAirport: true,
       });
       if (!priced.ok) {
         return json({ error: priced.message }, 422, origin);
@@ -3147,6 +3227,7 @@ async function preparePaymentRequest(
       isProfitabilityProtectionActive(receiptPricing.profitability) ||
       isPositioningChargeActive(receiptPricing.profitability) ||
       normalizeDerryCorridor(receiptPricing.derryCorridor).enabled ||
+      isAnyCityCentreFareOn(receiptPricing) ||
       body.quoteReceipt != null
     ) {
       const receiptSecret = env.QUOTE_RECEIPT_SECRET?.trim() ?? "";
@@ -3276,9 +3357,30 @@ async function preparePaymentRequest(
     const receiptCoordinates =
       receiptClaims &&
       (isPositioningChargeActive(receiptPricing.profitability) ||
-        normalizeDerryCorridor(receiptPricing.derryCorridor).enabled)
+        normalizeDerryCorridor(receiptPricing.derryCorridor).enabled ||
+        isAnyCityCentreFareOn(receiptPricing))
         ? await resolvePaymentRoute()
         : null;
+    // The receipt holds the price, not where the journey goes, so both ends are checked here too (#1451). When no
+    // position was looked up, or the lookup failed, the server's own signed check stands. A price signed before that
+    // check existed (they last 3 hours) needs what the server already knows.
+    if (receiptClaims && !receiptCoordinates?.ok && (!receiptClaims.serviceAreaChecked || receiptCoordinates?.reason === "outside_service_area" || receiptCoordinates?.reason === "address_mismatch")) {
+      if (receiptCoordinates?.reason === "address_mismatch") return json(paymentErrorForRouteFailure("address_mismatch", receiptCoordinates.endpoint), 409, origin);
+      const ends = [
+        { endpoint: "pickup" as const, evidence: serviceAreaEvidence({ address: paymentPickupLabel, placeId: paymentPickupPlaceId }) },
+        { endpoint: "dropoff" as const, evidence: serviceAreaEvidence({ address: paymentDropoffLabel, placeId: paymentDropoffPlaceId }) },
+      ];
+      const outside = receiptCoordinates?.reason === "outside_service_area"
+        ? receiptCoordinates.endpoint
+        : ends.find((end) => end.evidence === "outside")?.endpoint;
+      if (outside) return json(paymentErrorForRouteFailure("outside_service_area", outside), 409, origin);
+      if (ends.some((end) => end.evidence === "unknown")) {
+        // A failed lookup is worth another try. Otherwise the quote is made again, which confirms the addresses.
+        return receiptCoordinates
+          ? json(paymentErrorForRouteFailure("provider_unavailable"), 503, origin)
+          : json({ error: QUOTE_RECEIPT_REFRESH_MESSAGE, code: "quote_refresh_required" }, 409, origin);
+      }
+    }
     const routeOutcome = receiptClaims
       ? {
           ok: true as const,
@@ -3369,7 +3471,7 @@ async function preparePaymentRequest(
           returnTime: booking.returnTime,
         });
     const paymentRouteMiles = routeMetrics.distanceKm * 0.621371;
-    if (publicVehicleRequiresPersonalQuote(booking.vehicle, pricing, false, paymentRouteMiles)) {
+    if (publicVehicleRequiresPersonalQuote(booking.vehicle, pricing, false, paymentRouteMiles, Number(booking.passengers))) {
       return json({ error: vehiclePersonalQuoteMessage(booking.vehicle, pricing, paymentRouteMiles), code: MINIBUS_PERSONAL_QUOTE_CODE }, 409, origin);
     }
     const requoteMinibusOn = pricing.minibus.publicEnabled === true;
@@ -3497,7 +3599,7 @@ async function preparePaymentRequest(
         vehicleType,
         pricing,
         ownerMode: false,
-        maxPassengers: pricing.minibus.publicEnabled ? 7 : 4,
+        maxPassengers: publicMaxPassengers(pricing.minibus.publicEnabled),
       });
       if (!requote.ok && requote.reason === "vehicle_unavailable") {
         return json(
@@ -3772,7 +3874,7 @@ async function preparePaymentRequest(
           vehicleType,
           pricing,
           ownerMode: false,
-          maxPassengers: pricing.minibus.publicEnabled ? 7 : 4,
+          maxPassengers: publicMaxPassengers(pricing.minibus.publicEnabled),
         });
         if (legQuote.ok) {
           let outboundLeg = legQuote.outboundOneWayBeforeAccessGbp;
@@ -4150,7 +4252,7 @@ async function preparePaymentRequest(
   const bookingRouteKm = Number((booking as { routeDistanceKm?: unknown }).routeDistanceKm);
   const bookingRouteMiles = Number.isFinite(bookingRouteKm) && bookingRouteKm > 0 ? bookingRouteKm * 0.621371 : null;
   if (!quickQuoteId && !a2aQuoteToken && !shortNoticeToken && !personalQuoteCode &&
-      publicVehicleRequiresPersonalQuote(booking.vehicle, paymentPricing, false, bookingRouteMiles)) {
+      publicVehicleRequiresPersonalQuote(booking.vehicle, paymentPricing, false, bookingRouteMiles, Number(booking.passengers))) {
     return json({ error: vehiclePersonalQuoteMessage(booking.vehicle, paymentPricing, bookingRouteMiles), code: MINIBUS_PERSONAL_QUOTE_CODE }, 409, origin);
   }
   const paymentMinibusOn = paymentPricing.minibus.publicEnabled === true;
@@ -4252,6 +4354,12 @@ async function preparePaymentRequest(
       );
     }
     if (notice.shortNotice) {
+      if (offerQuote) {
+        // It became a request after the offer was issued: the request keeps the agreed price, once only.
+        const taken = await holdOfferForPayment(env, offerQuote);
+        if (!taken.ok) return json({ error: taken.error, code: taken.code }, taken.status, origin);
+        offerHold = taken.hold;
+      }
       let strictRecord: Awaited<ReturnType<typeof createShortNoticeRequest>>["record"] | undefined;
       let holdAttemptStarted = false;
       const closeUnsubmitted = async (): Promise<boolean> => {
@@ -4272,6 +4380,7 @@ async function preparePaymentRequest(
           const safe = await releaseShortNoticeHoldForReference(env, reference, "hold_setup_failed");
           if (!safe) return false;
           if (promoReservation) await releasePromoForCheckout(env, promoReservation.key);
+          await letOfferGo(offerHold);
           return true;
         } catch {
           console.error("Mandatory short-notice request cleanup needs review", reference);
@@ -4326,6 +4435,14 @@ async function preparePaymentRequest(
             await closeUnsubmitted();
             return json({ error: SHORT_NOTICE_CARD_REQUIRED_MESSAGE, code: "card_hold_not_started" }, 409, origin);
           }
+        }
+        if (offerHold) {
+          const requestKey = `sn:${created.record.reference}`;
+          if (!await keepOfferForPayment(offerHold, requestKey)) {
+            await closeUnsubmitted();
+            return json({ error: OFFER_IN_USE_MESSAGE, code: "offer_in_use" }, 409, origin);
+          }
+          offerHold = { ...offerHold, key: requestKey };
         }
         const amountLabel = formatPaidAmount(created.record.amount);
         // Shared reservations (Stage 2c): the request holds the time until the owner decides (or
@@ -4535,7 +4652,10 @@ async function preparePaymentRequest(
       } catch (error) {
         if (!holdAttemptStarted && (error instanceof ShortNoticeRevisionUnavailable || error instanceof ShortNoticeRevisionConflict)) {
           if (strictRecord) await closeUnsubmitted();
-          else if (promoReservation) await releasePromoForCheckout(env, promoReservation.key);
+          else {
+            if (promoReservation) await releasePromoForCheckout(env, promoReservation.key);
+            await letOfferGo(offerHold);
+          }
           return json({ error: SHORT_NOTICE_CARD_REQUIRED_MESSAGE, code: "card_hold_not_started" }, 503, origin);
         }
         if (strictRecord) {
@@ -4721,6 +4841,13 @@ async function preparePaymentRequest(
       }
     }
 
+    // The 10% offer (#1407): taken now, straight before the time is reserved and the page is made.
+    if (offerQuote) {
+      const taken = await holdOfferForPayment(env, offerQuote);
+      if (!taken.ok) return json({ error: taken.error, code: taken.code }, taken.status, origin);
+      offerHold = taken.hold;
+    }
+
     timing.validation = performance.now() - preparationStarted;
     // An approved short-notice request being paid now: its request hold makes way for this payment.
     if (shortNoticeReference && booking) {
@@ -4753,6 +4880,7 @@ async function preparePaymentRequest(
       ? await reserveForCheckout(env as never, reservationRequest!)
       : null;
     if (reservation && !reservation.ok) {
+      await letOfferGo(offerHold);
       if (personalQuoteCode && personalQuoteReservationAttemptId) {
         await clearPersonalQuoteReservation(env.TRACKING_STORE, personalQuoteCode, { attemptId: personalQuoteReservationAttemptId });
       }
@@ -4822,12 +4950,21 @@ async function preparePaymentRequest(
       if (personalQuoteCode && personalQuoteReservationAttemptId) {
         await clearPersonalQuoteReservation(env.TRACKING_STORE, personalQuoteCode, { attemptId: personalQuoteReservationAttemptId });
       }
+      await letOfferGo(offerHold);
       return json(
         smartJourneyCheckout ? { error: SJ_OFFER_GONE_MESSAGE, code: "smart_journey_unavailable" } : { error: RESERVATION_TAKEN_MESSAGE, code: "reservation_unavailable" },
         409,
         origin,
       );
     }
+
+    if (offerHold && !await keepOfferForPayment(offerHold, checkout.checkoutId)) {
+      // Another request holds the offer now: this page is closed and never handed out.
+      if (isStripeCheckoutId(checkout.checkoutId)) await expireStripeCheckoutSession(checkout.checkoutId).catch(() => undefined);
+      if (reservation?.ok) await releaseCheckout(env as never, checkoutReference, "payment page closed: its 10% offer is on another page", undefined, { onlyIfHeld: true });
+      return json({ error: OFFER_IN_USE_MESSAGE, code: "offer_in_use" }, 409, origin);
+    }
+    if (offerHold) offerHold = { ...offerHold, key: checkout.checkoutId };
 
     timing.sumup = performance.now() - sumupStarted;
     const persistenceStarted = performance.now();
@@ -4938,6 +5075,7 @@ async function preparePaymentRequest(
         checkoutId: checkout.checkoutId,
         checkoutReference: checkout.checkoutReference,
         paymentUrl: checkout.paymentUrl,
+        ...(closedOfferCheckoutId ? { replacesClosedCheckoutId: closedOfferCheckoutId } : {}),
       });
     }
 
@@ -5027,6 +5165,8 @@ async function preparePaymentRequest(
       stripePaymentsActive(env, booking ?? null) ? "Stripe checkout failed" : "SumUp checkout failed",
       error instanceof Error ? error.message : "",
     );
+    // No page address reached the customer, so nothing can be paid on it: their 10% offer is free to use again.
+    await letOfferGo(offerHold);
     return json({ error: "Could not create the card payment" }, 502, origin);
   }
 }
@@ -6320,6 +6460,33 @@ export default {
       for (const [k, v] of Object.entries(corsHeaders(origin))) headers.set(k, v as string);
       return new Response(res.body, { status: res.status, headers });
     }
+    // Promo Codes → 10% saved-quote offer (owner key only). Saving never sends anything.
+    if (isOwnerPromotionalOfferPath(url.pathname)) {
+      if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(origin) });
+      if (!ownerAuthorized(request, env)) return Response.json({ error: "Unauthorized" }, { status: 401, headers: corsHeaders(origin) });
+      const res = await handleOwnerPromotionalOffer(request, env);
+      const headers = new Headers(res.headers);
+      for (const [k, v] of Object.entries(corsHeaders(origin))) headers.set(k, v as string);
+      return new Response(res.body, { status: res.status, headers });
+    }
+    // Promo Codes → Belfast ⇄ Dublin offer (owner key only). Saving never sends anything.
+    if (isOwnerBelfastDublinOfferPath(url.pathname)) {
+      if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(origin) });
+      if (!ownerAuthorized(request, env)) return Response.json({ error: "Unauthorized" }, { status: 401, headers: corsHeaders(origin) });
+      const res = await handleOwnerBelfastDublinOffer(request, env as never);
+      const headers = new Headers(res.headers);
+      for (const [k, v] of Object.entries(corsHeaders(origin))) headers.set(k, v as string);
+      return new Response(res.body, { status: res.status, headers });
+    }
+    // WhatsApp Message Centre → 10% price offer switches (owner key only). Saving never sends anything.
+    if (url.pathname === "/owner/whatsapp-centre/price-offer" || url.pathname === "/api/owner/whatsapp-centre/price-offer") {
+      if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(origin) });
+      if (!ownerAuthorized(request, env)) return Response.json({ error: "Unauthorized" }, { status: 401, headers: corsHeaders(origin) });
+      const res = await handleOwnerPriceOffer(request, env as never);
+      const headers = new Headers(res.headers);
+      for (const [k, v] of Object.entries(corsHeaders(origin))) headers.set(k, v as string);
+      return new Response(res.body, { status: res.status, headers });
+    }
     // WhatsApp Message Centre → fare explanation switches (owner key only). Saving never sends anything.
     if (url.pathname === "/owner/whatsapp-centre/fare-explanation" || url.pathname === "/api/owner/whatsapp-centre/fare-explanation") {
       if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(origin) });
@@ -6517,6 +6684,7 @@ export default {
         googlePlacesApiKey: env.GOOGLE_PLACES_API_KEY,
         pricing: savedQuotePricingFor(await loadOwnerPricingOrDefault(env), latest),
         env,
+        airportToAirport: true,
       });
       if (!priced.ok) {
         return json({ error: priced.message, reason: priced.reason }, 422, origin);
@@ -6692,6 +6860,8 @@ export default {
       });
       return json(result, 200, origin);
     }
+
+    if (isStartingFaresPath(url.pathname)) return handleStartingFares(request, env, origin);
 
     if (isPublicPricingConfigPath(url.pathname)) {
       if (request.method === "OPTIONS") {
@@ -8291,6 +8461,13 @@ export default {
             if (!/no such table/i.test(message)) console.error("promo retention failed", message);
           }),
         );
+        // Inert until migration 0010 exists.
+        ctx.waitUntil(
+          runPromotionalOfferRetention(promo, new Date()).catch((error) => {
+            const message = error instanceof Error ? error.message : String(error);
+            if (!/no such table/i.test(message)) console.error("promotional offer retention failed", message);
+          }),
+        );
       }
     }
     // Unsuccessful pickups: ask Stripe how refunds are getting on. Reads only; never sends one. Inert until migration 0008 exists.
@@ -8461,6 +8638,9 @@ export default {
           .catch((error) => console.error("Card balance cron failed", error)),
       );
     }
+
+    // Euro reference rate for the Irish meter illustration (#1427). Nothing is requested while the owner's switch is off. Never throws.
+    if (env.TRACKING_STORE) ctx.waitUntil(import("./ecb-rate").then((m) => m.refreshEurGbpRate(env.TRACKING_STORE!, new Date(event.scheduledTime))).catch(() => undefined));
 
     // Google rating + review count for the website badge (refreshes about once a day).
     ctx.waitUntil(

@@ -16,7 +16,7 @@ export const CHRISTMAS_BELFAST_DUBLIN_PAGE = {
   heroHighlights: [
     "Door to door, there and back",
     "Fixed price agreed before you pay",
-    "Business Class or 7-seater for groups",
+    "Business Class or 8-seater for groups",
   ],
   journeyTitle: "A festive day or night out without the travel hassle",
   journeyText:
@@ -29,7 +29,7 @@ export const CHRISTMAS_BELFAST_DUBLIN_PAGE = {
     "Coming north for the Belfast Christmas Market at City Hall, a Christmas party or a night in the Cathedral Quarter? We collect you from your Dublin address and drop you at your Belfast hotel or the city centre. Add the return to get everyone home together at the end of the night.",
   timeTitle: "Work Christmas dinners and group bookings",
   timeText:
-    "Booking for the office Christmas party? One booking covers the whole group, and a 7-Seater Minibus is offered when available for larger groups. For bigger parties we can arrange more than one vehicle, so just enter everyone travelling in the quote or send us a WhatsApp. The journey is usually around two hours each way, depending on the addresses and traffic, so we plan pickups around your dinner or event time. December dates go quickly, so book as early as you can.",
+    "Booking for the office Christmas party? One booking covers the whole group, and an 8-Seater Minibus is offered when available for larger groups. For bigger parties we can arrange more than one vehicle, so just enter everyone travelling in the quote or send us a WhatsApp. The journey is usually around two hours each way, depending on the addresses and traffic, so we plan pickups around your dinner or event time. December dates go quickly, so book as early as you can.",
   quoteText:
     "Enter your pickup and drop-off addresses, choose Return if you need the journey home, then add your travel date and time and the number of passengers and suitcases. Where an instant fare is shown you can book and pay online in minutes. Otherwise send the request and we confirm a fixed price and availability before you pay.",
   hero: {
@@ -146,12 +146,12 @@ export const CHRISTMAS_BELFAST_DUBLIN_PAGE = {
     {
       question: "Is there room for our Christmas shopping on the way home?",
       answer:
-        "Please tell us how many passengers are travelling and roughly how much luggage or shopping you expect so we can confirm suitable transport arrangements before booking. An Estate has additional luggage space compared with a standard Saloon, and a 7-Seater Minibus suits larger groups when available. Your driver collects you from the shopping street, centre or hotel you choose and takes you back to your door.",
+        "Please tell us how many passengers are travelling and roughly how much luggage or shopping you expect so we can confirm suitable transport arrangements before booking. An Estate has additional luggage space compared with a standard Saloon, and an 8-Seater Minibus suits larger groups when available. Your driver collects you from the shopping street, centre or hotel you choose and takes you back to your door.",
     },
     {
       question: "Can you take a group to a work Christmas dinner in Dublin or Belfast?",
       answer:
-        "Yes. Enter everyone travelling in the quote. A Saloon or Estate takes up to four passengers, and a 7-Seater Minibus is offered for larger groups when available. For bigger parties message us on WhatsApp and we will arrange more than one vehicle.",
+        "Yes. Enter everyone travelling in the quote. A Saloon or Estate takes up to four passengers, and an 8-Seater Minibus is offered for larger groups when available. For bigger parties message us on WhatsApp and we will arrange more than one vehicle.",
     },
     {
       question: "Can you take us to a Christmas hotel stay and collect us on check-out day?",

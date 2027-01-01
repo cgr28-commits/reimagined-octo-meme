@@ -37,6 +37,8 @@ import {
   sendOwnerPanelSave,
   type OwnerPanelSave,
 } from "../src/lib/owner-panel-fetch";
+import { fetchBelfastDublinOffer, sameBelfastDublinOfferChoices, saveBelfastDublinOffer, type BelfastDublinOfferChoices } from "../src/lib/belfast-dublin-offer-api";
+import { fetchPriceOffer, samePriceOfferChoices, savePriceOffer, type PriceOfferChoices } from "../src/lib/price-offer-api";
 import { fetchFareExplanation, sameFareExplanationChoices, saveFareExplanation, type FareExplanationChoices } from "../src/lib/fare-explanation-api";
 import { fetchPictureCards, samePictureCardChoices, savePictureCards, type PictureCardChoices } from "../src/lib/whatsapp-picture-cards-api";
 import { PICTURE_CARD_KINDS } from "../shared/whatsapp-picture-cards";
@@ -430,7 +432,7 @@ async function panel<S extends object, R extends { settings: Stamped<S> }>(p: Pa
 // 3. The panels themselves: locked until settings load, the reason at the top, turning on asks twice.
 // ---------------------------------------------------------------------------------------------------
 function panels() {
-  for (const file of ["OwnerFareExplanation", "OwnerWhatsAppPictureCards"]) {
+  for (const file of ["OwnerFareExplanation", "OwnerPriceOffer", "OwnerBelfastDublinOffer", "OwnerWhatsAppPictureCards"]) {
     const source = readFileSync(`src/components/${file}.tsx`, "utf8");
     const firstSwitch = source.indexOf('role="radiogroup"');
     // Loading, and the reason for a lock with its button, come before the first switch.
@@ -463,7 +465,7 @@ function panels() {
     assert.doesNotMatch(source, /\bfetch\(/, file);
   }
   // The three settings modules ask through the shared address, and keep no path of their own.
-  for (const file of ["fare-explanation-api", "whatsapp-picture-cards-api", "whatsapp-centre-api"]) {
+  for (const file of ["fare-explanation-api", "price-offer-api", "belfast-dublin-offer-api", "whatsapp-picture-cards-api", "whatsapp-centre-api"]) {
     const source = readFileSync(`src/lib/${file}.ts`, "utf8");
     assert.match(source, /ownerPanelUrl\(ROUTE/, file);
     assert.doesNotMatch(source, /resolveWorkerBaseUrl|whatsapp-centre\//, file);
@@ -473,7 +475,7 @@ function panels() {
 async function main() {
   await reading();
 
-  const fareOff: FareExplanationChoices = { whatsapp: "off", email: "off", phone: "off", whenAbove: "omit", dublin: "omit" };
+  const fareOff: FareExplanationChoices = { whatsapp: "off", email: "off", phone: "off", website: "off", whenAbove: "omit", dublin: "omit", irish: "off" };
   await panel({
     name: "Fare explanation",
     route: "fare-explanation",
@@ -482,17 +484,45 @@ async function main() {
     wanted: { ...fareOff, whatsapp: "owner", dublin: "show" },
     other: { ...fareOff, email: "on" },
     // Nothing, the wrong shape, one switch missing, one switch with a value it can't have.
-    unusable: [{}, { settings: null }, { settings: "off" }, { settings: { whatsapp: "on", email: "on", phone: "on", whenAbove: "omit" } }, { settings: { ...fareOff, whatsapp: ["on"] } }, { settings: { ...fareOff, dublin: "sometimes" } }],
+    unusable: [{}, { settings: null }, { settings: "off" }, { settings: { whatsapp: "on", email: "on", phone: "on", website: "on", whenAbove: "omit" } }, { settings: { whatsapp: "on", email: "on", phone: "on", whenAbove: "omit", dublin: "omit" } }, { settings: { ...fareOff, whatsapp: ["on"] } }, { settings: { ...fareOff, dublin: "sometimes" } }, { settings: { ...fareOff, irish: undefined } }, { settings: { ...fareOff, irish: "on" } }],
     same: sameFareExplanationChoices,
     fetch: fetchFareExplanation,
     save: saveFareExplanation,
   });
 
-  // Every one of the five choices counts when two sets are compared: a change to any single one is a
+  // Every one of the six choices counts when two sets are compared: a change to any single one is a
   // change to save, to confirm and to notice when it was made elsewhere.
   assert.ok(sameFareExplanationChoices(fareOff, { ...fareOff }));
-  const oneChange: Partial<FareExplanationChoices>[] = [{ whatsapp: "owner" }, { whatsapp: "on" }, { email: "on" }, { phone: "on" }, { whenAbove: "show" }, { dublin: "show" }, { dublin: "off" }];
+  const oneChange: Partial<FareExplanationChoices>[] = [{ whatsapp: "owner" }, { whatsapp: "on" }, { email: "on" }, { phone: "on" }, { website: "on" }, { whenAbove: "show" }, { dublin: "show" }, { dublin: "off" }, { irish: "omit" }, { irish: "show" }];
   for (const change of oneChange) assert.ok(!sameFareExplanationChoices(fareOff, { ...fareOff, ...change }), JSON.stringify(change));
+
+  const offerOff: PriceOfferChoices = { whatsapp: "off", quickReminder: "off" };
+  await panel({
+    name: "10% price offer",
+    route: "price-offer",
+    extra: { serverReady: true, results: null },
+    off: offerOff,
+    wanted: { whatsapp: "owner", quickReminder: "off" },
+    other: { whatsapp: "off", quickReminder: "on" },
+    unusable: [{}, { settings: null }, { settings: "off" }, { settings: { whatsapp: "on" } }, { settings: { quickReminder: "on" } }, { settings: { whatsapp: "always", quickReminder: "off" } }],
+    same: samePriceOfferChoices,
+    fetch: fetchPriceOffer,
+    save: savePriceOffer,
+  });
+
+  const routeOff: BelfastDublinOfferChoices = { website: "off", whatsapp: "off", percent: 10 };
+  await panel({
+    name: "Belfast and Dublin offer",
+    route: "belfast-dublin-offer",
+    extra: { serverReady: true, whatsappReady: true, ownerReady: true },
+    off: routeOff,
+    wanted: { website: "on", whatsapp: "off", percent: 10 },
+    other: { website: "off", whatsapp: "owner", percent: 4 },
+    unusable: [{}, { settings: null }, { settings: "off" }, { settings: { website: "on", whatsapp: "off" } }, { settings: { website: "on", percent: 5 } }, { settings: { ...routeOff, percent: 11 } }, { settings: { ...routeOff, whatsapp: "always" } }],
+    same: sameBelfastDublinOfferChoices,
+    fetch: fetchBelfastDublinOffer,
+    save: saveBelfastDublinOffer,
+  });
 
   const cardsOff: PictureCardChoices = { mode: "off", kinds: {} };
   for (const mode of ["owner", "on"] as const) assert.ok(!samePictureCardChoices(cardsOff, { mode, kinds: {} }), mode);

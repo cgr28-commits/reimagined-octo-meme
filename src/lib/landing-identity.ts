@@ -1,4 +1,4 @@
-import { HOMEPAGE_DESKTOP_HERO } from "./homepage-desktop-hero";
+import { THREE_AIRPORTS_HERO } from "./homepage-desktop-hero";
 
 /**
  * Landing page identity (owner approved the prototype, 15 Nov 2026).
@@ -37,9 +37,9 @@ export type LandingIdentity = {
 const LANDING_IDENTITY: Record<string, LandingIdentity> = {
   // Phase 1 prototype: Belfast to Dublin Airport.
   "belfast-to-dublin-airport": {
-    // The home page's hero, on every screen size (owner, 25 Dec 2026).
+    // The home page's hero, on every screen size (owner, 25 Dec 2026); its three-airport picture since 31 Dec 2026.
     homepageHero: true,
-    heroBackground: HOMEPAGE_DESKTOP_HERO,
+    heroBackground: THREE_AIRPORTS_HERO,
     showRotatingCards: false,
     headingHighlight: { toAirport: "Dublin Airport", fromAirport: "Belfast" },
     keyFacts: [
@@ -54,9 +54,9 @@ const LANDING_IDENTITY: Record<string, LandingIdentity> = {
     },
   },
   "dublin-airport-to-belfast": {
-    // The home page's hero, on every screen size (owner, 25 Dec 2026).
+    // The home page's hero, on every screen size (owner, 25 Dec 2026); its three-airport picture since 31 Dec 2026.
     homepageHero: true,
-    heroBackground: HOMEPAGE_DESKTOP_HERO,
+    heroBackground: THREE_AIRPORTS_HERO,
     showRotatingCards: false,
     headingHighlight: { toAirport: "Belfast", fromAirport: "Belfast" },
     keyFacts: [

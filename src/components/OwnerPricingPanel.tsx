@@ -61,6 +61,7 @@ import {
 } from "@/lib/owner-profitability-settings";
 import OwnerProfitabilityTester from "@/components/OwnerProfitabilityTester";
 import OwnerHolidayPricingSummary from "@/components/OwnerHolidayPricingSummary";
+import { normalizeBfsCityCentreFare, normalizeCityCentreFare } from "../../shared/city-centre-fare";
 import { normalizeDerryCorridor } from "../../shared/corridor-fares";
 
 type PricingDraft = OwnerPricingSettings & { profitability: ProfitabilitySettings };
@@ -74,6 +75,8 @@ function asDraft(
     bhdMinimumSaloonFareGbp: settings.bhdMinimumSaloonFareGbp ?? defaultOwnerPricingSettings().bhdMinimumSaloonFareGbp,
     saloonFormula: settings.saloonFormula ?? defaultOwnerPricingSettings().saloonFormula,
     derryCorridor: normalizeDerryCorridor(settings.derryCorridor),
+    cityCentreFare: normalizeCityCentreFare(settings.cityCentreFare),
+    bfsCityCentreFare: normalizeBfsCityCentreFare(settings.bfsCityCentreFare),
     profitability: normalizeProfitabilitySettings(settings.profitability),
     dublinAirportFareAdjustment: {
       rate: settings.dublinAirportFareAdjustment?.rate ?? 0,
@@ -464,7 +467,7 @@ export default function OwnerPricingPanel({ ownerKey, isolated = false, aboveMob
         );
       })
       .catch(() => {
-        if (!cancelled) setMinibusNoticeError("Could not load 7-Seater availability settings.");
+        if (!cancelled) setMinibusNoticeError("Could not load 8-Seater availability settings.");
       });
     return () => {
       cancelled = true;
@@ -484,7 +487,7 @@ export default function OwnerPricingPanel({ ownerKey, isolated = false, aboveMob
       }
       if (isolatedPreview) {
         setMinibusNoticeSaved(parsed);
-        setMinibusNoticeMessage("Preview only — 7-Seater notice was not saved to live settings.");
+        setMinibusNoticeMessage("Preview only — 8-Seater notice was not saved to live settings.");
         return;
       }
       const settings = await updateMinibusMinimumBookingNoticeHours(ownerKey, parsed);
@@ -492,10 +495,10 @@ export default function OwnerPricingPanel({ ownerKey, isolated = false, aboveMob
         settings.unavailablePeriods ?? [],
         settings.minibusMinimumBookingNoticeHours ?? parsed,
       );
-      setMinibusNoticeMessage(`7-Seater minimum booking notice saved: ${parsed} hours.`);
+      setMinibusNoticeMessage(`8-Seater minimum booking notice saved: ${parsed} hours.`);
     } catch (err) {
       setMinibusNoticeError(
-        err instanceof Error ? err.message : "Could not save 7-Seater minimum booking notice",
+        err instanceof Error ? err.message : "Could not save 8-Seater minimum booking notice",
       );
     } finally {
       setMinibusNoticeSaving(false);
@@ -508,26 +511,26 @@ export default function OwnerPricingPanel({ ownerKey, isolated = false, aboveMob
     setMinibusNoticeError("");
     try {
       if (!minibusBlock.startDate || !minibusBlock.startTime || !minibusBlock.endDate || !minibusBlock.endTime) {
-        throw new Error("Choose a start and end date and time for the 7-Seater block.");
+        throw new Error("Choose a start and end date and time for the 8-Seater block.");
       }
       if (isolatedPreview) {
-        setMinibusNoticeMessage("Preview only — 7-Seater block was not saved.");
+        setMinibusNoticeMessage("Preview only — 8-Seater block was not saved.");
         return;
       }
       const settings = await addUnavailablePeriod(ownerKey, {
         ...minibusBlock,
         mode: "no_availability",
         resource: "minibus",
-        note: "7-Seater unavailable",
+        note: "8-Seater unavailable",
       });
       applyMinibusAvailability(
         settings.unavailablePeriods ?? [],
         settings.minibusMinimumBookingNoticeHours ?? minibusNoticeSaved,
       );
       setMinibusBlock({ startDate: "", startTime: "", endDate: "", endTime: "" });
-      setMinibusNoticeMessage("7-Seater blocked for that period. Saloon and Estate stay available. Executive keeps its own diary.");
+      setMinibusNoticeMessage("8-Seater blocked for that period. Saloon and Estate stay available. Executive keeps its own diary.");
     } catch (err) {
-      setMinibusNoticeError(err instanceof Error ? err.message : "Could not block the 7-Seater");
+      setMinibusNoticeError(err instanceof Error ? err.message : "Could not block the 8-Seater");
     } finally {
       setMinibusNoticeSaving(false);
     }
@@ -544,9 +547,9 @@ export default function OwnerPricingPanel({ ownerKey, isolated = false, aboveMob
         settings.unavailablePeriods ?? [],
         settings.minibusMinimumBookingNoticeHours ?? minibusNoticeSaved,
       );
-      setMinibusNoticeMessage("7-Seater block removed.");
+      setMinibusNoticeMessage("8-Seater block removed.");
     } catch (err) {
-      setMinibusNoticeError(err instanceof Error ? err.message : "Could not remove the 7-Seater block");
+      setMinibusNoticeError(err instanceof Error ? err.message : "Could not remove the 8-Seater block");
     } finally {
       setMinibusNoticeSaving(false);
     }
@@ -576,7 +579,7 @@ export default function OwnerPricingPanel({ ownerKey, isolated = false, aboveMob
       );
       setExecutiveBlock({ startDate: "", startTime: "", endDate: "", endTime: "" });
       setExecutiveBlockMessage(
-        "Executive blocked for that period. Saloon, Estate and the 7-Seater stay on their own diaries.",
+        "Executive blocked for that period. Saloon, Estate and the 8-Seater stay on their own diaries.",
       );
     } catch (err) {
       setExecutiveBlockError(err instanceof Error ? err.message : "Could not block Executive");
@@ -843,6 +846,68 @@ export default function OwnerPricingPanel({ ownerKey, isolated = false, aboveMob
               label="Belfast City Airport — Minimum Saloon Fare"
               help="Per leg, to or from Belfast City Airport. £0 means no minimum. Before Estate supplement, discounts and airport access charges."
             />
+            <div className="mt-4 rounded-xl border border-white/10 p-3" data-city-centre-fare>
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-sm font-medium text-white/80">Belfast city centre ↔ Belfast City Airport price</span>
+                <Toggle
+                  id="city-centre-fare-enabled"
+                  label="Belfast city centre ↔ Belfast City Airport price"
+                  checked={draft.cityCentreFare?.enabled === true}
+                  onChange={(enabled) => update("cityCentreFare", { ...draft.cityCentreFare!, enabled })}
+                />
+              </div>
+              <MoneyField
+                label="Saloon price, one way (weekday daytime)"
+                value={draft.cityCentreFare!.saloonFareGbp}
+                onChange={(saloonFareGbp) => update("cityCentreFare", { ...draft.cityCentreFare!, saloonFareGbp })}
+              />
+              <MoneyField
+                label="Extra at night"
+                value={draft.cityCentreFare!.nightExtraGbp}
+                onChange={(nightExtraGbp) => update("cityCentreFare", { ...draft.cityCentreFare!, nightExtraGbp })}
+              />
+              <p className="mt-1 text-xs text-white/55">
+                This is the price customers see, both directions, and on the home page card. Whole pounds.
+                {draft.terminalAccess.alwaysIncluded === true
+                  ? ` It includes the £${draft.terminalAccess.bhdGbp.toFixed(2)} Terminal Access charge.`
+                  : " Terminal Access is extra if the customer chooses it."}
+                {" "}Covers addresses within 0.8 miles of City Hall, including Grand Central Station. The night extra
+                applies in your Night hours, instead of the night percentage. Evening, weekend and special-date rates still
+                apply; the higher one is charged, never both. The Estate supplement and return discount apply as usual. Other areas, Business
+                Class and the 8-seater keep their usual prices.
+              </p>
+            </div>
+            <div className="mt-4 rounded-xl border border-white/10 p-3" data-bfs-city-centre-fare>
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-sm font-medium text-white/80">Belfast city centre ↔ Belfast International price</span>
+                <Toggle
+                  id="bfs-city-centre-fare-enabled"
+                  label="Belfast city centre ↔ Belfast International price"
+                  checked={draft.bfsCityCentreFare?.enabled === true}
+                  onChange={(enabled) => update("bfsCityCentreFare", { ...draft.bfsCityCentreFare!, enabled })}
+                />
+              </div>
+              <MoneyField
+                label="Saloon price, one way (weekday daytime)"
+                value={draft.bfsCityCentreFare!.saloonFareGbp}
+                onChange={(saloonFareGbp) => update("bfsCityCentreFare", { ...draft.bfsCityCentreFare!, saloonFareGbp })}
+              />
+              <MoneyField
+                label="Extra at night"
+                value={draft.bfsCityCentreFare!.nightExtraGbp}
+                onChange={(nightExtraGbp) => update("bfsCityCentreFare", { ...draft.bfsCityCentreFare!, nightExtraGbp })}
+              />
+              <p className="mt-1 text-xs text-white/55">
+                This is the price customers see, both directions, and on the home page card. Whole pounds.
+                {draft.terminalAccess.alwaysIncluded === true
+                  ? ` It includes the £${draft.terminalAccess.bfsGbp.toFixed(2)} Terminal Access charge.`
+                  : " Terminal Access is extra if the customer chooses it."}
+                {" "}Covers addresses within 0.8 miles of City Hall, including Grand Central Station. At £0 extra
+                your night percentage applies; any other amount is used instead when it comes to more. Evening, weekend and special-date rates still
+                apply; the higher one is charged, never both. The Estate supplement and return discount apply as usual. Other areas, Business
+                Class and the 8-seater keep their usual prices.
+              </p>
+            </div>
             <div className="mt-4 rounded-xl border border-white/10 p-3" data-derry-corridor>
               <div className="flex items-center justify-between gap-3">
                 <span className="text-sm font-medium text-white/80">Derry corridor fare</span>
@@ -1126,10 +1191,10 @@ export default function OwnerPricingPanel({ ownerKey, isolated = false, aboveMob
             <p className="text-lg font-semibold text-white">{MINIBUS_CUSTOMER_NAME}</p>
             <p className="mt-1 text-sm text-white/70">{MINIBUS_CUSTOMER_DESCRIPTION}</p>
             <div className="mt-3 flex items-center justify-between gap-3">
-              <p className="text-sm text-white/80">Offer 7 Seater Minibus online</p>
+              <p className="text-sm text-white/80">Offer 8-Seater Minibus online</p>
               <Toggle
                 id="public-minibus-enabled"
-                label="Offer 7 Seater Minibus online"
+                label="Offer 8-Seater Minibus online"
                 checked={draft.minibus.publicEnabled}
                 onChange={(publicEnabled) =>
                   update("minibus", { ...draft.minibus, publicEnabled })
@@ -1137,7 +1202,7 @@ export default function OwnerPricingPanel({ ownerKey, isolated = false, aboveMob
               />
             </div>
             <label className={`${labelClass} mt-3`} htmlFor="minibus-quote-mode">
-              7-Seater quote mode
+              8-Seater quote mode
               <select
                 id="minibus-quote-mode"
                 className={fieldClass}
@@ -1149,7 +1214,7 @@ export default function OwnerPricingPanel({ ownerKey, isolated = false, aboveMob
               </select>
             </label>
             <p className="mt-1 text-xs text-white/55">
-              Personal quote keeps the 7-Seater visible when offered online. Customers send their
+              Personal quote keeps the 8-Seater visible when offered online. Customers send their
               journey details; you set the fare and send a payment link from A2A Quotes.
               Save pricing settings below to apply this choice.
             </p>
@@ -1187,7 +1252,7 @@ export default function OwnerPricingPanel({ ownerKey, isolated = false, aboveMob
             </p>
             <div className="mt-4 rounded-xl border border-white/10 bg-navy/40 p-3" data-minibus-notice-setting>
               <label className={labelClass} htmlFor="minibus-minimum-booking-notice">
-                7-Seater minimum booking notice
+                8-Seater minimum booking notice
                 <input
                   id="minibus-minimum-booking-notice"
                   className={fieldClass}
@@ -1212,12 +1277,12 @@ export default function OwnerPricingPanel({ ownerKey, isolated = false, aboveMob
                 onClick={() => void saveMinibusNoticeHours()}
                 className="mt-3 min-h-11 rounded-xl bg-emerald px-4 py-2 text-sm font-bold text-navy disabled:opacity-60"
               >
-                {minibusNoticeSaving ? "Saving…" : "Save 7-Seater notice"}
+                {minibusNoticeSaving ? "Saving…" : "Save 8-Seater notice"}
               </button>
               <div className="mt-4 border-t border-white/10 pt-3">
-                <p className="text-sm font-medium text-white">Block 7-Seater only</p>
+                <p className="text-sm font-medium text-white">Block 8-Seater only</p>
                 <p className="mt-1 text-xs text-white/55">
-                  Makes the 7-Seater unavailable for these times. Saloon and Estate stay on the normal
+                  Makes the 8-Seater unavailable for these times. Saloon and Estate stay on the normal
                   diary. Executive availability is separate.
                 </p>
                 <div className="mt-2 grid grid-cols-2 gap-2">
@@ -1272,7 +1337,7 @@ export default function OwnerPricingPanel({ ownerKey, isolated = false, aboveMob
                   onClick={() => void saveMinibusBlock()}
                   className="mt-3 min-h-11 rounded-xl border border-white/20 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
                 >
-                  Block 7-Seater
+                  Block 8-Seater
                 </button>
                 {minibusBlocks.length > 0 ? (
                   <ul className="mt-3 space-y-2 text-sm text-white/80">
@@ -1292,7 +1357,7 @@ export default function OwnerPricingPanel({ ownerKey, isolated = false, aboveMob
                     ))}
                   </ul>
                 ) : (
-                  <p className="mt-2 text-xs text-white/45">No 7-Seater blocks saved.</p>
+                  <p className="mt-2 text-xs text-white/45">No 8-Seater blocks saved.</p>
                 )}
               </div>
               {minibusNoticeMessage ? (
@@ -1502,7 +1567,7 @@ export default function OwnerPricingPanel({ ownerKey, isolated = false, aboveMob
           or 2.00 here without a code change. When Executive is on and available, customers can
           select it for an instant price or request a personal quote, depending on the mode below. Airport Executive pickups include Meet &amp; Greet, a
           personalised name board, luggage assistance, barrier and parking, bottled water and phone
-          charging. Executive availability is separate from Saloon, Estate and the 7-Seater.
+          charging. Executive availability is separate from Saloon, Estate and the 8-Seater.
         </p>
         <div className="mt-3 flex items-center justify-between gap-3">
           <p className="text-sm text-white/80">Offer Executive online</p>
@@ -1555,7 +1620,7 @@ export default function OwnerPricingPanel({ ownerKey, isolated = false, aboveMob
         <p className="mt-1 text-xs text-white/55">
           Business Class stays visible for 1–3 passengers with up to 2 large suitcases.
           Request mode sends the journey details to A2A Quotes for your price and payment link.
-          Saloon, Estate and the 7-Seater keep their own booking modes. Save pricing settings below.
+          Saloon, Estate and the 8-Seater keep their own booking modes. Save pricing settings below.
         </p>
         <label className={`${labelClass} mt-3`}>
           Pricing: Saloon fare ×
@@ -1634,7 +1699,7 @@ export default function OwnerPricingPanel({ ownerKey, isolated = false, aboveMob
         <div className="mt-4 border-t border-white/10 pt-3" data-executive-availability>
           <p className="text-sm font-medium text-white">Block Executive only</p>
           <p className="mt-1 text-xs text-white/55">
-            Makes Executive unavailable for these times. Saloon, Estate and the 7-Seater stay available.
+            Makes Executive unavailable for these times. Saloon, Estate and the 8-Seater stay available.
           </p>
           <div className="mt-2 grid grid-cols-2 gap-2">
             <label className={labelClass}>
@@ -1819,11 +1884,11 @@ export default function OwnerPricingPanel({ ownerKey, isolated = false, aboveMob
             <dd>£{preview.estateGbp.toFixed(2)}</dd>
           </div>
           <div className="flex justify-between gap-3">
-            <dt>7 Seater Minibus</dt>
+            <dt>8-Seater Minibus</dt>
             <dd>£{preview.minibusQuotedGbp.toFixed(2)}</dd>
           </div>
           <div className="flex justify-between gap-3 pt-2">
-            <dt>Night {formatPercentFromRate(draft.night.surchargeRate)} on 7 Seater £{preview.minibusQuotedGbp.toFixed(2)}</dt>
+            <dt>Night {formatPercentFromRate(draft.night.surchargeRate)} on 8-Seater £{preview.minibusQuotedGbp.toFixed(2)}</dt>
             <dd>+£{nightOnMinibus.surchargeGbp.toFixed(2)}</dd>
           </div>
           <div className="flex justify-between gap-3">
@@ -1959,7 +2024,7 @@ export default function OwnerPricingPanel({ ownerKey, isolated = false, aboveMob
             {confirm === "restore" ? (
               <>
                 <p className="mt-3 text-xs text-white/55">
-                  Public 7 Seater availability stays {draft.minibus.publicEnabled ? "ON" : "OFF"}.
+                  Public 8-Seater availability stays {draft.minibus.publicEnabled ? "ON" : "OFF"}.
                   Restoring defaults does not turn it on.
                 </p>
                 <label className="mt-4 block text-sm font-semibold text-red-200" htmlFor="restore-confirm-input">

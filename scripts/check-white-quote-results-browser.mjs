@@ -19,6 +19,7 @@ import { defaultOwnerPricingSettings, toPublicOwnerPricingConfig } from '../shar
 import { installLineReader } from './lib/line-reader.mjs';
 import { whenLive } from './lib/house-prompt.mjs';
 import { skipCookieConsent } from './playwright-cookie-consent.mjs';
+import { chooseVehicle } from './playwright-choose-vehicle.mjs';
 import { setQuoteCount } from './playwright-quote-count.mjs';
 
 const base = (process.env.TEST_BASE_URL || 'http://127.0.0.1:3000').replace(/\/$/, '');
@@ -136,6 +137,7 @@ async function walkQuote(browser, url, width, priced) {
     await page.locator('#returnTime').fill('14:00', { force: true });
     await ask.click();
     if (priced) {
+      await chooseVehicle(page);
       await page.locator('[data-quote-fare-status="ready"]').waitFor({ state: 'attached' });
       const price = (await page.locator('[data-quote-fare-status="ready"]').textContent()).trim();
       assert.match(price, /^£[\d,]{4,}(?:\.\d{2})?$/, `${at}: a price of over £1,000`);

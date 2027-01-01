@@ -4,7 +4,7 @@ import { SITE } from "@/lib/data";
 
 export const metadata: Metadata = {
   title: `Quote selectors ON | ${SITE.name}`,
-  description: "Preview-only public quote selectors with 7 Seater Minibus ON.",
+  description: "Preview-only public quote selectors with 8-Seater Minibus ON.",
   robots: {
     index: false,
     follow: false,

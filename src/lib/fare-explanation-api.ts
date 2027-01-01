@@ -8,22 +8,25 @@ import {
   sendOwnerPanelSave,
   type OwnerPanelSave,
 } from "@/lib/owner-panel-fetch";
+import { usableEurGbpRate, type EurGbpRate } from "../../shared/irish-taxi-meter";
 import { parseFareExplanationSettings, type FareExplanationSettings } from "../../shared/fare-explanation-settings";
 
 export type FareExplanationReport = {
   settings: FareExplanationSettings;
   ownerReady: boolean;
   audit: { at: string; change: string }[];
+  /** The stored euro rate the Irish figure uses, when it is on and the rate is recent enough. */
+  eurGbp: EurGbpRate | null;
 };
-/** The five choices the panel sends. */
-export type FareExplanationChoices = Pick<FareExplanationSettings, "whatsapp" | "email" | "phone" | "whenAbove" | "dublin">;
+/** The seven choices the panel sends. */
+export type FareExplanationChoices = Pick<FareExplanationSettings, "whatsapp" | "email" | "phone" | "website" | "whenAbove" | "dublin" | "irish">;
 
 const ROUTE = "fare-explanation";
 
-export const fareExplanationChoices = ({ whatsapp, email, phone, whenAbove, dublin }: FareExplanationChoices): FareExplanationChoices => ({ whatsapp, email, phone, whenAbove, dublin });
+export const fareExplanationChoices = ({ whatsapp, email, phone, website, whenAbove, dublin, irish }: FareExplanationChoices): FareExplanationChoices => ({ whatsapp, email, phone, website, whenAbove, dublin, irish });
 
 export function sameFareExplanationChoices(a: FareExplanationChoices, b: FareExplanationChoices): boolean {
-  return a.whatsapp === b.whatsapp && a.email === b.email && a.phone === b.phone && a.whenAbove === b.whenAbove && a.dublin === b.dublin;
+  return a.whatsapp === b.whatsapp && a.email === b.email && a.phone === b.phone && a.website === b.website && a.whenAbove === b.whenAbove && a.dublin === b.dublin && a.irish === b.irish;
 }
 
 /**
@@ -39,8 +42,10 @@ function statedSettings(raw: unknown): FareExplanationSettings | null {
     oneOf(value.whatsapp, ["off", "owner", "on"]) &&
     oneOf(value.email, ["off", "on"]) &&
     oneOf(value.phone, ["off", "on"]) &&
+    oneOf(value.website, ["off", "on"]) &&
     oneOf(value.whenAbove, ["show", "omit"]) &&
-    oneOf(value.dublin, ["off", "omit", "show"]);
+    oneOf(value.dublin, ["off", "omit", "show"]) &&
+    oneOf(value.irish, ["off", "omit", "show"]);
   return complete ? parseFareExplanationSettings(value) : null;
 }
 
@@ -52,11 +57,12 @@ export async function fetchFareExplanation(ownerKey: string): Promise<FareExplan
     settings,
     ownerReady: reply.payload?.ownerReady === true,
     audit: Array.isArray(reply.payload?.audit) ? (reply.payload.audit as FareExplanationReport["audit"]) : [],
+    eurGbp: usableEurGbpRate(reply.payload?.eurGbp, new Date()),
   };
 }
 
 /**
- * Saves the five choices. `shown` is what the page was showing when the change was made: if the
+ * Saves the seven choices. `shown` is what the page was showing when the change was made: if the
  * server holds something else, nothing is sent. See saveOwnerPanelSettings for the rest.
  */
 export function saveFareExplanation(

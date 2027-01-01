@@ -6,6 +6,9 @@
  * never paints on a Saturday pickup (or Saloon on Estate) while refresh is in flight.
  */
 
+import type { WebsiteFareComparison } from "../../shared/website-fare-comparison";
+import type { WebsiteQuoteOffer } from "../../shared/promotional-offer";
+
 export type ServerFareScheduleParts = {
   outboundDate?: string;
   outboundTime?: string;
@@ -34,6 +37,10 @@ export type ServerFarePartyParts = {
   suitcases: number;
   /** Opaque Worker signature. Absent while profitability protection is off. */
   quoteReceipt?: string;
+  /** Festive meter comparison (#1405), with the two addresses it was worked out for. */
+  fareComparison?: WebsiteFareComparison & { pickup: string; dropoff: string };
+  /** Optional 10% saved-quote offer (#1407), with the two addresses it was worked out for. */
+  savedQuoteOffer?: WebsiteQuoteOffer & { pickup: string; dropoff: string };
   /** Empty Run discount already in amountGbp. */
   emptyRunSavingGbp?: number;
   emptyRunNormalAmountGbp?: number;

@@ -77,6 +77,16 @@ async function main() {
     return;
    }
    await page.locator('[data-quote-result-card]').waitFor();
+   // The customer chooses the vehicle (#1454): nothing is selected, and so nothing can be booked, until they do.
+   assert.equal(await page.locator('[data-vehicle-category][aria-pressed="true"]').count(), 0, 'no vehicle is chosen for the customer');
+   const { chooseVehicle } = await import('./playwright-choose-vehicle.mjs');
+   await chooseVehicle(page, /^Estate/.test(vehicle) ? 'estate' : /^Executive/.test(vehicle) ? 'executive' : /^Minibus/.test(vehicle) ? 'minibus' : 'saloon');
+   await page.waitForFunction(() => { const go = document.querySelector('[data-quote-result-card] #quote-book-now-button'); return go && !go.disabled; });
+   // Their own scroll from the list down to the chosen vehicle's card, to where the page itself used to land.
+   if (width < 768) await page.evaluate(() => {
+    const card = document.querySelector('[data-quote-selected-vehicle-card]'), header = document.querySelector('header.fixed, header[class*="fixed"]');
+    window.scrollBy({ top: card.getBoundingClientRect().top - header.getBoundingClientRect().bottom - 12, behavior: 'instant' });
+   });
    if (lateBars) await page.evaluate(value => setTimeout(() => { window.testBrowserBarHeight = value; }, 650), lateBars);
    await page.waitForTimeout(1900);
    // Wait for the actual reveal rather than assuming WebKit's rendering/effects
@@ -229,7 +239,7 @@ async function main() {
      if (!window.testBarFrames) return;
      const bar = document.querySelector('[data-d2-sticky]'), action = bar?.querySelector('#quote-book-now-button');
      const b = bar?.getBoundingClientRect(), a = action?.getBoundingClientRect();
-     window.testBarFrames.push({ vehicle: window.testBarVehicle, bar: b ? Math.round(b.height) : 0, action: a ? [a.left, a.top, a.width, a.height].map(Math.round).join() : 'missing' });
+     window.testBarFrames.push({ vehicle: window.testBarVehicle, bar: b ? Math.round(b.height) : 0, action: a ? [a.left, a.top, a.width, a.height].map(Math.round).join() : bar?.dataset.d2StickyState === 'choose' ? 'choose first' : 'missing' });
      requestAnimationFrame(sample);
     };
     requestAnimationFrame(sample);
@@ -257,9 +267,11 @@ async function main() {
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
    }
    const frames = await page.evaluate(() => { const frames = window.testBarFrames; window.testBarFrames = null; return frames; });
-   const seen = key => [...new Set(frames.map(frame => frame[key]))];
+   // Before the first choice there is no booking control, only "Choose a vehicle" (#1454). The bar's height is held even then.
+   const seen = key => [...new Set(frames.map(frame => frame[key]).filter(value => value !== 'choose first'))];
    assert.deepEqual(seen('vehicle').filter(Boolean).sort(), ['estate', 'executive', 'saloon'], `${width}px: the floating bar was not watched for every vehicle (${frames.length} frames: ${JSON.stringify(seen('vehicle'))})`);
-   assert.deepEqual(seen('bar').length, 1, `${width}px: the floating bar changed height while vehicles were changed: ${JSON.stringify(seen('bar'))}`);
+   // 1px: the bar before the first choice has different contents, and a fraction of a pixel rounds either way by engine.
+   assert.ok(Math.max(...seen('bar')) - Math.min(...seen('bar')) <= 1, `${width}px: the floating bar changed height while vehicles were changed: ${JSON.stringify(seen('bar'))}`);
    assert.deepEqual(seen('action').length, 1, `${width}px: the booking control moved or changed size while vehicles were changed: ${JSON.stringify(seen('action'))}`);
    console.log(`OK ${engine} ${width}px: floating bar steady over ${frames.length} frames ` + JSON.stringify({ bar: seen('bar')[0], action: seen('action')[0] }));
    await bar.getByRole('button', { name: 'Price details' }).tap();

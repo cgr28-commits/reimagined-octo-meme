@@ -105,6 +105,7 @@ import { routeToEmailCentre, type EmailCentreEnv } from "./email-centre";
 import { sendJourneyEmailViaCentre } from "./journey-email-centre";
 import { emailCentreDeps } from "./email-centre-wiring";
 import { readEmptyRunBookingFields } from "../shared/empty-run-record";
+import { bookedPromotionalOffer } from "../shared/promotional-offer";
 import { keepUnsuccessfulPickup, legWasUnsuccessful, type UnsuccessfulPickupMarker } from "../shared/unsuccessful-pickup";
 import { isStripePaymentIntentId } from "../shared/stripe-payments";
 import { requestRefundRefresh, startWatchingRefunds } from "./refund-status";
@@ -2455,6 +2456,7 @@ export async function savePaidBookingRecordFromConfirm(input: {
   if (!paidBookingStoreConfigured(input.env.TRACKING_STORE)) {
     return undefined;
   }
+  const bookedOffer = bookedPromotionalOffer(input.booking);
   // Journey time (16 Dec 2026): a booking saved at payment without a road time (personal quotes, events,
   // golf, owner bookings) has its route measured now, so its reservation protects the real journey. The
   // reservation step reads the saved booking. If measuring fails, the reservation uses a cautious estimate.
@@ -2686,6 +2688,8 @@ export async function savePaidBookingRecordFromConfirm(input: {
             : {}),
         }
       : {}),
+    // Booked at a 10% promotional offer price (#1407). Set by the server at checkout.
+    ...(bookedOffer ? { promotionalOffer: bookedOffer } : {}),
     // Empty Run special price: kept for the owner's records (validated; absent on other bookings).
     ...readEmptyRunBookingFields(input.booking),
     // Smart Journey fare (Stage 2c): validated; absent on other bookings.
@@ -2710,6 +2714,21 @@ export async function savePaidBookingRecordFromConfirm(input: {
       // booking was cancelled while this customer was paying (the agreed price stands).
       const { recordEmptyRunBookingConfirmed } = await import("./empty-run-dependents");
       await recordEmptyRunBookingConfirmed(input.env as never, record);
+    } catch {
+      // Never blocks a confirmed payment.
+    }
+  }
+  if (record.promotionalOffer) {
+    try {
+      // 10% offer (#1407): marked as used once the booking is confirmed; the owner is told if it can't be.
+      const { redeemOfferForBooking } = await import("./promotional-offer");
+      await redeemOfferForBooking(input.env, {
+        offer: record.promotionalOffer,
+        bookingReference: input.paymentReference,
+        alertOwner: async (subject, body) => {
+          await trySendOwnerOperationalEmail(input.env, { to: input.env.BOOKING_TO_EMAIL?.trim() || "bookings@myairporttaxini.co.uk", subject, body });
+        },
+      });
     } catch {
       // Never blocks a confirmed payment.
     }

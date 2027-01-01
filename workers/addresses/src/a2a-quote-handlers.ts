@@ -541,7 +541,7 @@ export async function handleOwnerUpdateA2aQuoteJourney(
   const passengers =
     passengersRaw === undefined || passengersRaw === null || passengersRaw === ""
       ? Number(existing.booking.passengers) || 1
-      : Math.max(1, Math.min(7, Math.floor(Number(passengersRaw)) || 1));
+      : Math.max(1, Math.min(8, Math.floor(Number(passengersRaw)) || 1));
   const suitcases =
     suitcasesRaw === undefined || suitcasesRaw === null || suitcasesRaw === ""
       ? Number(existing.booking.suitcases) || 0
@@ -569,6 +569,8 @@ export async function handleOwnerUpdateA2aQuoteJourney(
         pickupAddress: pickupLabel,
         dropoffAddress: dropoffLabel,
         googlePlacesApiKey: env.GOOGLE_PLACES_API_KEY,
+        // A request the owner prices by hand, not an automatic quote (#1451).
+        allowOutsideIreland: true,
       });
       if (metrics) {
         journeyDistance = formatJourneyDistance(metrics.distanceKm);

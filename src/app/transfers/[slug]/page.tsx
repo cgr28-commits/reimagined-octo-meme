@@ -19,7 +19,6 @@ import { LandingPageQuoteCta } from "@/components/LandingPageQuoteCta";
 import { LANDING_WHY_BOOK } from "@/lib/landing-why-book";
 import { firstSentence, LANDING_PAGE_MAIN_WITH_QUOTE_HERO_CLASS } from "@/lib/landing-page-layout";
 import { SITE } from "@/lib/data";
-import { AIRPORTS_FRAMED_PHOTO_PRELOAD } from "@/lib/homepage-hero-preload";
 import { DUBLIN_JOURNEY_LINKS } from "@/lib/dublin-journey-links";
 import {
   getTownHubByTownSlug,
@@ -212,17 +211,6 @@ export default async function TransferRoutePage({ params }: Props) {
           dangerouslySetInnerHTML={{ __html: JSON.stringify(faqLd) }}
         />
       ) : null}
-      {/* Phones: the home page's hero picture starts with the page, as it does there. */}
-      {identity?.homepageHero ? (
-        <link
-          rel="preload"
-          as="image"
-          href={withBasePath(AIRPORTS_FRAMED_PHOTO_PRELOAD.href)}
-          type={AIRPORTS_FRAMED_PHOTO_PRELOAD.type}
-          media={AIRPORTS_FRAMED_PHOTO_PRELOAD.media}
-          fetchPriority="high"
-        />
-      ) : null}
       <Header />
       <main className={LANDING_PAGE_MAIN_WITH_QUOTE_HERO_CLASS} data-white-quote="">
         {/* Quote tool first: the same quote hero as the homepage, with this route's heading. */}
@@ -255,6 +243,8 @@ export default async function TransferRoutePage({ params }: Props) {
             : {})}
           journeyLinks={DUBLIN_JOURNEY_LINKS[page.slug]}
           airportQuickPicks
+          // Belfast's own airport pages only: the prices are measured from Belfast city centre, not from other towns.
+          startingPrices={page.town.slug === "belfast" ? { place: page.airport.code, homeFirst: page.direction !== "to-airport" } : undefined}
           journey={{
             airportCode: page.airport.code,
             direction: page.direction,
@@ -397,7 +387,7 @@ export default async function TransferRoutePage({ params }: Props) {
             <h2 className="text-lg font-bold text-white">Vehicles, luggage and airport access</h2>
             <p className="mt-4 text-sm leading-relaxed text-white/65">
               Saloon and Estate carry up to 4 passengers; Business Class carries up to 3 passengers. For larger groups,
-              choose a 7 Seater Minibus when available. Enter your travel date and time, all passengers and suitcases
+              choose an 8-Seater Minibus when available. Enter your travel date and time, all passengers and suitcases
               before choosing your vehicle; the quote shows the options and fixed fare.
             </p>
             <p className="mt-4 text-sm leading-relaxed text-white/65">
@@ -412,8 +402,8 @@ export default async function TransferRoutePage({ params }: Props) {
                   point. It is one string, so the other airports' pages render exactly as before. */}
               {`Airport pickups include up to 60 minutes complimentary waiting. Business Class airport pickups include Meet & Greet with a name board and luggage assistance. ${
                 page.airport.code === "DUB"
-                  ? "At Dublin Airport, Saloon, Estate and 7 Seater passengers are met by their driver in Arrivals at Terminal 1 or Terminal 2."
-                  : "Saloon, Estate and 7 Seater pickups use the agreed airport pickup point."
+                  ? "At Dublin Airport, Saloon, Estate and 8-Seater passengers are met by their driver in Arrivals at Terminal 1 or Terminal 2."
+                  : "Saloon, Estate and 8-Seater pickups use the agreed airport pickup point."
               }`}
             </p>
             {isFromAirport ? (

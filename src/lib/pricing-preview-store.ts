@@ -14,6 +14,7 @@ import {
   businessClassInstantFromMiles,
 } from "../../shared/owner-pricing-config";
 import { hostnameIsPricingPreview } from "../../shared/pricing-preview-isolation";
+import { MINIBUS_MAX_PASSENGERS } from "../../shared/passenger-limits";
 import { postcodePricingIsEnabled } from "../../shared/postcode-pricing";
 
 const SETTINGS_KEY = "matni:preview-pricing-settings";
@@ -96,7 +97,7 @@ export function previewPartyFromQuery(): {
   const suitcases = rawSuitcases == null || rawSuitcases === "" ? NaN : Number(rawSuitcases);
   return {
     passengers:
-      Number.isInteger(passengers) && passengers >= 1 && passengers <= 7
+      Number.isInteger(passengers) && passengers >= 1 && passengers <= MINIBUS_MAX_PASSENGERS
         ? passengers
         : null,
     suitcases:

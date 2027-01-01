@@ -1,23 +1,25 @@
 /**
- * Customer-facing vehicle labels.
- * Internal identifier `Minibus (5–7 passengers)` stays in booking records.
- * Customers see "7 Seater Minibus" — never "minibus" as a raw type.
+ * Customer-facing vehicle labels: the one place these names are written (owner, 30 Dec 2026, #1395).
+ * Each name carries its American equivalent, so visitors know which car they are choosing.
+ *
+ * Labels only. Stored booking identifiers do not change: "Minibus (5–7 passengers)" stays in records
+ * although the vehicle now carries up to eight, because existing bookings, payments and webhooks use it.
  */
 
-import { BUSINESS_CLASS_MAX_PASSENGERS } from "./passenger-limits";
+import { BUSINESS_CLASS_MAX_PASSENGERS, MINIBUS_MAX_PASSENGERS } from "./passenger-limits";
 
 export const MINIBUS_INTERNAL_TYPE = "Minibus (5–7 passengers)";
-export const MINIBUS_CUSTOMER_NAME = "7 Seater Minibus";
-export const MINIBUS_CUSTOMER_DESCRIPTION = "Up to 7 passengers";
+export const MINIBUS_CUSTOMER_NAME = "8-Seater Minibus (Minivan)";
+export const MINIBUS_CUSTOMER_DESCRIPTION = `Up to ${MINIBUS_MAX_PASSENGERS} passengers`;
 
-export const SALOON_CUSTOMER_NAME = "Saloon";
+export const SALOON_CUSTOMER_NAME = "Saloon (Sedan)";
 export const SALOON_CUSTOMER_DESCRIPTION = "1–4 passengers";
 
-export const ESTATE_CUSTOMER_NAME = "Estate";
-export const ESTATE_CUSTOMER_DESCRIPTION = "Up to 4 large suitcases + 2\u00a0small\u00a0bags";
+export const ESTATE_CUSTOMER_NAME = "Estate (Station Wagon)";
+export const ESTATE_CUSTOMER_DESCRIPTION = "Up to 4 large suitcases + 3\u00a0small\u00a0bags";
 
 /** Customer label only. Stored bookings stay "Executive Saloon (1–4 passengers)". */
-export const EXECUTIVE_CUSTOMER_NAME = "Business Class";
+export const EXECUTIVE_CUSTOMER_NAME = "Business Class (Executive Sedan)";
 export const EXECUTIVE_CUSTOMER_CAPACITY = `1–${BUSINESS_CLASS_MAX_PASSENGERS} passengers`;
 export const EXECUTIVE_CUSTOMER_DESCRIPTION = "Premium executive vehicle";
 

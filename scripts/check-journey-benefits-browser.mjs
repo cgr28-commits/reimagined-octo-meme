@@ -7,6 +7,7 @@
  *   PLAYWRIGHT_BROWSER=webkit   Safari's engine
  *   LIVE_QUOTES=1               real address search and real prices from the live service (read only)
  */
+import { chooseVehicle } from './playwright-choose-vehicle.mjs';
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import { chromium, webkit } from "playwright";
@@ -143,7 +144,7 @@ try {
       await page.locator("#time").fill("12:00");
       await setQuoteCount(page, "passengers", 2);
       await setQuoteCount(page, "suitcases", 2);
-      await page.getByRole("button", { name: /Get My Fixed Price/ }).last().click();
+      await page.getByRole("button", { name: /Get My Fixed Price/ }).last().click(); await chooseVehicle(page);
       const fare = page.locator('[data-quote-fare-status="ready"]');
       await fare.waitFor({ state: "attached", timeout: 45000 });
       const price = (await fare.textContent()).trim();

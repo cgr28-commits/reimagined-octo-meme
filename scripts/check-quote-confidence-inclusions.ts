@@ -148,9 +148,11 @@ check("request-only vehicle: no inclusion lines", () => {
   assert.deepEqual(texts({ ...base, requestOnly: true, tollsGbp: 6, visits }), []);
 });
 
-check("phones render benefits under the selected vehicle; desktop unchanged", () => {
+check("benefits sit under the vehicle list", () => {
   const categories = readFileSync("src/components/QuoteVehicleCategories.tsx", "utf8");
-  assert.match(categories, /benefitsBelow && option.vehicle === anchorVehicle \?/);
+  // #1454: under the whole list, so every vehicle can be compared before choosing and nothing moves on a choice.
+  assert.match(categories, /const benefitsBelow = benefitsUnderSelected;/);
+  assert.ok(categories.indexOf("data-vehicle-selected-benefits") > categories.indexOf("data-vehicle-luggage-note"));
   assert.match(categories, /\{benefitsBelow \? null : confidenceBox\}/);
   const card = readFileSync("src/components/QuoteCard.tsx", "utf8");
   assert.match(card, /const benefitsUnderSelected = presentation === "homepage" && \(\(design2Home && mobileDesign3\) \|\| desktopWide\);/);

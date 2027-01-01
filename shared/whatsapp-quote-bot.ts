@@ -89,6 +89,17 @@ export type WhatsAppConversation = {
   lastQuoteAmountLabel?: string;
   /** The one-time 5% "book now" offer was made for this journey (only after "too expensive"). */
   discountOffered?: boolean;
+  /**
+   * The 10% offer (#1398). checking: acknowledged, and the offer or a plain "no" is on its way. issued: sent,
+   * with the full-price quotation it came from. none: there is no discount for this journey.
+   */
+  priceOffer?:
+    | { state: "none"; quoteId: string }
+    /** objectionAt: when the check was promised (missing on one promised before #1455). told: they chased, and were told it is still being checked. */
+    | { state: "checking"; quoteId: string; objectionAt?: string; told?: true }
+    | { state: "issued"; quoteId: string; url: string; expiresAt: string; originalUrl: string; originalAmountLabel: string };
+  /** A promised price check that could not be answered when it was due (#1455): still owed for this quotation, and nothing has been offered. */
+  priceCheckOwed?: { quoteId: string; objectionAt: string };
   /** Quick Quote the fare explanation already went with (#1390): it is sent once for a quotation, never repeated. */
   fareExplainedFor?: string;
   /** The last price was two one-way quotes (the return group needs a different vehicle). */
@@ -110,6 +121,11 @@ export type WhatsAppConversation = {
    * Missing means they are asked, as before.
    */
   scheduleUpFront?: boolean;
+  /**
+   * "Are you looking to make a booking?" is waiting (owner, 31 Dec 2026): the tag of its
+   * buttons. Only a tap with this tag, or a typed yes/no, answers it; a yes sends the quote form.
+   */
+  bookingAsked?: string;
   updatedAt: string;
 };
 
@@ -254,6 +270,86 @@ export function parseWhatsAppMenuChoice(text: string): WhatsAppMenuChoice | null
 
 const GREETING =
   /^(hi+|hello+|hey+|hiya|howdy|yo|hallo|helo|morning|afternoon|evening|good (morning|afternoon|evening|day)|hi there|hello there|hey there|start|menu)$/;
+
+/**
+ * "Are you looking to make a booking?" (owner, 31 Dec 2026). Asked when a customer starts a new
+ * quote, instead of "Where would you like to be picked up from?" and a list of guessed addresses.
+ * Yes sends the WhatsApp quote form, where they enter every detail and pick their addresses.
+ */
+/** A tag for one booking question's buttons: "b" + 4 letters/digits. */
+export function newWhatsAppBookingQuestionTag(random: () => number = Math.random): string {
+  const letters = "abcdefghijkmnpqrstuvwxyz23456789";
+  let out = "b";
+  for (let i = 0; i < 4; i++) out += letters[Math.floor(random() * letters.length)]!;
+  return out;
+}
+
+/** The Yes / No buttons for one booking question, tagged so a tap on an older one is told apart. */
+export function buildWhatsAppBookingQuestionButtons(tag: string): WhatsAppBotButton[] {
+  return [
+    { id: `txt:booking yes ~${tag}`, title: "✅ Yes" },
+    { id: `txt:booking no ~${tag}`, title: "No, something else" },
+  ];
+}
+
+export function buildWhatsAppBookingQuestion(name?: string): string {
+  const first = greetingName(name);
+  return `No problem${first ? `, ${first}` : ""} 👍 Are you looking to make a booking?`;
+}
+
+/** Sent with the quote form after "Yes, I'm looking to make a booking". */
+export const WHATSAPP_BOOKING_FORM_INTRO =
+  "Great! Tap below to enter your journey: your pickup and destination (picked from a list), the date and time, passengers and luggage. Your fixed price will come straight back here.";
+
+export const WHATSAPP_BOOKING_NOT_NOW_REPLY =
+  "No problem. How can we help? Ask me anything, or send your booking reference (it starts with MAT-) if you've already booked.";
+
+/** Sent with the quote form when a customer sends their journey in the chat (owner, 31 Dec 2026). */
+export const WHATSAPP_JOURNEY_FORM_INTRO =
+  "Thanks! To get your fixed price, tap below and enter your journey: pick your pickup and destination from a list, then the date, time, passengers and luggage. Your price will come straight back here.";
+
+/**
+ * A message that asks for a journey to be priced (owner, 31 Dec 2026: every journey request gets
+ * the quote form). The website's prefilled request, or a message that names where from and where
+ * to, or one end and a date. A question about one place ("Do you go to Dublin Airport?") is not.
+ * Returns what was read from it, to prefill the form, or null.
+ */
+export function whatsAppJourneyRequestDraft(text: string, now = new Date()): WhatsAppQuoteDraft | null {
+  const draft = decideWhatsAppReply(null, text, { now }).conversation.draft;
+  const from = Boolean(draft.pickupAddress || (draft.airportCode && draft.fromAirport));
+  const to = Boolean(draft.dropoffAddress || (draft.airportCode && !draft.fromAirport));
+  if (isWhatsAppSendQuoteMessage(text) || (from && to) || ((from || to) && Boolean(draft.outboundDate))) return draft;
+  return null;
+}
+
+/** A tap on a booking question that is no longer waiting: nothing changes. */
+export const WHATSAPP_BOOKING_STALE_REPLY =
+  "That question was from earlier, so nothing has changed. Just carry on here, or type *NEW* to start a new quote.";
+
+/** The chat's own journey question (the welcome menu's "Get a quote", or when the form can't be sent). */
+export const WHATSAPP_JOURNEY_QUESTION =
+  "Lovely 🙂 Where would you like picking up from, and where are you heading? " +
+  "A postcode or full address is perfect — you can send the date, time and number of passengers too if you have them.";
+
+/**
+ * The answer to "Are you looking to make a booking?". A button tap counts only when its tag is
+ * the waiting question's; any other tap is "stale" and changes nothing. A typed yes or no
+ * counts only while a question is waiting.
+ */
+export function parseWhatsAppBookingAnswer(text: string, pendingTag?: string): "yes" | "no" | "stale" | null {
+  const tap = text.trim().toLowerCase().match(/^booking (yes|no)(?: ~([a-z0-9]{2,8}))?$/);
+  if (tap) return pendingTag && tap[2] === pendingTag ? (tap[1] as "yes" | "no") : "stale";
+  if (!pendingTag) return null;
+  const k = keywordText(text);
+  if (detectWhatsAppIntent(text) === "confirm" || /^(yes|yeah|yep|yes i am|i am|please|yes please)\b/.test(k)) return "yes";
+  if (/^(no|nope|nah|no thanks|no thank you|not yet|not now|not really)$/.test(k)) return "no";
+  return null;
+}
+
+/** "New" / "new quote" / "start again" (not "cancel"): the start of a fresh quote. */
+export function isWhatsAppNewQuoteRequest(text: string): boolean {
+  return detectWhatsAppIntent(text) === "reset" && keywordText(text) !== "cancel";
+}
 
 /** Just a hello — answered with the welcome menu rather than AI. */
 export function isWhatsAppGreeting(text: string): boolean {
@@ -1052,7 +1148,7 @@ export function validateWhatsAppDraft(
       clear: ["returnDate"],
     };
   }
-  // Up to 7 passengers get an instant 7 Seater price (as on the website); bigger groups go to the team.
+  // Up to 8 passengers are priced by the booking system, or handed to the team when the minibus is on request; bigger groups go to the team.
   const largest = Math.max(draft.passengers ?? 0, draft.returnJourney ? (draft.returnPassengers ?? 0) : 0);
   if (largest > WHATSAPP_MAX_PASSENGERS) {
     return {
@@ -1109,12 +1205,12 @@ export function buildWhatsAppBookingBenefits(journey: WhatsAppBenefitsJourney, n
   return [`*What's included:*`, ...formatQuoteBenefitLines(quoteBenefitsForQuotedJourney(journey, now))].join("\n");
 }
 
-/** Largest group the chat prices itself: a 7 Seater carries up to 7. */
+/** Largest group the chat prices itself: the 8-Seater Minibus carries up to 8. */
 export const WHATSAPP_MAX_PASSENGERS = QUICK_QUOTE_MINIBUS_MAX_PASSENGERS;
 /** The public quote tool's top suitcase choice for the 7 Seater ("5 or more"). */
 const SEVEN_SEATER_SUITCASE_CAP = 5;
 
-/** 5–7 passengers, or more than 4 suitcases, need the 7 Seater (cars take up to 4 and 4). */
+/** 5–8 passengers, or more than 4 suitcases, need the 8-Seater Minibus (cars take up to 4 and 4). */
 export function whatsAppNeedsSevenSeater(passengers?: number, suitcases?: number): boolean {
   return (passengers ?? 0) > QUICK_QUOTE_SALOON_MAX_PASSENGERS || (suitcases ?? 0) > QUICK_QUOTE_SALOON_MAX_PASSENGERS;
 }
@@ -1255,7 +1351,7 @@ export function buildWhatsAppQuoteReply(input: {
   sevenSeater?: boolean;
 }): string {
   const priceLine = input.sevenSeater
-    ? `Your fixed price in a *7 Seater* is *${input.amountLabel}* ✅`
+    ? `Your fixed price in an *8-Seater Minibus* is *${input.amountLabel}* ✅`
     : `Your fixed price is *${input.amountLabel}* ✅`;
   const toBook =
     input.scheduleChosen === false
@@ -1280,8 +1376,29 @@ export function buildWhatsAppQuoteReply(input: {
 }
 
 /** A 7 Seater price the booking system couldn't give online: the team prices it. */
+/**
+ * A group for the 8-Seater Minibus (more than 4 passengers or suitcases), as on the website: the
+ * starting price first, then the exact fare and availability confirmed by the owner (owner,
+ * 31 Dec 2026: "Make sure they know the from price"). The starting price is only named when it is
+ * believable for the journey (#1429 rule: above what a Saloon costs, owner's pricing loaded);
+ * otherwise the line names the vehicle only.
+ */
+export function buildWhatsAppLargeGroupFromLine(fromGbp: number | null = null): string {
+  return fromGbp
+    ? `For groups of more than 4, or more than 4 suitcases, we use our 8-Seater Minibus, which starts from *£${fromGbp}*.`
+    : "For groups of more than 4, or more than 4 suitcases, we use our 8-Seater Minibus.";
+}
+
+/** The 8-Seater Minibus couldn't be priced online (it's on request): the starting price, then the owner confirms. */
+export function buildWhatsAppLargeGroupRequestReply(fromGbp: number | null = null): string {
+  return (
+    `Thanks! ${buildWhatsAppLargeGroupFromLine(fromGbp)} ` +
+    "Your exact price depends on the journey: we'll check availability and send it to you here shortly."
+  );
+}
+
 export const WHATSAPP_SEVEN_SEATER_HANDOFF_REPLY =
-  "Thanks! For your group we'll arrange our 7 Seater. A member of our team will reply here with a price shortly.";
+  "Thanks! For your group we'll check our 8-Seater Minibus is available. A member of our team will reply here with a price shortly.";
 
 /** Two one-way prices: the return group needs a different vehicle from the outward group. */
 export function buildWhatsAppSplitQuoteReply(input: {
@@ -1299,7 +1416,7 @@ export function buildWhatsAppSplitQuoteReply(input: {
   requestOnly?: boolean;
   scheduleChosen?: boolean;
 }): string {
-  const vehicle = (sevenSeater: boolean) => (sevenSeater ? "7 Seater" : "car");
+  const vehicle = (sevenSeater: boolean) => (sevenSeater ? "8-Seater Minibus" : "car");
   const blocks = input.legs.map((leg) => {
     const title = leg.leg === "return" ? "Return journey" : "Outward journey";
     const who = leg.passengers != null ? `${leg.passengers} ${leg.passengers === 1 ? "passenger" : "passengers"}, ` : "";
@@ -1622,9 +1739,7 @@ function decideJourneyReply(
     fresh.awaiting = "pickupAddress";
     return {
       conversation: fresh,
-      reply:
-        "Lovely 🙂 Where would you like picking up from, and where are you heading? " +
-        "A postcode or full address is perfect — you can send the date, time and number of passengers too if you have them.",
+      reply: WHATSAPP_JOURNEY_QUESTION,
       action: "none",
     };
   }

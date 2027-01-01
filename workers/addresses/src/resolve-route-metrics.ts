@@ -6,6 +6,7 @@
  * Payment must pass place IDs and must NOT trust browser lat/lng.
  */
 
+import { addressFitsPlace } from "../shared/address-place-match";
 import { geocodeAddress, resolveGooglePlaceLocation } from "../shared/google-places";
 import {
   isGetAddressPlaceId,
@@ -18,7 +19,9 @@ import {
 import {
   resolveTripRouteMetricsForAddresses,
   resolveTripRouteMetricsOutcome,
+  type RouteResolveFailureReason,
   type RouteResolveOutcome,
+  type RoutePointSource,
   type TripRouteMetricsLike,
 } from "../shared/route-metrics-resolver";
 import { estimateTripRouteMetrics, fetchRoadTripRouteMetrics } from "../../../src/lib/trip-route";
@@ -127,7 +130,10 @@ function buildPlaceIdResolver(env: WorkerRouteMetricsEnv) {
     }
     const google = await resolveGooglePlaceLocation(googleKey, id);
     if (google.ok) {
-      return { point: { lat: google.lat, lng: google.lng } };
+      return {
+        point: { lat: google.lat, lng: google.lng },
+        ...(addressHint && !addressFitsPlace(addressHint, google.address) ? { addressMismatch: true } : {}),
+      };
     }
     if (google.reason === "provider_error") {
       return { point: null, providerError: true };
@@ -135,6 +141,14 @@ function buildPlaceIdResolver(env: WorkerRouteMetricsEnv) {
     return { point: null };
   };
 }
+
+/** The two ends a route was measured between, and how the server came by each position. */
+export type ResolvedRouteEnds = {
+  pickup: { lat: number; lng: number };
+  dropoff: { lat: number; lng: number };
+  pickupSource: RoutePointSource | null;
+  dropoffSource: RoutePointSource | null;
+};
 
 /**
  * Quote / saved-quote path: may use known client coords when present.
@@ -153,6 +167,16 @@ export async function resolveWorkerTripRouteMetrics(options: {
   getAddressApiKey?: string;
   /** Default true for backwards-compatible quote handlers. */
   trustClientCoordinates?: boolean;
+  /**
+   * Told the two positions the route was measured between and how each was found, when the route was
+   * measured the usual way. Changes nothing about the lookup or the route. A position may be one the
+   * caller passed in, or that of a place id the caller supplied: `source` says which.
+   */
+  onResolvedEnds?: (ends: ResolvedRouteEnds) => void;
+  /** Told why there is no route, so the caller can say so. */
+  onFailure?: (reason: RouteResolveFailureReason) => void;
+  /** See resolveTripRouteMetricsOutcome: never for an automatic price or a payment. */
+  allowOutsideIreland?: boolean;
 }): Promise<TripRouteMetricsLike | null> {
   const apiKey = options.googlePlacesApiKey?.trim() ?? "";
   const geocode = async (address: string) => {
@@ -178,9 +202,24 @@ export async function resolveWorkerTripRouteMetrics(options: {
     geocode,
     resolvePlaceId,
     fetchRouteMetrics: roadRouteMetrics,
+    allowOutsideIreland: options.allowOutsideIreland,
   });
 
-  if (outcome.ok) return outcome.metrics;
+  if (outcome.ok) {
+    if (options.onResolvedEnds && outcome.pickup && outcome.dropoff) {
+      options.onResolvedEnds({
+        pickup: outcome.pickup,
+        dropoff: outcome.dropoff,
+        pickupSource: outcome.pickupSource ?? null,
+        dropoffSource: outcome.dropoffSource ?? null,
+      });
+    }
+    return outcome.metrics;
+  }
+
+  options.onFailure?.(outcome.reason);
+  // Outside the island is an answer, not a lookup that failed: never fall back to the unchecked path (#1451).
+  if (outcome.reason === "outside_service_area" || outcome.reason === "address_mismatch") return null;
 
   // Legacy callers that only pass addresses (no place IDs) keep the old path
   // when the outcome-aware resolve failed solely because coords were absent —
@@ -222,6 +261,8 @@ export async function resolveWorkerTripRouteMetricsForPayment(options: {
   dropoffPlaceId?: string | null;
   googlePlacesApiKey?: string;
   getAddressApiKey?: string;
+  /** See resolveTripRouteMetricsOutcome: only to measure a booking that is already confirmed. */
+  allowOutsideIreland?: boolean;
 }): Promise<RouteResolveOutcome> {
   const apiKey = options.googlePlacesApiKey?.trim() ?? "";
   const geocode = async (address: string) => {
@@ -245,5 +286,6 @@ export async function resolveWorkerTripRouteMetricsForPayment(options: {
       getAddressApiKey: options.getAddressApiKey,
     }),
     fetchRouteMetrics: roadRouteMetrics,
+    allowOutsideIreland: options.allowOutsideIreland,
   });
 }

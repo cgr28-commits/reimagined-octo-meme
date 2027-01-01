@@ -25,7 +25,7 @@ type Booking = { pickupLabel?: string | null; dropoffLabel?: string | null; pick
 /** Road minutes of one leg, or null. Never throws. */
 async function measureLeg(env: Env, measure: Measure, from: string, to: string, fromPlaceId: string | null, toPlaceId: string | null) {
   try {
-    const outcome = await measure({ pickupAddress: from, dropoffAddress: to, pickupPlaceId: fromPlaceId, dropoffPlaceId: toPlaceId, googlePlacesApiKey: env.GOOGLE_PLACES_API_KEY, getAddressApiKey: env.GETADDRESS_API_KEY });
+    const outcome = await measure({ pickupAddress: from, dropoffAddress: to, pickupPlaceId: fromPlaceId, dropoffPlaceId: toPlaceId, googlePlacesApiKey: env.GOOGLE_PLACES_API_KEY, getAddressApiKey: env.GETADDRESS_API_KEY, allowOutsideIreland: true });
     return outcome.ok && outcome.metrics.durationMinutes > 0 ? outcome : null;
   } catch {
     return null;
@@ -65,6 +65,8 @@ export async function routeFieldsAfterAddressChange(
       dropoffPlaceId: dropoffChanged ? null : existing.dropoffPlaceId ?? null,
       googlePlacesApiKey: env.GOOGLE_PLACES_API_KEY,
       getAddressApiKey: env.GETADDRESS_API_KEY,
+      // An existing booking, not a price: measured wherever it goes (#1451).
+      allowOutsideIreland: true,
     });
     if (!outcome.ok || !(outcome.metrics.durationMinutes > 0)) return cleared;
     const back = existing.returnJourney ? await measureLeg(env, measure, dropoff, pickup, null, null) : null;
@@ -108,6 +110,8 @@ export async function routeFieldsForUnmeasuredBooking(env: Env, booking: Booking
       dropoffPlaceId: booking.dropoffPlaceId ?? null,
       googlePlacesApiKey: env.GOOGLE_PLACES_API_KEY,
       getAddressApiKey: env.GETADDRESS_API_KEY,
+      // An existing booking, not a price: measured wherever it goes (#1451).
+      allowOutsideIreland: true,
     });
     if (!outcome.ok || !(outcome.metrics.durationMinutes > 0)) return {};
     const back = booking.returnJourney ? await measureLeg(env, measure, dropoff, pickup, booking.dropoffPlaceId ?? null, booking.pickupPlaceId ?? null) : null;

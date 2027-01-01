@@ -281,13 +281,13 @@ export function buildGroupQuoteRequestMessage(
     `Mobile: ${details.mobileNumber}\n` +
     `Email: ${details.customerEmail}\n` +
     `\n${waitingNote}\n` +
-    `Note: Cars carry up to 4 passengers; a 7 Seater Minibus carries up to 7 when available. Larger groups need availability confirmation.\n` +
+    `Note: Cars carry up to 4 passengers; an 8-Seater Minibus carries up to 8 when available. Larger groups need availability confirmation.\n` +
     `Submitted: ${formatUkSubmissionTime()}\n` +
     `\n--- Customer copy ---\n` +
     `Enquiry Received\n\n` +
     `Dear ${details.customerName},\n\n` +
     `Thank you — we’ve received your enquiry (${details.passengers} passengers).\n` +
-    `My Airport Taxi NI offers cars for up to 4 passengers and a 7 Seater Minibus when available. ` +
+    `My Airport Taxi NI offers cars for up to 4 passengers and an 8-Seater Minibus when available. ` +
     `We will confirm the options for your passenger and luggage numbers.\n\n` +
     `Pickup: ${details.pickupLabel}\n` +
     `Destination: ${details.dropoffLabel}\n` +

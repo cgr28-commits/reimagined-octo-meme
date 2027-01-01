@@ -7,16 +7,16 @@ const receipt: PaidBookingReceipt = {
  tripLabel:'Belfast → Belfast City Airport',pickupLabel:'Belfast City Hall, Belfast BT1 5GS',dropoffLabel:'George Best Belfast City Airport (BHD)',
  returnJourney:false,tripDate:'2026-11-01',tripTime:'10:00',returnDate:'',returnTime:'',flightNumber:'EZY123',
  passengers:2,suitcases:2,vehicle:'Saloon',isAirportTrip:true,airportCode:'BHD',amountPaid:'£40.00',
- paymentReference:'EXAMPLE-PAYMENT',checkoutReference:'example-checkout',customerReference:'MAT-1001',
+ paymentReference:'EXAMPLE-PAYMENT',checkoutReference:'example-checkout',customerReference:'MAT-0101',
 };
 const options={manageUrl:'https://www.myairporttaxini.co.uk/manage-booking/?id=example-only'};
 const email=buildCustomerConfirmationEmail(receipt,'My Airport Taxi NI',options);
 const updated=buildUpdatedBookingConfirmationEmail(receipt,'My Airport Taxi NI',{...options,whatChanged:['Pickup time is now 10:00'],fareNote:'No change to your fare'});
 for (const result of [email,updated]) {
- assert.match(result.subject,/MAT-1001/);
- assert.match(result.html,/Booking reference<\/span><br \/><span[^>]*>MAT-1001/);
- assert.match(result.html,/<strong[^>]*>Booking reference:<\/strong> MAT-1001/);
- assert.match(result.text,/Booking reference: MAT-1001/);
+ assert.match(result.subject,/MAT-0101/);
+ assert.match(result.html,/Booking reference<\/span><br \/><span[^>]*>MAT-0101/);
+ assert.match(result.html,/<strong[^>]*>Booking reference:<\/strong> MAT-0101/);
+ assert.match(result.text,/Booking reference: MAT-0101/);
  assert.match(result.text,/^Dear Alex,/);
  assert.doesNotMatch(result.text,/Dear Alex Example/);
  assert.match(result.html,/Manage Your Booking/); assert.match(result.html,/Save My Airport Taxi NI to Contacts/);

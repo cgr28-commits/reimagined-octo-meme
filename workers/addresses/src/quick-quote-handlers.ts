@@ -5,6 +5,7 @@
  * Discretionary discounts are applied AFTER the transfer fare and stored separately.
  */
 
+import { OUTSIDE_SERVICE_AREA_REASON } from "../shared/ireland-service-area";
 import { eventFareShareLabel } from "../shared/event-fare-share";
 import { parseClientRouteMetrics } from "./parse-route-metrics";
 import { corsHeaders } from "../shared/google-places";
@@ -76,9 +77,12 @@ import { emptyRunPreviewForced, recheckEmptyRunPrice } from "./empty-run-handler
 import { RETURN_JOURNEY_DISCOUNT_RATE } from "../shared/return-journey-discount";
 import { buildFestiveQuotationNote, explainQuickQuote, isFestiveQuotation } from "../shared/fare-explanation";
 import { fareExplanationFigures, fareExplanationInUse } from "../shared/fare-explanation-settings";
+import type { CityEnd } from "../shared/belfast-dublin-ends";
 import { quickQuoteFareParts, readFareExplanationSettings } from "./fare-explanation";
 import { fareExplanationEligibility } from "./fare-explanation-eligibility";
 import { withQuoteInternals } from "./quote-handlers";
+import { endedOfferReply } from "./promotional-offer";
+import { OFFER_FIXED_TIME_MESSAGE } from "../shared/promotional-offer";
 
 /**
  * Whole-pound vehicle fare, as the public quote tool charges it (after any discount).
@@ -240,6 +244,8 @@ export type PricedQuickQuoteResult =
       whatsappReply: string;
       vehicleChoice: QuickQuoteVehicleChoice;
       expressFields: ReturnType<typeof toExpressDropOffPersistedFields>;
+      /** Only when asked for: what the promotional offer has to check, from this very price. */
+      offerPricing?: OfferPricing;
     }
   | { ok: false; status: number; error: string; reason?: string };
 
@@ -277,12 +283,17 @@ export async function createPricedQuickQuote(
     createdByOwner: boolean;
     /** Owner's own request: its credentials are forwarded so owner-only vehicles price as in the owner tools. */
     request?: Request;
+    /** An offer may go with this quotation (#1458): its facts come from this one price, so nothing is looked up twice. */
+    withOfferPricing?: boolean;
   },
 ): Promise<PricedQuickQuoteResult> {
-  const priced = await priceQuickQuoteBody(body, env, meta);
+  const facts: OfferPricingFacts = {};
+  const priced = await priceQuickQuoteBody(body, env, { ...meta, ...(meta.withOfferPricing ? { forOffer: facts } : {}) });
   if (!priced.ok) return priced;
   const { journey, vehicleTypeLabel, pricingSource, discounted, expressFields, composed, ttlSeconds, emptyRunSnapshot,
-    terminalAccessAlwaysIncluded, terminalAccessFeesGbp, fareParts } = priced.pricing;
+    terminalAccessAlwaysIncluded, terminalAccessFeesGbp } = priced.pricing;
+  // Kept with the quotation only while the fare explanation is on, exactly as without an offer.
+  const fareParts = meta.withOfferPricing && !fareExplanationInUse(await readFareExplanationSettings(env.TRACKING_STORE)) ? null : priced.pricing.fareParts;
 
   const record = await createQuickQuoteRecord(env.TRACKING_STORE, {
     // A special price is re-checked against the live diary before it is shown again or charged.
@@ -307,6 +318,7 @@ export async function createPricedQuickQuote(
     discountValue: discounted.discountValue,
     discountAmount: discounted.discountAmount,
     pricingSource,
+    ...(pricingSource === "website-pricing-engine" ? { serviceAreaChecked: true as const } : {}),
     createdByOwner: meta.createdByOwner,
     ttlSeconds,
   });
@@ -335,7 +347,29 @@ export async function createPricedQuickQuote(
     whatsappReply,
     vehicleChoice: journey.vehicleChoice,
     expressFields,
+    ...(meta.withOfferPricing ? { offerPricing: await offerPricingOf(facts, priced.pricing, env) } : {}),
   };
+}
+
+/**
+ * What a Saloon costs one way for the journey in this body (no storage), or null when it can't be
+ * priced. Used only to decide whether the 8-Seater "from" price would mislead (#1429 rule).
+ */
+export async function saloonOneWayFareGbp(
+  body: Record<string, unknown>,
+  env: Parameters<typeof priceQuickQuoteBody>[1],
+): Promise<number | null> {
+  try {
+    const priced = await priceQuickQuoteBody(
+      { ...body, vehicleChoice: "Saloon", passengers: 1, suitcases: 0, returnDate: "", returnTime: "" },
+      env,
+      { createdByOwner: false },
+    );
+    const total = priced.ok ? priced.pricing.composed.totalGbp : null;
+    return typeof total === "number" && Number.isFinite(total) && total > 0 ? total : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Pricing only (no storage) — the same calculation createPricedQuickQuote stores. */
@@ -350,6 +384,8 @@ async function priceQuickQuoteBody(
     createdByOwner: boolean;
     /** Owner's own request: its credentials are forwarded so owner-only vehicles price as in the owner tools. */
     request?: Request;
+    /** Filled with what the 10% offer has to check. Its fare parts are returned whether or not the explanation is on. */
+    forOffer?: OfferPricingFacts;
   },
 ): Promise<{ ok: true; pricing: QuickQuotePricing } | { ok: false; status: number; error: string; reason?: string }> {
   const journey = parseJourney(body);
@@ -369,9 +405,11 @@ async function priceQuickQuoteBody(
   let wholePoundLikeQuoteTool = false;
   let emptyRunSnapshot: EmptyRunPriceSnapshot | null = null;
   /** Fare explanation on: keep the calculator's own figures with the quotation. Changes no price. */
-  const keepFareParts = pricingSource !== "owner-manual" && fareExplanationInUse(await readFareExplanationSettings(env.TRACKING_STORE));
+  const keepFareParts = pricingSource !== "owner-manual" && (meta.forOffer !== undefined || fareExplanationInUse(await readFareExplanationSettings(env.TRACKING_STORE)));
   let engineQuote: Extract<MainQuoteResult, { ok: true }> | null = null;
   let travelInFare = false;
+  /** The city the server resolved each end to, for the Belfast and Dublin illustration. Never a position. */
+  let resolvedCities: { pickup: CityEnd | null; dropoff: CityEnd | null } = { pickup: null, dropoff: null };
   // Live owner settings (website pricing, and the Belfast airport access switch for every quote).
   const ownerPricing = await loadOwnerPricingOrDefault(env);
   const terminalAccessAlwaysIncluded = isTerminalAccessAlwaysIncluded(ownerPricing.terminalAccess);
@@ -412,12 +450,18 @@ async function priceQuickQuoteBody(
           ? { vehicleChoice: "Minibus" }
           : { vehicleType: resolveVehicle(journey.vehicleChoice, journey.passengers, journey.suitcases) }),
       }),
-      keepFareParts ? withQuoteInternals(env, { onTravelInFare: (inFare) => { travelInFare = inFare; } }) : env,
+      keepFareParts
+        ? withQuoteInternals(env, { onTravelInFare: (inFare) => { travelInFare = inFare; }, onResolvedCities: (ends) => { resolvedCities = ends; }, onOfferFacts: (facts) => { if (meta.forOffer) Object.assign(meta.forOffer, facts); } })
+        : env,
       meta.request ? { forwardAuthFrom: meta.request } : {},
     );
     if (keepFareParts && quote.ok) engineQuote = quote;
     if (!quote.ok) {
       return { ok: false, status: 422, error: quote.message, reason: quote.reason };
+    }
+    if (meta.forOffer) {
+      meta.forOffer.heldAtMinimum = quote.preserveBfsMinimumPence === true;
+      meta.forOffer.noticeHours = Number(quote.payload.minimumBookingNoticeHours ?? 24);
     }
     transferFareBeforeDiscount = quote.amount;
     vehicleTypeLabel = quote.vehicleType;
@@ -529,6 +573,8 @@ async function priceQuickQuoteBody(
           returnDiscountRate: ownerPricingEngineOptions(ownerPricing).returnDiscountRate ?? RETURN_JOURNEY_DISCOUNT_RATE,
           wholePoundTotal: wholePoundLikeQuoteTool,
           travelInFare,
+          pickupCity: resolvedCities.pickup,
+          dropoffCity: resolvedCities.dropoff,
         })
       : null;
 
@@ -537,6 +583,37 @@ async function priceQuickQuoteBody(
     pricing: { journey, vehicleTypeLabel, pricingSource, discounted, expressFields, composed, ttlSeconds, emptyRunSnapshot, fareParts,
       terminalAccessAlwaysIncluded: accessAlwaysAdded,
       terminalAccessFeesGbp: { bfsGbp: ownerPricing.terminalAccess.bfsGbp, bhdGbp: ownerPricing.terminalAccess.bhdGbp } },
+  };
+}
+
+type OfferPricingFacts = {
+  ends?: { pickup: { lat: number; lng: number } | null; dropoff: { lat: number; lng: number } | null };
+  /** The owner's profit protection set the fare. */
+  profitProtected?: boolean;
+  heldAtMinimum?: boolean;
+  noticeHours?: number;
+};
+
+/** The same journey priced again for the WhatsApp 10% offer (#1398): the calculator's figures only, nothing stored. Null: no price. */
+export async function priceQuickQuoteForOffer(body: Record<string, unknown>, env: Parameters<typeof priceQuickQuoteBody>[1]) {
+  const facts: OfferPricingFacts = {};
+  const priced = await priceQuickQuoteBody(body, env, { createdByOwner: false, forOffer: facts });
+  return priced.ok ? offerPricingOf(facts, priced.pricing, env) : null;
+}
+
+export type OfferPricing = Awaited<ReturnType<typeof offerPricingOf>>;
+async function offerPricingOf(facts: OfferPricingFacts, pricing: QuickQuotePricing, env: Parameters<typeof priceQuickQuoteBody>[1]) {
+  const { discounted, emptyRunSnapshot, fareParts } = pricing;
+  return {
+    calculatedFareGbp: discounted.calculatedFare,
+    specialPrice: emptyRunSnapshot != null,
+    fixedChargesGbp: fareParts?.outboundFixedGbp,
+    routeKm: fareParts?.routeDistanceKm,
+    ends: facts.ends ?? { pickup: null, dropoff: null },
+    // Not known counts as held: only a fare that is certainly above its floors may be reduced.
+    heldAtMinimum: facts.heldAtMinimum !== false || facts.profitProtected !== false,
+    noticeHours: facts.noticeHours ?? 24,
+    ownerPricing: await loadOwnerPricingOrDefault(env),
   };
 }
 
@@ -674,6 +751,9 @@ export async function handlePublicQuickQuoteLookup(
     return json({ error: "This quote link is invalid or no longer available." }, 404, origin);
   }
   if (isQuickQuoteExpired(record) || record.status === "expired") {
+    // A 10% offer that has ended still leads to the same journey at the full price (#1407).
+    const endedOffer = await endedOfferReply(env, record);
+    if (endedOffer) return json(endedOffer, 410, origin);
     return json(
       {
         error: "This quote link has expired. Please contact My Airport Taxi NI for a new quote.",
@@ -800,6 +880,7 @@ export async function rescheduleQuickQuote(
   let calculated: number | null = null;
   let emptyRunSnapshot: EmptyRunPriceSnapshot | null = null;
   let fareParts: QuickQuoteFareParts | null = null;
+  let serviceAreaChecked = false;
   if (record.pricingSource === "website-pricing-engine") {
     const priced = await priceQuickQuoteBody(
       {
@@ -815,6 +896,10 @@ export async function rescheduleQuickQuote(
       calculated = priced.pricing.discounted.calculatedFare;
       emptyRunSnapshot = priced.pricing.emptyRunSnapshot;
       fareParts = priced.pricing.fareParts;
+      serviceAreaChecked = true;
+    } else if (priced.reason === OUTSIDE_SERVICE_AREA_REASON) {
+      // Never a new price by scaling the old one (#1451).
+      return { ok: false, status: 409, error: priced.error };
     }
   }
   if (calculated == null) {
@@ -856,6 +941,7 @@ export async function rescheduleQuickQuote(
       emptyRun: emptyRunSnapshot ?? undefined,
       // And its own figures for each journey, or none: figures from the old price are never kept.
       fareParts: fareParts ?? undefined,
+      ...(serviceAreaChecked ? { serviceAreaChecked: true as const } : {}),
       specialPriceEnded: undefined,
       // Any unpaid SumUp session was for the old price.
       status: "open",
@@ -981,6 +1067,8 @@ export async function handlePublicQuickQuoteReschedule(
   if (!quickQuoteScheduleChanged(record.journey, next)) {
     return json({ ok: true, quote: toQuickQuotePublicSummary(record) }, 200, origin);
   }
+  // The offer is for the quoted date and time: a changed journey is a new quote at its own price.
+  if (record.promotionalOffer) return json({ error: OFFER_FIXED_TIME_MESSAGE, code: "offer_fixed_time" }, 409, origin);
   if ((await consumeQuickQuoteCreateQuota(store, `reschedule:${id}`, 30)) === "limited") {
     return json({ error: "Too many changes to this quote. Please try again later." }, 429, origin);
   }

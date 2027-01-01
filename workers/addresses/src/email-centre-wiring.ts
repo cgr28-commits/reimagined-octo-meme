@@ -11,7 +11,7 @@ import { BUSINESS_MAILBOX } from "../shared/business-email";
 import type { EmailRelevance } from "./email-ledger-do";
 import { getShortNoticeByReference } from "./short-notice-store";
 import { getSavedQuoteByToken } from "./saved-quote-store";
-import { activeSavedQuoteHeldPrice, isSavedQuoteExpired } from "../shared/saved-quote";
+import { activeSavedQuoteHeldPrice, activeSavedQuotePromotionalOffer, isSavedQuoteExpired } from "../shared/saved-quote";
 import { isShortNoticePayable } from "../shared/short-notice-booking";
 import { parseLondonLocalDateTime } from "../shared/uk-time";
 import { getA2aQuoteByReference } from "./a2a-quote-store";
@@ -60,6 +60,7 @@ export async function emailStillRelevant(
     if (!record) return { ok: false, reason: "quote not found" };
     if (record.status !== "saved") return { ok: false, reason: `quote is ${record.status}` };
     if (isSavedQuoteExpired(record, now)) return { ok: false, reason: "quote expired" };
+    if (heldFlag === "offer" && !activeSavedQuotePromotionalOffer(record, now)) return { ok: false, reason: "10% offer ended" };
     if (heldFlag === "held" && !activeSavedQuoteHeldPrice(record, now)) return { ok: false, reason: "held price expired" };
     return { ok: true };
   }

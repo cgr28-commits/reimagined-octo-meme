@@ -1,3 +1,4 @@
+import { chooseVehicle } from './playwright-choose-vehicle.mjs';
 import { setQuoteCount } from './playwright-quote-count.mjs';
 /** Isolated delayed authoritative fares: vehicle selection must not move the viewport. */
 import assert from 'node:assert/strict';
@@ -58,7 +59,7 @@ try {
    await page.locator('#returnDate').fill(futureDate(7));
    await page.locator('#returnTime').fill('14:00');
   }
-  await page.getByRole('button',{name:/Get My Fixed Price/}).last().click();
+  await page.getByRole('button',{name:/Get My Fixed Price/}).last().click(); await chooseVehicle(page);
   await page.getByRole('button',{name:/BOOK THIS TRANSFER.*£|Continue (?:with|to booking)/i}).waitFor();
   if(returning) await page.locator(width < 768 ? '[data-homepage-return-breakdown]' : '[data-homepage-return-breakdown-desktop]').waitFor();
   await page.waitForTimeout(1200);

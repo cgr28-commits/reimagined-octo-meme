@@ -23,7 +23,7 @@ export default function PreviewVehicleCardsClient() {
         </p>
         <h1 className="text-2xl font-bold">Public vehicle cards</h1>
         <p className="text-sm text-white/70">
-          Preview only. These images show the vehicle category, not a specific car we own. 7 Seater
+          Preview only. These images show the vehicle category, not a specific car we own. 8-Seater
           Minibus is not turned on for live customers.
         </p>
         <Link className="inline-block text-sm font-semibold text-emerald underline-offset-2 hover:underline" href="/owner/pricing-preview/">
