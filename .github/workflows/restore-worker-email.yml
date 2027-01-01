@@ -14,8 +14,15 @@ on:
       - ".github/workflows/restore-worker-email.yml"
   workflow_dispatch:
 
+concurrency:
+  # Changes the production Worker, so it waits in the release queue with the deploys
+  # (owner approval 19 Dec 2026). No release gate: it's a manual, one-off operation.
+  group: production-release
+  queue: max
+
 jobs:
   deploy:
+    timeout-minutes: 20
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

@@ -12,6 +12,11 @@ on:
       - ".github/workflows/deploy-worker.yml"
   workflow_dispatch:
     inputs:
+      release_override:
+        description: "Release queue: 'recover' clears a release hold after a failed release (needs Colin's approval). 'watchdog' is used by the site watchdog."
+        type: choice
+        options: [none, recover, watchdog]
+        default: none
       seed_same_fare_amendment_test:
         description: "After deploy, seed isolated same-fare Manage Booking fixture (no SumUp / no card charge)"
         type: boolean
@@ -26,12 +31,42 @@ on:
         default: "cgr28@hotmail.co.uk"
 
 concurrency:
-  group: cloudflare-worker
-  cancel-in-progress: false
+  # One production release at a time, website and Worker together. Later releases wait in order
+  # (up to 100) instead of cancelling each other (owner approval 19 Dec 2026). Every job has a
+  # time limit, so an abandoned deploy fails and holds the queue instead of blocking it forever.
+  group: production-release
+  queue: max
 
 jobs:
-  build:
+  # Release gate (release queue, owner approval 19 Dec 2026): deploys only if the last release
+  # succeeded and no newer code is already live. See docs/release-queue.md.
+  gate:
+    name: Release gate
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    outputs:
+      deploy: ${{ steps.gate.outputs.deploy }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/release
+      - id: gate
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RELEASE_BRANCH: main
+          RELEASE_OVERRIDE: ${{ inputs.release_override || 'none' }}
+          STATUS_ISSUE: "1208"
+        run: node scripts/release/release-gate.mjs
+
+  build:
+    needs: gate
+    if: needs.gate.outputs.deploy == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
 
@@ -61,7 +96,26 @@ jobs:
   deploy:
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 25
+    # Explicit so the release re-check can read run history; the deploy itself only uses
+    # Cloudflare secrets and reads the code.
+    permissions:
+      actions: read
+      contents: read
     steps:
+      # Release re-check: a "Re-run failed jobs" re-runs this job without the gate, so check again.
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/release
+          path: .release-check
+      - name: Release re-check
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RELEASE_BRANCH: main
+          RELEASE_OVERRIDE: ${{ inputs.release_override || 'none' }}
+          RELEASE_RECHECK: "1"
+          RELEASE_PAUSE_ISSUE: "1208"
+        run: node .release-check/scripts/release/release-gate.mjs
       - uses: actions/checkout@v4
 
       - uses: actions/setup-node@v4
@@ -280,7 +334,11 @@ jobs:
             echo "Read-only pending checkout candidates: 0."
           fi
 
+      # Non-critical (owner decision 20 Dec 2026): manual QA after the deploy. A failure here
+      # warns prominently on #1208 but doesn't fail the release or hold the queue.
       - name: Seed same-fare amendment test fixture
+        id: seed_fixture
+        continue-on-error: true
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.seed_same_fare_amendment_test }}
         env:
           OWNER_ACCESS_KEY: ${{ secrets.OWNER_ACCESS_KEY }}
@@ -328,7 +386,11 @@ jobs:
           echo "::notice::MAT=$MAT schedule=$DATE $TIME paid=$PAID"
           echo "::notice::Manage=$URL"
 
+      # Non-critical (owner decision 20 Dec 2026): a one-off resend, only when the trigger file
+      # asks for it. A failure warns prominently on #1208 but doesn't fail the release.
       - name: Resend latest paid confirmation when trigger requests it
+        id: resend_confirmation
+        continue-on-error: true
         env:
           OWNER_ACCESS_KEY: ${{ secrets.OWNER_ACCESS_KEY }}
           DRIVER_ACCESS_KEY: ${{ secrets.DRIVER_ACCESS_KEY }}
@@ -357,3 +419,14 @@ jobs:
             sleep 15
           done
           node scripts/resend-latest-paid-confirmation.mjs
+
+      - name: Non-critical post-deploy warning
+        if: ${{ steps.seed_fixture.outcome == 'failure' || steps.resend_confirmation.outcome == 'failure' }}
+        env:
+          SEED: ${{ steps.seed_fixture.outcome }}
+          RESEND: ${{ steps.resend_confirmation.outcome }}
+        run: |
+          # The Worker deployed. The release status job sees this step ran and posts a warning on #1208.
+          [ "$SEED" = "failure" ] && echo "::warning title=Post-deploy step failed::Seeding the same-fare amendment test fixture failed (the Worker itself deployed)."
+          [ "$RESEND" = "failure" ] && echo "::warning title=Post-deploy step failed::Resending the latest paid confirmation failed: the customer may not have received it (the Worker itself deployed)."
+          exit 0
