@@ -74,14 +74,19 @@ async function digest(env: AuthorityEnv, value: string): Promise<string> {
 
 /**
  * The driver's random permanent ID. A saved profile decides it; an email address only when there is no profile. A name
- * never identifies anyone: with nothing else, the ID belongs to that one journey. Only keyed hashes of the two are kept. Changing the key
- * gives drivers new IDs, so open requests made before it have to be asked again.
+ * never identifies anyone: with nothing else, the ID belongs to that one journey. Only keyed hashes of the two are kept. If the
+ * secret is ever changed, every claim stops (KEY_CHECK) until the old IDs are dealt with: nobody silently becomes someone new.
  */
+const KEY_CHECK = "key-check";
 async function driverId(env: AuthorityEnv, db: D1Like, h: Holder, reference: string): Promise<string> {
   const profile = h.profileKey?.trim().toLowerCase();
   const email = h.email?.trim().toLowerCase();
   if (!profile && !email) return `unnamed_${(await digest(env, `${reference}:${h.name.toLowerCase()}`)).slice(0, 32)}`;
   const keys = { profile: profile ? await digest(env, `profile:${profile}`) : "", email: email ? await digest(env, `email:${email}`) : "" };
+  const check = await digest(env, KEY_CHECK);
+  const storedKey = async () => (await db.prepare("SELECT driver_id FROM journey_driver_ids WHERE alias = ?").bind(KEY_CHECK).first<{ driver_id: string }>())?.driver_id;
+  if (!(await storedKey())) await db.prepare("INSERT INTO journey_driver_ids (alias, kind, driver_id, created_at) VALUES (?, 'key', ?, ?) ON CONFLICT (alias) DO NOTHING").bind(KEY_CHECK, check, new Date().toISOString()).run();
+  if ((await storedKey()) !== check) throw new Error("the key for driver ids has changed");
   const find = async (alias: string) => (alias ? (await db.prepare("SELECT driver_id FROM journey_driver_ids WHERE alias = ?").bind(alias).first<{ driver_id: string }>())?.driver_id : undefined);
   const add = (alias: string, kind: string, id: string) =>
     db.prepare("INSERT INTO journey_driver_ids (alias, kind, driver_id, created_at) VALUES (?, ?, ?, ?) ON CONFLICT (alias) DO NOTHING").bind(alias, kind, id, new Date().toISOString());
@@ -99,6 +104,10 @@ async function driverId(env: AuthorityEnv, db: D1Like, h: Holder, reference: str
 const identify = async (env: AuthorityEnv, db: D1Like, h: Holder, reference: string): Promise<Holder> => (h.kind === "driver" ? { ...h, id: await driverId(env, db, h, reference) } : h);
 
 const firstName = (name: string) => name.trim().split(/\s+/)[0] || "Another driver";
+
+/** A trip more than 30 days ago. Its driver's details have been cleared, so an old link or screen can't bring it back. */
+export const longPast = (tripDate: string | undefined, now = new Date()): boolean =>
+  /^\d{4}-\d{2}-\d{2}$/.test(tripDate ?? "") && Date.parse(`${tripDate}T00:00:00Z`) + 30 * 86_400_000 < now.getTime();
 
 /** Who the job record says has it. */
 export function holderOfTracking(job: TrackingJobRecord): Holder {

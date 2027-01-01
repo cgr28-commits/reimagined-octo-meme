@@ -3,7 +3,8 @@
  * Records money the owner has already paid. Does not send money.
  */
 
-import { jobAsHeld, repairSavedJob } from "./journey-authority-records";
+import { authorityMode } from "./journey-authority";
+import { jobAsHeld, keepDriverPayment, repairSavedJob } from "./journey-authority-records";
 import { corsHeaders } from "../shared/google-places";
 import {
   correctDriverPayToUnpaid,
@@ -194,9 +195,23 @@ export async function handleRecordDriverPaidRequest(
       const error = tracking.unsuccessfulPickup ? "This pickup was recorded as unsuccessful. If you pay the driver for the trip, keep your own record of it." : result.error;
       return jsonResponse({ error }, result.status, origin);
     }
+    const locked = ["enforce", "guarded"].includes(await authorityMode(env as never));
+    const paidTo = { name: tracking.assignedDriverName?.trim() || "the driver", version: tracking.assignmentVersion };
     if (!result.idempotent) {
+      if (locked) await keepDriverPayment(store, tracking, { amountPence: result.record.driverPayAmountPence ?? 0, method, at: nowIso });
       mutateDriverPayFields(tracking, result.record);
       await saveTrackingJob(store, tracking);
+    }
+    if (locked) {
+      // The job can go to someone else while this is being saved. The payment belongs to the driver it was made to.
+      const now = (await getTrackingJob(store, token)) ?? tracking;
+      const after = await jobAsHeld(env as never, now);
+      if (!after.confirmed || after.job.assignmentVersion !== paidTo.version) {
+        await repairSavedJob(env as never, now);
+        return jsonResponse({ error: after.confirmed
+          ? `The driver on this job changed while you were recording this. Your payment to ${paidTo.name} is kept on the journey record, and the new driver hasn't been marked as paid.`
+          : `Your payment to ${paidTo.name} is kept on the journey record, but we can't confirm the job just now. Refresh and check it.` }, after.confirmed ? 409 : 503, origin);
+      }
     }
     await syncDurableDriverPayFromTracking(store, tracking);
     const job = await enrichDriverJob(tracking, env, origin, "owner");

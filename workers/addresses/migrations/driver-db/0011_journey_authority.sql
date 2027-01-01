@@ -29,7 +29,8 @@ CREATE INDEX IF NOT EXISTS journey_holders_keep ON journey_holders (keep_until) 
 -- A random permanent ID per email driver. The alias is a keyed hash (HMAC) of the saved profile's key or the email address.
 CREATE TABLE IF NOT EXISTS journey_driver_ids (
   alias TEXT PRIMARY KEY,
-  kind TEXT NOT NULL CHECK (kind IN ('profile','email')),
+  -- key: one row that recognises the secret the hashes were made with, so a changed one is noticed.
+  kind TEXT NOT NULL CHECK (kind IN ('profile','email','key')),
   driver_id TEXT NOT NULL,
   created_at TEXT NOT NULL
 );

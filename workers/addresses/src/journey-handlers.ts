@@ -3,7 +3,7 @@
  * Reuses TRACKING_STORE jobs — no separate booking database.
  */
 
-import { driverMayAct, unconfirmedUpdates } from "./journey-authority-records";
+import { driverMayAct, driverPayments, unconfirmedUpdates } from "./journey-authority-records";
 import { sendDriverArrivedWhatsApp, sendDriverOnTheWayWhatsApp, sendTipRequestWhatsApp } from "./whatsapp-templates";
 import {
   buildDriverStatusBrandedEmail,
@@ -943,6 +943,7 @@ export async function handleJourneyEvidenceRequest(
   }
 
   const unconfirmed = await unconfirmedUpdates(store, record.token).catch(() => []);
+  const paidDrivers = await driverPayments(store, record.token).catch(() => []);
   const points = await getDriverLocationHistory(store, record.token);
   const fields = pointFieldPresence(points);
   const firstPoint = points[0];
@@ -996,6 +997,7 @@ export async function handleJourneyEvidenceRequest(
           "Pickup and destination addresses are stored as text; they are not geocoded onto the map for evidence.",
           "Customers never receive this historical route — live tracking remains live-pin only.",
         ],
+        ...(paidDrivers.length ? { driverPaymentsRecorded: paidDrivers } : {}),
         ...(unconfirmed.length ? { unconfirmedDriverUpdates: unconfirmed } : {}),
         summary: {
           journeyRecorded: points.length > 0,

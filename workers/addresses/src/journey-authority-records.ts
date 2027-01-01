@@ -128,6 +128,18 @@ export async function unconfirmedUpdates(store: KVNamespace, token: string): Pro
   return (await Promise.all(keys.map((k) => store.get(k.name, "json")))).filter(Boolean);
 }
 
+/** The trip's date as the job or, failing that, the booking has it now. Null when neither can be found; throws when unreadable. */
+async function tripDateNow(store: KVNamespace, reference: string, leg: Leg): Promise<string | null> {
+  const jobs = await findTrackingJobsByPaymentReference(store, reference);
+  if (!jobs.length && reference.startsWith("track-")) {
+    const legacy = await getTrackingJob(store, reference.slice("track-".length));
+    if (legacy) jobs.push(legacy);
+  }
+  const booking = await getBookingJob(store, reference);
+  const date = jobs.find((j) => journeyLeg(j) === leg)?.tripDate ?? (leg === "return" ? booking?.returnDate : booking?.tripDate);
+  return date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : null;
+}
+
 const addDays = (ymd: string, days: number) => new Date(Date.parse(`${ymd}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
 
 /**
@@ -139,15 +151,12 @@ export async function keepLockTidy(env: AuthorityEnv, now: Date): Promise<void> 
   const { DRIVER_DB: db, TRACKING_STORE: store } = env;
   if (!db || !store || (await authorityMode(env)) === "off") return;
   const today = now.toISOString().slice(0, 10);
-  const due = await db.prepare("SELECT booking_reference AS reference, leg FROM journey_holders WHERE keep_until < ? AND (details <> '{}' OR holder_name <> '') ORDER BY keep_until LIMIT 25").bind(today).all<{ reference: string; leg: Leg }>();
-  for (const { reference, leg } of due.results ?? []) {
-    const jobs = await findTrackingJobsByPaymentReference(store, reference);
-    if (!jobs.length && reference.startsWith("track-")) {
-      const legacy = await getTrackingJob(store, reference.slice("track-".length));
-      if (legacy) jobs.push(legacy);
-    }
-    const trip = jobs.find((j) => journeyLeg(j) === leg)?.tripDate;
-    const until = trip && /^\d{4}-\d{2}-\d{2}$/.test(trip) ? addDays(trip, 30) : "";
+  const due = await db.prepare("SELECT booking_reference AS reference, leg, updated_at AS changed FROM journey_holders WHERE keep_until < ? AND (details <> '{}' OR holder_name <> '') ORDER BY keep_until LIMIT 25").bind(today).all<{ reference: string; leg: Leg; changed: string }>();
+  for (const { reference, leg, changed } of due.results ?? []) {
+    const trip = await tripDateNow(store, reference, leg);
+    // No trip to be found isn't proof that it's over: keep the details and look again in a month, until 400 days after
+    // the last change, when nothing the site takes bookings for can still be ahead.
+    const until = trip ? addDays(trip, 30) : changed.slice(0, 10) > addDays(today, -400) ? addDays(today, 30) : "";
     if (until >= today) await db.prepare("UPDATE journey_holders SET keep_until = ? WHERE booking_reference = ? AND leg = ?").bind(until, reference, leg).run();
     else await db.prepare("UPDATE journey_holders SET details = '{}', holder_name = '' WHERE booking_reference = ? AND leg = ? AND keep_until < ?").bind(reference, leg, today).run();
   }
@@ -156,6 +165,27 @@ export async function keepLockTidy(env: AuthorityEnv, now: Date): Promise<void> 
   await db.batch([
     db.prepare("DELETE FROM journey_holders WHERE keep_until < ? AND keep_until <> '' AND details = '{}' AND holder_name = ''").bind(old),
     ...["journey_notices", "journey_claims"].map((t) => db.prepare(`DELETE FROM ${t} WHERE created_at < ? AND NOT EXISTS (SELECT 1 FROM journey_holders h WHERE h.booking_reference = ${t}.booking_reference AND h.leg = ${t}.leg)`).bind(old)),
-    db.prepare("DELETE FROM journey_driver_ids WHERE created_at < ? AND NOT EXISTS (SELECT 1 FROM journey_holders h WHERE h.holder_id = journey_driver_ids.driver_id)").bind(old),
+    db.prepare("DELETE FROM journey_driver_ids WHERE kind <> 'key' AND created_at < ? AND NOT EXISTS (SELECT 1 FROM journey_holders h WHERE h.holder_id = journey_driver_ids.driver_id)").bind(old),
   ]);
+}
+
+const PAYMENT_PREFIX = "driver-payment-record:";
+export type DriverPaymentRecord = { at: string; reference: string; leg: Leg; driverName: string; profileKey?: string; amountPence: number; method: string; version: number };
+
+/**
+ * A payment the owner says he has made, kept by itself before the job is changed: this driver, this leg, this amount.
+ * It stays as it was if the job then goes to someone else. Once per acceptance, so a repeat isn't a second payment.
+ */
+export async function keepDriverPayment(store: KVNamespace, job: TrackingJobRecord, payment: { amountPence: number; method: string; at: string }): Promise<void> {
+  const key = `${PAYMENT_PREFIX}${job.token}:${job.assignmentVersion ?? 0}`;
+  if (await store.get(key)) return;
+  const record: DriverPaymentRecord = {
+    ...payment, reference: journeyReference(job), leg: journeyLeg(job), driverName: job.assignedDriverName?.trim() || "",
+    ...(job.assignedDriverProfileKey ? { profileKey: job.assignedDriverProfileKey } : {}), version: job.assignmentVersion ?? 0,
+  };
+  await store.put(key, JSON.stringify(record), { expirationTtl: 6 * 366 * 86_400 });
+}
+export async function driverPayments(store: KVNamespace, token: string): Promise<DriverPaymentRecord[]> {
+  const { keys } = await store.list({ prefix: `${PAYMENT_PREFIX}${token}:`, limit: 50 });
+  return (await Promise.all(keys.map((k) => store.get(k.name, "json")))).filter(Boolean) as DriverPaymentRecord[];
 }

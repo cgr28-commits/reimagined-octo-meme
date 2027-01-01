@@ -20,7 +20,7 @@ import { handleJourneySessionRequest, handleJourneyTransitionRequest } from "../
 import { handleDriverLocationRequest, handleDriverSharingRequest } from "../workers/addresses/src/tracking-handlers";
 import { createDriverPortalLink, exchangeDriverPortalLink } from "../workers/addresses/src/driver-portal-session";
 import { authorityMode, authorityReport, claimJourney, NOBODY, noticeOnce, readHolder } from "../workers/addresses/src/journey-authority";
-import { jobAsHeld, jobsAsHeld, keepLockTidy, unconfirmedUpdates } from "../workers/addresses/src/journey-authority-records";
+import { jobAsHeld, jobsAsHeld, driverPayments, keepLockTidy, unconfirmedUpdates } from "../workers/addresses/src/journey-authority-records";
 import { savePaidBookingRecord } from "../workers/addresses/src/paid-booking-store";
 import { createTrackingJobFromBooking, findTrackingJobsByPaymentReference, getTrackingJob, saveTrackingJob } from "../workers/addresses/src/tracking-store";
 
@@ -609,6 +609,35 @@ assert.equal((await share(true)).status, 200);
     down = false;
     assert.match((await paid()).body.error!, /driver on this job has changed/, "no payment against an out-of-date driver");
     assert.equal((await b.who())[0], pat.name);
+
+    // Paid while the job goes to Pat: the payment stays Sam's, and Pat isn't marked as paid.
+    for (const when of ["just before the save", "as it is saved"]) {
+      const c = await book();
+      await ask(c, sam, "outbound", env, "45");
+      await myJobs(c, sam);
+      const t = (await c.job()).token;
+      const k = [...rows.keys()].find((x) => x.endsWith(t) && /job/.test(x))!;
+      rows.set(k, JSON.stringify({ ...JSON.parse(rows.get(k)!), journeyStatus: "completed", driverPayStatus: "unpaid" }));
+      const pay = async () => reply(await handleRecordDriverPaidRequest(post({ token: t, method: "cash" }), env as never, null));
+      duringPut = { match: when === "just before the save" ? `:${(await c.job()).assignmentVersion}` : t, run: async () => void (await ask(c, pat, "outbound", env, "60")) };
+      const r = await pay();
+      assert.equal(duringPut, null, when);
+      assert.equal(r.status, 409, `${when}: ${JSON.stringify(r.body)}`);
+      assert.match(r.body.error!, new RegExp(`payment to ${sam.name}.* is kept`));
+      const kept = await driverPayments(kv, t);
+      assert.deepEqual(kept.map((x) => [x.driverName, x.leg, x.amountPence]), [[sam.name, "outbound", 4500]]);
+      const now = await c.job();
+      assert.equal(now.assignedDriverName, pat.name);
+      assert.notEqual(now.driverPayStatus, "paid");
+    }
+    const d = await book();
+    await ask(d, sam, "outbound", env, "45");
+    await myJobs(d, sam);
+    const dt = (await d.job()).token;
+    const dk = [...rows.keys()].find((x) => x.endsWith(dt) && /job/.test(x))!;
+    rows.set(dk, JSON.stringify({ ...JSON.parse(rows.get(dk)!), journeyStatus: "completed", driverPayStatus: "unpaid" }));
+    for (let i = 0; i < 2; i++) assert.equal((await reply(await handleRecordDriverPaidRequest(post({ token: dt, method: "cash" }), env as never, null))).status, 200);
+    assert.equal((await driverPayments(kv, dt)).length, 1, "recorded twice is one payment");
     ok("While the lock can't be read, and after a driver has changed: no customer update, location, status or payment from the old copy");
   }
 
@@ -783,8 +812,14 @@ assert.equal((await share(true)).status, 200);
     assert.ok(all - left <= 60, "a few at a time");
     await tidy(later(60));
     const names = sqlite.prepare("SELECT booking_reference AS r FROM journey_holders WHERE holder_name <> ''").all() as Array<{ r: string }>;
-    assert.deepEqual(names.map((x) => x.r), [c.reference], "everything past is cleared, and the trip that moved is not");
+    assert.deepEqual(names.map((x) => x.r).filter((r) => !r.startsWith("NAMEONLY")), [c.reference], "everything past is cleared, and the trip that moved is not");
     assert.equal((await jobAsHeld(env as never, { ...(await a.job()), assignmentVersion: 1 } as never)).job.assignedDriverName, sam.name, "a cleared row wipes nothing");
+    // A trip that can't be found isn't proof that it's over.
+    sqlite.prepare("UPDATE journey_holders SET details = ?, holder_name = 'Kept', keep_until = ? WHERE booking_reference = 'NAMEONLY1'").run('{"assignedDriverName":"Kept"}', day(30));
+    await tidy(later(60));
+    assert.ok(dump("journey_holders").includes("Kept"), "not found: kept, and looked for again later");
+    await tidy(later(450));
+    assert.ok(!dump("journey_holders").includes("Kept"), "but not for ever");
     await tidy(later(200));
     const claimsLeft = () => sqlite.prepare("SELECT COUNT(*) AS n FROM journey_claims").get()!.n as number;
     assert.ok(claimsLeft() > 0);
@@ -793,12 +828,24 @@ assert.equal((await share(true)).status, 200);
     await tidy(later(900, 12));
     assert.ok(claimsLeft() > 0, "deleting runs at night only");
     await keepLockTidy(env, later(900, 3));
-    for (const t of ["journey_holders", "journey_claims", "journey_notices", "journey_driver_ids"]) assert.equal(dump(t), "[]", `${t} is emptied in the end`);
+    for (const t of ["journey_holders", "journey_claims", "journey_notices", "journey_driver_ids"]) assert.equal(sqlite.prepare(`SELECT COUNT(*) AS n FROM ${t}${t === "journey_driver_ids" ? " WHERE kind <> 'key'" : ""}`).get()!.n, 0, `${t} is emptied in the end`);
     sqlite.exec("ROLLBACK");
     await saveTrackingJob(kv, moved);
     // The stored alias is keyed: the plain hash of the address isn't there.
     const plain = createHash("sha256").update(`email:${sam.email}`).digest("hex");
     assert.ok(!dump("journey_driver_ids").includes(plain));
+    // Another key would make every driver look new, so nothing is claimed with it, and the right one still works.
+    const claimed = sqlite.prepare("SELECT COUNT(*) AS n FROM journey_claims").get()!.n;
+    const other2 = await book();
+    assert.equal((await ask(other2, sam, "outbound", { ...env, PROMO_HASH_SECRET: "a-different-invented-secret" })).status, 503);
+    assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM journey_claims").get()!.n, claimed);
+    assert.equal((await ask(other2, sam)).body.ok, true);
+    // An old link for a trip long past, after its rows are gone.
+    const gone = await book();
+    const goneLink = linkOf(await ask(gone, sam));
+    await saveBookingJob(kv, { ...(await getBookingJob(kv, gone.reference))!, tripDate: day(-40) } as never);
+    sqlite.prepare("DELETE FROM journey_holders WHERE booking_reference = ?").run(gone.reference);
+    assert.equal((await byLink(goneLink)).status, 409, "an old link can't bring a past trip back");
     const noKey = { ...env, PROMO_HASH_SECRET: undefined };
     assert.equal((await ask(await book(), sam, "outbound", noKey)).status, 503, "no key, no claim");
     assert.equal((await ask(await book(), sam, "outbound", { ...env, PROMO_HASH_SECRET: "short" })).status, 503, "nor with a weak one");

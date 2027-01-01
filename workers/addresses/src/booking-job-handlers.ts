@@ -63,7 +63,7 @@ import {
 } from "./booking-protection-paths";
 import { reservationsMode } from "./booking-reservations-wiring";
 import {
-  assignmentDetails, claimJourney, holderOfBookingJob, journeyLeg, NOBODY, portalHolds, staleCopy,
+  assignmentDetails, claimJourney, holderOfBookingJob, journeyLeg, longPast, NOBODY, portalHolds, staleCopy,
   type AuthorityEnv, type ClaimResult, type Leg,
 } from "./journey-authority";
 import { recordedHolder, repairSavedJob, tellOwnerIfDown } from "./journey-authority-records";
@@ -813,6 +813,7 @@ export async function handleDriverAcceptConfirmRequest(
       tripDate: answered.returnDate || answered.tripDate,
       decide: async (current, is) => {
         const refused = { code: "stale_link", message: gone };
+        if (longPast(answered.returnDate || answered.tripDate)) return refused;
         if (answered.driverAcceptToken && answered.driverAcceptToken !== token) return refused;
         if (!(await is(me))) return refused;
         const asked = answered.assignmentVersions?.[current.leg];

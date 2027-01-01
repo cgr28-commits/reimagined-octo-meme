@@ -54,7 +54,7 @@ import { getPaidBookingRecord, paidBookingStoreConfigured } from "./paid-booking
 import { remainingCashDueGbp } from "../shared/deposit-cash";
 import { driverDetailsJobKey, sendCustomerDriverDetailsOnAccept } from "./customer-driver-details";
 import {
-  assignmentDetails, claimJourney, holderOfTracking, journeyLeg, journeyReference, NOBODY, portalHolds, staleCopy,
+  assignmentDetails, claimJourney, holderOfTracking, journeyLeg, journeyReference, longPast, NOBODY, portalHolds, staleCopy,
   type AuthorityEnv,
 } from "./journey-authority";
 import { jobAsHeld, repairSavedJob, tellOwnerIfDown } from "./journey-authority-records";
@@ -743,6 +743,7 @@ export async function handleDriverAssignmentResponseRequest(
     tripDate: record.tripDate,
     decide: async (current, is) => {
       const asked = record.assignmentVersion;
+      if (longPast(record.tripDate)) return { code: "trip_past", message: "This trip is long past, so it can't be answered now." };
       const mine = await is(seen);
       if (action === "accept" && mine && current.state === "accepted") return "done";
       if (action === "decline" && current.kind === "none" && current.enforced && current.version > (asked ?? 0)) return "done";
