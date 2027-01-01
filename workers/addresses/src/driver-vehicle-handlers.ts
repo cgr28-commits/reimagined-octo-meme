@@ -4,10 +4,10 @@ import {
   buildDriverProfileConfirmationEmail,
   type DriverVehicleProfile,
 } from "../shared/driver-vehicle";
+import { resolveAccessKeySession } from "./driver-portal-session";
 import {
-  driverAuthorized,
   listConfiguredDrivers,
-  resolveDriverSession,
+  type DriverSession,
   type DriverAuthEnv,
 } from "./driver-auth";
 import { corsHeaders } from "../shared/google-places";
@@ -92,7 +92,7 @@ async function ownerCanAccessProfileKey(
 
 function resolveRequestedProfileKey(
   env: Env,
-  session: ReturnType<typeof resolveDriverSession>,
+  session: DriverSession,
   requested?: string,
 ): string | null {
   if (!session.authorized) {
@@ -134,11 +134,11 @@ export async function handleDriverVehicleProfilesRequest(
   env: Env,
   origin: string | null,
 ): Promise<Response> {
-  if (!driverAuthorized(request, env)) {
+  const session = await resolveAccessKeySession(request, env);
+  if (!session.authorized) {
     return jsonResponse({ error: "Unauthorized" }, 401, origin);
   }
 
-  const session = resolveDriverSession(request, env);
   if (!session.authorized) {
     return jsonResponse({ error: "Unauthorized" }, 401, origin);
   }
@@ -185,11 +185,11 @@ export async function handleDriverVehicleGetRequest(
     return jsonResponse({ error: "Live tracking is not configured" }, 503, origin);
   }
 
-  if (!driverAuthorized(request, env)) {
+  const session = await resolveAccessKeySession(request, env);
+  if (!session.authorized) {
     return jsonResponse({ error: "Unauthorized" }, 401, origin);
   }
 
-  const session = resolveDriverSession(request, env);
   const url = new URL(request.url);
   const profileKey = resolveRequestedProfileKey(
     env,
@@ -246,7 +246,7 @@ export async function handleDriverVehicleSaveRequest(
     return jsonResponse({ error: "Invalid JSON" }, 400, origin);
   }
 
-  const session = resolveDriverSession(request, env);
+  const session = await resolveAccessKeySession(request, env);
   const createNew = body.createNew === true;
   if (createNew) {
     // Real owner session only. DRIVER_ACCESS_KEY is not an owner session

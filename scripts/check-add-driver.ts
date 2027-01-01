@@ -385,10 +385,12 @@ void (async () => {
   assert.match(handler, /createNew === true/);
   const saveHandler = handler.slice(handler.indexOf("export async function handleDriverVehicleSaveRequest"));
   const createGate = saveHandler.slice(
-    saveHandler.indexOf("const session = resolveDriverSession(request, env);"),
+    saveHandler.indexOf("const session = await resolveAccessKeySession(request, env);"),
     saveHandler.indexOf("const displayName = String"),
   );
-  assert.match(createGate, /resolveDriverSession\(request, env\)/);
+  // The key itself, or a device remembered with the company driver key (#1471), which is never the owner:
+  // scripts/check-driver-remember-key.ts tries to add a driver with one.
+  assert.match(createGate, /resolveAccessKeySession\(request, env\)/);
   assert.match(createGate, /session\.authorized/);
   assert.match(createGate, /session\.role !== "owner"/);
   assert.doesNotMatch(createGate, /ownerAuthorized/);

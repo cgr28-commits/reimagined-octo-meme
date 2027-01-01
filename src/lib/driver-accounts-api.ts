@@ -218,18 +218,24 @@ export function driverPortalLink(kind: "invite" | "signin", token: string): stri
 
 // ---------- driver ----------
 
+/**
+ * "Remember me on this iPhone" (owner, 30 Dec 2026): a remembered session lives in localStorage
+ * (30 days rolling on the server, at most 90); otherwise sessionStorage (12 hours on the server).
+ * iOS can restore a closed tab or app, so the server's expiry is what counts.
+ */
 export function readDriverSession(): string {
   try {
-    return window.localStorage.getItem(SESSION_STORAGE_KEY) || "";
+    return window.sessionStorage.getItem(SESSION_STORAGE_KEY) || window.localStorage.getItem(SESSION_STORAGE_KEY) || "";
   } catch {
     return "";
   }
 }
 
-export function storeDriverSession(token: string): void {
+export function storeDriverSession(token: string, remember = false): void {
   try {
-    if (token) window.localStorage.setItem(SESSION_STORAGE_KEY, token);
-    else window.localStorage.removeItem(SESSION_STORAGE_KEY);
+    window.sessionStorage.removeItem(SESSION_STORAGE_KEY);
+    window.localStorage.removeItem(SESSION_STORAGE_KEY);
+    if (token) (remember ? window.localStorage : window.sessionStorage).setItem(SESSION_STORAGE_KEY, token);
   } catch {
     /* private mode — session lasts for this page only */
   }
@@ -245,8 +251,10 @@ export const driverAccount = {
     operatorLicenceNumber: string;
     vehicleSummary: string;
     confirmOwnOperatorLicence: boolean;
+    remember?: boolean;
   }) => request<{ sessionToken: string }>("/driver-portal/account/accept-invite", { body }),
-  signIn: (token: string) => request<{ sessionToken: string }>("/driver-portal/account/sign-in", { body: { token } }),
+  signIn: (token: string, remember = false) =>
+    request<{ sessionToken: string; remember?: boolean }>("/driver-portal/account/sign-in", { body: { token, remember: remember === true } }),
   me: (session: string) => request<DriverMe>("/driver-portal/account/me", { headers: driver(session) }),
   setAvailable: (session: string, available: boolean) =>
     request<{ available: boolean }>("/driver-portal/account/availability", { headers: driver(session), body: { available } }),

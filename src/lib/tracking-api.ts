@@ -55,6 +55,11 @@ export function isDriverPortalSessionToken(value: string | null | undefined): bo
   return (value ?? "").trim().startsWith("dps_");
 }
 
+/** A device remembered with the company access key (#1471), not with a saved driver's My Jobs link. */
+export function isCompanySessionToken(value: string | null | undefined): boolean {
+  return (value ?? "").trim().startsWith("dps_k");
+}
+
 function driverAuthHeaders(driverKey: string): Record<string, string> {
   const trimmed = driverKey.trim();
   if (isDriverPortalSessionToken(trimmed)) {
@@ -101,10 +106,11 @@ export type DriverStatusResponse = {
   error?: string;
 };
 
-export async function exchangeDriverPortalAccess(accessToken: string): Promise<{
+export async function exchangeDriverPortalAccess(accessToken: string, remember = false): Promise<{
   sessionToken: string;
   driverName?: string;
   expiresAt?: string;
+  remember?: boolean;
 }> {
   const response = await fetch(`${WORKER_BASE}/driver/portal/exchange`, {
     method: "POST",
@@ -112,7 +118,7 @@ export async function exchangeDriverPortalAccess(accessToken: string): Promise<{
       Accept: "application/json",
       "Content-Type": "application/json",
     },
-    body: JSON.stringify({ access: accessToken.trim() }),
+    body: JSON.stringify({ access: accessToken.trim(), remember: remember === true }),
   });
   const payload = await parseJsonResponse<{
     ok: true;
@@ -121,6 +127,48 @@ export async function exchangeDriverPortalAccess(accessToken: string): Promise<{
     expiresAt?: string;
   }>(response);
   return payload;
+}
+
+/** Sign out / forget this phone: ends the My Jobs session on the server. Best effort for the caller. */
+/**
+ * Ends a My Jobs session on the server. Resolves true only when the server confirmed it; false on a
+ * network error or any non-2xx answer, so the page never claims a server sign-out that didn't happen.
+ * Nothing about the token is logged.
+ */
+/**
+ * Swaps an accepted company access key for a session this device can keep, so the key itself is never stored. An owner
+ * key is never swapped: "owner-key" means it works for this visit only.
+ */
+export async function rememberCompanyAccessKey(accessKey: string): Promise<{ sessionToken: string; driverName?: string } | "owner-key"> {
+  let response: Response;
+  try {
+    response = await fetch(`${WORKER_BASE}/driver/portal/remember-key`, {
+      method: "POST",
+      headers: { Accept: "application/json", "X-Driver-Key": accessKey.trim() },
+      cache: "no-store",
+    });
+  } catch {
+    throw new Error("We couldn't reach the server, so this device wasn't remembered. Please try again.");
+  }
+  const body = (await response.json().catch(() => null)) as { sessionToken?: string; driverName?: string; reason?: string; error?: string } | null;
+  if (response.status === 409 && body?.reason === "owner-key") return "owner-key";
+  if (!response.ok || !isCompanySessionToken(body?.sessionToken)) throw new Error(body?.error ?? "This device wasn't remembered. Please try again.");
+  return { sessionToken: body!.sessionToken!, driverName: body?.driverName };
+}
+
+export async function signOutDriverPortalSession(sessionToken: string): Promise<boolean> {
+  if (!isDriverPortalSessionToken(sessionToken)) return true;
+  try {
+    const response = await fetch(`${WORKER_BASE}/driver/portal/sign-out`, {
+      method: "POST",
+      headers: { Accept: "application/json", "X-Driver-Session": sessionToken.trim() },
+    });
+    if (!response.ok) return false;
+    const body = (await response.json().catch(() => null)) as { ok?: boolean } | null;
+    return body?.ok === true;
+  } catch {
+    return false;
+  }
 }
 
 export async function fetchDriverStatus(driverKey: string): Promise<DriverStatusResponse> {
@@ -1002,7 +1050,7 @@ export async function saveOwnerAccountProfile(
 
 export async function fetchDriverVehicleProfiles(
   accessKey: string,
-): Promise<Array<{ profileKey: string; displayName: string; complete?: boolean }>> {
+): Promise<Array<{ profileKey: string; displayName: string; complete?: boolean; saved?: boolean }>> {
   if (isDemoOwnerKey(accessKey)) {
     return getDemoOwnerVehicleProfiles();
   }
@@ -1021,9 +1069,43 @@ export async function fetchDriverVehicleProfiles(
 
   const payload = await parseJsonResponse<{
     ok: true;
-    profiles: Array<{ profileKey: string; displayName: string; complete?: boolean }>;
+    profiles: Array<{ profileKey: string; displayName: string; complete?: boolean; saved?: boolean }>;
   }>(response);
   return payload.profiles;
+}
+
+/**
+ * Owner only: signs out every phone that is signed in to My Jobs (the Driver App) for one saved
+ * driver profile, remembered or not. Only sessions end: jobs, profile and role are untouched.
+ */
+export type RevokeDriverAppSessionsResult =
+  | { kind: "done"; revoked: number; displayName: string }
+  /** The server refused before changing anything (not signed in as owner, unknown driver, bad request). */
+  | { kind: "refused"; message: string }
+  /** No clear answer (network error, server error, unreadable reply): phones may or may not be signed out. */
+  | { kind: "unconfirmed" };
+
+/** `companyKey` ends every device remembered with the company access key instead of one driver's. */
+export async function revokeDriverAppSessions(ownerKey: string, target: string | { companyKey: true }): Promise<RevokeDriverAppSessionsResult> {
+  let response: Response;
+  try {
+    response = await fetch(`${WORKER_BASE}/driver/portal/revoke-profile`, {
+      method: "POST",
+      headers: { Accept: "application/json", "Content-Type": "application/json", "X-Owner-Key": ownerKey.trim() },
+      body: JSON.stringify(typeof target === "string" ? { profileKey: target } : target),
+      cache: "no-store",
+    });
+  } catch {
+    return { kind: "unconfirmed" };
+  }
+  const payload = (await response.json().catch(() => null)) as { ok?: boolean; revoked?: unknown; displayName?: unknown; error?: unknown } | null;
+  if (response.ok && payload?.ok === true && typeof payload.revoked === "number") {
+    return { kind: "done", revoked: payload.revoked, displayName: typeof payload.displayName === "string" ? payload.displayName : "" };
+  }
+  if ([400, 401, 403, 404].includes(response.status)) {
+    return { kind: "refused", message: typeof payload?.error === "string" ? payload.error : "The server refused this request." };
+  }
+  return { kind: "unconfirmed" };
 }
 
 export async function fetchDriverVehicle(

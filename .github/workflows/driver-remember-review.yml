@@ -1,0 +1,121 @@
+name: Driver remember me review
+# PR #1300: the Driver App and Driver Portal "Remember me" flow in real browsers, including WebKit
+# (the iPhone Safari engine). Local test server, fictional data only; nothing reaches the live site.
+# Like the other browser reviews (AGENTS.md, CI minutes), it runs only when the PR is ready for review.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    branches: [main]
+    paths:
+      - 'src/app/driver/**'
+      - 'src/app/driver-portal/**'
+      - 'src/lib/tracking-api.ts'
+      - 'src/lib/driver-accounts-api.ts'
+      - 'workers/addresses/src/driver-portal-session.ts'
+      - 'workers/addresses/src/driver-portal-handlers.ts'
+      - 'workers/addresses/src/driver-accounts.ts'
+      - 'workers/addresses/migrations/driver-db/**'
+      - 'scripts/check-driver-remember-browser.ts'
+      - 'scripts/check-driver-app-sessions.ts'
+      - 'scripts/check-driver-remember-key.ts'
+      - 'workers/addresses/src/driver-auth.ts'
+      - 'workers/addresses/src/driver-vehicle-handlers.ts'
+      - 'shared/driver-portal-access.ts'
+      - 'src/components/owner-mobile/OwnerDriversScreen.tsx'
+      - 'scripts/check-driver-db-migration-0009.ts'
+      - '.github/workflows/driver-remember-review.yml'
+permissions:
+  contents: read
+jobs:
+  sessions-and-migration:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash ${{ github.workspace }}/scripts/ci/test-shell.sh {0}
+    if: github.event.pull_request.draft == false
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Session rules (12 h / 30 days rolling / 90-day cap, outage, sign-out, owner revoke)
+        run: |
+          npx tsx scripts/check-driver-app-sessions.ts
+          npx tsx scripts/check-driver-remember-key.ts
+          npx tsx scripts/check-driver-accounts.ts
+          npx tsx scripts/check-driver-jobs.ts
+      # The code from just before #1300, which is what 0009 was applied under. main itself has the new code now.
+      - name: Migration 0009 rehearsal against the code before it
+        run: |
+          git worktree add "$RUNNER_TEMP/before" a27e74310db7255187f55c6c6c62b849c0386e21
+          OLD_WORKER_SRC="$RUNNER_TEMP/before/workers/addresses/src" npx tsx scripts/check-driver-db-migration-0009.ts
+      - name: That earlier code's own driver checks on the migrated schema
+        working-directory: ${{ runner.temp }}/before
+        run: |
+          ln -s "$GITHUB_WORKSPACE/node_modules" node_modules
+          cp "$GITHUB_WORKSPACE/workers/addresses/migrations/driver-db/0009_driver_app_sessions.sql" workers/addresses/migrations/driver-db/
+          sed -i 's/"0003_stage1_booking_review_items.sql"\]/"0003_stage1_booking_review_items.sql", "0009_driver_app_sessions.sql"]/' scripts/check-driver-accounts.ts
+          grep -q 0009_driver_app_sessions scripts/check-driver-accounts.ts
+          npx tsx scripts/check-driver-accounts.ts
+          npx tsx scripts/check-driver-jobs.ts
+          npx tsx scripts/check-unsuccessful-pickup.ts
+
+  chromium:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash ${{ github.workspace }}/scripts/ci/test-shell.sh {0}
+    if: github.event.pull_request.draft == false
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Remember me in Chrome
+        run: |
+          npm install --no-save --no-package-lock playwright
+          export DRIVER_REMEMBER_CHROME="$(command -v google-chrome || command -v google-chrome-stable || command -v chromium)"
+          test -n "$DRIVER_REMEMBER_CHROME"
+          npx tsx scripts/check-driver-remember-browser.ts | tee /tmp/out.txt
+          grep -q "all checks passed" /tmp/out.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: driver-remember-chromium
+          path: test-results/driver-remember-chromium/
+          if-no-files-found: ignore
+
+  safari-engine:
+    # Microsoft's Playwright image ships WebKit and its system libraries.
+    runs-on: ubuntu-latest
+    # In a container github.workspace names the folder outside it, so the path is relative here.
+    defaults:
+      run:
+        shell: bash scripts/ci/test-shell.sh {0}
+    if: github.event.pull_request.draft == false
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble
+      options: --ipc=host
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm ci
+      - name: Remember me on WebKit (Safari engine)
+        run: |
+          npm install --no-save --no-package-lock playwright@1.56.1
+          DRIVER_REMEMBER_BROWSER=webkit npx tsx scripts/check-driver-remember-browser.ts | tee /tmp/out.txt
+          grep -q "all checks passed" /tmp/out.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: driver-remember-webkit
+          path: test-results/driver-remember-webkit/
+          if-no-files-found: ignore
