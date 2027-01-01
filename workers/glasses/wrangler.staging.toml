@@ -1,0 +1,35 @@
+# The glasses Worker. STAGING ONLY: pinned to the separate "My Airport Taxi NI Staging" account.
+# No crons, no secrets, no email, no booking storage. Bookings come from the private reader Worker.
+# Deployed only by .github/workflows/glasses-staging.yml.
+name = "matni-glasses-staging"
+main = "worker/index.ts"
+compatibility_date = "2026-12-01"
+account_id = "ecad568dc411e28a3e435ef40b36c2b5" # My Airport Taxi NI Staging (not the live account)
+workers_dev = true
+preview_urls = false
+
+[define]
+__GLASSES_STAGING__ = "true"
+
+[assets]
+directory = "dist-staging"
+binding = "ASSETS"
+run_worker_first = true # every page goes out with the no-index and security headers
+
+[triggers]
+crons = []
+
+[observability]
+enabled = true
+
+[[durable_objects.bindings]]
+name = "HUB"
+class_name = "GlassesHub"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["GlassesHub"]
+
+[[services]]
+binding = "READER"
+service = "matni-glasses-reader-staging"

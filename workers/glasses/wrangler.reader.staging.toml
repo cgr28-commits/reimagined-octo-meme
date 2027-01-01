@@ -1,0 +1,21 @@
+# Reads bookings for the glasses Worker. STAGING ONLY, invented bookings only.
+# It has no public address: workers_dev is off and there is no route.
+name = "matni-glasses-reader-staging"
+main = "worker/reader.ts"
+compatibility_date = "2026-12-01"
+account_id = "ecad568dc411e28a3e435ef40b36c2b5" # My Airport Taxi NI Staging (not the live account)
+workers_dev = false
+preview_urls = false
+
+[define]
+__GLASSES_STAGING__ = "true"
+
+[triggers]
+crons = []
+
+[observability]
+enabled = true
+
+[[kv_namespaces]]
+binding = "BOOKINGS"
+id = "c033d47f9c1441d49f42786e9d23450c" # GLASSES_STAGING_BOOKINGS: used by nothing else
