@@ -42,6 +42,13 @@ export default function PopularBelfastTransfers() {
           <Link href="/airports/belfast-city/" className="text-emerald underline underline-offset-4">Belfast City Airport taxi and pickup guide</Link>{" "}
           before getting a fixed-price quote for your city-centre or hotel journey.
         </p>
+        <p data-dublin-city-links className="mt-6 text-sm leading-relaxed text-white/70">
+          Travelling between Belfast and Dublin city? See our{" "}
+          <Link href="/transfers/belfast-to-dublin-city/" className="text-emerald underline underline-offset-4">Belfast to Dublin taxi</Link>{" "}
+          and{" "}
+          <Link href="/transfers/dublin-to-belfast/" className="text-emerald underline underline-offset-4">Dublin to Belfast taxi</Link>{" "}
+          pages for door-to-door transfers to and from your Dublin hotel, home or office.
+        </p>
         <p className="mt-6 text-sm text-white/70">Arriving by train or coach? <Link href="/belfast-grand-central-station-taxi/" className="text-emerald underline underline-offset-4">Book a Belfast Grand Central Station taxi transfer</Link> to or from your home, hotel or airport.</p>
       </div>
     </section>
