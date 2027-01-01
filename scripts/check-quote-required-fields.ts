@@ -103,7 +103,10 @@ console.log("\n=== Terms checkbox gets a red border ===");
 console.log("\n=== Pay tap validates instead of starting SumUp ===");
 {
   const card = read("src/components/QuoteCard.tsx");
-  const payHandler = card.slice(card.indexOf("async function handlePayNow()"));
+  const payStart = card.indexOf("async function handlePayNow(fullPriceChosen = false) {");
+  assert.ok(payStart >= 0, "the Pay handler is where this check looks for it");
+  const payHandler = card.slice(payStart, card.indexOf("async function preparePayment()", payStart));
+  assert.ok(payHandler.length > 0 && payHandler.indexOf("await preparePayment()") > payHandler.indexOf("if (!validateCheckoutRequiredFields())"), "nothing is prepared before the fields are checked");
   const validateIdx = payHandler.indexOf("if (!validateCheckoutRequiredFields())");
   const loadingIdx = payHandler.indexOf("setPaymentLoading(true)");
   const checkoutIdx = payHandler.search(/\/payments|createCheckout|hosted-checkout|sumup/i);

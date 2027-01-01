@@ -462,6 +462,26 @@ try {
       await done();
     });
 
+    await check(`${width}px: details page, missing details stop ordinary Pay, and the full-price choice after a lost offer`, async () => {
+      const started = await details(await offerEnv());
+      const { page, posts, done } = started;
+      await payButton(page).click();
+      await page.locator('#customer-name-error').waitFor();
+      assert.deepEqual([toPayments(posts), checkouts.length], [0, 0], 'ordinary Pay');
+      await connection(started, ['never arrived', 'never arrived']);
+      await page.locator('[data-sqo-open]:visible').click();
+      await page.locator('[data-saved-quote-offer-dialog] input').fill(alex.email);
+      await page.locator('[data-offer-send]').click();
+      await page.locator('[data-saved-quote-offer-dialog] [role="alert"]').waitFor();
+      await page.getByRole('button', { name: 'Close' }).click();
+      await payButton(page).click();
+      await page.locator('[data-pay-full-price]').click();
+      await page.waitForTimeout(900);
+      assert.ok(await page.locator('#customer-name-error').isVisible(), 'the same message');
+      assert.deepEqual([toPayments(posts), checkouts.length], [0, 0], 'the full-price choice');
+      await done();
+    });
+
     await check(`${width}px: details page, the offers tick belongs to the contact who gave it`, async () => {
       for (const other of [false, true]) {
         const { page, posts, done } = await details(await offerEnv());
