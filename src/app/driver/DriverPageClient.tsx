@@ -59,6 +59,7 @@ import {
 } from "../../../shared/driver-portal-access";
 import {
   buildWhatsAppDriverDetailsLink,
+  ASSIGNMENTS_UNCONFIRMED,
   fetchDriverJobs,
   postDriverLocation,
   setDriverSharing,
@@ -2862,6 +2863,7 @@ export default function DriverPageClient({
     }));
   }
 
+  const [driversUnconfirmed, setDriversUnconfirmed] = useState(false);
   const loadJobs = useCallback(
     async (key: string) => {
       setLoading(true);
@@ -2884,6 +2886,7 @@ export default function DriverPageClient({
         ]);
         setJobs(mainResponse.jobs);
         setPendingJobs(pendingResponse.jobs);
+        setDriversUnconfirmed(Boolean(mainResponse.assignmentsUnconfirmed || pendingResponse.assignmentsUnconfirmed));
         if (key === DEMO_DRIVER_KEY) {
           setSessionRole("driver");
           setDriverName(DEMO_DRIVER_NAME);
@@ -4314,6 +4317,12 @@ export default function DriverPageClient({
               {loading && (
                 <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-8 text-white/70">
                   Loading bookings…
+                </div>
+              )}
+
+              {driversUnconfirmed && !error && (
+                <div role="status" className="mb-4 rounded-2xl p-4 text-sm font-semibold" style={{ background: "#fff4d6", color: "#5c3b00", WebkitTextFillColor: "#5c3b00", border: "1px solid #d99a00" }}>
+                  {ASSIGNMENTS_UNCONFIRMED}
                 </div>
               )}
 

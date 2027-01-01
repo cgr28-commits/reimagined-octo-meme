@@ -1,3 +1,4 @@
+import { driverMayAct, jobAsHeld, jobsAsHeld } from "./journey-authority-records";
 import {
   buildPublicTrackUrl,
   customerJourneyLabel,
@@ -575,7 +576,9 @@ export async function handleDriverJobsRequest(
     jobs = await listTrackingJobsForDate(env.TRACKING_STORE, tripDate);
   }
 
-  jobs = filterJobsForSession(jobs, session);
+  // Shown as the lock has them, so an out-of-date copy can't show a driver someone else's job (#1411).
+  const held = await jobsAsHeld(env as never, jobs);
+  jobs = filterJobsForSession(held.jobs, session);
   // Golf test bookings stay out of the operational Jobs list.
   jobs = jobs.filter((job) => !job.paymentReference?.startsWith("GOLF-TEST-"));
 
@@ -713,6 +716,7 @@ export async function handleDriverJobsRequest(
       date: responseDate,
       role,
       ...(session.authorized && session.role === "driver" ? { driverName: session.driverName } : {}),
+      ...(held.confirmed ? {} : { assignmentsUnconfirmed: true }),
       jobs: enrichedJobs,
     },
     200,
@@ -803,6 +807,9 @@ export async function handleDriverSharingRequest(
   if (operateError && Boolean(active)) {
     return jsonResponse({ error: operateError }, 409, origin);
   }
+  // Stopping is always allowed: it only hides a location.
+  const stopped = active ? await driverMayAct(env as never, session.role, record, (job) => assertDriverCanOperateJob(job, session), { action: "start_sharing", driverName: session.role === "driver" ? session.driverName : undefined }) : null;
+  if (stopped) return jsonResponse({ error: stopped.error }, stopped.status, origin);
 
   record.sharingActive = active;
   if (active) {
@@ -921,6 +928,12 @@ export async function handleDriverLocationRequest(
   const nowMs = Date.now();
   if (softLocationThrottled(`loc:${token}`, nowMs)) {
     return jsonResponse({ ok: true, throttled: true, pointCount: record.driverLocationPointCount ?? 0 }, 200, origin);
+  }
+
+  // A phone still sending for a job that has gone to someone else, or that can't be confirmed, shows the customer nothing.
+  const held = await jobAsHeld(env as never, record);
+  if (!held.confirmed || held.job.assignmentVersion !== record.assignmentVersion) {
+    return jsonResponse({ error: held.confirmed ? "This job is no longer yours" : "Location isn't shared while the job can't be confirmed" }, held.confirmed ? 409 : 503, origin);
   }
 
   const recordedAt = new Date().toISOString();

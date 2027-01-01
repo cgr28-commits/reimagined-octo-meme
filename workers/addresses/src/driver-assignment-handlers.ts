@@ -53,8 +53,14 @@ import { syncDurableDriverPayFromTracking } from "./driver-pay-sync";
 import { getPaidBookingRecord, paidBookingStoreConfigured } from "./paid-booking-store";
 import { remainingCashDueGbp } from "../shared/deposit-cash";
 import { driverDetailsJobKey, sendCustomerDriverDetailsOnAccept } from "./customer-driver-details";
+import {
+  assignmentDetails, claimJourney, holderOfTracking, journeyLeg, journeyReference, longPast, NOBODY, portalHolds, staleCopy,
+  type AuthorityEnv,
+} from "./journey-authority";
+import { jobAsHeld, repairSavedJob, tellOwnerIfDown } from "./journey-authority-records";
 
 type Env = DriverAuthEnv &
+  AuthorityEnv &
   WorkerEmailEnv & {
     TRACKING_STORE?: KVNamespace;
     AERODATABOX_RAPIDAPI_KEY?: string;
@@ -340,6 +346,7 @@ export async function handleDriverAssignRequest(
   const identity = assignedProfile ? assignmentIdentityFromProfile(assignedProfile) : null;
 
   const now = new Date().toISOString();
+  const seen = holderOfTracking(record);
   record.assignedDriverName = identity?.driverFirstName || driverFirstName;
   record.assignmentStatus = "pending";
   record.assignedAt = now;
@@ -390,8 +397,21 @@ export async function handleDriverAssignRequest(
   else delete record.assignedDriverProfileKey;
   stopDriverSharing(record);
 
+  // The lock decides first (#1411). Nothing is saved or sent unless this claim wins.
+  const leg = journeyLeg(record);
+  const claim = await claimJourney(env, {
+    reference: journeyReference(record), legs: [leg], to: holderOfTracking(record), details: assignmentDetails(record), actor: "owner", route: "driver.assign",
+    tripDate: record.tripDate, decide: (current, is) => portalHolds(current) ?? staleCopy(seen, current, is),
+    recorded: async () => seen,
+  });
+  if (!claim.ok) {
+    await repairSavedJob(env, record);
+    return jsonResponse({ error: claim.error }, claim.status, origin);
+  }
+  if (claim.versions[leg]) record.assignmentVersion = claim.versions[leg];
+
   await saveTrackingJob(env.TRACKING_STORE, record);
-  await syncDurableDriverPayFromTracking(env.TRACKING_STORE, record);
+  await syncDurableDriverPayFromTracking(env.TRACKING_STORE, record, env);
   // Shared reservations (Stage 2c): until the new driver accepts, the job is the owner's time
   // (also when it was another driver's before this change).
   await returnJobToOwnerOnLedger(env, record);
@@ -442,6 +462,7 @@ export async function handleDriverAssignRequest(
       driverAssignmentStatus: "pending",
       driverAcceptToken: acceptToken,
       assignedLeg: record.journeyLeg === "return" ? "return" : "outbound",
+      assignmentVersions: claim.versions[leg] ? { [leg]: claim.versions[leg] } : undefined,
       assignedAt: now,
       driverAcceptedAt: undefined,
       driverDeclinedAt: undefined,
@@ -530,6 +551,7 @@ export async function handleDriverAssignRequest(
       paymentReference: record.paymentReference,
       journeyLeg: record.journeyLeg ?? "outbound",
       airportCode: record.airportCode,
+      assignmentVersion: record.assignmentVersion,
     }).catch((error: unknown) => ({ sent: false as const, reason: "send_failed" as const, error: String(error) }));
     if (!sent.sent && sent.reason === "send_failed") {
       console.warn("Customer driver-details email (owner self-assign) failed", sent.error);
@@ -622,10 +644,23 @@ export async function handleDriverDeassignRequest(
     return jsonResponse({ error: "This job is not assigned to a driver" }, 409, origin);
   }
 
+  const seen = holderOfTracking(record);
+  const leg = journeyLeg(record);
+  const claim = await claimJourney(env, {
+    reference: journeyReference(record), legs: [leg], to: NOBODY, actor: "owner", route: "driver.deassign",
+    tripDate: record.tripDate, decide: (current, is) => (current.kind === "none" ? "done" : portalHolds(current) ?? staleCopy(seen, current, is)),
+    recorded: async () => seen,
+  });
+  if (!claim.ok) {
+    await repairSavedJob(env, record);
+    return jsonResponse({ error: claim.error }, claim.status, origin);
+  }
+
   await clearLinkedBookingAssignment(env.TRACKING_STORE, record);
   clearJobAssignment(record);
+  if (claim.versions[leg]) record.assignmentVersion = claim.versions[leg];
   await saveTrackingJob(env.TRACKING_STORE, record);
-  await syncDurableDriverPayFromTracking(env.TRACKING_STORE, record);
+  await syncDurableDriverPayFromTracking(env.TRACKING_STORE, record, env);
   // Shared reservations (Stage 2c): the job is the owner's own again, so its time is his again.
   await returnJobToOwnerOnLedger(env, record);
 
@@ -683,12 +718,13 @@ export async function handleDriverAssignmentResponseRequest(
     return jsonResponse({ error: "This job is not awaiting your response" }, 409, origin);
   }
 
-  const accessError = authorizeDriverJobAction(session, record, body, "view");
+  const accessError = authorizeDriverJobAction(session, record, body, "view") ?? authorizeDriverJobAction(session, (await jobAsHeld(env, record)).job, body, "view");
   if (accessError) {
     return jsonResponse({ error: accessError }, 403, origin);
   }
 
   const now = new Date().toISOString();
+  const seen = holderOfTracking(record);
   if (action === "accept") {
     record.assignmentStatus = "accepted";
     record.acceptedAt = now;
@@ -699,6 +735,29 @@ export async function handleDriverAssignmentResponseRequest(
     delete record.acceptedAt;
     stopDriverSharing(record);
   }
+
+  // The lock decides first (#1411): only the driver being asked now can answer.
+  const leg = journeyLeg(record);
+  const claim = await claimJourney(env, {
+    reference: journeyReference(record), legs: [leg], to: holderOfTracking(record), details: assignmentDetails(record), actor: "driver", route: `driver.assignment.${action}`,
+    tripDate: record.tripDate,
+    decide: async (current, is) => {
+      const asked = record.assignmentVersion;
+      if (longPast(record.tripDate)) return { code: "trip_past", message: "This trip is long past, so it can't be answered now." };
+      const mine = await is(seen);
+      if (action === "accept" && mine && current.state === "accepted") return "done";
+      if (action === "decline" && current.kind === "none" && current.enforced && current.version > (asked ?? 0)) return "done";
+      if (!mine || current.state !== "offered") return { code: "not_waiting", message: "This job is no longer waiting for your answer. Refresh My Jobs." };
+      return asked && current.enforced && asked !== current.version ? { code: "stale_answer", message: "This job has changed since you were asked. Refresh My Jobs and check it again." } : null;
+    },
+    recorded: async () => seen,
+  });
+  if (!claim.ok) {
+    await tellOwnerIfDown(env, claim);
+    await repairSavedJob(env, record);
+    return jsonResponse({ error: claim.error }, claim.status, origin);
+  }
+  if (claim.versions[leg]) record.assignmentVersion = claim.versions[leg];
 
   await saveTrackingJob(env.TRACKING_STORE, record);
 
@@ -743,6 +802,7 @@ export async function handleDriverAssignmentResponseRequest(
       paymentReference: record.paymentReference,
       journeyLeg: record.journeyLeg ?? "outbound",
       airportCode: record.airportCode,
+      assignmentVersion: record.assignmentVersion,
     }).catch((error: unknown) => ({ sent: false as const, reason: "send_failed" as const, error: String(error) }));
     if (!sent.sent && sent.reason === "send_failed") {
       console.warn("Customer driver-details email failed", sent.error);

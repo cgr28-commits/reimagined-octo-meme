@@ -15,6 +15,8 @@
  * Only active when the Worker has a DRIVER_DB (D1) binding. Production has none, so every
  * route here answers 404 there.
  */
+import { authorityMode, claimJourney, NOBODY, portalHolds, releaseStatements, type AuthorityEnv, type ClaimResult, type Holder } from "./journey-authority";
+import { keepLockTidy } from "./journey-authority-records";
 import {
   HttpError,
   auditStatement,
@@ -65,9 +67,13 @@ export type DriverJobsDeps = {
   getBooking: (reference: string) => Promise<DispatchBooking | null>;
   listUpcomingBookings: (today: string) => Promise<DispatchBooking[]>;
   /** Records (or clears, with null) the driver on the booking itself. */
+  /** Who the job and booking records say has a journey arranged outside the portal (#1411). */
+  recordedHolder?: (reference: string, leg: "outbound" | "return") => Promise<Holder>;
   recordAssignment?: (reference: string, leg: "outbound" | "return", driver: AssignedDriver | null) => Promise<void>;
   /** Customer email: driver first name, mobile and partial registration. */
   sendCustomerDriverDetails?: (reference: string, leg: "outbound" | "return", driver: AssignedDriver) => Promise<{ sent: boolean; reason?: string }>;
+  /** A driver couldn't accept because the database is down: tells the owner. */
+  lockUnavailable?: (claim: ClaimResult) => Promise<void>;
   notifyOwner?: (notice: OwnerNotice) => Promise<void>;
   emailOwner?: (subject: string, body: string) => Promise<void>;
   emailDriver?: (driver: { name: string; email: string }, subject: string, body: string) => Promise<void>;
@@ -109,9 +115,14 @@ type EscalationRow = {
   created_at: string; level: number; last_notified_at: string | null; next_notify_at: string | null; acknowledged_at: string | null; closed_at: string | null;
 };
 
-type Ctx = { db: D1Like; cors: HeadersInit; now: () => Date; deps: DriverJobsDeps };
+type Ctx = { db: D1Like; cors: HeadersInit; now: () => Date; deps: DriverJobsDeps; authority: AuthorityEnv };
 
 // ---------- small helpers ----------
+
+/** Hands the journey back on the lock, in the same batch, when this offer or job is what holds it. */
+function giveBack(ctx: Ctx, at: { booking_reference: string; leg: "outbound" | "return" }, kind: "portal_offer" | "portal", id: string, actor: string, route: string, when: string) {
+  return releaseStatements(ctx.authority, ctx.db, { reference: at.booking_reference, leg: at.leg, kind, id, actor, route, at: when });
+}
 
 export function feeLabel(pence: number | null | undefined): string {
   if (pence == null) return "";
@@ -240,7 +251,7 @@ export async function raiseUrgentReportEscalation(
   report: { messageId: string; driverId: string; driverName: string; categoryLabel: string; body: string },
 ): Promise<void> {
   if (!env.DRIVER_DB) return;
-  const ctx: Ctx = { db: env.DRIVER_DB, cors: {}, now: deps.now ?? (() => new Date()), deps };
+  const ctx: Ctx = { db: env.DRIVER_DB, cors: {}, now: deps.now ?? (() => new Date()), deps, authority: env };
   await raiseEscalation(ctx, {
     sourceType: "message",
     sourceId: report.messageId,
@@ -258,13 +269,13 @@ export async function raisePickupReportEscalation(
   input: { incidentId: string; driverId: string; title: string; body: string },
 ): Promise<void> {
   if (!env.DRIVER_DB) return;
-  const ctx: Ctx = { db: env.DRIVER_DB, cors: {}, now: deps.now ?? (() => new Date()), deps };
+  const ctx: Ctx = { db: env.DRIVER_DB, cors: {}, now: deps.now ?? (() => new Date()), deps, authority: env };
   await raiseEscalation(ctx, { sourceType: "job", sourceId: input.incidentId, driverId: input.driverId || null, priority: "high", title: input.title, body: input.body });
 }
 
 export async function closePickupReportEscalation(env: DriverAccountsEnv, deps: DriverJobsDeps, incidentId: string, note: string): Promise<void> {
   if (!env.DRIVER_DB) return;
-  await closeEscalations({ db: env.DRIVER_DB, cors: {}, now: deps.now ?? (() => new Date()), deps }, "job", incidentId, note);
+  await closeEscalations({ db: env.DRIVER_DB, cors: {}, now: deps.now ?? (() => new Date()), deps, authority: env }, "job", incidentId, note);
 }
 
 async function closeEscalations(ctx: Ctx, sourceType: string, sourceId: string, note: string): Promise<void> {
@@ -284,10 +295,11 @@ export async function runDriverJobsMaintenance(
   deps: DriverJobsDeps,
 ): Promise<{ expiredOffers: number; reminders: number; unansweredChanges: number }> {
   if (!env.DRIVER_DB) return { expiredOffers: 0, reminders: 0, unansweredChanges: 0 };
-  return maintenance({ db: env.DRIVER_DB, cors: {}, now: deps.now ?? (() => new Date()), deps });
+  return maintenance({ db: env.DRIVER_DB, cors: {}, now: deps.now ?? (() => new Date()), deps, authority: env });
 }
 
 async function maintenance(ctx: Ctx): Promise<{ expiredOffers: number; reminders: number; unansweredChanges: number }> {
+  await keepLockTidy(ctx.authority, ctx.now()).catch((error: unknown) => console.error("journey retention", error instanceof Error ? error.name : "failed"));
   const { db } = ctx;
   const now = ctx.now();
   const at = now.toISOString();
@@ -297,6 +309,7 @@ async function maintenance(ctx: Ctx): Promise<{ expiredOffers: number; reminders
   for (const offer of stale) {
     await db.batch([
       db.prepare("UPDATE job_offers SET status = 'expired', closed_at = ? WHERE id = ? AND status = 'open'").bind(at, offer.id),
+      ...await giveBack(ctx, offer, "portal_offer", offer.id, "system", "portal.offer.expired", at),
       auditStatement(db, at, "system", "", "offer.expired", null, { offerId: offer.id, reference: offer.booking_reference, leg: offer.leg }),
     ]);
     const bids = await db.prepare("SELECT COUNT(*) AS n FROM job_offer_recipients WHERE offer_id = ? AND state = 'bid'").bind(offer.id).first<{ n: number }>();
@@ -382,6 +395,7 @@ async function syncJob(ctx: Ctx, job: JobRow, booking: DispatchBooking | null): 
   if (booking.status === "cancelled" || !leg) {
     await db.batch([
       db.prepare(`UPDATE driver_jobs SET status = 'booking_cancelled' WHERE id = ? AND status IN ${LIVE}`).bind(job.id),
+      ...await giveBack(ctx, job, "portal", job.id, "system", "portal.booking_cancelled", at),
       db.prepare("UPDATE job_change_requests SET status = 'superseded', responded_at = ? WHERE job_id = ? AND status = 'pending'").bind(at, job.id),
       auditStatement(db, at, "system", "", "job.booking_cancelled", job.driver_id, { jobId: job.id, reference: job.booking_reference, leg: job.leg }),
     ]);
@@ -475,7 +489,7 @@ async function confirmJob(ctx: Ctx, offer: OfferRow, driver: DriverRow, feePence
   if ((await unsuccessfulLegs(db)).some((u) => u.state === "closed" && u.reference === offer.booking_reference && u.leg === offer.leg)) throw new HttpError(409, "This journey has been closed.");
 
   const jobId = newId("job");
-  await db.batch([
+  const award = [
     db
       .prepare("UPDATE job_offers SET status = 'assigned', awarded_driver_id = ?, awarded_fee_pence = ?, closed_at = ? WHERE id = ? AND status = 'open' AND expires_at > ?")
       .bind(driver.id, feePence, at, offer.id, at),
@@ -488,7 +502,22 @@ async function confirmJob(ctx: Ctx, offer: OfferRow, driver: DriverRow, feePence
            AND NOT EXISTS (SELECT 1 FROM driver_jobs j WHERE j.offer_id = o.id)`,
       )
       .bind(jobId, driver.id, feePence, at, offer.id, driver.id, at),
-  ]);
+  ];
+  if ((await authorityMode(ctx.authority)) === "off") {
+    await db.batch(award);
+  } else {
+    // The lock, the offer and the job change together or not at all (#1411).
+    const claim = await claimJourney(ctx.authority, {
+      reference: offer.booking_reference, legs: [offer.leg], to: { kind: "portal", id: jobId, name: firstName(driver.name), state: "accepted" }, actor, route: "portal.job.confirmed", now: ctx.now(),
+      decide: (current) => (current.kind === "portal_offer" && current.id === offer.id ? null : actor === "driver" ? { code: "offer_gone", message: "Sorry — this job has just gone to another driver or is no longer open." } : current.kind === "none" ? { code: "offer_gone", message: "This offer is no longer open." } : portalHolds(current) ?? { code: "driver_has_job", message: `${current.name} already has this journey.` }),
+      recorded: (leg) => ctx.deps.recordedHolder?.(offer.booking_reference, leg) ?? Promise.resolve(NOBODY),
+      tripDate: offer.trip_date, linked: award, proof: { sql: "SELECT 1 FROM driver_jobs WHERE id = ?", id: jobId },
+    });
+    if (!claim.ok) {
+      if (actor === "driver") await ctx.deps.lockUnavailable?.(claim);
+      throw new HttpError(claim.status, claim.error);
+    }
+  }
   const job = await db.prepare("SELECT * FROM driver_jobs WHERE id = ?").bind(jobId).first<JobRow>();
   if (!job) throw new HttpError(409, actor === "driver" ? "Sorry — this job has just gone to another driver or is no longer open." : "This offer is no longer open.");
 
@@ -583,7 +612,7 @@ export async function handleDriverJobsRequest(request: Request, env: DriverAccou
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
   const db = env.DRIVER_DB;
   if (!db) return json({ ok: false, error: "Not found." }, 404, cors);
-  const ctx: Ctx = { db, cors, now: deps.now ?? (() => new Date()), deps };
+  const ctx: Ctx = { db, cors, now: deps.now ?? (() => new Date()), deps, authority: env };
   try {
     if (url.pathname.startsWith("/owner/driver-jobs")) {
       if (!deps.ownerAuthorized(request)) throw new HttpError(401, "Owner sign-in required.");
@@ -703,6 +732,12 @@ async function ownerRoute(request: Request, url: URL, ctx: Ctx): Promise<Respons
     // Paid bookings in the next 60 days with a leg that has no driver job and no open offer.
     const taken = new Set([...jobs.filter((j) => ["confirmed", "on_the_way", "arrived", "completed"].includes(j.status)).map((j) => `${j.booking_reference}:${j.leg}`), ...offers.map((o) => `${o.booking_reference}:${o.leg}`), ...(await unsuccessfulLegs(db)).filter((u) => u.state === "closed").map((u) => `${u.reference}:${u.leg}`)]);
     const horizon = ymd(new Date(now.getTime() + 60 * 86_400_000));
+    // Journeys the lock says the owner or an email driver has (#1411).
+    const held = new Map<string, string>();
+    const lock = await authorityMode(ctx.authority);
+    if (lock !== "off") {
+      for (const h of await rows<{ k: string; kind: string }>(db.prepare("SELECT booking_reference || ':' || leg AS k, holder_kind AS kind FROM journey_holders WHERE holder_kind IN ('owner','driver')"))) held.set(h.k, h.kind);
+    }
     const needsDriver: Array<Record<string, unknown>> = [];
     let bookingLookupFailed = false;
     try {
@@ -711,10 +746,12 @@ async function ownerRoute(request: Request, url: URL, ctx: Ctx): Promise<Respons
         for (const leg of ["outbound", "return"] as const) {
           const info = legOf(booking, leg);
           if (!info || info.tripDate < today || info.tripDate > horizon || taken.has(`${booking.reference}:${leg}`)) continue;
+          const holder = held.get(`${booking.reference}:${leg}`);
+          if (holder && (lock === "enforce" || lock === "guarded")) continue;
           needsDriver.push({
             reference: booking.reference, leg, tripDate: info.tripDate, tripTime: info.tripTime, pickup: info.pickup, dropoff: info.dropoff,
             passengers: booking.passengers, vehicle: booking.vehicle, customerFirstName: booking.customerFirstName,
-            assignedOutsidePortal: booking.assignedOutsidePortal,
+            assignedOutsidePortal: booking.assignedOutsidePortal || holder === "driver",
           });
         }
       }
@@ -787,7 +824,7 @@ async function ownerRoute(request: Request, url: URL, ctx: Ctx): Promise<Respons
     const offerId = newId("off");
     // Never open past the pickup time.
     const expiresAt = new Date(Math.min(now.getTime() + minutes * 60_000, pickupMs)).toISOString();
-    await db.batch([
+    const create = [
       db
         .prepare(
           "INSERT INTO job_offers (id, booking_reference, leg, mode, fee_pence, trip_date, trip_time, pickup, dropoff, passengers, suitcases, vehicle, flight_number, owner_note, status, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?)",
@@ -797,7 +834,21 @@ async function ownerRoute(request: Request, url: URL, ctx: Ctx): Promise<Respons
       auditStatement(db, at, "owner", "owner", "offer.created", mode === "direct" ? chosen[0].id : null, {
         offerId, reference: booking.reference, leg, mode, feePence, drivers: chosen.map((d) => d.id), refused, expiresAt,
       }),
-    ]);
+    ];
+    if ((await authorityMode(ctx.authority)) === "off") {
+      await db.batch(create);
+    } else {
+      const claim = await claimJourney(ctx.authority, {
+        reference: booking.reference, legs: [leg], to: { kind: "portal_offer", id: offerId, name: "", state: "offered" }, actor: "owner", route: "portal.offer.created", now,
+        decide: (current) =>
+          current.kind === "none" ? null
+            : current.kind === "owner" ? { code: "owner_has_job", message: "You have taken this journey yourself. Take it off yourself first." }
+              : portalHolds(current) ?? { code: "driver_has_job", message: `${current.name} ${current.state === "accepted" ? "has accepted" : "has been asked to take"} this journey by email. Take it back from them first.` },
+        recorded: (l) => ctx.deps.recordedHolder?.(booking.reference, l) ?? Promise.resolve(NOBODY),
+        tripDate: info.tripDate, linked: create, proof: { sql: "SELECT 1 FROM job_offers WHERE id = ?", id: offerId },
+      });
+      if (!claim.ok) throw new HttpError(claim.status, claim.error);
+    }
     for (const d of chosen) {
       await safely("driver email", async () =>
         ctx.deps.emailDriver?.(
@@ -817,6 +868,7 @@ async function ownerRoute(request: Request, url: URL, ctx: Ctx): Promise<Respons
     if (offer.status !== "open") throw new HttpError(409, "This offer is already closed.");
     await db.batch([
       db.prepare("UPDATE job_offers SET status = 'withdrawn', closed_at = ? WHERE id = ? AND status = 'open'").bind(at, offer.id),
+      ...await giveBack(ctx, offer, "portal_offer", offer.id, "owner", "portal.offer.withdrawn", at),
       auditStatement(db, at, "owner", "owner", "offer.withdrawn", null, { offerId: offer.id, reference: offer.booking_reference, leg: offer.leg }),
     ]);
     return json({ ok: true }, 200, cors);
@@ -848,6 +900,7 @@ async function ownerRoute(request: Request, url: URL, ctx: Ctx): Promise<Respons
     if (!["confirmed", "on_the_way", "arrived"].includes(job.status)) throw new HttpError(409, "This job is already finished or closed.");
     await db.batch([
       db.prepare(`UPDATE driver_jobs SET status = 'released', released_at = ?, release_reason = ? WHERE id = ? AND status IN ${LIVE}`).bind(at, reason, job.id),
+      ...await giveBack(ctx, job, "portal", job.id, "owner", "portal.job.released", at),
       db.prepare("UPDATE job_change_requests SET status = 'superseded', responded_at = ? WHERE job_id = ? AND status = 'pending'").bind(at, job.id),
       auditStatement(db, at, "owner", "owner", "job.released", job.driver_id, { jobId: job.id, reference: job.booking_reference, leg: job.leg, reason, previousStatus: job.status }),
     ]);
@@ -1001,6 +1054,7 @@ async function driverRoute(request: Request, url: URL, ctx: Ctx): Promise<Respon
       if (Number(left?.n ?? 0) === 0) {
         await db.batch([
           db.prepare("UPDATE job_offers SET status = 'declined', closed_at = ? WHERE id = ? AND status = 'open'").bind(at, offer.id),
+          ...await giveBack(ctx, offer, "portal_offer", offer.id, "driver", "portal.offer.declined", at),
           auditStatement(db, at, "system", "", "offer.all_declined", null, { offerId: offer.id, reference: offer.booking_reference }),
         ]);
         await raiseEscalation(ctx, {

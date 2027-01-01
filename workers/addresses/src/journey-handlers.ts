@@ -3,6 +3,7 @@
  * Reuses TRACKING_STORE jobs — no separate booking database.
  */
 
+import { driverMayAct, driverPayments, unconfirmedUpdates } from "./journey-authority-records";
 import { sendDriverArrivedWhatsApp, sendDriverOnTheWayWhatsApp, sendTipRequestWhatsApp } from "./whatsapp-templates";
 import {
   buildDriverStatusBrandedEmail,
@@ -276,7 +277,7 @@ async function sendDriverStatusEmail(
     ...(job.paymentReference ? { ref: job.paymentReference } : {}),
     email: buildDriverStatusBrandedEmail(email, kind),
     notAfter: new Date(Date.now() + 30 * 60_000).toISOString(),
-    relevance: { kind: DRIVER_STATUS_RELEVANCE, ref: `${job.token}|${kind}` },
+    relevance: { kind: DRIVER_STATUS_RELEVANCE, ref: `${job.token}|${kind}${job.assignmentVersion ? `|${job.assignmentVersion}` : ""}` },
   });
 }
 
@@ -488,6 +489,8 @@ export async function handleJourneyTransitionRequest(
   if (operateError) {
     return jsonResponse({ error: operateError }, 409, origin);
   }
+  const stopped = await driverMayAct(env as never, session.role, record, (job) => authorizeDriverJobAction(session, job, body, "operate"), { action, driverName: session.role === "driver" ? session.driverName : undefined });
+  if (stopped) return jsonResponse({ error: stopped.error }, stopped.status, origin);
 
   const currentStatus = journeyStatusOf(record);
   const driverMayRepeat =
@@ -634,7 +637,7 @@ export async function handleJourneyTransitionRequest(
       mutateDriverPayFields(record, owed.job);
       await saveTrackingJob(env.TRACKING_STORE, record);
     }
-    await syncDurableDriverPayFromTracking(env.TRACKING_STORE, record);
+    await syncDurableDriverPayFromTracking(env.TRACKING_STORE, record, env);
     const tip = await tipPayloadForCompletedJob(record);
     return jsonResponse(
       {
@@ -751,7 +754,7 @@ export async function handleJourneyTransitionRequest(
 
   await saveTrackingJob(env.TRACKING_STORE, next);
   if (action === "complete_journey") {
-    await syncDurableDriverPayFromTracking(env.TRACKING_STORE, next);
+    await syncDurableDriverPayFromTracking(env.TRACKING_STORE, next, env);
     // Completion is saved. Start the booking's review sequence if this was its final journey.
     // Never throws and never changes this response.
     if (reviewSequenceOn) await startReviewSequenceForJob(env, next);
@@ -849,6 +852,8 @@ export async function handleJourneySessionRequest(
   if (operateError) {
     return jsonResponse({ error: operateError }, 409, origin);
   }
+  const stopped = await driverMayAct(env as never, session.role, record, (job) => authorizeDriverJobAction(session, job, body, "operate"));
+  if (stopped) return jsonResponse({ error: stopped.error }, stopped.status, origin);
 
   if (!record.sharingActive) {
     return jsonResponse({ error: "Start tracking before requesting a GPS session" }, 409, origin);
@@ -937,6 +942,8 @@ export async function handleJourneyEvidenceRequest(
     paid = await getPaidBookingRecord(store, record.paymentReference);
   }
 
+  const unconfirmed = await unconfirmedUpdates(store, record.token).catch(() => []);
+  const paidDrivers = await driverPayments(env as never, record).catch(() => []);
   const points = await getDriverLocationHistory(store, record.token);
   const fields = pointFieldPresence(points);
   const firstPoint = points[0];
@@ -990,6 +997,8 @@ export async function handleJourneyEvidenceRequest(
           "Pickup and destination addresses are stored as text; they are not geocoded onto the map for evidence.",
           "Customers never receive this historical route — live tracking remains live-pin only.",
         ],
+        ...(paidDrivers.length ? { driverPaymentsRecorded: paidDrivers } : {}),
+        ...(unconfirmed.length ? { unconfirmedDriverUpdates: unconfirmed } : {}),
         summary: {
           journeyRecorded: points.length > 0,
           gpsPointCount: points.length,

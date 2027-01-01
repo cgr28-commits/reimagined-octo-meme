@@ -5,6 +5,8 @@
 import type { BookingJobRecord } from "../shared/booking-job";
 import { getBookingJob, listAllBookingJobs, saveBookingJob } from "./booking-job-store";
 import { sendCustomerDriverDetailsOnAccept } from "./customer-driver-details";
+import { NOBODY } from "./journey-authority";
+import { recordedHolder, tellOwnerIfDown } from "./journey-authority-records";
 import { getPaidBookingRecord } from "./paid-booking-store";
 import type { AssignedDriver, DispatchBooking, DriverJobsDeps, OwnerNotice } from "./driver-jobs";
 import { notifyOwnerPush, type OwnerPushEnv } from "./owner-push";
@@ -64,6 +66,8 @@ export function buildDriverJobsDeps(
         .filter((j) => j.kind !== "vehicle-enquiry" && ((j.tripDate || "") >= today || (j.returnJourney && (j.returnDate || "") >= today)))
         .map(toDispatchBooking);
     },
+    recordedHolder: async (reference, leg) => (store ? recordedHolder(store, reference, leg) : NOBODY),
+    lockUnavailable: (claim) => tellOwnerIfDown(env, claim),
     // The booking keeps one driver. The outbound driver is recorded there; a return-leg driver is
     // recorded only when the booking has no other driver, so one leg never overwrites the other.
     recordAssignment: async (reference, leg, driver: AssignedDriver | null) => {
@@ -126,7 +130,8 @@ export function buildDriverJobsDeps(
       if (!job) return { sent: false, reason: "no_booking" };
       const view = toDispatchBooking(job);
       const info = leg === "return" ? view.return : view.outbound;
-      const result = await sendCustomerDriverDetailsOnAccept(env, {
+      const result = await sendCustomerDriverDetailsOnAccept(env as never, {
+        portalDriver: true,
         jobKey: `${reference}:${leg}`,
         customerName: job.customerName,
         customerEmail: job.customerEmail,

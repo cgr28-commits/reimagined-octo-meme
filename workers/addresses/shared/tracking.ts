@@ -135,6 +135,8 @@ export type TrackingJobRecord = {
   assignedDriverName?: string;
   assignmentStatus?: JobAssignmentStatus;
   assignedAt?: string;
+  /** The lock's version this assignment was saved from (#1411). An older save can't undo a newer assignment. */
+  assignmentVersion?: number;
   acceptedAt?: string;
   declinedAt?: string;
   /**

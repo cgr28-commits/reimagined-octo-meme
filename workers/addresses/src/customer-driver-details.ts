@@ -15,6 +15,8 @@
  * reassignment to a different driver sends the new driver's details.
  */
 
+import { noticeOnce, type AuthorityEnv, type NoticeLock } from "./journey-authority";
+import { notifyOwnerPush, type OwnerPushEnv } from "./owner-push";
 import { buildCustomerDriverDetailsEmail, type BookingJobRecord } from "../shared/booking-job";
 import { getOwnerAccountProfile } from "./owner-profile-store";
 import { getPaidBookingRecord, paidBookingStoreConfigured } from "./paid-booking-store";
@@ -24,7 +26,7 @@ import { sendDriverDetailsWhatsApp, type WhatsAppTemplateEnv } from "./whatsapp-
 import { BUSINESS_NAME, trySendBrandedCustomerEmail, type WorkerEmailEnv } from "./worker-email";
 import { buildDriverDetailsBrandedEmail, DRIVER_DETAILS_EMAIL_TYPE } from "../shared/journey-emails-branded";
 import { parseLondonLocalDateTime } from "../shared/uk-time";
-import { DRIVER_DETAILS_LATEST_PREFIX, DRIVER_DETAILS_RELEVANCE, journeyEmailLive, sendJourneyEmailViaCentre } from "./journey-email-centre";
+import { driverTag, DRIVER_DETAILS_LATEST_PREFIX, DRIVER_DETAILS_RELEVANCE, journeyEmailLive, sendJourneyEmailViaCentre } from "./journey-email-centre";
 import { emailCentreDeps as emailCentreDepsFor } from "./email-centre-wiring";
 
 export type CustomerDriverDetailsInput = {
@@ -53,13 +55,17 @@ export type CustomerDriverDetailsInput = {
   airportCode?: string | null;
   /** Owner assigned the job to himself (roster self-assign, no driver email). */
   ownerIsDriver?: boolean;
+  /** The lock's version this driver was accepted at (#1411). */
+  assignmentVersion?: number;
+  /** Accepted in the Driver Portal. */
+  portalDriver?: boolean;
 };
 
 export type CustomerDriverDetailsResult =
   | { sent: true }
-  | { sent: false; reason: "owner" | "already_sent" | "no_customer_email" | "no_driver" | "no_store" | "send_failed" | "queued"; error?: string };
+  | { sent: false; reason: "owner" | "already_sent" | "no_customer_email" | "no_driver" | "no_store" | "send_failed" | "queued" | "changed"; error?: string; refused?: boolean };
 
-type Env = WorkerEmailEnv & WhatsAppTemplateEnv & { TRACKING_STORE?: KVNamespace };
+type Env = WorkerEmailEnv & WhatsAppTemplateEnv & AuthorityEnv & { TRACKING_STORE?: KVNamespace };
 
 const MARKER_TTL_SECONDS = 60 * 60 * 24 * 400;
 
@@ -124,10 +130,36 @@ async function customerBoughtMeetGreet(
   return legPickupAirportAccessOption(paid, input.journeyLeg, airportCode) === "meet-greet";
 }
 
+/** Every route sends the customer's driver details through here, so the lock allows one per journey and driver (#1411). */
 export async function sendCustomerDriverDetailsOnAccept(
   env: Env,
   input: CustomerDriverDetailsInput,
 ): Promise<CustomerDriverDetailsResult> {
+  return noticeOnce<CustomerDriverDetailsResult>(
+    env,
+    {
+      reference: input.paymentReference?.trim() || (input.portalDriver ? input.jobKey.replace(/:(outbound|return)$/, "") : `track-${input.jobKey.replace(/:return$/, "")}`),
+      leg: /:return$/.test(input.jobKey) ? "return" : "outbound",
+      version: input.assignmentVersion,
+      portalEmail: input.portalDriver ? input.driverEmail ?? undefined : undefined,
+      ownerIsDriver: input.ownerIsDriver,
+    },
+    (stillHeld, lock) => sendDriverDetails(env, input, stillHeld, lock),
+    (state) =>
+      notifyOwnerPush(
+        env as OwnerPushEnv,
+        {
+          category: "drivers", title: state === "refused" ? "Driver details not sent to a customer" : state === "changed" ? "A customer may have the wrong driver" : "Check a customer got their driver details",
+          body: state === "changed" ? "The driver changed while their details were being sent. Please check with the customer." : state === "refused" ? "The email was refused. Please send the driver's details yourself." : "The email gave no clear answer and won't be sent again by itself.",
+          url: "/owner/?ui=mobile#drivers", tag: "journey-notice",
+        },
+        fetch,
+        { ignorePrefs: true },
+      ).then(() => undefined),
+  );
+}
+
+async function sendDriverDetails(env: Env, input: CustomerDriverDetailsInput, stillHeld: () => Promise<boolean>, lock: NoticeLock | null): Promise<CustomerDriverDetailsResult> {
   const store = env.TRACKING_STORE;
   if (!store) return { sent: false, reason: "no_store" };
 
@@ -154,13 +186,18 @@ export async function sendCustomerDriverDetailsOnAccept(
     input = { ...input, meetGreet: await customerBoughtMeetGreet(store, input) };
   }
 
+  const markerKey = customerDriverDetailsMarkerKey(input.jobKey, { email: input.driverEmail, mobile: input.driverMobile, name: input.driverName });
+  const who = markerKey.slice(markerKey.lastIndexOf(":") + 1);
+  const latestKey = `${DRIVER_DETAILS_LATEST_PREFIX}${input.jobKey}`;
+  // Under the lock, back to an earlier driver after another's details may have gone: send again, once for this acceptance.
+  const told = lock ? (await store.get(latestKey))?.split("#")[0] : undefined;
+  const again = lock && (lock.corrects || (told && told !== who)) ? `:again-${lock.version}` : "";
+
+  if (!(await stillHeld())) return { sent: false, reason: "changed" };
+
   // WhatsApp copy (independent of email; idempotent per job + driver).
   await sendDriverDetailsWhatsApp(env, {
-    jobKey: customerDriverDetailsMarkerKey(input.jobKey, {
-      email: input.driverEmail,
-      mobile: input.driverMobile,
-      name: input.driverName,
-    }).replace(/^customer-driver-details:/, ""),
+    jobKey: `${markerKey.replace(/^customer-driver-details:/, "")}${again}`,
     customerName: input.customerName,
     mobile: input.customerMobile,
     tripDate: input.tripDate,
@@ -178,16 +215,11 @@ export async function sendCustomerDriverDetailsOnAccept(
   const to = input.customerEmail?.trim();
   if (!to) return { sent: false, reason: "no_customer_email" };
 
-  const markerKey = customerDriverDetailsMarkerKey(input.jobKey, {
-    email: input.driverEmail,
-    mobile: input.driverMobile,
-    name: input.driverName,
-  });
-  const who = markerKey.slice(markerKey.lastIndexOf(":") + 1);
   // The latest driver for this journey: a held email for an earlier driver is never sent
   // (recorded before the once-only check, so a reassignment back to an earlier driver counts).
-  await store.put(`${DRIVER_DETAILS_LATEST_PREFIX}${input.jobKey}`, who, { expirationTtl: MARKER_TTL_SECONDS });
-  if (await store.get(markerKey)) return { sent: false, reason: "already_sent" };
+  const tag = driverTag(who, lock);
+  await store.put(latestKey, tag, { expirationTtl: MARKER_TTL_SECONDS });
+  if (await store.get(`${markerKey}${again}`)) return { sent: false, reason: "already_sent" };
 
   const email = buildCustomerDriverDetailsEmail({
     job: {
@@ -207,18 +239,20 @@ export async function sendCustomerDriverDetailsOnAccept(
     meetGreet: input.meetGreet === true,
   });
 
+  if (!(await stillHeld())) return { sent: false, reason: "changed" };
+
   // Email migration stage 4: branded driver details via the Email Centre once "driver_details" is live.
   const pickupAt = parseLondonLocalDateTime(input.tripDate ?? "", input.tripTime ?? "");
   const result = journeyEmailLive(env, DRIVER_DETAILS_EMAIL_TYPE, to)
     ? await sendJourneyEmailViaCentre(env, emailCentreDepsFor(env), {
         type: DRIVER_DETAILS_EMAIL_TYPE,
-        sendKey: `driver-details-${await sendKeyPart(`${input.jobKey}|${who}`)}`,
+        sendKey: `driver-details-${await sendKeyPart(`${input.jobKey}|${who}${again}`)}`,
         to,
         ...(input.customerName ? { toName: input.customerName } : {}),
         ...(input.paymentReference ? { ref: input.paymentReference } : {}),
         email: buildDriverDetailsBrandedEmail(email),
         ...(pickupAt ? { notAfter: pickupAt.toISOString() } : {}),
-        relevance: { kind: DRIVER_DETAILS_RELEVANCE, ref: `${input.jobKey}|${who}` },
+        relevance: { kind: DRIVER_DETAILS_RELEVANCE, ref: `${input.jobKey}|${tag}` },
       })
     : await trySendBrandedCustomerEmail(env, {
         to,
@@ -229,9 +263,11 @@ export async function sendCustomerDriverDetailsOnAccept(
       });
   const handedOver = result.sent || ("held" in result && result.held === true);
   if (!handedOver) {
-    return { sent: false, reason: "send_failed", error: result.error };
+    // The Email Centre answers "failed" only for a clear no, and holds an unclear send itself. The older sender can't tell.
+    const refused = /^Email Centre: (?!.*ledger)/.test(result.error ?? "");
+    return { sent: false, reason: "send_failed", error: result.error, ...(refused ? { refused: true } : {}) };
   }
-  await store.put(markerKey, new Date().toISOString(), { expirationTtl: MARKER_TTL_SECONDS });
+  await store.put(`${markerKey}${again}`, new Date().toISOString(), { expirationTtl: MARKER_TTL_SECONDS });
   // Queued: awaiting delivery by the Email Centre — never reported as sent or as failed.
   if (!result.sent) return { sent: false, reason: "queued", error: result.error };
   return { sent: true };

@@ -8,6 +8,8 @@
  * uncertain) is reported as held: the Email Centre sends it once, after its checks and within its
  * time limit, and a repeat call never makes a second copy (same send key).
  */
+import { noticeStillCurrent, type AuthorityEnv } from "./journey-authority";
+import { jobAsHeld } from "./journey-authority-records";
 import type { RenderedBrandedEmail } from "../shared/branded-email-template";
 import { getTrackingJob } from "./tracking-store";
 import { routeToEmailCentre, sendCentralEmail, type EmailCentreDeps, type EmailCentreEnv } from "./email-centre";
@@ -55,20 +57,36 @@ export async function sendJourneyEmailViaCentre(
   return { sent: false, held: false, error: `Email Centre: ${r.status}${r.error ? ` (${r.error})` : ""}` };
 }
 
+/** The driver in a held email, with the lock's acceptance when there is one: `who#version#leg#reference`. */
+export const driverTag = (who: string, lock: { reference: string; leg: string; version: number } | null) => (lock ? `${who}#${lock.version}#${lock.leg}#${lock.reference}` : who);
+function parseDriverTag(tag: string): { reference: string; leg: "outbound" | "return"; version: number } | null {
+  const m = /#(\d+)#(outbound|return)#(.+)$/.exec(tag);
+  return m ? { version: Number(m[1]), leg: m[2] as "outbound" | "return", reference: m[3] } : null;
+}
+
 /** Held driver details: only while this is still the latest driver for the journey. */
-export async function driverDetailsStillCurrent(store: KVNamespace, ref: string): Promise<{ ok: boolean; reason?: string }> {
+export async function driverDetailsStillCurrent(store: KVNamespace, ref: string, env: unknown = {}): Promise<{ ok: boolean; reason?: string }> {
   const at = ref.lastIndexOf("|");
   const jobKey = ref.slice(0, at);
   const who = ref.slice(at + 1);
   const latest = await store.get(`${DRIVER_DETAILS_LATEST_PREFIX}${jobKey}`);
-  return latest === who ? { ok: true } : { ok: false, reason: "a different driver is now assigned" };
+  const changed = { ok: false, reason: "a different driver is now assigned" };
+  // Written under the journey lock (#1411): the lock decides too. Unreadable throws, so the email stays held.
+  const lock = parseDriverTag(who);
+  if (lock && !(await noticeStillCurrent(env as AuthorityEnv, lock))) return changed;
+  return latest === who ? { ok: true } : changed;
 }
 
 /** Held "driver on the way" / "driver arrived": only while the journey is still at that stage. */
-export async function driverStatusStillCurrent(store: KVNamespace, ref: string): Promise<{ ok: boolean; reason?: string }> {
-  const [token, kind] = ref.split("|");
+export async function driverStatusStillCurrent(store: KVNamespace, ref: string, env: unknown = {}): Promise<{ ok: boolean; reason?: string }> {
+  const [token, kind, version] = ref.split("|");
   const job = await getTrackingJob(store, token);
   if (!job) return { ok: false, reason: "journey not found" };
+  if (version) {
+    const held = await jobAsHeld(env as AuthorityEnv, job);
+    if (!held.confirmed) throw new Error("the driver can't be confirmed");
+    if (held.job.assignmentVersion !== Number(version)) return { ok: false, reason: "a different driver is now assigned" };
+  }
   const j = job as unknown as Record<string, unknown>;
   if (j.refundedAt) return { ok: false, reason: "journey refunded or cancelled" };
   const status = String(j.journeyStatus ?? "idle");

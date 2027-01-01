@@ -162,8 +162,11 @@ const PROTECTED: Array<[string, string]> = [
   // - Booking lookup fix (#1196, draft awaiting owner approval; fingerprint approved 15 Dec): adds
   //   sharedTrackingSearch and lets findTrackingJobsByPaymentReference take it. Same search window and
   //   matching. Merged with main on 16 Dec: the file is main's plus exactly #1196's 27-line change.
-  // No Ads, attribution, conversion, pricing or payment code changed by either.
-  ["workers/addresses/src/tracking-store.ts", "974c1ea02e6ad5de9a1b50915fa4fbf00b8bddbfe00fffd34c5fb568fd640e4d"],
+  // - Journey lock (#1411, draft; Colin approved building it on 1 Jan 2027, merging needs his separate approval):
+  //   saveTrackingJob keeps a newer driver assignment when an older copy is saved back. It changes nothing until the
+  //   lock writes versions (off by default), apart from one extra read per save. scripts/check-journey-authority.ts.
+  // No Ads, attribution, conversion, pricing or payment code changed by any of them.
+  ["workers/addresses/src/tracking-store.ts", "c6c905e44447c17253761dba83986d1113ebf3af1e868e937632670545a4e70c"],
   ["shared/bfs-minimum-fare.ts", "cc7b6cb3e7db82bccd336c44edb78a29065c67e20d59a7feeb2ecb9f7622f6a5"],
   ["shared/corridor-fares.ts", "55c5e8c79e2bcf38360389ff17ed03d80efcf68bc5c471910c6101d8cf3c8129"],
   // Smart Journey Phase 0 safety fix (owner instruction, 12 Dec 2026; awaiting his review of the PR):

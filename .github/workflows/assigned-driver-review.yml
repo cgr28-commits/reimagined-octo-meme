@@ -20,6 +20,14 @@ on:
       - 'workers/addresses/src/driver-assignment-handlers.ts'
       - 'workers/addresses/src/customer-driver-details.ts'
       - 'scripts/check-assigned-driver-jobs.ts'
+      - 'scripts/check-one-leg-email-accept.ts'
+      - 'scripts/check-journey-authority*.ts'
+      - 'scripts/check-driver-jobs.ts'
+      - 'workers/addresses/src/journey-authority*.ts'
+      - 'workers/addresses/src/driver-jobs*.ts'
+      - 'workers/addresses/src/tracking-store.ts'
+      - 'workers/addresses/migrations/driver-db/**'
+      - 'workers/addresses/wrangler.toml'
       - 'scripts/check-driver-portal-*.ts'
       - '.github/workflows/assigned-driver-review.yml'
 permissions:
@@ -47,6 +55,15 @@ jobs:
       - run: npm ci --prefix workers/addresses
       - run: node scripts/sync-worker-shared.mjs
       - run: node --import tsx scripts/check-assigned-driver-jobs.ts
+      - run: node --import tsx scripts/check-one-leg-email-accept.ts
+      - run: node --import tsx scripts/check-journey-authority.ts
+      - name: The lock's setting, compared with main
+        run: |
+          git fetch --no-tags --depth=1 origin +main:refs/remotes/origin/main
+          node --import tsx scripts/check-journey-authority-config.ts
+      - name: The lock on Cloudflare's own D1 engine, run locally
+        run: AUTHORITY_REQUIRE_D1=1 node --import tsx scripts/check-journey-authority-d1.ts
+      - run: node --import tsx scripts/check-driver-jobs.ts
       - run: node --import tsx scripts/check-driver-portal-access.ts
       - run: node --import tsx scripts/check-driver-portal-permissions.ts
       - run: node --import tsx scripts/check-flight-watch.ts

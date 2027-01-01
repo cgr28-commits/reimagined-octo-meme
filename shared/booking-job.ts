@@ -40,6 +40,8 @@ export type BookingJobRecord = {
   returnFlightNumber?: string;
   /** Leg the current driver assignment is for (set by per-leg assignment). */
   assignedLeg?: "outbound" | "return";
+  /** The lock's version for each journey when the driver was asked (#1411). A link from an earlier request is refused. */
+  assignmentVersions?: { outbound?: number; return?: number };
   passengers: number;
   suitcases: number;
   vehicle: string;

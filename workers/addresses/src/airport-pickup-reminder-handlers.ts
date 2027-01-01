@@ -4,6 +4,7 @@
  * Does not open WhatsApp or SMS, and does not call a paid SMS provider.
  */
 
+import { jobAsHeld } from "./journey-authority-records";
 import {
   buildAirportPickupReminderDirections,
   evaluateAirportPickupReminder,
@@ -237,6 +238,11 @@ async function maybeSendAirportPickupReminder(
     ? await getPaidBookingRecord(env.TRACKING_STORE!, paymentReference)
     : null;
   const reminderInput = airportPickupReminderInput(job, paid, terminalAccessAlwaysIncluded);
+  if (reminderInput.assignedDriverMobile) {
+    // The driver's number as the lock has it, or none when that can't be checked (#1411).
+    const held = await jobAsHeld(env as never, job);
+    reminderInput.assignedDriverMobile = held.confirmed ? held.job.assignedDriverMobile : undefined;
+  }
   const decision = evaluateAirportPickupReminder(reminderInput, now);
   if (!decision.eligible) {
     return "not_eligible";

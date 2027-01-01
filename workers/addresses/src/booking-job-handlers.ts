@@ -62,6 +62,11 @@ import {
   settleBookingJobChange,
 } from "./booking-protection-paths";
 import { reservationsMode } from "./booking-reservations-wiring";
+import {
+  assignmentDetails, claimJourney, holderOfBookingJob, journeyLeg, longPast, NOBODY, portalHolds, staleCopy,
+  type AuthorityEnv, type ClaimResult, type Leg,
+} from "./journey-authority";
+import { recordedHolder, repairSavedJob, tellOwnerIfDown } from "./journey-authority-records";
 
 async function trackingJobsForBooking(
   store: KVNamespace,
@@ -83,12 +88,20 @@ async function trackingJobsForBooking(
   });
 }
 
+/** The journeys an assignment on the booking covers: the one it was made for, or all of them. */
+const coveredLegs = (job: BookingJobRecord): Leg[] =>
+  job.assignedLeg ? [job.assignedLeg === "return" ? "return" : "outbound"] : job.returnJourney ? ["outbound", "return"] : ["outbound"];
+
 async function syncTrackingAssignmentFromBooking(
   store: KVNamespace,
   job: BookingJobRecord,
   options?: { resetPay?: boolean },
 ): Promise<{ ok: true } | { ok: false; error: string }> {
-  const jobs = await trackingJobsForBooking(store, job);
+  // An assignment made for one journey of a return booking changes that journey only. The other may be
+  // another driver's. Without a leg it is a whole-booking assignment and covers every journey.
+  const jobs = (await trackingJobsForBooking(store, job)).filter(
+    (tracking) => !job.assignedLeg || (tracking.journeyLeg === "return" ? "return" : "outbound") === job.assignedLeg,
+  );
   if (jobs.length === 0) {
     return { ok: true };
   }
@@ -169,6 +182,8 @@ async function syncTrackingAssignmentFromBooking(
       delete tracking.activeDriverName;
     }
 
+    const version = job.assignmentVersions?.[journeyLeg(tracking)];
+    if (version) tracking.assignmentVersion = version;
     await saveTrackingJob(store, tracking);
     await syncDurableDriverPayFromTracking(store, tracking);
   }
@@ -176,6 +191,7 @@ async function syncTrackingAssignmentFromBooking(
 }
 
 type Env = DriverAuthEnv &
+  AuthorityEnv &
   WorkerEmailEnv & {
     TRACKING_STORE?: KVNamespace;
     GOOGLE_CALENDAR_SERVICE_ACCOUNT_JSON?: string;
@@ -504,6 +520,15 @@ export async function handleBookingJobMarkPaidRequest(
   );
 }
 
+/** What the job will say once this assignment is saved, for the lock's copy. */
+function bookingAssignmentDetails(job: BookingJobRecord): Record<string, unknown> {
+  return assignmentDetails({
+    assignedDriverName: job.driverFirstName, assignmentStatus: job.driverAssignmentStatus, assignedAt: job.assignedAt, assignedDriverMobile: job.driverMobile,
+    assignedDriverEmail: job.driverEmail, assignedDriverCarMake: job.driverCarMake, assignedDriverCarModel: job.driverCarModel, assignedDriverCarColour: job.driverCarColour,
+    assignedDriverReg: job.driverReg, assignedDriverProfileKey: job.driverProfileKey,
+  } as TrackingJobRecord);
+}
+
 export async function handleBookingJobAssignDriverRequest(
   request: Request,
   env: Env,
@@ -622,6 +647,22 @@ export async function handleBookingJobAssignDriverRequest(
     driverAcceptedAt: undefined,
     driverDeclinedAt: undefined,
   };
+
+  // The lock decides first (#1411): every journey this covers, or none of them.
+  const store = env.TRACKING_STORE;
+  const reference = (updated.paymentReference || updated.id).trim();
+  const legs = coveredLegs(updated);
+  const seen = Object.fromEntries(await Promise.all(legs.map(async (leg) => [leg, await recordedHolder(store, reference, leg)] as const)));
+  const claim = await claimJourney(env, {
+    reference, legs, to: holderOfBookingJob({ ...updated, driverAccountId: undefined }), details: bookingAssignmentDetails(updated), actor: "owner", route: "booking-jobs.assign-driver",
+    tripDate: updated.returnDate || updated.tripDate, decide: (current, is) => portalHolds(current) ?? staleCopy(seen[current.leg], current, is),
+    recorded: async (leg) => seen[leg],
+  });
+  if (!claim.ok) {
+    for (const tracking of linkedBeforeAssign) await repairSavedJob(env, tracking);
+    return jsonResponse({ error: claim.error }, claim.status, origin);
+  }
+  updated.assignmentVersions = claim.versions;
 
   await saveBookingJob(env.TRACKING_STORE, updated);
   const synced = await syncTrackingAssignmentFromBooking(env.TRACKING_STORE, updated, { resetPay: true });
@@ -757,12 +798,45 @@ export async function handleDriverAcceptConfirmRequest(
 
   const token = String(body.token ?? "").trim();
   const action = String(body.action ?? "").trim().toLowerCase();
+  // The lock decides first (#1411). A link from an earlier request can't take a journey that has moved on.
+  const answered = token && (action === "accept" || action === "decline") ? await getBookingJobByAcceptToken(store, token) : null;
+  let versions: ClaimResult & { ok: true } | null = null;
+  if (answered?.driverAssignmentStatus === "pending") {
+    const me = holderOfBookingJob({ ...answered, driverAccountId: undefined });
+    const reference = (answered.paymentReference || answered.id).trim();
+    const at = new Date().toISOString();
+    const gone = "This link is no longer current. The job has changed since it was sent, so please check with the office.";
+    const claim = await claimJourney(env, {
+      reference, legs: coveredLegs(answered), to: action === "accept" ? { ...me, state: "accepted" } : NOBODY, actor: "driver", route: `driver-accept.${action}`,
+      details: (current) =>
+        action === "accept" ? { ...bookingAssignmentDetails(answered), ...current.details, assignmentStatus: "accepted", acceptedAt: at } : {},
+      tripDate: answered.returnDate || answered.tripDate,
+      decide: async (current, is) => {
+        const refused = { code: "stale_link", message: gone };
+        if (longPast(answered.returnDate || answered.tripDate)) return refused;
+        if (answered.driverAcceptToken && answered.driverAcceptToken !== token) return refused;
+        if (!(await is(me))) return refused;
+        const asked = answered.assignmentVersions?.[current.leg];
+        // Done already only when it was this request that was accepted.
+        if (action === "accept" && current.state === "accepted") return !asked || !current.enforced || current.version === asked + 1 ? "done" : refused;
+        if (current.state !== "offered") return refused;
+        return current.enforced && asked && asked !== current.version ? refused : null;
+      },
+      recorded: (leg) => recordedHolder(store, reference, leg),
+    });
+    if (!claim.ok) {
+      await tellOwnerIfDown(env, claim);
+      return jsonResponse({ error: claim.error }, claim.status, origin);
+    }
+    versions = claim;
+  }
   let acceptedJob: BookingJobRecord | null = null;
   const result = await completeDriverAcceptConfirmation({
     action,
     token,
     loadByToken: (acceptToken) => getBookingJobByAcceptToken(store, acceptToken),
-    saveJob: async (job) => {
+    saveJob: async (saved) => {
+      const job = versions ? { ...saved, assignmentVersions: versions.versions } : saved;
       await saveBookingJob(store, job);
       await syncTrackingAssignmentFromBooking(store, job);
       if (job.driverAssignmentStatus === "accepted") acceptedJob = job;
@@ -853,6 +927,7 @@ export async function handleDriverAcceptConfirmRequest(
       paymentReference: accepted.paymentReference || accepted.id,
       journeyLeg: accepted.assignedLeg ?? "any",
       airportCode: accepted.airportCode,
+      assignmentVersion: accepted.assignmentVersions?.[accepted.assignedLeg ?? "outbound"],
     }).catch((error: unknown) => ({ sent: false as const, reason: "send_failed" as const, error: String(error) }));
     if (!sent.sent && sent.reason === "send_failed") {
       console.warn("Customer driver-details email failed", sent.error);
