@@ -3,6 +3,7 @@
  * Reuses TRACKING_STORE jobs — no separate booking database.
  */
 
+import { jobAsHeld } from "./journey-authority-records";
 import { sendDriverArrivedWhatsApp, sendDriverOnTheWayWhatsApp, sendTipRequestWhatsApp } from "./whatsapp-templates";
 import {
   buildDriverStatusBrandedEmail,
@@ -484,7 +485,7 @@ export async function handleJourneyTransitionRequest(
     return jsonResponse({ error: "Job not found" }, 404, origin);
   }
 
-  const operateError = authorizeDriverJobAction(session, record, body, "operate");
+  const operateError = authorizeDriverJobAction(session, record, body, "operate") ?? authorizeDriverJobAction(session, (await jobAsHeld(env as never, record)).job, body, "operate");
   if (operateError) {
     return jsonResponse({ error: operateError }, 409, origin);
   }
@@ -845,7 +846,7 @@ export async function handleJourneySessionRequest(
     return jsonResponse({ error: "Job not found" }, 404, origin);
   }
 
-  const operateError = authorizeDriverJobAction(session, record, body, "operate");
+  const operateError = authorizeDriverJobAction(session, record, body, "operate") ?? authorizeDriverJobAction(session, (await jobAsHeld(env as never, record)).job, body, "operate");
   if (operateError) {
     return jsonResponse({ error: operateError }, 409, origin);
   }

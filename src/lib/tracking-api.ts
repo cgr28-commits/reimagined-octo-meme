@@ -353,8 +353,12 @@ export type DriverJobsResponse = {
   date: string;
   role?: "owner" | "driver";
   driverName?: string;
+  /** The lock on who has each job couldn't be read, so drivers shown are only the last saved ones (#1411). */
+  assignmentsUnconfirmed?: boolean;
   jobs: DriverJob[];
 };
+
+export const ASSIGNMENTS_UNCONFIRMED = "Drivers can't be confirmed just now, so the drivers shown may be out of date. Check with the office before acting on a job.";
 
 export type DriverBookingUpdateInput = {
   token: string;

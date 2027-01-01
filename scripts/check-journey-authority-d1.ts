@@ -37,11 +37,13 @@ async function main() {
     const dir = "workers/addresses/migrations/driver-db";
     for (const file of readdirSync(dir).sort()) for (const sql of statements(readFileSync(`${dir}/${file}`, "utf8"))) await db.prepare(sql).run();
 
-    const env = { DRIVER_DB: db, JOURNEY_AUTHORITY: "enforce" };
-    const driver = (name: string): Holder => ({ kind: "driver", id: `${name}@example.com`, name, state: "offered" });
+    const marks = new Map<string, string>();
+    const TRACKING_STORE = { get: async (k: string) => marks.get(k) ?? null, put: async (k: string, v: string) => void marks.set(k, v) } as unknown as KVNamespace;
+    const env = { DRIVER_DB: db, TRACKING_STORE, JOURNEY_AUTHORITY: "enforce" };
+    const driver = (name: string): Holder => ({ kind: "driver", id: "", name, email: `${name}@example.com`, state: "offered" });
     const audit = (id: string) => db.prepare("INSERT INTO owner_settings (key, value, updated_at) VALUES (?, 'linked', 'now')").bind(id);
     const take = (reference: string, name: string, over: object = {}) =>
-      claimJourney(env, { reference, legs: ["outbound"], to: driver(name), actor: "owner", route: "test", decide: (c) => (c.kind === "none" ? null : `${c.name} has it`), recorded: async () => NOBODY, linked: [audit(`${reference}:${name}`)], ...over });
+      claimJourney(env, { reference, legs: ["outbound"], to: driver(name), actor: "owner", route: "test", decide: (c) => (c.kind === "none" ? null : { code: "taken", message: `${c.name} has it` }), recorded: async () => NOBODY, linked: [audit(`${reference}:${name}`)], ...over });
     const linked = async (reference: string) => Number((await db.prepare("SELECT COUNT(*) AS n FROM owner_settings WHERE key LIKE ?").bind(`${reference}:%`).first<{ n: number }>())?.n);
 
     const names = Array.from({ length: 12 }, (_, i) => `driver${i}`);

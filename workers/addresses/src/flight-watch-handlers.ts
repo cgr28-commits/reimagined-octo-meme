@@ -3,6 +3,7 @@
  * assigned driver when a flight is delayed / early (15+ min), lands, is cancelled or
  * diverted. Booked pickup times are never changed. See shared/flight-watch.ts.
  */
+import { jobAsHeld } from "./journey-authority-records";
 import { FLIGHT_DATA_LOOKUPS_ENABLED, lookupFlight } from "../shared/flight-lookup";
 import {
   buildFlightAlertEmail,
@@ -98,6 +99,9 @@ async function checkOne(
   await saveTrackingJob(store, next);
   if (!alert) return;
 
+  // The driver as the lock has it; when that can't be checked, only the office is told (#1411).
+  const held = await jobAsHeld(env as never, job);
+  const driver = held.confirmed ? held.job : null;
   const paid =
     job.paymentReference && paidBookingStoreConfigured(store)
       ? await getPaidBookingRecord(store, job.paymentReference).catch(() => null)
@@ -109,11 +113,11 @@ async function checkOne(
     bookingReference: paid?.customerReference || job.paymentReference,
     bookedPickupTime: job.tripTime,
     airportName,
-    driverName: job.assignedDriverName,
+    driverName: driver?.assignedDriverName,
   });
 
   const recipients = new Set<string>([env.BOOKING_TO_EMAIL?.trim() || "bookings@myairporttaxini.co.uk"]);
-  const driverEmail = job.assignedDriverEmail?.trim();
+  const driverEmail = driver?.assignedDriverEmail?.trim();
   if (driverEmail) recipients.add(driverEmail);
   for (const to of recipients) {
     const sent = await trySendOwnerOperationalEmail(env, { to, subject: email.subject, body: email.body });

@@ -3,12 +3,15 @@
  * records are copies. Every route that gives out or takes back a journey claims it here first.
  *
  * JOURNEY_AUTHORITY
- *   unset / "off"  nothing here runs and the tables aren't needed. Once it has been on, go back to "record",
- *                  not "off": email assignments made while it is off are not seen here.
- *   "record"       claims are written and differences noted, but nothing is refused. The exception is a journey
- *                  claimed while enforced: it is still honoured, so switching back can't give it away.
+ *   unset / "off"  nothing here runs and the tables aren't needed.
+ *   "record"       observation only: claims are written and differences noted, but nothing is refused.
  *   "enforce"      a claim that loses is refused. If the database can't be read or written, nobody can be assigned or
  *                  accept (owner decision, 1 Jan 2027).
+ * The first enforced claim leaves a permanent mark. After that, unset or "record" means "guarded": a journey claimed
+ * while enforced is still honoured, and an outage still stops every change. So switching back can't give a journey away.
+ *
+ * What is kept: permanent history holds a booking reference and random IDs only. A driver's contact details are kept
+ * with the live assignment, to repair its copy, and cleared 30 days after the trip (clearOldDetails).
  */
 import type { D1Like, D1PreparedLike } from "./driver-accounts";
 import type { TrackingJobRecord } from "../shared/tracking";
@@ -16,17 +19,37 @@ import { jobAssignmentStatus } from "../shared/tracking";
 
 export type Leg = "outbound" | "return";
 export type HolderKind = "none" | "owner" | "driver" | "portal_offer" | "portal";
-export type Holder = { kind: HolderKind; id: string; name: string; state: "open" | "offered" | "accepted" };
+export type Holder = { kind: HolderKind; id: string; name: string; state: "open" | "offered" | "accepted"; profileKey?: string; email?: string };
 export type HolderRow = Holder & { leg: Leg; version: number; claimId: string; enforced: boolean; details: Record<string, unknown> };
-export type AuthorityMode = "off" | "record" | "enforce";
-export type AuthorityEnv = { DRIVER_DB?: D1Like; JOURNEY_AUTHORITY?: string };
+export type AuthorityMode = "off" | "record" | "guarded" | "enforce";
+export type AuthorityEnv = { DRIVER_DB?: D1Like; JOURNEY_AUTHORITY?: string; TRACKING_STORE?: KVNamespace };
+/** Why a change is refused: shown to the person, and a code for the history, which holds no names. */
+export type Refusal = { code: string; message: string };
 
 export const NOBODY: Holder = { kind: "none", id: "", name: "", state: "open" };
 export const AUTHORITY_DOWN = "Jobs can't be assigned or accepted just now. Nothing has been changed. Please try again in a few minutes.";
+export const AUTHORITY_UNCLEAR = "We couldn't confirm whether that went through. Refresh and check this journey before doing anything else.";
+/** Set by the first enforced claim and never removed by the site. */
+export const ENFORCED_MARK = "journey-authority:enforced-since";
 
-export function authorityMode(env: AuthorityEnv): AuthorityMode {
+function setting(env: AuthorityEnv): "off" | "record" | "enforce" {
   const value = env.JOURNEY_AUTHORITY?.trim().toLowerCase();
   return value === "enforce" || value === "record" ? value : "off";
+}
+
+/** How the lock behaves now. If it can't be told whether it was ever enforced, it is treated as if it was. */
+export async function authorityMode(env: AuthorityEnv): Promise<AuthorityMode> {
+  const set = setting(env);
+  if (set === "enforce") return set;
+  try {
+    if (await env.TRACKING_STORE?.get(ENFORCED_MARK)) return "guarded";
+  } catch {
+    return "guarded";
+  }
+  if (set === "off") return "off";
+  // The database's own sign, for the seconds before the mark is seen everywhere. Unreadable here means observation only.
+  const enforced = await env.DRIVER_DB?.prepare("SELECT 1 AS yes FROM journey_holders WHERE enforced = 1 LIMIT 1").first().catch(() => null);
+  return enforced ? "guarded" : "record";
 }
 
 /** The booking reference a journey is known by on every route. */
@@ -34,18 +57,43 @@ export const journeyReference = (job: Pick<TrackingJobRecord, "paymentReference"
   job.paymentReference?.trim() || `track-${job.token}`;
 export const journeyLeg = (job: Pick<TrackingJobRecord, "journeyLeg">): Leg => (job.journeyLeg === "return" ? "return" : "outbound");
 
-/** One stable ID for a driver assigned outside the portal. */
-export function driverHolderId(d: { profileKey?: string | null; email?: string | null; name?: string | null }): string {
-  // Email first: a saved profile can be linked later, when the driver accepts, and it is still the same driver.
-  return (d.email?.trim() || d.profileKey?.trim() || d.name?.trim() || "").toLowerCase();
+async function digest(value: string): Promise<string> {
+  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, "0")).join("");
 }
+
+/**
+ * The driver's random permanent ID. A saved profile decides it; an email address only when there is no profile. A name
+ * never identifies anyone: with nothing else, the ID belongs to that one journey. Only hashes of the key and address are kept.
+ */
+async function driverId(db: D1Like, h: Holder, reference: string): Promise<string> {
+  const profile = h.profileKey?.trim().toLowerCase();
+  const email = h.email?.trim().toLowerCase();
+  if (!profile && !email) return `unnamed_${(await digest(`${reference}:${h.name.toLowerCase()}`)).slice(0, 32)}`;
+  const keys = { profile: profile ? await digest(`profile:${profile}`) : "", email: email ? await digest(`email:${email}`) : "" };
+  const find = async (alias: string) => (alias ? (await db.prepare("SELECT driver_id FROM journey_driver_ids WHERE alias = ?").bind(alias).first<{ driver_id: string }>())?.driver_id : undefined);
+  const add = (alias: string, kind: string, id: string) =>
+    db.prepare("INSERT INTO journey_driver_ids (alias, kind, driver_id, created_at) VALUES (?, ?, ?, ?) ON CONFLICT (alias) DO NOTHING").bind(alias, kind, id, new Date().toISOString());
+  const known = await find(keys.profile || keys.email);
+  if (known) return known;
+  // A new profile for someone known only by email so far is the same driver, unless that email already has a profile.
+  const byEmail = keys.profile ? await find(keys.email) : undefined;
+  const taken = byEmail && (await db.prepare("SELECT 1 AS yes FROM journey_driver_ids WHERE driver_id = ? AND kind = 'profile'").bind(byEmail).first());
+  const id = byEmail && !taken ? byEmail : `drv_${crypto.randomUUID()}`;
+  await db.batch([...(keys.profile ? [add(keys.profile, "profile", id)] : []), ...(keys.email ? [add(keys.email, "email", id)] : [])]);
+  const saved = await find(keys.profile || keys.email); // Someone else may have added them first.
+  if (!saved) throw new Error("driver id missing");
+  return saved;
+}
+const identify = async (db: D1Like, h: Holder, reference: string): Promise<Holder> => (h.kind === "driver" ? { ...h, id: await driverId(db, h, reference) } : h);
+
+const firstName = (name: string) => name.trim().split(/\s+/)[0] || "Another driver";
 
 /** Who the job record says has it. */
 export function holderOfTracking(job: TrackingJobRecord): Holder {
   const status = jobAssignmentStatus(job);
   if (status !== "pending" && status !== "accepted") return NOBODY;
-  const id = driverHolderId({ profileKey: job.assignedDriverProfileKey, email: job.assignedDriverEmail, name: job.assignedDriverName });
-  return { kind: "driver", id, name: job.assignedDriverName?.trim() || "Another driver", state: status === "accepted" ? "accepted" : "offered" };
+  return { kind: "driver", id: "", name: job.assignedDriverName?.trim() || "Another driver", profileKey: job.assignedDriverProfileKey, email: job.assignedDriverEmail, state: status === "accepted" ? "accepted" : "offered" };
 }
 
 export function holderOfBookingJob(job: {
@@ -54,12 +102,12 @@ export function holderOfBookingJob(job: {
   const status = job.driverAssignmentStatus;
   // A portal driver is known from the portal's own tables.
   if ((status !== "pending" && status !== "accepted") || job.driverAccountId?.trim()) return NOBODY;
-  const id = driverHolderId({ profileKey: job.driverProfileKey, email: job.driverEmail, name: job.driverFirstName });
-  return { kind: "driver", id, name: job.driverFirstName?.trim() || "Another driver", state: status === "accepted" ? "accepted" : "offered" };
+  return { kind: "driver", id: "", name: job.driverFirstName?.trim() || "Another driver", profileKey: job.driverProfileKey, email: job.driverEmail, state: status === "accepted" ? "accepted" : "offered" };
 }
 
-export const sameHolder = (a: Holder, b: Holder) => a.kind === b.kind && a.id === b.id;
-const sameView = (a: Holder, b: Holder) => sameHolder(a, b) && a.state === b.state;
+const sameHolder = (a: Holder, b: Holder) => a.kind === b.kind && a.id === b.id;
+/** Whether a holder read from a job or booking record is the one the lock has. */
+export type IsHolder = (h: Holder) => Promise<boolean>;
 
 type Row = {
   leg: Leg; holder_kind: HolderKind; holder_id: string; holder_name: string; state: Holder["state"];
@@ -103,18 +151,26 @@ export type ClaimInput = {
   actor: "owner" | "driver" | "system";
   route: string;
   /** Why this change isn't allowed from the current holder, "done" when it already happened, or null to go ahead. */
-  decide: (current: HolderRow) => string | null;
-  /** Who today's job and booking records say has it. Used once, the first time a journey is seen. */
+  decide: (current: HolderRow, is: IsHolder) => Refusal | "done" | null | Promise<Refusal | "done" | null>;
+  /** Who today's job and booking records say has it. They decide until the journey is first claimed while enforced. */
   recorded: (leg: Leg) => Promise<Holder>;
   /** Portal changes that must succeed or fail with the claim. */
   linked?: D1PreparedLike[];
   /** The linked change must have left this behind, or the claim fails with it. One placeholder. */
   proof?: { sql: string; id: string };
+  /** The trip, so its driver details can be cleared afterwards. */
+  tripDate?: string;
   now?: Date;
 };
 export type ClaimResult =
   | { ok: true; mode: AuthorityMode; done?: boolean; versions: Partial<Record<Leg, number>> }
-  | { ok: false; status: 409 | 503; error: string; current?: HolderRow };
+  | { ok: false; status: 409 | 503; error: string; unclear?: boolean };
+
+/** 30 days after the trip, or 400 days from now when its date isn't known. */
+function keepUntil(tripDate: string | undefined, at: string): string {
+  const trip = /^\d{4}-\d{2}-\d{2}$/.test(tripDate ?? "") ? Date.parse(`${tripDate}T00:00:00Z`) : NaN;
+  return new Date(Number.isNaN(trip) ? Date.parse(at) + 400 * 86_400_000 : trip + 30 * 86_400_000).toISOString().slice(0, 10);
+}
 
 /** The statements that move one leg. The last fails the whole batch unless the first one won. Portal changes cover one leg. */
 function claimStatements(db: D1Like, input: ClaimInput, current: HolderRow, claimId: string, at: string, enforced: boolean, discrepancy: string): D1PreparedLike[] {
@@ -124,10 +180,10 @@ function claimStatements(db: D1Like, input: ClaimInput, current: HolderRow, clai
   return [
     db
       .prepare(
-        `UPDATE journey_holders SET holder_kind = ?, holder_id = ?, holder_name = ?, state = ?, version = ?, claim_id = ?, enforced = ?, details = ?, updated_at = ?
+        `UPDATE journey_holders SET holder_kind = ?, holder_id = ?, holder_name = ?, state = ?, version = ?, claim_id = ?, enforced = ?, details = ?, keep_until = ?, updated_at = ?
          WHERE booking_reference = ? AND leg = ? AND version = ?`,
       )
-      .bind(to.kind, to.id, to.name, to.state, next, claimId, enforced ? 1 : 0, JSON.stringify(details), at, input.reference, current.leg, current.version),
+      .bind(to.kind, to.id, to.kind === "none" ? "" : to.name && firstName(to.name), to.state, next, claimId, enforced ? 1 : 0, JSON.stringify(details), keepUntil(input.tripDate, at), at, input.reference, current.leg, current.version),
     ...(input.linked ?? []),
     db
       .prepare(
@@ -138,35 +194,61 @@ function claimStatements(db: D1Like, input: ClaimInput, current: HolderRow, clai
   ];
 }
 
-/** The first time a journey is seen, its row is made from today's records. Two that disagree are never guessed between. */
-async function firstRow(db: D1Like, input: ClaimInput, leg: Leg, at: string, enforcing: boolean): Promise<HolderRow | string> {
-  const [portal, recorded] = [await portalHolder(db, input.reference, leg, at), await input.recorded(leg)];
-  const conflict = portal.kind !== "none" && recorded.kind !== "none";
-  if (conflict && enforcing)
-    return `This journey is recorded for two drivers: ${recorded.name} by email, and ${portal.name || "an offer"} in the Driver Portal. Release it in the Driver Portal first.`;
-  const first = portal.kind !== "none" ? portal : recorded;
-  await db
-    .prepare(
-      `INSERT INTO journey_holders (booking_reference, leg, holder_kind, holder_id, holder_name, state, version, claim_id, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, 1, 'first', ?) ON CONFLICT (booking_reference, leg) DO NOTHING`,
-    )
-    .bind(input.reference, leg, first.kind, first.id, first.name, first.state, at)
-    .run();
-  const row = await readHolder(db, input.reference, leg);
-  if (!row) throw new Error("journey row missing");
-  return row;
+const twoDrivers = (a: Holder, portal: Holder): Refusal => ({
+  code: "two_drivers",
+  message: `This journey is recorded for two drivers: ${firstName(a.name)} by email, and ${portal.name || "an offer"} in the Driver Portal. Release it in the Driver Portal first.`,
+});
+
+/**
+ * Who has a leg now. Once claimed while enforced, the row decides. Before that the row is only an observation, so
+ * today's records are read afresh every time, and two that disagree are reported, never guessed between.
+ */
+async function look(db: D1Like, input: ClaimInput, leg: Leg, at: string): Promise<{ current: HolderRow; conflict: Refusal | null }> {
+  // The portal's own tables are in the same database, so they settle what the portal holds: an offer that ran out or a
+  // released job holds nothing, and a live job counts even if it was given out while the lock was off.
+  const portal = await portalHolder(db, input.reference, leg, at);
+  let row = await readHolder(db, input.reference, leg);
+  if (row?.enforced) {
+    const outside = row.kind === "driver" || row.kind === "owner";
+    if (outside) return { current: row, conflict: portal.kind === "none" ? null : twoDrivers(row, portal) };
+    return { current: { ...row, ...portal }, conflict: null };
+  }
+  const recorded = await identify(db, await input.recorded(leg), input.reference);
+  const fresh = portal.kind === "none" ? recorded : portal;
+  if (!row) {
+    await db
+      .prepare(
+        `INSERT INTO journey_holders (booking_reference, leg, holder_kind, holder_id, holder_name, state, version, claim_id, keep_until, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, 1, 'first', ?, ?) ON CONFLICT (booking_reference, leg) DO NOTHING`,
+      )
+      .bind(input.reference, leg, fresh.kind, fresh.id, fresh.name && firstName(fresh.name), fresh.state, keepUntil(input.tripDate, at), at)
+      .run();
+    row = await readHolder(db, input.reference, leg);
+    if (!row) throw new Error("journey row missing");
+    if (row.enforced) return look(db, input, leg, at); // Someone claimed it in between.
+  }
+  return { current: { ...row, ...fresh }, conflict: portal.kind !== "none" && recorded.kind !== "none" ? twoDrivers(recorded, portal) : null };
+}
+
+/** Leaves the permanent mark before the first enforced claim, so a later switch back still knows. */
+async function markEnforced(env: AuthorityEnv): Promise<void> {
+  if (!env.TRACKING_STORE) throw new Error("no store for the enforced mark");
+  if (!(await env.TRACKING_STORE.get(ENFORCED_MARK))) await env.TRACKING_STORE.put(ENFORCED_MARK, new Date().toISOString());
 }
 
 // The portal's own unique indexes (one open offer, one live job per journey) mean the same thing.
 const isLostClaim = (error: unknown) => /journey_claim_lost|UNIQUE constraint failed: (job_offers|driver_jobs)/.test(error instanceof Error ? error.message : String(error));
 
-export async function claimJourney(env: AuthorityEnv, input: ClaimInput): Promise<ClaimResult> {
-  const mode = authorityMode(env);
+export async function claimJourney(env: AuthorityEnv, given: ClaimInput): Promise<ClaimResult> {
+  const mode = await authorityMode(env);
   if (mode === "off") return { ok: true, mode, versions: {} };
   const db = env.DRIVER_DB;
-  const linked = input.linked ?? [];
+  const linked = given.linked ?? [];
+  let unclear = false; // A change was sent and no answer came back.
   try {
     if (!db) throw new Error("no driver database");
+    if (mode === "enforce") await markEnforced(env);
+    const input = { ...given, to: await identify(db, given.to, given.reference) };
     for (let attempt = 0; attempt < 3; attempt++) {
       const at = (input.now ?? new Date()).toISOString();
       const claimId = `clm_${crypto.randomUUID()}`;
@@ -174,22 +256,17 @@ export async function claimJourney(env: AuthorityEnv, input: ClaimInput): Promis
       const versions: Partial<Record<Leg, number>> = {};
       let done = 0;
       for (const leg of input.legs) {
-        const current = (await readHolder(db, input.reference, leg)) ?? (await firstRow(db, input, leg, at, mode === "enforce"));
-        if (typeof current === "string") return { ok: false, status: 409, error: current };
-        // The portal's own tables are in the same database, so they settle what the portal holds: an offer that ran out or
-        // a released job holds nothing, and a live job counts even if it was given out while the lock was off.
-        const portal = await portalHolder(db, input.reference, leg, at);
-        const inPortal = current.kind === "portal" || current.kind === "portal_offer";
-        const seen: HolderRow = portal.kind !== "none" ? { ...current, ...portal } : inPortal ? { ...current, ...NOBODY } : current;
-        const verdict = input.decide(seen);
+        const { current, conflict } = await look(db, input, leg, at);
+        const binding = mode === "enforce" || current.enforced;
+        if (conflict && binding) return { ok: false, status: 409, error: conflict.message };
+        const verdict = await input.decide(current, async (h) => sameHolder(await identify(db, h, input.reference), current));
         if (verdict === "done") {
           done++;
           versions[leg] = current.version;
           continue;
         }
-        // A journey claimed while enforced is honoured in "record" mode too.
-        if (verdict && (mode === "enforce" || current.enforced)) return { ok: false, status: 409, error: verdict, current };
-        statements.push(...claimStatements(db, input, current, claimId, at, mode === "enforce" || current.enforced, verdict ?? ""));
+        if (verdict && binding) return { ok: false, status: 409, error: verdict.message };
+        statements.push(...claimStatements(db, input, current, claimId, at, binding, conflict?.code ?? verdict?.code ?? ""));
         versions[leg] = current.version + 1;
       }
       if (done === input.legs.length) return { ok: true, mode, done: true, versions };
@@ -199,26 +276,28 @@ export async function claimJourney(env: AuthorityEnv, input: ClaimInput): Promis
       } catch (error) {
         if (isLostClaim(error)) continue; // Someone else moved it: look again and decide again.
         // No clear answer. It may have gone through, so look before saying it didn't.
-        const after = await readHolder(db, input.reference, input.legs[0]);
-        if (after?.claimId === claimId) return { ok: true, mode, versions };
+        unclear = true;
+        const leg = input.legs.find((l) => versions[l] !== undefined) ?? input.legs[0];
+        const mine = await db.prepare("SELECT 1 AS yes FROM journey_claims WHERE claim_id = ? AND leg = ?").bind(claimId, leg).first();
+        if (mine) return { ok: true, mode, versions };
+        unclear = false;
         throw error;
       }
     }
     return { ok: false, status: 409, error: "This journey is being changed by someone else. Refresh and try again." };
   } catch (error) {
-    console.error("journey authority", input.route, error instanceof Error ? error.message : "failed");
-    // "record" never stops a job. Portal changes still have to be written.
-    if (mode === "record") {
-      if (linked.length && db) await db.batch(linked);
-      return { ok: true, mode, versions: {} };
-    }
-    return { ok: false, status: 503, error: AUTHORITY_DOWN };
+    console.error("journey authority", given.route, error instanceof Error ? error.name : "failed");
+    if (unclear && (mode !== "record" || linked.length)) return { ok: false, status: 503, error: AUTHORITY_UNCLEAR, unclear: true };
+    if (mode !== "record") return { ok: false, status: 503, error: AUTHORITY_DOWN };
+    // Observation only never stops a job. Portal changes still have to be written.
+    if (linked.length && db) await db.batch(linked);
+    return { ok: true, mode, versions: {} };
   }
 }
 
 /** Gives a journey back when, and only when, this offer or job still holds it. For use inside a portal batch. */
-export function releaseStatements(env: AuthorityEnv, db: D1Like, input: { reference: string; leg: Leg; kind: "portal_offer" | "portal"; id: string; actor: string; route: string; at: string }): D1PreparedLike[] {
-  if (authorityMode(env) === "off") return [];
+export async function releaseStatements(env: AuthorityEnv, db: D1Like, input: { reference: string; leg: Leg; kind: "portal_offer" | "portal"; id: string; actor: string; route: string; at: string }): Promise<D1PreparedLike[]> {
+  if ((await authorityMode(env)) === "off") return [];
   const claimId = `clm_${crypto.randomUUID()}`;
   return [
     db
@@ -239,25 +318,34 @@ export function releaseStatements(env: AuthorityEnv, db: D1Like, input: { refere
 
 // ---------- the copy on the job ----------
 
-/** Everything on a job that says who has it and what they're paid. */
-export const ASSIGNMENT_FIELDS = [
+const PAY_RECORD = ["driverPayStatus", "driverPayPaidAt", "driverPayMethod", "driverPayProviderReference", "driverPayStatusUpdatedAt", "driverPayDriverProfileKey", "driverPayDriverName"] as const;
+const ASSIGNED = [
   "assignedDriverName", "assignmentStatus", "assignedAt", "acceptedAt", "declinedAt", "assignedDriverMobile", "assignedDriverEmail",
   "assignedDriverCarMake", "assignedDriverCarModel", "assignedDriverCarColour", "assignedDriverReg", "assignedDriverProfileKey",
-  "driverPayAmount", "driverPayAmountPence", "driverPayStatus", "driverPayPaidAt", "driverPayMethod", "driverPayProviderReference",
-  "driverPayStatusUpdatedAt", "driverPayDriverProfileKey", "driverPayDriverName",
+  "driverPayAmount", "driverPayAmountPence",
 ] as const;
+/** Everything on a job that says who has it and what they're paid. */
+export const ASSIGNMENT_FIELDS = [...ASSIGNED, ...PAY_RECORD] as const;
 
+/** What the lock keeps to repair a job's copy. Whether and how a driver was paid stays in the payment records only. */
 export function assignmentDetails(job: TrackingJobRecord): Record<string, unknown> {
   const from = job as unknown as Record<string, unknown>;
-  return Object.fromEntries(ASSIGNMENT_FIELDS.filter((k) => from[k] !== undefined).map((k) => [k, from[k]]));
+  return Object.fromEntries(ASSIGNED.filter((k) => from[k] !== undefined).map((k) => [k, from[k]]));
 }
 
-/** Puts an out-of-date job back in step with the authority. True when it was changed. */
+/** Puts an out-of-date job back in step with the lock. True when it was changed. */
 export function repairJob(job: TrackingJobRecord, holder: HolderRow): boolean {
-  if (sameView(holderOfTracking(job), holder.kind === "driver" ? holder : NOBODY)) return false;
+  const copy = holderOfTracking(job);
+  if (holder.kind === "driver") {
+    if (job.assignmentVersion === holder.version && copy.state === holder.state) return false;
+    if (!Object.keys(holder.details).length) return false; // Cleared after the trip.
+  } else if (copy.kind === "none") return false;
   const target = job as unknown as Record<string, unknown>;
-  for (const key of ASSIGNMENT_FIELDS) delete target[key];
+  const was = [job.assignedDriverProfileKey, job.assignedDriverEmail, job.assignedDriverName].join("|");
+  for (const key of ASSIGNED) delete target[key];
   if (holder.kind === "driver") Object.assign(target, holder.details);
+  // A payment record belongs to the driver it was made for.
+  if (was !== [job.assignedDriverProfileKey, job.assignedDriverEmail, job.assignedDriverName].join("|")) for (const key of PAY_RECORD) delete target[key];
   job.assignmentVersion = holder.version;
   return true;
 }
@@ -266,74 +354,132 @@ export function repairJob(job: TrackingJobRecord, holder: HolderRow): boolean {
  * The owner's or driver's screen came from a copy. If that copy is out of date, the change is refused and the copy
  * corrected, so nobody acts on a driver who has changed since.
  */
-export function staleCopy(seen: Holder, current: HolderRow): string | null {
-  const known = current.kind === "driver" || current.kind === "none" ? current : NOBODY;
-  if (current.claimId === "first" || sameView(seen, known)) return null;
-  if (current.kind === "none") return "This journey has just been taken back from its driver. Refresh and check it again.";
-  return `This journey has just changed: ${current.name} ${current.state === "accepted" ? "has accepted it" : "has been asked to take it"}. Refresh and check it again.`;
+export async function staleCopy(seen: Holder, current: HolderRow, is: IsHolder): Promise<Refusal | null> {
+  const nobody = current.kind !== "driver";
+  if (nobody ? seen.kind === "none" : seen.state === current.state && (await is(seen))) return null;
+  const code = "changed_since_seen";
+  if (current.kind === "none") return { code, message: "This journey has just been taken back from its driver. Refresh and check it again." };
+  return { code, message: `This journey has just changed: ${current.name} ${current.state === "accepted" ? "has accepted it" : "has been asked to take it"}. Refresh and check it again.` };
 }
 
 /** The owner's email and dashboard routes may move a journey between email drivers, never away from the portal. */
-export function portalHolds(current: Holder): string | null {
-  if (current.kind === "portal") return `${current.name} already has this journey in the Driver Portal. Release them there first.`;
-  if (current.kind === "portal_offer") return "This journey is on offer in the Driver Portal. Withdraw the offer first.";
+export function portalHolds(current: Holder): Refusal | null {
+  if (current.kind === "portal") return { code: "portal_has_job", message: `${current.name} already has this journey in the Driver Portal. Release them there first.` };
+  if (current.kind === "portal_offer") return { code: "portal_offer_open", message: "This journey is on offer in the Driver Portal. Withdraw the offer first." };
   return null;
 }
 
 // ---------- the customer notice ----------
 
+export type Notice = {
+  reference: string;
+  leg: Leg;
+  /** The lock's version the driver was accepted at. A notice for an earlier one is never sent. */
+  version?: number;
+  /** For a Driver Portal job, which has no version on the booking: whose job it must be. */
+  portalEmail?: string;
+  /** The owner gave himself the job, so there is nothing to accept. */
+  ownerIsDriver?: boolean;
+};
+
 /**
- * Sends the customer's driver details at most once per journey and driver. Without a clear answer the notice is
- * "unknown": it is not sent again by itself, and shows in the owner's report.
+ * Sends the customer's driver details at most once per journey and driver, and only while that driver still has it.
+ * `stillHeld` is asked again straight before each message leaves. A provider that gives no clear answer leaves the
+ * notice "unknown": it is not sent again by itself. Both that and a refusal are in the owner's report.
  */
-export async function noticeOnce<T extends { sent: boolean; reason?: string }>(
+export async function noticeOnce<T extends { sent: boolean; reason?: string; refused?: boolean }>(
   env: AuthorityEnv,
-  notice: { reference: string; leg: Leg; holderId: string },
-  send: () => Promise<T>,
-): Promise<T | { sent: false; reason: "already_sent" | "send_failed"; error?: string }> {
-  const mode = authorityMode(env);
+  notice: Notice,
+  send: (stillHeld: () => Promise<boolean>) => Promise<T>,
+  tellOwner: (state: "unknown" | "refused") => Promise<void> = async () => undefined,
+): Promise<T | { sent: false; reason: "already_sent" | "changed" | "send_failed"; error?: string }> {
+  const mode = await authorityMode(env);
+  if (mode === "off") return send(async () => true);
   const db = env.DRIVER_DB;
-  if (mode === "off" || !db) return send();
-  const key = [notice.reference, notice.leg, notice.holderId, "driver_details"];
-  const where = "WHERE booking_reference = ? AND leg = ? AND holder_id = ? AND kind = ?";
-  const claim = crypto.randomUUID();
   const at = new Date().toISOString();
+  const claim = `ntc_${crypto.randomUUID()}`;
+  let holder: HolderRow | null = null;
+  let binding = mode !== "record";
   let claimed = false;
+  const current = async (): Promise<HolderRow | null> => {
+    const row = await readHolder(db!, notice.reference, notice.leg);
+    if (!row || (row.state !== "accepted" && !notice.ownerIsDriver)) return null;
+    if (row.kind === "portal")
+      return notice.portalEmail && (await db!.prepare("SELECT 1 AS yes FROM driver_jobs j JOIN drivers d ON d.id = j.driver_id WHERE j.id = ? AND lower(d.email) = ?").bind(row.id, notice.portalEmail.trim().toLowerCase()).first()) ? row : null;
+    return (row.kind === "driver" || row.kind === "owner") && notice.version === row.version ? row : null;
+  };
   try {
-    await db
-      .prepare(`INSERT INTO journey_notices (booking_reference, leg, holder_id, kind, state, reason, created_at, updated_at) VALUES (?, ?, ?, ?, 'claimed', ?, ?, ?)
-                ON CONFLICT (booking_reference, leg, holder_id, kind) DO UPDATE SET state = 'claimed', reason = excluded.reason, updated_at = excluded.updated_at WHERE journey_notices.state = 'not_sent'`)
-      .bind(...key, claim, at, at)
-      .run();
-    claimed = (await db.prepare(`SELECT reason FROM journey_notices ${where} AND state = 'claimed'`).bind(...key).first<{ reason: string }>())?.reason === claim;
+    if (!db) throw new Error("no driver database");
+    holder = await current();
+    // Guarded: a journey never claimed while enforced is only observed.
+    if (mode === "guarded") binding = (await readHolder(db, notice.reference, notice.leg))?.enforced ?? false;
+    if (!holder && binding) return { sent: false, reason: "changed" };
+    if (holder) {
+      await db
+        .prepare(
+          `INSERT INTO journey_notices (booking_reference, leg, holder_id, kind, version, claim_id, state, created_at, updated_at)
+           SELECT ?, ?, ?, 'driver_details', ?, ?, 'claimed', ?, ? WHERE EXISTS (SELECT 1 FROM journey_holders WHERE booking_reference = ? AND leg = ? AND holder_id = ? AND version = ?)
+           ON CONFLICT (booking_reference, leg, holder_id, kind) DO UPDATE SET state = 'claimed', reason = '', version = excluded.version, claim_id = excluded.claim_id, updated_at = excluded.updated_at
+           WHERE journey_notices.state IN ('not_sent','refused')`,
+        )
+        .bind(notice.reference, notice.leg, holder.id, holder.version, claim, at, at, notice.reference, notice.leg, holder.id, holder.version)
+        .run();
+      claimed = Boolean(await db.prepare("SELECT 1 AS yes FROM journey_notices WHERE claim_id = ?").bind(claim).first());
+    }
   } catch (error) {
-    console.error("journey notice claim", error instanceof Error ? error.message : "failed");
-    // Without a claim a second copy could go out, so "enforce" doesn't send.
-    if (mode === "enforce") return { sent: false, reason: "send_failed", error: "The notice could not be recorded, so it was not sent" };
-    return send();
+    console.error("journey notice claim", error instanceof Error ? error.name : "failed");
+    // Without a claim a second copy, or the wrong driver, could go out.
+    if (mode !== "record") return { sent: false, reason: "send_failed", error: "The notice could not be checked, so it was not sent" };
   }
-  if (!claimed && mode === "enforce") return { sent: false, reason: "already_sent" };
-  const finish = (state: string, reason: string) =>
-    db.prepare(`UPDATE journey_notices SET state = ?, reason = ?, updated_at = ? ${where}`).bind(state, reason, new Date().toISOString(), ...key).run()
-      .catch(() => undefined); // Left as "claimed", which is treated as unknown.
+  if (!claimed && binding) return { sent: false, reason: "already_sent" };
+  const version = holder?.version;
+  const stillHeld = async () => !binding || (await current().catch(() => null))?.version === version;
+  const finish = async (state: "sent" | "queued" | "not_sent" | "refused" | "unknown", reason: string) => {
+    if (claimed) {
+      const moved = state !== "not_sent" && !(await stillHeld()) ? " (driver changed while sending)" : "";
+      await db!.prepare("UPDATE journey_notices SET state = ?, reason = ?, updated_at = ? WHERE claim_id = ? AND state = 'claimed'").bind(state, `${reason}${moved}`, new Date().toISOString(), claim).run()
+        .catch(() => undefined); // Left as "claimed", which the report shows as unknown.
+    }
+    if (binding && (state === "unknown" || state === "refused")) await tellOwner(state).catch(() => undefined);
+  };
+  let result: T;
   try {
-    const result = await send();
-    const reason = result.reason ?? "";
-    if (result.sent || reason === "queued" || reason === "already_sent") await finish("sent", reason);
-    else await finish(reason === "send_failed" ? "unknown" : "not_sent", reason);
-    return result;
+    result = await send(stillHeld);
   } catch (error) {
     await finish("unknown", "no answer");
     throw error;
   }
+  const reason = result.reason ?? "";
+  if (reason === "queued") await finish("queued", reason); // The Email Centre has it, follows it up and sends it once.
+  else if (result.sent || reason === "already_sent") await finish("sent", reason);
+  else if (reason === "send_failed") await finish(result.refused ? "refused" : "unknown", reason);
+  else await finish("not_sent", reason);
+  return result;
 }
+
+// ---------- report and retention ----------
 
 /** For the owner: how the lock is doing. Journeys by reference only, no customer or driver details. */
 export async function authorityReport(env: AuthorityEnv): Promise<Record<string, unknown>> {
-  const mode = authorityMode(env);
-  if (mode === "off" || !env.DRIVER_DB) return { mode, discrepancies: [], notices: [] };
-  const db = env.DRIVER_DB;
-  const discrepancies = await db.prepare("SELECT booking_reference AS reference, leg, route, discrepancy, created_at AS at FROM journey_claims WHERE discrepancy <> '' ORDER BY created_at DESC LIMIT 50").all();
-  const notices = await db.prepare("SELECT booking_reference AS reference, leg, state, reason, updated_at AS at FROM journey_notices WHERE state IN ('unknown','claimed') ORDER BY updated_at DESC LIMIT 50").all();
-  return { mode, discrepancies: discrepancies.results ?? [], notices: (notices.results ?? []).map((n) => (n.state === "claimed" ? { ...n, reason: "" } : n)) };
+  const mode = await authorityMode(env);
+  if (mode === "off" || !env.DRIVER_DB) return { mode, conflicts: [], discrepancies: [], notices: [] };
+  const all = async (sql: string, ...values: unknown[]) => (await env.DRIVER_DB!.prepare(sql).bind(...values).all()).results ?? [];
+  return {
+    mode,
+    // Given to two drivers right now.
+    conflicts: await all(
+      `SELECT h.booking_reference AS reference, h.leg AS leg FROM journey_holders h WHERE h.holder_kind IN ('driver','owner') AND (
+         EXISTS (SELECT 1 FROM driver_jobs j WHERE j.booking_reference = h.booking_reference AND j.leg = h.leg AND j.status IN ('confirmed','on_the_way','arrived'))
+         OR EXISTS (SELECT 1 FROM job_offers o WHERE o.booking_reference = h.booking_reference AND o.leg = h.leg AND o.status = 'open' AND o.expires_at > ?)) LIMIT 50`,
+      new Date().toISOString(),
+    ),
+    discrepancies: await all("SELECT booking_reference AS reference, leg, route, discrepancy, created_at AS at FROM journey_claims WHERE discrepancy <> '' ORDER BY created_at DESC LIMIT 50"),
+    notices: await all("SELECT booking_reference AS reference, leg, CASE state WHEN 'claimed' THEN 'unknown' ELSE state END AS state, reason, updated_at AS at FROM journey_notices WHERE state IN ('unknown','claimed','refused') OR reason LIKE '%driver changed%' ORDER BY updated_at DESC LIMIT 50"),
+  };
+}
+
+/** Clears drivers' names and contact details once a trip is 30 days past. Random IDs and the history stay. */
+export async function clearOldDetails(env: AuthorityEnv, now: Date): Promise<void> {
+  if (!env.DRIVER_DB || (await authorityMode(env)) === "off") return;
+  await env.DRIVER_DB.prepare("UPDATE journey_holders SET details = '{}', holder_name = '' WHERE keep_until < ? AND (details <> '{}' OR holder_name <> '')").bind(now.toISOString().slice(0, 10)).run();
 }

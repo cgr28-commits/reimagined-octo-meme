@@ -3,7 +3,7 @@ import type { TrackingJobRecord } from "../shared/tracking";
 import { getBookingJob } from "./booking-job-store";
 import {
   authorityMode, holderOfBookingJob, holderOfTracking, journeyLeg, journeyReference, NOBODY, readHolder, repairJob,
-  type AuthorityEnv, type ClaimResult, type Holder, type HolderRow, type Leg,
+  type AuthorityEnv, type AuthorityMode, type ClaimResult, type Holder, type HolderRow, type Leg,
 } from "./journey-authority";
 import { notifyOwnerPush, type OwnerPushEnv } from "./owner-push";
 import { findTrackingJobsByPaymentReference, getTrackingJob, saveTrackingJob } from "./tracking-store";
@@ -21,22 +21,29 @@ export async function recordedHolder(store: KVNamespace, reference: string, leg:
   return booking && (!booking.assignedLeg || booking.assignedLeg === leg) ? holderOfBookingJob(booking) : NOBODY;
 }
 
+const LOCKED = new Set<AuthorityMode>(["enforce", "guarded"]);
+
 /** Corrects a saved job that no longer matches the lock. Never throws. */
 export async function repairSavedJob(env: AuthorityEnv & { TRACKING_STORE?: KVNamespace }, job: TrackingJobRecord): Promise<void> {
-  if (authorityMode(env) !== "enforce" || !env.DRIVER_DB || !env.TRACKING_STORE) return;
+  if (!env.DRIVER_DB || !env.TRACKING_STORE) return;
   try {
+    if (!LOCKED.has(await authorityMode(env))) return;
     const holder = await readHolder(env.DRIVER_DB, journeyReference(job), journeyLeg(job));
     const latest = await getTrackingJob(env.TRACKING_STORE, job.token);
-    if (holder && holder.claimId !== "first" && latest && repairJob(latest, holder)) await saveTrackingJob(env.TRACKING_STORE, latest);
+    if (holder?.enforced && latest && repairJob(latest, holder)) await saveTrackingJob(env.TRACKING_STORE, latest);
   } catch (error) {
     console.error("journey repair", error instanceof Error ? error.message : "failed");
   }
 }
 
-/** A list for a driver's or the owner's screen, shown as the lock has it. Nothing is saved. Falls back to the saved jobs. */
-export async function jobsAsHeld(env: AuthorityEnv, jobs: TrackingJobRecord[]): Promise<TrackingJobRecord[]> {
+/**
+ * Jobs as the lock has them, for a screen or a message. Nothing is saved. `confirmed` is false when the lock couldn't be
+ * read: the jobs are then only the last saved copy, and whoever shows or uses them has to say so or hold back.
+ */
+export async function jobsAsHeld(env: AuthorityEnv, jobs: TrackingJobRecord[]): Promise<{ jobs: TrackingJobRecord[]; confirmed: boolean }> {
+  if (!jobs.length || !LOCKED.has(await authorityMode(env))) return { jobs, confirmed: true };
   const db = env.DRIVER_DB;
-  if (authorityMode(env) !== "enforce" || !db || !jobs.length) return jobs;
+  if (!db) return { jobs, confirmed: false };
   try {
     const held = new Map<string, HolderRow | null>();
     const references = [...new Set(jobs.map(journeyReference))];
@@ -53,16 +60,25 @@ export async function jobsAsHeld(env: AuthorityEnv, jobs: TrackingJobRecord[]): 
         });
       }
     }
-    return jobs.map((job) => {
-      const holder = held.get(`${journeyReference(job)}:${journeyLeg(job)}`);
-      if (!holder || holder.claimId === "first") return job;
-      const copy = { ...job };
-      return repairJob(copy, holder) ? copy : job;
-    });
+    return {
+      confirmed: true,
+      jobs: jobs.map((job) => {
+        const holder = held.get(`${journeyReference(job)}:${journeyLeg(job)}`);
+        if (!holder?.enforced) return job;
+        const copy = { ...job };
+        return repairJob(copy, holder) ? copy : job;
+      }),
+    };
   } catch (error) {
-    console.error("journey list", error instanceof Error ? error.message : "failed");
-    return jobs;
+    console.error("journey list", error instanceof Error ? error.name : "failed");
+    return { jobs, confirmed: false };
   }
+}
+
+/** One job as the lock has it. */
+export async function jobAsHeld(env: AuthorityEnv, job: TrackingJobRecord): Promise<{ job: TrackingJobRecord; confirmed: boolean }> {
+  const { jobs, confirmed } = await jobsAsHeld(env, [job]);
+  return { job: jobs[0], confirmed };
 }
 
 /** When the database is down, a driver is told to try again and the owner's phone is told why. */
@@ -70,7 +86,7 @@ export async function tellOwnerIfDown(env: unknown, result: ClaimResult): Promis
   if (result.ok || result.status !== 503) return;
   await notifyOwnerPush(
     env as OwnerPushEnv,
-    { category: "drivers", title: "Drivers can't accept jobs just now", body: "The driver database isn't answering. Nothing has been changed. Drivers have been asked to try again.", url: "/owner/?ui=mobile#drivers", tag: "journey-authority-down" },
+    { category: "drivers", title: "Drivers can't accept jobs just now", body: `The driver database isn't answering. ${result.unclear ? "One answer may or may not have been saved, so check the job." : "Nothing has been changed."} Drivers have been asked to try again.`, url: "/owner/?ui=mobile#drivers", tag: "journey-authority-down" },
     fetch,
     { ignorePrefs: true },
   ).catch(() => undefined);

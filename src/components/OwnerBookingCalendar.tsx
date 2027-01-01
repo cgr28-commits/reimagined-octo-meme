@@ -185,6 +185,7 @@ export default function OwnerBookingCalendar({
       if (version !== loadVersion.current) return;
       setJobs(jobsResponse.jobs);
       setBookings(paid);
+      if (jobsResponse.assignmentsUnconfirmed) setError("Drivers can't be confirmed just now, so the drivers shown may be out of date.");
     } catch (err) {
       if (version !== loadVersion.current) return;
       setError(err instanceof Error ? err.message : "Could not load booking calendar");

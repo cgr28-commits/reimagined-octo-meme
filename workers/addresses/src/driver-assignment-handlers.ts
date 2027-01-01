@@ -54,10 +54,10 @@ import { getPaidBookingRecord, paidBookingStoreConfigured } from "./paid-booking
 import { remainingCashDueGbp } from "../shared/deposit-cash";
 import { driverDetailsJobKey, sendCustomerDriverDetailsOnAccept } from "./customer-driver-details";
 import {
-  assignmentDetails, claimJourney, holderOfTracking, journeyLeg, journeyReference, NOBODY, portalHolds, sameHolder, staleCopy,
+  assignmentDetails, claimJourney, holderOfTracking, journeyLeg, journeyReference, NOBODY, portalHolds, staleCopy,
   type AuthorityEnv,
 } from "./journey-authority";
-import { repairSavedJob, tellOwnerIfDown } from "./journey-authority-records";
+import { jobAsHeld, repairSavedJob, tellOwnerIfDown } from "./journey-authority-records";
 
 type Env = DriverAuthEnv &
   AuthorityEnv &
@@ -401,7 +401,7 @@ export async function handleDriverAssignRequest(
   const leg = journeyLeg(record);
   const claim = await claimJourney(env, {
     reference: journeyReference(record), legs: [leg], to: holderOfTracking(record), details: assignmentDetails(record), actor: "owner", route: "driver.assign",
-    decide: (current) => portalHolds(current) ?? staleCopy(seen, current),
+    tripDate: record.tripDate, decide: (current, is) => portalHolds(current) ?? staleCopy(seen, current, is),
     recorded: async () => seen,
   });
   if (!claim.ok) {
@@ -551,6 +551,7 @@ export async function handleDriverAssignRequest(
       paymentReference: record.paymentReference,
       journeyLeg: record.journeyLeg ?? "outbound",
       airportCode: record.airportCode,
+      assignmentVersion: record.assignmentVersion,
     }).catch((error: unknown) => ({ sent: false as const, reason: "send_failed" as const, error: String(error) }));
     if (!sent.sent && sent.reason === "send_failed") {
       console.warn("Customer driver-details email (owner self-assign) failed", sent.error);
@@ -647,7 +648,7 @@ export async function handleDriverDeassignRequest(
   const leg = journeyLeg(record);
   const claim = await claimJourney(env, {
     reference: journeyReference(record), legs: [leg], to: NOBODY, actor: "owner", route: "driver.deassign",
-    decide: (current) => (current.kind === "none" ? "done" : portalHolds(current) ?? staleCopy(seen, current)),
+    tripDate: record.tripDate, decide: (current, is) => (current.kind === "none" ? "done" : portalHolds(current) ?? staleCopy(seen, current, is)),
     recorded: async () => seen,
   });
   if (!claim.ok) {
@@ -717,7 +718,7 @@ export async function handleDriverAssignmentResponseRequest(
     return jsonResponse({ error: "This job is not awaiting your response" }, 409, origin);
   }
 
-  const accessError = authorizeDriverJobAction(session, record, body, "view");
+  const accessError = authorizeDriverJobAction(session, record, body, "view") ?? authorizeDriverJobAction(session, (await jobAsHeld(env, record)).job, body, "view");
   if (accessError) {
     return jsonResponse({ error: accessError }, 403, origin);
   }
@@ -739,11 +740,14 @@ export async function handleDriverAssignmentResponseRequest(
   const leg = journeyLeg(record);
   const claim = await claimJourney(env, {
     reference: journeyReference(record), legs: [leg], to: holderOfTracking(record), details: assignmentDetails(record), actor: "driver", route: `driver.assignment.${action}`,
-    decide: (current) => {
-      if (action === "accept" && sameHolder(current, seen) && current.state === "accepted") return "done";
-      if (action === "decline" && current.kind === "none" && current.version > (record.assignmentVersion ?? 0) && current.claimId !== "first") return "done";
-      if (!sameHolder(current, seen) || current.state !== "offered") return "This job is no longer waiting for your answer. Refresh My Jobs.";
-      return record.assignmentVersion && current.claimId !== "first" && record.assignmentVersion !== current.version ? "This job has changed since you were asked. Refresh My Jobs and check it again." : null;
+    tripDate: record.tripDate,
+    decide: async (current, is) => {
+      const asked = record.assignmentVersion;
+      const mine = await is(seen);
+      if (action === "accept" && mine && current.state === "accepted") return "done";
+      if (action === "decline" && current.kind === "none" && current.enforced && current.version > (asked ?? 0)) return "done";
+      if (!mine || current.state !== "offered") return { code: "not_waiting", message: "This job is no longer waiting for your answer. Refresh My Jobs." };
+      return asked && current.enforced && asked !== current.version ? { code: "stale_answer", message: "This job has changed since you were asked. Refresh My Jobs and check it again." } : null;
     },
     recorded: async () => seen,
   });
@@ -797,6 +801,7 @@ export async function handleDriverAssignmentResponseRequest(
       paymentReference: record.paymentReference,
       journeyLeg: record.journeyLeg ?? "outbound",
       airportCode: record.airportCode,
+      assignmentVersion: record.assignmentVersion,
     }).catch((error: unknown) => ({ sent: false as const, reason: "send_failed" as const, error: String(error) }));
     if (!sent.sent && sent.reason === "send_failed") {
       console.warn("Customer driver-details email failed", sent.error);

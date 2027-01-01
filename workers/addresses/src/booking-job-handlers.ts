@@ -63,7 +63,7 @@ import {
 } from "./booking-protection-paths";
 import { reservationsMode } from "./booking-reservations-wiring";
 import {
-  assignmentDetails, claimJourney, holderOfBookingJob, journeyLeg, NOBODY, portalHolds, sameHolder, staleCopy,
+  assignmentDetails, claimJourney, holderOfBookingJob, journeyLeg, NOBODY, portalHolds, staleCopy,
   type AuthorityEnv, type ClaimResult, type Leg,
 } from "./journey-authority";
 import { recordedHolder, repairSavedJob, tellOwnerIfDown } from "./journey-authority-records";
@@ -655,7 +655,7 @@ export async function handleBookingJobAssignDriverRequest(
   const seen = Object.fromEntries(await Promise.all(legs.map(async (leg) => [leg, await recordedHolder(store, reference, leg)] as const)));
   const claim = await claimJourney(env, {
     reference, legs, to: holderOfBookingJob({ ...updated, driverAccountId: undefined }), details: bookingAssignmentDetails(updated), actor: "owner", route: "booking-jobs.assign-driver",
-    decide: (current) => portalHolds(current) ?? staleCopy(seen[current.leg], current),
+    tripDate: updated.returnDate || updated.tripDate, decide: (current, is) => portalHolds(current) ?? staleCopy(seen[current.leg], current, is),
     recorded: async (leg) => seen[leg],
   });
   if (!claim.ok) {
@@ -810,12 +810,16 @@ export async function handleDriverAcceptConfirmRequest(
       reference, legs: coveredLegs(answered), to: action === "accept" ? { ...me, state: "accepted" } : NOBODY, actor: "driver", route: `driver-accept.${action}`,
       details: (current) =>
         action === "accept" ? { ...bookingAssignmentDetails(answered), ...current.details, assignmentStatus: "accepted", acceptedAt: at } : {},
-      decide: (current) => {
-        if (action === "accept" && sameHolder(current, me) && current.state === "accepted") return "done";
-        if (!sameHolder(current, me) || current.state !== "offered") return gone;
-        if (answered.driverAcceptToken && answered.driverAcceptToken !== token) return gone;
+      tripDate: answered.returnDate || answered.tripDate,
+      decide: async (current, is) => {
+        const refused = { code: "stale_link", message: gone };
+        if (answered.driverAcceptToken && answered.driverAcceptToken !== token) return refused;
+        if (!(await is(me))) return refused;
         const asked = answered.assignmentVersions?.[current.leg];
-        return current.claimId !== "first" && asked && asked !== current.version ? gone : null;
+        // Done already only when it was this request that was accepted.
+        if (action === "accept" && current.state === "accepted") return !asked || !current.enforced || current.version === asked + 1 ? "done" : refused;
+        if (current.state !== "offered") return refused;
+        return current.enforced && asked && asked !== current.version ? refused : null;
       },
       recorded: (leg) => recordedHolder(store, reference, leg),
     });
@@ -922,6 +926,7 @@ export async function handleDriverAcceptConfirmRequest(
       paymentReference: accepted.paymentReference || accepted.id,
       journeyLeg: accepted.assignedLeg ?? "any",
       airportCode: accepted.airportCode,
+      assignmentVersion: accepted.assignmentVersions?.[accepted.assignedLeg ?? "outbound"],
     }).catch((error: unknown) => ({ sent: false as const, reason: "send_failed" as const, error: String(error) }));
     if (!sent.sent && sent.reason === "send_failed") {
       console.warn("Customer driver-details email failed", sent.error);

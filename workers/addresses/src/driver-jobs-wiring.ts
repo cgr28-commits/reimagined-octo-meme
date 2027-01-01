@@ -131,6 +131,7 @@ export function buildDriverJobsDeps(
       const view = toDispatchBooking(job);
       const info = leg === "return" ? view.return : view.outbound;
       const result = await sendCustomerDriverDetailsOnAccept(env as never, {
+        portalDriver: true,
         jobKey: `${reference}:${leg}`,
         customerName: job.customerName,
         customerEmail: job.customerEmail,

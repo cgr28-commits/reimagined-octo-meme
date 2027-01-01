@@ -15,7 +15,7 @@
  * Only active when the Worker has a DRIVER_DB (D1) binding. Production has none, so every
  * route here answers 404 there.
  */
-import { authorityMode, claimJourney, NOBODY, portalHolds, releaseStatements, type AuthorityEnv, type ClaimResult, type Holder } from "./journey-authority";
+import { authorityMode, claimJourney, clearOldDetails, NOBODY, portalHolds, releaseStatements, type AuthorityEnv, type ClaimResult, type Holder } from "./journey-authority";
 import {
   HttpError,
   auditStatement,
@@ -298,6 +298,7 @@ export async function runDriverJobsMaintenance(
 }
 
 async function maintenance(ctx: Ctx): Promise<{ expiredOffers: number; reminders: number; unansweredChanges: number }> {
+  await clearOldDetails(ctx.authority, ctx.now()).catch((error: unknown) => console.error("journey retention", error instanceof Error ? error.name : "failed"));
   const { db } = ctx;
   const now = ctx.now();
   const at = now.toISOString();
@@ -307,7 +308,7 @@ async function maintenance(ctx: Ctx): Promise<{ expiredOffers: number; reminders
   for (const offer of stale) {
     await db.batch([
       db.prepare("UPDATE job_offers SET status = 'expired', closed_at = ? WHERE id = ? AND status = 'open'").bind(at, offer.id),
-      ...giveBack(ctx, offer, "portal_offer", offer.id, "system", "portal.offer.expired", at),
+      ...await giveBack(ctx, offer, "portal_offer", offer.id, "system", "portal.offer.expired", at),
       auditStatement(db, at, "system", "", "offer.expired", null, { offerId: offer.id, reference: offer.booking_reference, leg: offer.leg }),
     ]);
     const bids = await db.prepare("SELECT COUNT(*) AS n FROM job_offer_recipients WHERE offer_id = ? AND state = 'bid'").bind(offer.id).first<{ n: number }>();
@@ -393,7 +394,7 @@ async function syncJob(ctx: Ctx, job: JobRow, booking: DispatchBooking | null): 
   if (booking.status === "cancelled" || !leg) {
     await db.batch([
       db.prepare(`UPDATE driver_jobs SET status = 'booking_cancelled' WHERE id = ? AND status IN ${LIVE}`).bind(job.id),
-      ...giveBack(ctx, job, "portal", job.id, "system", "portal.booking_cancelled", at),
+      ...await giveBack(ctx, job, "portal", job.id, "system", "portal.booking_cancelled", at),
       db.prepare("UPDATE job_change_requests SET status = 'superseded', responded_at = ? WHERE job_id = ? AND status = 'pending'").bind(at, job.id),
       auditStatement(db, at, "system", "", "job.booking_cancelled", job.driver_id, { jobId: job.id, reference: job.booking_reference, leg: job.leg }),
     ]);
@@ -501,15 +502,15 @@ async function confirmJob(ctx: Ctx, offer: OfferRow, driver: DriverRow, feePence
       )
       .bind(jobId, driver.id, feePence, at, offer.id, driver.id, at),
   ];
-  if (authorityMode(ctx.authority) === "off") {
+  if ((await authorityMode(ctx.authority)) === "off") {
     await db.batch(award);
   } else {
     // The lock, the offer and the job change together or not at all (#1411).
     const claim = await claimJourney(ctx.authority, {
       reference: offer.booking_reference, legs: [offer.leg], to: { kind: "portal", id: jobId, name: firstName(driver.name), state: "accepted" }, actor, route: "portal.job.confirmed", now: ctx.now(),
-      decide: (current) => (current.kind === "portal_offer" && current.id === offer.id ? null : actor === "driver" ? "Sorry — this job has just gone to another driver or is no longer open." : current.kind === "none" ? "This offer is no longer open." : portalHolds(current) ?? `${current.name} already has this journey.`),
+      decide: (current) => (current.kind === "portal_offer" && current.id === offer.id ? null : actor === "driver" ? { code: "offer_gone", message: "Sorry — this job has just gone to another driver or is no longer open." } : current.kind === "none" ? { code: "offer_gone", message: "This offer is no longer open." } : portalHolds(current) ?? { code: "driver_has_job", message: `${current.name} already has this journey.` }),
       recorded: (leg) => ctx.deps.recordedHolder?.(offer.booking_reference, leg) ?? Promise.resolve(NOBODY),
-      linked: award, proof: { sql: "SELECT 1 FROM driver_jobs WHERE id = ?", id: jobId },
+      tripDate: offer.trip_date, linked: award, proof: { sql: "SELECT 1 FROM driver_jobs WHERE id = ?", id: jobId },
     });
     if (!claim.ok) {
       if (actor === "driver") await ctx.deps.lockUnavailable?.(claim);
@@ -732,7 +733,8 @@ async function ownerRoute(request: Request, url: URL, ctx: Ctx): Promise<Respons
     const horizon = ymd(new Date(now.getTime() + 60 * 86_400_000));
     // Journeys the lock says the owner or an email driver has (#1411).
     const held = new Map<string, string>();
-    if (authorityMode(ctx.authority) !== "off") {
+    const lock = await authorityMode(ctx.authority);
+    if (lock !== "off") {
       for (const h of await rows<{ k: string; kind: string }>(db.prepare("SELECT booking_reference || ':' || leg AS k, holder_kind AS kind FROM journey_holders WHERE holder_kind IN ('owner','driver')"))) held.set(h.k, h.kind);
     }
     const needsDriver: Array<Record<string, unknown>> = [];
@@ -744,7 +746,7 @@ async function ownerRoute(request: Request, url: URL, ctx: Ctx): Promise<Respons
           const info = legOf(booking, leg);
           if (!info || info.tripDate < today || info.tripDate > horizon || taken.has(`${booking.reference}:${leg}`)) continue;
           const holder = held.get(`${booking.reference}:${leg}`);
-          if (holder && authorityMode(ctx.authority) === "enforce") continue;
+          if (holder && (lock === "enforce" || lock === "guarded")) continue;
           needsDriver.push({
             reference: booking.reference, leg, tripDate: info.tripDate, tripTime: info.tripTime, pickup: info.pickup, dropoff: info.dropoff,
             passengers: booking.passengers, vehicle: booking.vehicle, customerFirstName: booking.customerFirstName,
@@ -832,17 +834,17 @@ async function ownerRoute(request: Request, url: URL, ctx: Ctx): Promise<Respons
         offerId, reference: booking.reference, leg, mode, feePence, drivers: chosen.map((d) => d.id), refused, expiresAt,
       }),
     ];
-    if (authorityMode(ctx.authority) === "off") {
+    if ((await authorityMode(ctx.authority)) === "off") {
       await db.batch(create);
     } else {
       const claim = await claimJourney(ctx.authority, {
         reference: booking.reference, legs: [leg], to: { kind: "portal_offer", id: offerId, name: "", state: "offered" }, actor: "owner", route: "portal.offer.created", now,
         decide: (current) =>
           current.kind === "none" ? null
-            : current.kind === "owner" ? "You have taken this journey yourself. Take it off yourself first."
-              : portalHolds(current) ?? `${current.name} ${current.state === "accepted" ? "has accepted" : "has been asked to take"} this journey by email. Take it back from them first.`,
+            : current.kind === "owner" ? { code: "owner_has_job", message: "You have taken this journey yourself. Take it off yourself first." }
+              : portalHolds(current) ?? { code: "driver_has_job", message: `${current.name} ${current.state === "accepted" ? "has accepted" : "has been asked to take"} this journey by email. Take it back from them first.` },
         recorded: (l) => ctx.deps.recordedHolder?.(booking.reference, l) ?? Promise.resolve(NOBODY),
-        linked: create, proof: { sql: "SELECT 1 FROM job_offers WHERE id = ?", id: offerId },
+        tripDate: info.tripDate, linked: create, proof: { sql: "SELECT 1 FROM job_offers WHERE id = ?", id: offerId },
       });
       if (!claim.ok) throw new HttpError(claim.status, claim.error);
     }
@@ -865,7 +867,7 @@ async function ownerRoute(request: Request, url: URL, ctx: Ctx): Promise<Respons
     if (offer.status !== "open") throw new HttpError(409, "This offer is already closed.");
     await db.batch([
       db.prepare("UPDATE job_offers SET status = 'withdrawn', closed_at = ? WHERE id = ? AND status = 'open'").bind(at, offer.id),
-      ...giveBack(ctx, offer, "portal_offer", offer.id, "owner", "portal.offer.withdrawn", at),
+      ...await giveBack(ctx, offer, "portal_offer", offer.id, "owner", "portal.offer.withdrawn", at),
       auditStatement(db, at, "owner", "owner", "offer.withdrawn", null, { offerId: offer.id, reference: offer.booking_reference, leg: offer.leg }),
     ]);
     return json({ ok: true }, 200, cors);
@@ -897,7 +899,7 @@ async function ownerRoute(request: Request, url: URL, ctx: Ctx): Promise<Respons
     if (!["confirmed", "on_the_way", "arrived"].includes(job.status)) throw new HttpError(409, "This job is already finished or closed.");
     await db.batch([
       db.prepare(`UPDATE driver_jobs SET status = 'released', released_at = ?, release_reason = ? WHERE id = ? AND status IN ${LIVE}`).bind(at, reason, job.id),
-      ...giveBack(ctx, job, "portal", job.id, "owner", "portal.job.released", at),
+      ...await giveBack(ctx, job, "portal", job.id, "owner", "portal.job.released", at),
       db.prepare("UPDATE job_change_requests SET status = 'superseded', responded_at = ? WHERE job_id = ? AND status = 'pending'").bind(at, job.id),
       auditStatement(db, at, "owner", "owner", "job.released", job.driver_id, { jobId: job.id, reference: job.booking_reference, leg: job.leg, reason, previousStatus: job.status }),
     ]);
@@ -1051,7 +1053,7 @@ async function driverRoute(request: Request, url: URL, ctx: Ctx): Promise<Respon
       if (Number(left?.n ?? 0) === 0) {
         await db.batch([
           db.prepare("UPDATE job_offers SET status = 'declined', closed_at = ? WHERE id = ? AND status = 'open'").bind(at, offer.id),
-          ...giveBack(ctx, offer, "portal_offer", offer.id, "driver", "portal.offer.declined", at),
+          ...await giveBack(ctx, offer, "portal_offer", offer.id, "driver", "portal.offer.declined", at),
           auditStatement(db, at, "system", "", "offer.all_declined", null, { offerId: offer.id, reference: offer.booking_reference }),
         ]);
         await raiseEscalation(ctx, {

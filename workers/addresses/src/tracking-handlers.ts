@@ -1,4 +1,4 @@
-import { jobsAsHeld } from "./journey-authority-records";
+import { jobAsHeld, jobsAsHeld } from "./journey-authority-records";
 import {
   buildPublicTrackUrl,
   customerJourneyLabel,
@@ -577,8 +577,8 @@ export async function handleDriverJobsRequest(
   }
 
   // Shown as the lock has them, so an out-of-date copy can't show a driver someone else's job (#1411).
-  jobs = await jobsAsHeld(env as never, jobs);
-  jobs = filterJobsForSession(jobs, session);
+  const held = await jobsAsHeld(env as never, jobs);
+  jobs = filterJobsForSession(held.jobs, session);
   // Golf test bookings stay out of the operational Jobs list.
   jobs = jobs.filter((job) => !job.paymentReference?.startsWith("GOLF-TEST-"));
 
@@ -716,6 +716,7 @@ export async function handleDriverJobsRequest(
       date: responseDate,
       role,
       ...(session.authorized && session.role === "driver" ? { driverName: session.driverName } : {}),
+      ...(held.confirmed ? {} : { assignmentsUnconfirmed: true }),
       jobs: enrichedJobs,
     },
     200,
@@ -802,7 +803,7 @@ export async function handleDriverSharingRequest(
     return cancelled;
   }
 
-  const operateError = assertDriverCanOperateJob(record, session);
+  const operateError = assertDriverCanOperateJob(record, session) ?? assertDriverCanOperateJob((await jobAsHeld(env as never, record)).job, session);
   if (operateError && Boolean(active)) {
     return jsonResponse({ error: operateError }, 409, origin);
   }
@@ -896,7 +897,7 @@ export async function handleDriverLocationRequest(
       if (!session.authorized) {
         return jsonResponse({ error: "Invalid or expired tracking session" }, 401, origin);
       }
-      const operateError = assertDriverCanOperateJob(record, session);
+      const operateError = assertDriverCanOperateJob(record, session) ?? assertDriverCanOperateJob((await jobAsHeld(env as never, record)).job, session);
       if (operateError) {
         return jsonResponse({ error: operateError }, 409, origin);
       }
@@ -908,7 +909,7 @@ export async function handleDriverLocationRequest(
     if (!session.authorized) {
       return jsonResponse({ error: "Unauthorized" }, 401, origin);
     }
-    const operateError = assertDriverCanOperateJob(record, session);
+    const operateError = assertDriverCanOperateJob(record, session) ?? assertDriverCanOperateJob((await jobAsHeld(env as never, record)).job, session);
     if (operateError) {
       return jsonResponse({ error: operateError }, 409, origin);
     }

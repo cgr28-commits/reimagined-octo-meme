@@ -16,11 +16,26 @@ CREATE TABLE IF NOT EXISTS journey_holders (
   -- 1 once the row was written while claims were enforced. Such a row is honoured even in "record" mode.
   enforced INTEGER NOT NULL DEFAULT 0,
   -- The assignment as saved on the job, to repair an out-of-date copy. JSON.
+  -- Cleared, with holder_name, after keep_until.
   details TEXT NOT NULL DEFAULT '{}',
+  keep_until TEXT NOT NULL DEFAULT '',
   updated_at TEXT NOT NULL,
   PRIMARY KEY (booking_reference, leg)
 );
 
+CREATE INDEX IF NOT EXISTS journey_holders_enforced ON journey_holders (enforced) WHERE enforced = 1;
+CREATE INDEX IF NOT EXISTS journey_holders_keep ON journey_holders (keep_until) WHERE details <> '{}';
+
+-- A random permanent ID per email driver. The alias is a hash of the saved profile's key or the email address.
+CREATE TABLE IF NOT EXISTS journey_driver_ids (
+  alias TEXT PRIMARY KEY,
+  kind TEXT NOT NULL CHECK (kind IN ('profile','email')),
+  driver_id TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS journey_driver_ids_driver ON journey_driver_ids (driver_id, kind);
+
+-- No names or contact details: references, random IDs and codes only.
 -- Every change, in order, and the guard that makes a lost claim fail its whole batch.
 CREATE TABLE IF NOT EXISTS journey_claims (
   claim_id TEXT NOT NULL,
@@ -32,7 +47,7 @@ CREATE TABLE IF NOT EXISTS journey_claims (
   version INTEGER NOT NULL,
   actor TEXT NOT NULL,
   route TEXT NOT NULL,
-  -- "record" mode only: what would have been refused.
+  -- "record" mode only: a code for what would have been refused.
   discrepancy TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL,
   PRIMARY KEY (claim_id, leg)
@@ -50,9 +65,14 @@ CREATE TABLE IF NOT EXISTS journey_notices (
   leg TEXT NOT NULL,
   holder_id TEXT NOT NULL,
   kind TEXT NOT NULL,
-  state TEXT NOT NULL CHECK (state IN ('claimed','sent','not_sent','unknown')),
+  -- The holder's version and the attempt this notice belongs to.
+  version INTEGER NOT NULL,
+  claim_id TEXT NOT NULL,
+  -- queued: handed to the Email Centre, which follows it up. refused: the provider said no. unknown: no clear answer, so it may have gone.
+  state TEXT NOT NULL CHECK (state IN ('claimed','sent','queued','not_sent','refused','unknown')),
   reason TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   PRIMARY KEY (booking_reference, leg, holder_id, kind)
 );
+CREATE INDEX IF NOT EXISTS journey_notices_claim ON journey_notices (claim_id);
