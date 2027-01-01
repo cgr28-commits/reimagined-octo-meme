@@ -233,6 +233,13 @@ async function main() {
     refused(await quote({ stops: { outbound: [{ address: l.address }] } }), "stop_unconfirmed");
     refused(await quote({ stops: { outbound: [l, l] } }), "stop_duplicate");
     refused(await quote({ stops: { outbound: [stop("bangor")] } }), "stop_duplicate");
+    refused(await quote({ stops: { outbound: [l, m, l] } }), "stop_duplicate");
+    // The same spot under another name and id, and not next to itself.
+    PLACES["place-lisburn-again"] = { lat: 54.5121, lng: -6.0451, address: "Example House, 14 Example Street, Lisburn, UK" };
+    refused(await quote({ stops: { outbound: [l, m, stop("lisburn-again")] } }), "stop_duplicate");
+    PLACES["place-bangor-again"] = { lat: 54.6601, lng: -5.6701, address: "Sample House, 7 Sample Road, Bangor, UK" };
+    refused(await quote({ stops: { outbound: [l, stop("bangor-again")] } }), "stop_duplicate");
+    assert.equal((await quote({ ...back, stops: { outbound: [l], return: [l] } })).body.ok, true, "the same stop each way is fine");
     refused(await quote({ stops: { outbound: [l], return: [m] } }), "stops_invalid");
     refused(await quote({ stops: { outbound: "x" } }), "stops_invalid");
     refused(await quote({ stops: [l] }), "stops_invalid");

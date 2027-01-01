@@ -196,7 +196,7 @@ async function quoteWithStops(body: Record<string, unknown>, settings: JourneySt
     ...(returnJourney ? [{ direction: "return" as const, stops: stops.return, route: [dropoff, ...stops.return.map(at), pickup] }] : []),
   ];
   for (const leg of legs) {
-    if (leg.stops.length && leg.route.some((point, i) => i > 0 && kmBetween(point, leg.route[i - 1]!) < SAME_PLACE_KM)) {
+    if (leg.stops.length && leg.route.some((point, i) => leg.route.slice(0, i).some((earlier) => kmBetween(point, earlier) < SAME_PLACE_KM))) {
       throw new Refused(422, "stop_duplicate", JOURNEY_STOPS_PROBLEM_MESSAGES.stop_duplicate);
     }
   }

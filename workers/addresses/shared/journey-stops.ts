@@ -51,7 +51,7 @@ export const JOURNEY_STOPS_PROBLEM_MESSAGES: Record<JourneyStopsProblem, string>
   stops_invalid: "We couldn't read those stops. Please add them again.",
   stops_too_many: `You can add up to ${JOURNEY_STOPS_MAX_PER_LEG} stops each way.`,
   stop_unconfirmed: "Please choose each stop from the suggestions.",
-  stop_duplicate: "Two addresses next to each other are the same. Please change or remove one.",
+  stop_duplicate: "The same address is in this journey twice. Please change or remove one.",
 };
 
 const plain = (value: string) => value.trim().toLowerCase().replace(/\s+/g, " ");
@@ -88,8 +88,7 @@ export function parseJourneyStops(
   const repeats = (start: string, stops: JourneyStop[], end: string) => {
     const route = [plain(start), ...stops.map((s) => plain(s.address)), plain(end)];
     return stops.length > 0 && (
-      route.some((label, i) => i > 0 && label === route[i - 1]) ||
-      stops.some((s, i) => i > 0 && s.placeId === stops[i - 1]!.placeId)
+      new Set(route).size < route.length || new Set(stops.map((s) => s.placeId)).size < stops.length
     );
   };
   if (repeats(journey.pickupAddress, outbound, journey.dropoffAddress) || repeats(journey.dropoffAddress, back, journey.pickupAddress)) {
