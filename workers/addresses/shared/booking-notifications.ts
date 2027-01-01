@@ -829,7 +829,7 @@ export function buildCustomerConfirmationEmail(
       fixedFareLabel(details),
     )}\n` +
     (() => {
-      const accessLines = formatAirportAccessOptionCustomerLines({
+      const access = {
         expressDropOffSelected: details.expressDropOffSelected,
         expressDropOffFee: details.expressDropOffFee,
         expressDropOffAirport: details.expressDropOffAirport ?? details.airportCode,
@@ -848,7 +848,8 @@ export function buildCustomerConfirmationEmail(
         airportAccessOption: details.airportAccessOption,
         outboundAirportAccessChargeGbp: details.outboundAirportAccessChargeGbp,
         returnAirportAccessChargeGbp: details.returnAirportAccessChargeGbp,
-      });
+      };
+      const accessLines = formatAirportAccessOptionCustomerLines(access);
       if (accessLines.length === 0) return "\n";
       const breakdown = formatExpressDropOffSummaryLine({
         expressDropOffSelected: details.expressDropOffSelected,
@@ -864,7 +865,10 @@ export function buildCustomerConfirmationEmail(
         !accessLines.some((line) => line.includes(breakdown))
           ? `${breakdown}\n`
           : "") +
-        `${EXPRESS_DROP_OFF_PASSED_ON_NOTE}\n\n`
+        // Only when a Belfast terminal (Express) access charge is part of this booking.
+        (/EXPRESS|TERMINAL ACCESS/.test(formatAirportAccessOptionOwnerLines(access).join("\n"))
+          ? `${EXPRESS_DROP_OFF_PASSED_ON_NOTE}\n\n`
+          : "\n")
       );
     })() +
     `PAYMENT / INVOICE\n` +

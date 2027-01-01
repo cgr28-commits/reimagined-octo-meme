@@ -84,7 +84,15 @@ export default function BookingConfirmedClient() {
         pending.booking as unknown as Record<string, unknown>,
       );
       const sjFare = pending.booking.smartJourneyFare;
-      const lines = formatCustomerPromoPricingLines(promoFields)
+      const lines = formatCustomerPromoPricingLines({
+        ...promoFields,
+        isAirportTrip: pending.booking.isAirportTrip,
+        isAirportToAirport: pending.booking.isAirportToAirport,
+        airportCode: pending.booking.airportCode,
+        isFromAirport: pending.booking.isFromAirport,
+        returnJourney: pending.booking.returnJourney,
+        termsAcceptedAt: pending.booking.termsAcceptedAt,
+      })
         .filter((line) => !line.startsWith("Amount paid:"))
         // A Smart Journey booking shows the fare the customer chose, with the normal fare beside it.
         .map((line) =>
