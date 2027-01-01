@@ -76,7 +76,7 @@ export function useReportJourney(pickup: SelectedPlace | null, dropoff: Selected
 export function useJourneyBenefits(size: "desktop" | "compact") {
   const type = useContext(JourneyBenefitsContext);
   return JOURNEY_BENEFITS[type][size].map((id) => {
-    const { title: label, text } = JOURNEY_BENEFIT_TEXT[id];
-    return { id, icon: JOURNEY_BENEFIT_ICONS[id], label, text };
+    const { title: label, text, note } = JOURNEY_BENEFIT_TEXT[id];
+    return { id, icon: JOURNEY_BENEFIT_ICONS[id], label, text, note };
   });
 }
