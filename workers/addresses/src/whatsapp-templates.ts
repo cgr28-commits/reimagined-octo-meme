@@ -802,6 +802,10 @@ export type TemplateSendResult =
   | { sent: true; messageId?: string; queued?: true }
   | { sent: false; reason: "disabled_or_not_approved" | "no_mobile" | "already_sent" | "no_store" | "send_failed"; error?: string };
 
+/** Refused by WhatsApp, or never asked: certainly not sent. No answer at all: it may have gone. */
+export const linkOutcome = (sent: TemplateSendResult): "accepted" | "uncertain" | "not_sent" =>
+  sent.sent || sent.reason === "already_sent" ? "accepted" : sent.reason === "send_failed" && !/^HTTP \d{3}/.test(sent.error ?? "") ? "uncertain" : "not_sent";
+
 export function buildTemplatePayload(
   name: WhatsAppTemplateId,
   bodyParams: string[],

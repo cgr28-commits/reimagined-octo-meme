@@ -5,7 +5,7 @@
  * - One quotation, one message. The ordinary quotation may be sent instead only when WhatsApp
  *   answered with a refusal (so nothing was delivered) or nothing was sent at all. When a send
  *   fails without an answer, nobody can know whether it arrived, so nothing else is sent.
- * - A quotation with the festive fare comparison (#1416) is asked for once in each form, and another
+ * - A quotation with the festive fare comparison (#1416) or an offer (#1458) is asked for once in each form, and another
  *   form follows only a definite refusal. A server or gateway error, or an acceptance without a
  *   message id, is reported as unconfirmed: it is neither sent again nor called failed.
  * - A customer's picture is uploaded straight to WhatsApp and referred to by media id. It never
@@ -27,6 +27,7 @@ import {
   buildQuoteCardInteractive,
   buildQuoteCardMessageText,
   renderQuoteCardPng,
+  withQuoteCardOffer,
   type QuoteCardMessageInput,
 } from "./whatsapp-quote-card";
 
@@ -109,7 +110,7 @@ export type WhatsAppQuoteCardResult = {
   pictureBytes?: number;
   /** The text carries the festive fare comparison (#1416), so no second message is needed for it. */
   fareComparison?: boolean;
-  /** Festive quotations only: it may have arrived, so nothing else may be sent and it is not a failure. */
+  /** Festive quotations and offers only: it may have arrived, so nothing else may be sent and it is not a failure. */
   unconfirmed?: true;
 };
 
@@ -148,7 +149,7 @@ export async function sendWhatsAppQuoteCard(
     const started = Date.now();
     // The picture shows the comparison only when the text carries it too.
     const comparison = text.fareComparison ? input.fareComparison?.comparison ?? null : null;
-    const png = await renderQuoteCardPng({ ...buildQuoteCardFacts(input.journey, input.amountLabel, input.now), ...(comparison ? { comparison } : {}) });
+    const png = await renderQuoteCardPng({ ...withQuoteCardOffer(buildQuoteCardFacts(input.journey, input.amountLabel, input.now), input.offer), ...(comparison ? { comparison } : {}) });
     result.renderMs = Date.now() - started;
     result.pictureBytes = png.length;
     const uploadStarted = Date.now();
@@ -168,7 +169,7 @@ export async function sendWhatsAppQuoteCard(
     result.header = "banner";
   }
 
-  const once = Boolean(input.fareComparison);
+  const once = Boolean(input.fareComparison || input.offer);
   const isRefused = once ? whatsAppRejected : refused;
   // With the picture the text drops what the picture already shows; with the banner it carries everything.
   const pictureText = words(true);

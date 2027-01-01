@@ -1,4 +1,9 @@
-# The delayed 10% WhatsApp price offer (issue #1398)
+# The 10% WhatsApp and phone offer (issues #1398 and #1458)
+
+**Since #1458 the offer goes with the quotation itself, on WhatsApp and from Olivia: see
+[quotation-offer-1458.md](./quotation-offer-1458.md).** What follows is the offer promised after "too expensive". It still
+answers checks already promised, and a full-price quotation whose journey can have an offer after all (sent before the switch
+was on, or when the offer could not be made).
 
 Owner instructions, 30 Dec 2026, with his 16:53 correction. **Status: draft, stacked on #1423. Nothing is merged, deployed,
 migrated, switched on or sent. Both switches are off by default.**
