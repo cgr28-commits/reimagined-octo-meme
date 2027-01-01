@@ -15,7 +15,8 @@
  * Only active when the Worker has a DRIVER_DB (D1) binding. Production has none, so every
  * route here answers 404 there.
  */
-import { authorityMode, claimJourney, clearOldDetails, NOBODY, portalHolds, releaseStatements, type AuthorityEnv, type ClaimResult, type Holder } from "./journey-authority";
+import { authorityMode, claimJourney, NOBODY, portalHolds, releaseStatements, type AuthorityEnv, type ClaimResult, type Holder } from "./journey-authority";
+import { keepLockTidy } from "./journey-authority-records";
 import {
   HttpError,
   auditStatement,
@@ -298,7 +299,7 @@ export async function runDriverJobsMaintenance(
 }
 
 async function maintenance(ctx: Ctx): Promise<{ expiredOffers: number; reminders: number; unansweredChanges: number }> {
-  await clearOldDetails(ctx.authority, ctx.now()).catch((error: unknown) => console.error("journey retention", error instanceof Error ? error.name : "failed"));
+  await keepLockTidy(ctx.authority, ctx.now()).catch((error: unknown) => console.error("journey retention", error instanceof Error ? error.name : "failed"));
   const { db } = ctx;
   const now = ctx.now();
   const at = now.toISOString();

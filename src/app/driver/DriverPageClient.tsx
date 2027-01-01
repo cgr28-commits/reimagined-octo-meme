@@ -4134,7 +4134,7 @@ export default function DriverPageClient({
               )}
 
               {driversUnconfirmed && !error && (
-                <div role="status" className="rounded-2xl border border-amber-300/40 bg-amber-400/10 p-4 text-sm text-amber-100">
+                <div role="status" className="mb-4 rounded-2xl p-4 text-sm font-semibold" style={{ background: "#fff4d6", color: "#5c3b00", WebkitTextFillColor: "#5c3b00", border: "1px solid #d99a00" }}>
                   {ASSIGNMENTS_UNCONFIRMED}
                 </div>
               )}

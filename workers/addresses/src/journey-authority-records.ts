@@ -91,3 +91,71 @@ export async function tellOwnerIfDown(env: unknown, result: ClaimResult): Promis
     { ignorePrefs: true },
   ).catch(() => undefined);
 }
+
+const UNCONFIRMED = "We can't confirm this job is still yours just now, so nothing has been changed and the customer hasn't been told.";
+
+/**
+ * May this driver act on the job now? Both the saved job and the lock must say so. When the lock can't be read the
+ * answer is no: the driver is told, the time of a journey update is kept for the owner, and the owner is alerted.
+ */
+export async function driverMayAct(
+  env: AuthorityEnv, role: string | undefined, job: TrackingJobRecord,
+  allowed: (job: TrackingJobRecord) => string | null,
+  update?: { action: string; driverName?: string },
+): Promise<{ status: 409 | 503; error: string } | null> {
+  if (role === "owner") return null;
+  const held = await jobAsHeld(env, job);
+  if (held.confirmed) {
+    const error = allowed(held.job);
+    return error ? { status: 409, error } : null;
+  }
+  if (!update || !env.TRACKING_STORE) return { status: 503, error: `${UNCONFIRMED} Please call the office.` };
+  const at = new Date().toISOString();
+  const noted = await env.TRACKING_STORE.put(`${UNCONFIRMED_UPDATE_PREFIX}${job.token}:${at}:${crypto.randomUUID().slice(0, 8)}`, JSON.stringify({ at, ...update }), { expirationTtl: 90 * 86_400 }).then(() => true, () => false);
+  await notifyOwnerPush(
+    env as OwnerPushEnv,
+    { category: "drivers", title: "A driver's update couldn't be confirmed", body: "The driver database isn't answering, so the customer hasn't been told. Please check with the driver.", url: "/owner/?ui=mobile#drivers", tag: "journey-update-unconfirmed" },
+    fetch,
+    { ignorePrefs: true },
+  ).catch(() => undefined);
+  return { status: 503, error: `${UNCONFIRMED}${noted ? " The time has been noted." : ""} Please call the office.` };
+}
+const UNCONFIRMED_UPDATE_PREFIX = "journey-unconfirmed:";
+
+/** Updates drivers tried to make while the lock couldn't be read. For the owner's journey record only. */
+export async function unconfirmedUpdates(store: KVNamespace, token: string): Promise<unknown[]> {
+  const { keys } = await store.list({ prefix: `${UNCONFIRMED_UPDATE_PREFIX}${token}:`, limit: 50 });
+  return (await Promise.all(keys.map((k) => store.get(k.name, "json")))).filter(Boolean);
+}
+
+const addDays = (ymd: string, days: number) => new Date(Date.parse(`${ymd}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+
+/**
+ * Retention, from the driver portal's housekeeping. 30 days after a trip its driver's name and contact details are
+ * cleared; 400 days after that the journey's rows, and any driver ID no journey uses, are deleted. The trip's date is
+ * read again first, so a trip moved to later is never cleared early. At most 25 journeys a run.
+ */
+export async function keepLockTidy(env: AuthorityEnv, now: Date): Promise<void> {
+  const { DRIVER_DB: db, TRACKING_STORE: store } = env;
+  if (!db || !store || (await authorityMode(env)) === "off") return;
+  const today = now.toISOString().slice(0, 10);
+  const due = await db.prepare("SELECT booking_reference AS reference, leg FROM journey_holders WHERE keep_until < ? AND (details <> '{}' OR holder_name <> '') ORDER BY keep_until LIMIT 25").bind(today).all<{ reference: string; leg: Leg }>();
+  for (const { reference, leg } of due.results ?? []) {
+    const jobs = await findTrackingJobsByPaymentReference(store, reference);
+    if (!jobs.length && reference.startsWith("track-")) {
+      const legacy = await getTrackingJob(store, reference.slice("track-".length));
+      if (legacy) jobs.push(legacy);
+    }
+    const trip = jobs.find((j) => journeyLeg(j) === leg)?.tripDate;
+    const until = trip && /^\d{4}-\d{2}-\d{2}$/.test(trip) ? addDays(trip, 30) : "";
+    if (until >= today) await db.prepare("UPDATE journey_holders SET keep_until = ? WHERE booking_reference = ? AND leg = ?").bind(until, reference, leg).run();
+    else await db.prepare("UPDATE journey_holders SET details = '{}', holder_name = '' WHERE booking_reference = ? AND leg = ? AND keep_until < ?").bind(reference, leg, today).run();
+  }
+  if (now.getUTCHours() !== 3) return; // Deleting needs a wider look, so once a night is enough.
+  const old = addDays(today, -400);
+  await db.batch([
+    db.prepare("DELETE FROM journey_holders WHERE keep_until < ? AND keep_until <> '' AND details = '{}' AND holder_name = ''").bind(old),
+    ...["journey_notices", "journey_claims"].map((t) => db.prepare(`DELETE FROM ${t} WHERE created_at < ? AND NOT EXISTS (SELECT 1 FROM journey_holders h WHERE h.booking_reference = ${t}.booking_reference AND h.leg = ${t}.leg)`).bind(old)),
+    db.prepare("DELETE FROM journey_driver_ids WHERE created_at < ? AND NOT EXISTS (SELECT 1 FROM journey_holders h WHERE h.holder_id = journey_driver_ids.driver_id)").bind(old),
+  ]);
+}

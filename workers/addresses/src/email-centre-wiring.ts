@@ -159,12 +159,12 @@ export async function emailStillRelevant(
   // Driver details: only while this is still the assigned driver.
   if (relevance.kind === DRIVER_DETAILS_RELEVANCE) {
     if (!store) throw new Error("tracking store not bound");
-    return driverDetailsStillCurrent(store, relevance.ref);
+    return driverDetailsStillCurrent(store, relevance.ref, env);
   }
   // Driver on the way / arrived: only while the journey is still at that stage.
   if (relevance.kind === DRIVER_STATUS_RELEVANCE) {
     if (!store) throw new Error("tracking store not bound");
-    return driverStatusStillCurrent(store, relevance.ref);
+    return driverStatusStillCurrent(store, relevance.ref, env);
   }
   // Guest Wi-Fi invitation: only while the journey is still under way with an eligible driver.
   if (relevance.kind === GUEST_WIFI_EMAIL_RELEVANCE) {

@@ -187,7 +187,8 @@ name = "EMAIL"
 [vars]
 # JOURNEY_AUTHORITY: one lock per journey for who has it (#1411, workers/addresses/src/journey-authority.ts).
 # Deliberately unset = off: nothing changes and its tables aren't needed. Needs migration 0011 first, then "record"
-# (notes differences, refuses nothing) and later "enforce". Each step needs the owner's own approval.
+# (notes differences, refuses nothing) and later "enforce", deployed together with JOURNEY_AUTHORITY_PERMANENT = "1", which is never removed. The way back from
+# "enforce" is "guarded". Each step needs the owner's own approval. Drivers' random IDs use PROMO_HASH_SECRET.
 # Manual-quote requests (Business Class page enquiry form) — owner approved 15 Nov 2026.
 # Needs the TURNSTILE_SECRET_KEY Worker secret (routes answer 503 without it).
 # The Event / Business Class request PAGES stay off on the website (their own switch).

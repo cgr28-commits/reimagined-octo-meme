@@ -26,7 +26,7 @@ CREATE TABLE IF NOT EXISTS journey_holders (
 CREATE INDEX IF NOT EXISTS journey_holders_enforced ON journey_holders (enforced) WHERE enforced = 1;
 CREATE INDEX IF NOT EXISTS journey_holders_keep ON journey_holders (keep_until) WHERE details <> '{}';
 
--- A random permanent ID per email driver. The alias is a hash of the saved profile's key or the email address.
+-- A random permanent ID per email driver. The alias is a keyed hash (HMAC) of the saved profile's key or the email address.
 CREATE TABLE IF NOT EXISTS journey_driver_ids (
   alias TEXT PRIMARY KEY,
   kind TEXT NOT NULL CHECK (kind IN ('profile','email')),
@@ -55,9 +55,10 @@ CREATE TABLE IF NOT EXISTS journey_claims (
 CREATE INDEX IF NOT EXISTS journey_claims_journey ON journey_claims (booking_reference, leg, version);
 CREATE INDEX IF NOT EXISTS journey_claims_discrepancy ON journey_claims (created_at) WHERE discrepancy <> '';
 CREATE TRIGGER IF NOT EXISTS journey_claims_no_update BEFORE UPDATE ON journey_claims
-BEGIN SELECT RAISE(ABORT, 'journey history is permanent'); END;
+BEGIN SELECT RAISE(ABORT, 'journey history is never changed'); END;
 CREATE TRIGGER IF NOT EXISTS journey_claims_no_delete BEFORE DELETE ON journey_claims
-BEGIN SELECT RAISE(ABORT, 'journey history is permanent'); END;
+WHEN OLD.created_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-399 days')
+BEGIN SELECT RAISE(ABORT, 'journey history is kept for 400 days'); END;
 
 -- One customer notice per journey and driver. "unknown" (no clear answer from the provider) is never sent again by itself.
 CREATE TABLE IF NOT EXISTS journey_notices (

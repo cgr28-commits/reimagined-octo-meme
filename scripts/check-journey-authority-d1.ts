@@ -39,7 +39,7 @@ async function main() {
 
     const marks = new Map<string, string>();
     const TRACKING_STORE = { get: async (k: string) => marks.get(k) ?? null, put: async (k: string, v: string) => void marks.set(k, v) } as unknown as KVNamespace;
-    const env = { DRIVER_DB: db, TRACKING_STORE, JOURNEY_AUTHORITY: "enforce" };
+    const env = { DRIVER_DB: db, TRACKING_STORE, JOURNEY_AUTHORITY: "enforce", JOURNEY_AUTHORITY_PERMANENT: "1", PROMO_HASH_SECRET: "an-invented-test-secret" };
     const driver = (name: string): Holder => ({ kind: "driver", id: "", name, email: `${name}@example.com`, state: "offered" });
     const audit = (id: string) => db.prepare("INSERT INTO owner_settings (key, value, updated_at) VALUES (?, 'linked', 'now')").bind(id);
     const take = (reference: string, name: string, over: object = {}) =>

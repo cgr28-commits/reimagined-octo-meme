@@ -3,6 +3,7 @@
  * Records money the owner has already paid. Does not send money.
  */
 
+import { jobAsHeld, repairSavedJob } from "./journey-authority-records";
 import { corsHeaders } from "../shared/google-places";
 import {
   correctDriverPayToUnpaid,
@@ -175,6 +176,13 @@ export async function handleRecordDriverPaidRequest(
   const nowIso = new Date().toISOString();
   const tracking = await getTrackingJob(store, token);
   if (tracking) {
+    // The saved job names the driver being paid, so it has to match the lock (#1411).
+    const held = await jobAsHeld(env as never, tracking);
+    if (!held.confirmed) return jsonResponse({ error: "We can't confirm who has this job just now, so no payment has been recorded. Please try again in a few minutes." }, 503, origin);
+    if (held.job !== tracking) {
+      await repairSavedJob(env as never, tracking);
+      return jsonResponse({ error: "The driver on this job has changed. Nothing has been recorded. Refresh and check it again." }, 409, origin);
+    }
     const result = recordDriverAsPaid(tracking, {
       method,
       reference,

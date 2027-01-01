@@ -4,6 +4,7 @@
  * Run: npm run test:safe -- scripts/check-journey-authority.ts
  */
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { fictionalCustomer } from "./fixtures/fictional-customers";
@@ -13,9 +14,13 @@ import { DRIVER_ACCOUNT_SESSION_HEADER, hashToken, type D1Like, type D1PreparedL
 import { handleDriverAssignmentResponseRequest, handleDriverAssignRequest, handleDriverDeassignRequest } from "../workers/addresses/src/driver-assignment-handlers";
 import { buildDriverJobsDeps } from "../workers/addresses/src/driver-jobs-wiring";
 import { handleDriverJobsRequest, runDriverJobsMaintenance } from "../workers/addresses/src/driver-jobs";
+import { handleRecordDriverPaidRequest } from "../workers/addresses/src/driver-pay-handlers";
+import { driverDetailsStillCurrent, driverStatusStillCurrent } from "../workers/addresses/src/journey-email-centre";
+import { handleJourneySessionRequest, handleJourneyTransitionRequest } from "../workers/addresses/src/journey-handlers";
+import { handleDriverLocationRequest, handleDriverSharingRequest } from "../workers/addresses/src/tracking-handlers";
 import { createDriverPortalLink, exchangeDriverPortalLink } from "../workers/addresses/src/driver-portal-session";
-import { authorityMode, authorityReport, claimJourney, clearOldDetails, NOBODY, noticeOnce, readHolder } from "../workers/addresses/src/journey-authority";
-import { jobAsHeld, jobsAsHeld } from "../workers/addresses/src/journey-authority-records";
+import { authorityMode, authorityReport, claimJourney, NOBODY, noticeOnce, readHolder } from "../workers/addresses/src/journey-authority";
+import { jobAsHeld, jobsAsHeld, keepLockTidy, unconfirmedUpdates } from "../workers/addresses/src/journey-authority-records";
 import { savePaidBookingRecord } from "../workers/addresses/src/paid-booking-store";
 import { createTrackingJobFromBooking, findTrackingJobsByPaymentReference, getTrackingJob, saveTrackingJob } from "../workers/addresses/src/tracking-store";
 
@@ -70,20 +75,20 @@ const db: D1Like = {
     beforeBatch = null;
     if (first) await first();
     if (down) throw new Error("D1 is down");
-    sqlite.exec("BEGIN");
+    sqlite.exec("SAVEPOINT batch");
     try {
       const out = statements.map((s) => (s as Made)._run());
-      sqlite.exec("COMMIT");
+      sqlite.exec("RELEASE batch");
       if (loseReply) { loseReply = false; afterLost?.(); afterLost = null; throw new Error("network lost"); }
       return out;
     } catch (error) {
-      if (!/network lost/.test(String(error))) sqlite.exec("ROLLBACK");
+      if (!/network lost/.test(String(error))) sqlite.exec("ROLLBACK TO batch; RELEASE batch");
       throw error;
     }
   },
 };
-const env = { TRACKING_STORE: kv, DRIVER_DB: db, JOURNEY_AUTHORITY: "enforce", OWNER_ACCESS_KEY: "test-owner", DRIVER_ACCESS_KEY: "test-driver", RESEND_API_KEY: "re_test_invented" };
-const off = { ...env, JOURNEY_AUTHORITY: undefined, DRIVER_DB: undefined };
+const env = { TRACKING_STORE: kv, DRIVER_DB: db, JOURNEY_AUTHORITY: "enforce", JOURNEY_AUTHORITY_PERMANENT: "1", PROMO_HASH_SECRET: "an-invented-test-secret", OWNER_ACCESS_KEY: "test-owner", DRIVER_ACCESS_KEY: "test-driver", RESEND_API_KEY: "re_test_invented" };
+const off = { ...env, JOURNEY_AUTHORITY: undefined, JOURNEY_AUTHORITY_PERMANENT: undefined, DRIVER_DB: undefined };
 const MARK = "journey-authority:enforced-since";
 /** Before the lock has ever been enforced: nothing in the store or the database says so. */
 async function never(f: () => Promise<void>) {
@@ -98,6 +103,10 @@ async function never(f: () => Promise<void>) {
 }
 const record = { ...env, JOURNEY_AUTHORITY: "record" };
 const unset = { ...env, JOURNEY_AUTHORITY: undefined };
+const guarded = { ...env, JOURNEY_AUTHORITY: "guarded" };
+/** Before the permanent setting is ever deployed. */
+const watching = { ...record, JOURNEY_AUTHORITY_PERMANENT: undefined };
+const untouched = { ...unset, JOURNEY_AUTHORITY_PERMANENT: undefined };
 
 // ── people, bookings and routes ─────────────────────────────────────────────────────────────────
 const sam = fictionalCustomer(2);
@@ -232,7 +241,7 @@ async function main() {
 
   // ── The two systems refuse each other ────────────────────────────────────────────────────────
   for (const seeded of ["by the lock", "from before the lock"] as const) {
-    const before = seeded === "by the lock" ? env : unset;
+    const before = seeded === "by the lock" ? env : untouched;
     const setUp = seeded === "by the lock" ? (f: () => Promise<void>) => f() : never;
     const emailed = await book();
     const inPortal = await book();
@@ -404,10 +413,10 @@ async function main() {
   {
     const b = await book();
     await never(async () => {
-      const o = await offerTo(b, "outbound", record);
-      await leeAnswers(o.body.offerId!, "accept", record);
-      assert.equal((await ask(b, sam, "outbound", record)).body.ok, true, "observing refuses nothing");
-      const report = (await authorityReport(record)) as { conflicts: Array<{ reference: string }> };
+      const o = await offerTo(b, "outbound", watching);
+      await leeAnswers(o.body.offerId!, "accept", watching);
+      assert.equal((await ask(b, sam, "outbound", watching)).body.ok, true, "observing refuses nothing");
+      const report = (await authorityReport(watching)) as { conflicts: Array<{ reference: string }> };
       assert.ok(report.conflicts.some((x) => x.reference === b.reference), "the report lists it while it lasts");
     });
     assert.equal((await b.who())[0], sam.name, "today both can have it");
@@ -511,23 +520,115 @@ async function main() {
     ok("A notice belongs to one acceptance: never for an earlier driver, never twice, and refused or unclear goes to the owner");
   }
 
+  // ── Back to an earlier driver, and a message still waiting to go ─────────────────────────────
+  {
+    const b = await book();
+    const accept = async (p: Person) => { await ask(b, p); outside = []; await myJobs(b, p); return toCustomer(); };
+    assert.deepEqual([await accept(sam), await accept(pat), await accept(sam)], [1, 1, 1], "Sam, Pat, then Sam again: the customer is told each time");
+    assert.equal(await accept(sam), 0, "the same driver twice running is told once");
+    assert.ok(notices(b).every((x) => x.state === "sent"));
+
+    // A message held by the Email Centre, and the journey changes before it goes.
+    const job = await b.job();
+    const v = (await readHolder(db, b.reference, "outbound"))!.version;
+    const key = `customer-driver-details:latest:${b.reference}`;
+    const tag = `${sam.email.toLowerCase()}#${v}#outbound#${b.reference}`;
+    rows.set(key, tag);
+    sqlite.prepare("UPDATE journey_notices SET state = 'queued', version = ? WHERE booking_reference = ?").run(v, b.reference);
+    const waiting = () => driverDetailsStillCurrent(kv, `${b.reference}|${tag}`, env);
+    const status = () => driverStatusStillCurrent(kv, `${job.token}|on_the_way|${job.assignmentVersion}`, env);
+    rows.set([...rows.keys()].find((k) => k.endsWith(job.token) && /job/.test(k))!, JSON.stringify({ ...job, journeyStatus: "tracking" }));
+    assert.deepEqual([(await waiting()).ok, (await status()).ok], [true, true]);
+    down = true;
+    await assert.rejects(waiting, "can't be checked, so the Email Centre keeps holding it");
+    await assert.rejects(status);
+    down = false;
+    await takeBack(b);
+    rows.set(key, tag); // The store still shows the old driver.
+    assert.equal((await waiting()).ok, false, "the lock decides, so it never goes");
+    assert.equal((await status()).ok, false);
+    assert.ok(notices(b).some((x) => x.state === "not_sent" && x.reason === "superseded"));
+
+    // The driver changes after the message has left.
+    const c = await book();
+    await ask(c, sam);
+    await myJobs(c, sam);
+    sqlite.prepare("DELETE FROM journey_notices WHERE booking_reference = ?").run(c.reference);
+    const told: string[] = [];
+    await noticeOnce(env, { reference: c.reference, leg: "outbound", version: (await readHolder(db, c.reference, "outbound"))!.version }, async () => { await ask(c, pat); return { sent: true }; }, async (x) => void told.push(x));
+    assert.deepEqual(told, ["changed"], "the owner is asked to check with the customer");
+    assert.match(notices(c)[0].reason, /driver changed/);
+    ok("Back to an earlier driver tells the customer again; a waiting message is dropped or held; a change as it leaves goes to the owner");
+  }
+
+  // ── Driver updates and payments ──────────────────────────────────────────────────────────────
+  {
+    const b = await book();
+    await ask(b, sam);
+    await myJobs(b, sam);
+    const token = (await b.job()).token;
+    const drive = async (p: Person, action: string) => reply(await handleJourneyTransitionRequest(post({ token, action }, { "X-Driver-Session": await sessionFor(p) }), env as never, null));
+    const share = async (active: boolean) => reply(await handleDriverSharingRequest(post({ token, active }, { "X-Driver-Session": await sessionFor(sam) }), env as never, null));
+    const locate = async (session: string) => reply(await handleDriverLocationRequest(post({ token, lat: 54.6, lng: -5.9 }, { "X-Tracking-Session": session }), env as never, null));
+    down = true;
+    outside = [];
+    const stopped = await drive(sam, "start_tracking");
+    assert.equal(stopped.status, 503);
+    assert.match(stopped.body.error!, /customer hasn't been told. The time has been noted/);
+    assert.equal((await share(true)).status, 503);
+    assert.ok(!outside.some((o) => o.includes(customer)));
+    assert.equal((await b.job()).journeyStatus ?? "idle", "idle");
+    down = false;
+    assert.deepEqual(((await unconfirmedUpdates(kv, token)) as Array<{ action: string }>).map((x) => x.action).sort(), ["start_sharing", "start_tracking"]);
+
+    const going = await drive(sam, "start_tracking");
+    assert.equal(going.status, 200, JSON.stringify(going.body));
+assert.equal((await share(true)).status, 200);
+    const session = ((await reply(await handleJourneySessionRequest(post({ token }, { "X-Driver-Session": await sessionFor(sam) }), env as never, null))).body as unknown as { sessionToken: string }).sessionToken;
+    const copy = rows.get([...rows.keys()].find((k) => k.endsWith(token) && /job/.test(k))!)!;
+    const copyKey = [...rows.keys()].find((k) => k.endsWith(token) && /job/.test(k))!;
+    down = true;
+    assert.equal((await locate(session)).status, 503, "no location is shown while it can't be confirmed");
+    assert.equal((await share(false)).status, 200, "a driver can always stop sharing");
+    down = false;
+    await ask(b, pat);
+    rows.set(copyKey, copy); // Sam's phone and an out-of-date copy carry on.
+    outside = [];
+    assert.equal((await drive(sam, "arrived_pickup")).status, 409);
+    const clock = Date.now;
+    Date.now = () => clock() + 10_000; // Past the location rate limit.
+    assert.equal((await reply(await handleDriverLocationRequest(post({ token, lat: 54.7, lng: -5.9 }, { "X-Tracking-Session": session }), env as never, null))).status, 409);
+    Date.now = clock;
+    assert.equal((await b.job()).driverLat, undefined);
+    assert.ok(!outside.some((o) => o.includes(customer)), "the customer hears nothing from the old driver");
+
+    const paid = async () => reply(await handleRecordDriverPaidRequest(post({ token, method: "cash" }), env as never, null));
+    rows.set(copyKey, JSON.stringify({ ...JSON.parse(copy), journeyStatus: "completed", driverPayStatus: "unpaid" }));
+    down = true;
+    assert.equal((await paid()).status, 503);
+    down = false;
+    assert.match((await paid()).body.error!, /driver on this job has changed/, "no payment against an out-of-date driver");
+    assert.equal((await b.who())[0], pat.name);
+    ok("While the lock can't be read, and after a driver has changed: no customer update, location, status or payment from the old copy");
+  }
+
   // ── Observation only ─────────────────────────────────────────────────────────────────────────
   await never(async () => {
     const b = await book();
-    assert.equal((await offerTo(b, "outbound", record)).status, 201);
-    assert.equal((await ask(b, sam, "outbound", record)).body.ok, true, "observing refuses nothing");
-    const noted = (await authorityReport(record)) as { mode: string; discrepancies: Array<{ reference: string; discrepancy: string }> };
+    assert.equal((await offerTo(b, "outbound", watching)).status, 201);
+    assert.equal((await ask(b, sam, "outbound", watching)).body.ok, true, "observing refuses nothing");
+    const noted = (await authorityReport(watching)) as { mode: string; discrepancies: Array<{ reference: string; discrepancy: string }> };
     assert.equal(noted.mode, "record");
     assert.equal(noted.discrepancies.find((x) => x.reference === b.reference)!.discrepancy, "portal_offer_open");
     const c = await book();
     down = true;
-    assert.equal((await ask(c, sam, "outbound", record)).body.ok, true, "observing never stops a job");
+    assert.equal((await ask(c, sam, "outbound", watching)).body.ok, true, "observing never stops a job");
     down = false;
     // What was observed isn't trusted later: Sam was taken off while the database was away.
     const d = await book();
-    await ask(d, sam, "outbound", record);
+    await ask(d, sam, "outbound", watching);
     down = true;
-    await takeBack(d, "outbound", record);
+    await takeBack(d, "outbound", watching);
     down = false;
     assert.deepEqual(await d.held(), ["driver", first(sam), "offered"]);
     assert.equal((await ask(d, pat)).body.ok, true, "switching on reads today's records afresh");
@@ -536,7 +637,7 @@ async function main() {
   });
 
   // ── Switching back ───────────────────────────────────────────────────────────────────────────
-  for (const [setting, e] of [["record", record], ["unset", unset]] as const) {
+  for (const [setting, e] of [["guarded", guarded], ["record", record], ["unset", unset]] as const) {
     const given = await book();
     const offer = await offerTo(given);
     await leeAnswers(offer.body.offerId!);
@@ -565,13 +666,22 @@ async function main() {
     down = false;
     assert.deepEqual([liveJobs(open).length, (await open.held())![0]], [0, "portal_offer"], "no portal job without its claim");
 
-    failGet = true;
-    assert.equal(await authorityMode(e), "guarded", "if it can't be told, it is treated as enforced before");
-    failGet = false;
+    // The store's copy of the mark is missing, out of date or unreadable, and the database comes and goes.
     const mark = rows.get(MARK)!;
     rows.delete(MARK);
-    assert.equal(await authorityMode(record), "guarded", "the database's own sign covers the moments before the mark is seen everywhere");
+    for (const d of [false, true]) { down = d; assert.equal(await authorityMode(e), "guarded", `${setting}: needs nothing but the setting`); }
+    const late = await book();
+    for (const r of [await ask(late, sam, "outbound", e), await myJobs(emailed, sam, "accept", "outbound", e)]) assert.equal(r.status, 503);
+    down = false;
+    // Without the setting (an older version of the site), the database still shows it, and so does the mark.
+    assert.equal(await authorityMode({ ...e, JOURNEY_AUTHORITY_PERMANENT: undefined }), "guarded");
     rows.set(MARK, mark);
+    down = true;
+    assert.equal(await authorityMode({ ...e, JOURNEY_AUTHORITY_PERMANENT: undefined }), "guarded");
+    down = false;
+    failGet = true;
+    assert.equal(await authorityMode({ ...e, JOURNEY_AUTHORITY_PERMANENT: undefined }), "guarded", "if it can't be told, it is treated as enforced before");
+    failGet = false;
     ok(`Switched back to ${setting}: locked journeys are honoured, and an outage straight afterwards still stops every change`);
   }
 
@@ -655,13 +765,44 @@ async function main() {
     const dump = (table: string) => JSON.stringify(sqlite.prepare(`SELECT * FROM ${table}`).all());
     for (const table of ["journey_claims", "journey_notices", "journey_driver_ids"]) for (const x of [...people, "Lee"]) assert.ok(!dump(table).includes(x), `${table} holds no driver's details`);
     assert.ok(!/driverPayStatus|driverPayMethod|ProviderReference/.test(dump("journey_holders")), "no payment records on the lock");
-    await clearOldDetails(env, new Date(Date.now() + 40 * 86_400_000));
+    const later = (days: number, hour = 12) => new Date(`${day(days)}T${String(hour).padStart(2, "0")}:00:00Z`);
+    const tidy = async (at: Date) => { for (let i = 0; i < 12; i++) await keepLockTidy(env, at); };
+    await tidy(later(40));
     assert.ok(dump("journey_holders").includes(sam.email), "kept until 30 days after the trip");
     sqlite.exec("BEGIN");
-    await clearOldDetails(env, new Date(Date.now() + 60 * 86_400_000));
-    for (const x of people) assert.ok(!dump("journey_holders").includes(x), "then cleared");
-    assert.equal((await jobAsHeld(env as never, { ...(await a.job()), assignmentVersion: 1 } as never)).job.assignedDriverName, sam.name, "and a cleared row wipes nothing");
+    // The trip is moved to three months later after the driver was assigned.
+    const moved = (await getTrackingJob(kv, (await c.job()).token))!;
+    await saveTrackingJob(kv, { ...moved, tripDate: day(110) } as never);
+    failGet = true;
+    await assert.rejects(() => keepLockTidy(env, later(60)), "if the trip can't be read, nothing is cleared");
+    failGet = false;
+    assert.ok(dump("journey_holders").includes(sam.email));
+    await keepLockTidy(env, later(60));
+    const left = sqlite.prepare("SELECT COUNT(*) AS n FROM journey_holders WHERE holder_name <> ''").get()!.n as number;
+    const all = sqlite.prepare("SELECT COUNT(*) AS n FROM journey_holders").get()!.n as number;
+    assert.ok(all - left <= 60, "a few at a time");
+    await tidy(later(60));
+    const names = sqlite.prepare("SELECT booking_reference AS r FROM journey_holders WHERE holder_name <> ''").all() as Array<{ r: string }>;
+    assert.deepEqual(names.map((x) => x.r), [c.reference], "everything past is cleared, and the trip that moved is not");
+    assert.equal((await jobAsHeld(env as never, { ...(await a.job()), assignmentVersion: 1 } as never)).job.assignedDriverName, sam.name, "a cleared row wipes nothing");
+    await tidy(later(200));
+    const claimsLeft = () => sqlite.prepare("SELECT COUNT(*) AS n FROM journey_claims").get()!.n as number;
+    assert.ok(claimsLeft() > 0);
+    assert.throws(() => sqlite.exec("DELETE FROM journey_claims"), /kept for 400 days/);
+    sqlite.exec("DROP TRIGGER journey_claims_no_delete; DROP TRIGGER journey_claims_no_update");
+    await tidy(later(900, 12));
+    assert.ok(claimsLeft() > 0, "deleting runs at night only");
+    await keepLockTidy(env, later(900, 3));
+    for (const t of ["journey_holders", "journey_claims", "journey_notices", "journey_driver_ids"]) assert.equal(dump(t), "[]", `${t} is emptied in the end`);
     sqlite.exec("ROLLBACK");
+    await saveTrackingJob(kv, moved);
+    // The stored alias is keyed: the plain hash of the address isn't there.
+    const plain = createHash("sha256").update(`email:${sam.email}`).digest("hex");
+    assert.ok(!dump("journey_driver_ids").includes(plain));
+    const noKey = { ...env, PROMO_HASH_SECRET: undefined };
+    assert.equal((await ask(await book(), sam, "outbound", noKey)).status, 503, "no key, no claim");
+    assert.equal((await ask(await book(), sam, "outbound", { ...env, PROMO_HASH_SECRET: "short" })).status, 503, "nor with a weak one");
+    assert.equal((await ask(await book(), sam, "outbound", { ...env, JOURNEY_AUTHORITY_PERMANENT: undefined })).status, 503, "and no enforcing without the permanent setting");
     ok("Drivers have random IDs, never names; the history holds no personal details; contact details are cleared after the trip");
   }
 
@@ -669,7 +810,7 @@ async function main() {
   {
     const sql = readFileSync("workers/addresses/migrations/driver-db/0011_journey_authority.sql", "utf8");
     sqlite.exec(sql);
-    assert.throws(() => sqlite.exec("DELETE FROM journey_claims"), /permanent/);
+    assert.throws(() => sqlite.exec("DELETE FROM journey_claims"), /400 days/);
     assert.ok(!/^JOURNEY_AUTHORITY/m.test(readFileSync("workers/addresses/wrangler.toml", "utf8")), "not switched on anywhere");
     assert.ok(!/\b(ALTER|DROP)\b/.test(sql.replace(/--.*$/gm, "")), "additive only");
     ok("Migration 0011 only adds tables and can run twice; the history can't be edited; the lock is off");
