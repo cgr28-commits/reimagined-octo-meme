@@ -10,17 +10,25 @@
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { parseGoogleReviewSummary } from "../src/lib/google-review-summary";
-import { HERO_BENEFITS, HERO_BENEFITS_FOR_TYPE, firstStep, heroBenefitText, nextStep, type HeroBenefitId, type HeroBenefitsFor } from "../src/lib/hero-benefits";
+import { HERO_BENEFITS, HERO_BENEFITS_FOR_TYPE, STORY, STORY_TEXT, firstStep, heroBenefitText, heroSlides, nextStep, storyEnds, type HeroBenefitId, type HeroBenefitsFor, type HeroSlideId } from "../src/lib/hero-benefits";
 import { JOURNEY_BENEFIT_TEXT } from "../src/lib/journey-benefits";
 
 const read = (file: string) => readFileSync(file, "utf8");
 
 // 1. The words the owner approved.
 assert.deepEqual(heroBenefitText("prebooked", "any-airport"), { title: "Pre-booked for peace of mind", text: "Your transfer is arranged once confirmed." });
-assert.deepEqual(heroBenefitText("cancel", "any-airport"), { title: "Free cancellation", text: "With at least 24 hours’ notice before your original pickup. T&Cs apply." });
+assert.deepEqual(heroBenefitText("cancel", "any-airport"), { title: "Free cancellation", text: "Full refund if you cancel at least 24 hours before your original pickup. T&Cs apply." });
 assert.deepEqual(JOURNEY_BENEFIT_TEXT.fixed, { title: "Fixed Price", text: "The price you see is the price you pay." });
 assert.equal(JOURNEY_BENEFIT_TEXT.tracking.title, "Driver tracking");
 assert.match(JOURNEY_BENEFIT_TEXT.tracking.text, /when they share it/, "tracking is never promised: the driver shares it");
+assert.equal(JOURNEY_BENEFIT_TEXT.tracking.note, "When shared by your driver");
+assert.match(read("src/components/DesktopQuoteBenefits.tsx"), /\{note \? <small data-benefit-note>\{note\}<\/small> : null\}/, "the condition is on screen where only titles show");
+// The journey, in the owner's words (1 Jan 2027). Illustrative: no time, price, name or promise of live tracking.
+assert.deepEqual(STORY.map((id) => STORY_TEXT[id].title), ["Book with confidence", "Know who is collecting you", "Follow your driver", "Door to destination"]);
+assert.equal(STORY_TEXT["story-follow"].text, "See their location when live sharing is available.");
+const story = read("src/components/HeroJourneyStory.tsx");
+assert.doesNotMatch(JSON.stringify(STORY_TEXT) + story.replace(/\/\*[\s\S]*?\*\//g, ""), /£|fetch|https?:|<img|<video|<a |<button|guarantee|minutes|\bhours?\b/i);
+assert.deepEqual([storyEnds("to-airport").end, storyEnds("from-airport").end, storyEnds("to-city").end, storyEnds("station").end], ["airport", "home", "city", "station"], "no airport on a city journey");
 for (const [journey, list] of Object.entries(HERO_BENEFITS) as [HeroBenefitsFor, readonly HeroBenefitId[]][]) {
   assert.equal(new Set(list).size, list.length, `${journey}: each benefit once`);
   assert.deepEqual(list.slice(1, 4), ["prebooked", "cancel", "reviews"], `${journey}: these three early on`);
@@ -46,10 +54,10 @@ for (const dir of ["src", "shared"]) {
 }
 console.log("OK  the approved words; flight benefits only where a journey can start at an airport; old headings gone");
 
-// 2. The order: the photograph, three benefits, the photograph… or one after another where there is none.
-const play = (list: readonly HeroBenefitId[], photo: boolean, rated: (n: number) => boolean, steps: number) => {
+// 2. The order: the photograph, the journey, the photograph, three benefits, the photograph… or one after another where there is none.
+const play = (list: readonly HeroSlideId[], photo: boolean, rated: (n: number) => boolean, steps: number) => {
   let at = firstStep(photo);
-  const seen = [at.now === null ? "photo" : list[at.now]];
+  const seen: string[] = [at.now === null ? "photo" : list[at.now]];
   for (let n = 1; n < steps; n += 1) {
     const was = at.now;
     at = nextStep(at, list, photo, rated(n));
@@ -58,13 +66,15 @@ const play = (list: readonly HeroBenefitId[], photo: boolean, rated: (n: number)
   }
   return seen;
 };
-const any = HERO_BENEFITS["any-airport"];
-assert.deepEqual(play(any, true, () => true, 10), ["photo", "fixed", "prebooked", "cancel", "photo", "reviews", "flight", "waiting", "photo", "driver"]);
-assert.deepEqual(play(any, true, () => false, 9), ["photo", "fixed", "prebooked", "cancel", "photo", "flight", "waiting", "driver", "photo"]);
-assert.deepEqual(play(any, false, () => true, 11), [...any, "fixed"], "no photograph: round and round, never an empty bar");
-assert.deepEqual(play(any, false, () => false, 10), [...any.filter((id) => id !== "reviews"), "fixed"]);
-const late = play(any, false, (n) => n > 6, 24);
-assert.ok(late.every((id, n) => n === 0 || id !== late[n - 1]) && late.indexOf("reviews") > 6, "a rating that arrives late joins in on its next turn");
+const any = heroSlides("any-airport");
+assert.deepEqual(any, [...STORY, ...HERO_BENEFITS["any-airport"]], "the journey first");
+const P = "photo";
+assert.deepEqual(play(any, true, () => true, 21), [P, ...STORY, P, "fixed", "prebooked", "cancel", P, "reviews", "flight", "waiting", P, "driver", "door", "early", P, "tracking", P, STORY[0]]);
+assert.deepEqual(play(any, true, () => false, 14), [P, ...STORY, P, "fixed", "prebooked", "cancel", P, "flight", "waiting", "driver", P]);
+assert.deepEqual(play(any, false, () => true, 15), [...any, STORY[0]], "no photograph: round and round, never an empty bar");
+assert.deepEqual(play(any, false, () => false, 14), [...any.filter((id) => id !== "reviews"), STORY[0]]);
+const late = play(any, false, (n) => n > 9, 32);
+assert.ok(late.every((id, n) => n === 0 || id !== late[n - 1]) && late.indexOf("reviews") > 9, "a rating that arrives late joins in on its next turn");
 console.log("OK  the order, with and without a photograph, with and without a Google rating");
 
 // 3. The Google slide states only what Google last said.

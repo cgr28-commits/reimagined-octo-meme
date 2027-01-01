@@ -1,0 +1,277 @@
+/*
+ * The journey in four pictures (HeroJourneyStory.tsx). Sizes follow the frame (cqw: its container is the strip in
+ * HeroStartingPrices.module.css), so nothing depends on the page around it.
+ *
+ * The rules draw every card finished. The movement below them plays only on the slide that is showing, holds while
+ * the strip is paused, and is off for a visitor who has asked for less movement.
+ */
+.progress {
+  position: absolute;
+  top: clamp(5px, 1.5cqw, 10px);
+  left: clamp(12px, 4.4cqw, 30px);
+  display: flex;
+  gap: 4px;
+}
+.progress i {
+  width: clamp(12px, 4cqw, 24px);
+  height: 3px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.28);
+}
+.progress i[data-at] {
+  background: #2db84d;
+}
+.words {
+  position: absolute;
+  inset: clamp(9px, 2.4cqw, 16px) clamp(144px, 46cqw, 300px) 0 clamp(12px, 4.4cqw, 30px);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+.title {
+  font-size: clamp(12.5px, 4.3cqw, 26px);
+  font-weight: 800;
+  line-height: 1.14;
+  letter-spacing: -0.015em;
+  text-wrap: balance;
+}
+.text {
+  margin-top: clamp(2px, 0.9cqw, 6px);
+  font-size: clamp(10.5px, 3.05cqw, 16px);
+  font-weight: 500;
+  line-height: 1.22;
+  color: #c9dcec;
+  text-wrap: pretty;
+}
+.next {
+  display: none;
+  margin-top: 6px;
+  font-size: clamp(11.5px, 3.1cqw, 15px);
+  font-weight: 700;
+  line-height: 1.2;
+  color: #5fd97a;
+}
+@container (min-width: 460px) {
+  .next {
+    display: block;
+  }
+}
+
+.card {
+  position: absolute;
+  top: 9%;
+  bottom: 9%;
+  right: clamp(29px, 8.4cqw, 46px);
+  width: clamp(108px, 36cqw, 240px);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: clamp(3px, 1.3cqw, 9px);
+  padding: 0 clamp(6px, 2.1cqw, 14px);
+  border-radius: clamp(8px, 2.2cqw, 14px);
+  background: #f3f8fc;
+  color: #0a2642;
+  overflow: hidden;
+  box-shadow: 0 8px 20px -10px rgba(0, 0, 0, 0.6);
+}
+.place {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: clamp(10px, 2.7cqw, 15px);
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.place svg {
+  flex: none;
+  width: clamp(11px, 3cqw, 18px);
+  height: clamp(11px, 3cqw, 18px);
+  color: #16803c;
+}
+/* One button-sized line whose words change: both lie in the same place. */
+.press {
+  display: grid;
+}
+.press > * {
+  grid-area: 1 / 1;
+}
+.confirm,
+.done {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: clamp(18px, 5cqw, 31px);
+  border-radius: 7px;
+  font-size: clamp(10px, 2.55cqw, 14px);
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+  white-space: nowrap;
+  color: #071c38;
+}
+.confirm {
+  overflow: hidden;
+  background: #2db84d;
+  opacity: 0;
+}
+.confirm i {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 40px;
+  height: 40px;
+  margin: -20px;
+  border-radius: 50%;
+  background: #ffffff;
+  opacity: 0;
+}
+.done {
+  background: #d8f3de;
+}
+.done svg {
+  flex: none;
+  width: 1.1em;
+  height: 1.1em;
+  color: #16803c;
+}
+.assigned {
+  opacity: 0;
+}
+.driver {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(8px, 3cqw, 20px);
+}
+.face {
+  display: grid;
+  place-items: center;
+  width: clamp(26px, 8cqw, 52px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: #0e2a41;
+  color: #f3f8fc;
+}
+.face svg {
+  width: 62%;
+  height: 62%;
+}
+.parked,
+.arriving {
+  width: clamp(40px, 13cqw, 84px);
+  height: auto;
+}
+.map {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.onMap {
+  position: absolute;
+  left: 5px;
+  right: 5px;
+  bottom: 4px;
+  min-height: clamp(15px, 4.2cqw, 26px);
+}
+.marker {
+  transform: translate(84px, 30px);
+}
+.route {
+  stroke-dasharray: 100;
+  stroke-dashoffset: 14;
+}
+.road {
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-end;
+  gap: clamp(3px, 1.4cqw, 10px);
+  border-bottom: 2px solid #a9c4d8;
+}
+.end {
+  display: grid;
+  place-items: center;
+  width: clamp(24px, 7.5cqw, 48px);
+  height: clamp(26px, 8cqw, 50px);
+  border-radius: 6px 6px 0 0;
+  background: #0e2a41;
+  color: #f3f8fc;
+}
+.end svg {
+  width: 62%;
+  height: 62%;
+}
+
+/* The narrowest phones: the tick gives its room to the words. */
+@container (max-width: 335px) {
+  .words {
+    right: 140px;
+  }
+  .title {
+    font-size: 12.25px;
+    letter-spacing: -0.03em;
+  }
+  .card {
+    padding: 0 4px;
+  }
+  .done svg {
+    display: none;
+  }
+}
+
+/* ---------- The movement ---------- */
+@keyframes stay-then-go {
+  from, 48% { opacity: 1; }
+  to { opacity: 0; }
+}
+@keyframes come-after {
+  from, 52% { opacity: 0; transform: scale(0.94); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes ripple {
+  from { opacity: 0.75; transform: scale(0); }
+  to { opacity: 0; transform: scale(3.2); }
+}
+@keyframes settle {
+  from { opacity: 0; transform: translateY(5px); }
+  to { opacity: 1; transform: none; }
+}
+/* The marker follows ROUTE; the green line keeps pace: it turns after 26, 54 and 88 of the 100 units it covers, of 116 in all. */
+@keyframes drive-map {
+  from { transform: translate(24px, 14px); }
+  26% { transform: translate(50px, 14px); }
+  54% { transform: translate(50px, 42px); }
+  88% { transform: translate(84px, 42px); }
+  to { transform: translate(84px, 30px); }
+}
+@keyframes fill-route {
+  from { stroke-dashoffset: 100; }
+  to { stroke-dashoffset: 14; }
+}
+@keyframes drive-in {
+  from { transform: translateX(-260%); }
+  to { transform: none; }
+}
+[data-slide="in"] .confirm { animation: stay-then-go 2400ms ease-in-out 400ms both; }
+[data-slide="in"] .confirm i { animation: ripple 600ms ease-out 1300ms backwards; }
+[data-slide="in"] .confirmed { animation: come-after 2400ms ease-in-out 400ms both; }
+[data-slide="in"] .face { animation: settle 500ms ease-out 500ms both; }
+[data-slide="in"] .parked { animation: settle 500ms ease-out 850ms both; }
+[data-slide="in"] .assigned { animation: stay-then-go 2600ms ease-in-out 600ms both; }
+[data-slide="in"] .sent { animation: come-after 2600ms ease-in-out 600ms both; }
+[data-slide="in"] .marker { animation: drive-map 3600ms linear 500ms both; }
+[data-slide="in"] .route { animation: fill-route 3600ms linear 500ms both; }
+[data-slide="in"] .arriving { animation: drive-in 1900ms cubic-bezier(0.2, 0.7, 0.3, 1) 300ms both; }
+[data-slide="in"] .arrived { animation: settle 450ms ease-out 2100ms both; }
+
+[data-paused] .card * {
+  animation-play-state: paused !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .card * {
+    animation: none !important;
+  }
+}
