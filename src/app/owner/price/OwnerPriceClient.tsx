@@ -35,6 +35,7 @@ type RequestPreview = {
 
 const WORKER_BASE = resolveWorkerBaseUrl();
 const HOLD_OPTIONS = [
+  { minutes: 30, label: "30 minutes" },
   { minutes: 60, label: "1 hour" },
   { minutes: 120, label: "2 hours" },
   { minutes: 720, label: "12 hours" },

@@ -105,7 +105,7 @@ export function buildQuotationBrandedEmail(record: BespokeQuoteRecord, quoteUrl:
       record.golf
         ? " All golf transportation remains subject to vehicle availability and luggage capacity."
         : record.journey.groupVehicleRequested
-          ? " Group and 7-seater vehicles remain subject to availability until confirmed."
+          ? " Group and 8-seater vehicles remain subject to availability until confirmed."
           : ""
     }`,
     button: { label: "View your quotation", url: quoteUrl },

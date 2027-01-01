@@ -91,6 +91,114 @@ Search Console. Quote-result wording C1/C2 (PR #1290) is a separate conversion c
   "Pre-booked private transfers to Belfast International, George Best Belfast City and Dublin Airport, across Northern
   Ireland and Ireland." Only that line changed. Homepage Search Console comparisons start from its live date.
 
+**Airport pickup wording (owner, 25 Dec 2026):** a limited exception to correct statements that stopped being true
+when Belfast airport access became part of every fare. Owner: "All collections now are from the paid locations not
+long stay" and, asked about the pages under the freeze, "Regardless of freeze I want it all corrected". Five passages
+only: two paragraphs of the Belfast International page's own section (`src/app/airports/[slug]/page.tsx`) and three
+FAQ answers in `src/lib/location-pages.ts` (two for Belfast International, one for Belfast City, the last also shown
+on `/airport-transfer-prices/`). Each loses the claim that a free Long Stay or free-area pickup can be chosen in the
+quote. No title, meta description, H1, H2, URL, canonical, internal link or FAQ question changes; the FAQ answers also
+appear in those pages' FAQ structured data. Exact before/after wording and the live date are recorded in the pull
+request (#1328), so the change can be measured in Search Console. These pages are static and do not follow the
+dashboard switch "Always include Belfast airport access charges": if the owner turns it off, a free pickup is offered
+again and these passages need his review. The wider freeze and the 7 January review stay in place for every other
+proposal.
+
+**Newcastle and Bangor headings (owner, 30 Dec 2026):** a limited exception so customers do not take these towns for
+Newcastle in England or Bangor in Wales. The two town pages and their seven airport route pages say "Newcastle, Co. Down" or
+"Bangor, Co. Down" in the H1 (`src/lib/town-heading-names.ts`), and the Bangor town page's title gains "Co Down", as
+Newcastle's already has. Nothing else: no route page title, meta description, URL, canonical, link, breadcrumb, structured
+data or body text changes. Exact before/after wording and the live date are recorded in the pull request, so the change can
+be measured in Search Console. The wider freeze and the 7 January review stay in place for every other proposal.
+
+**Home page starting prices (owner, 30 Dec 2026, PR #1422):** a limited exception to the freeze and to the "no public
+'from £' price" rule, for the home page photograph only. The prices (`src/components/HeroStartingPrices.tsx`) are worked out
+live by the Worker (`/pricing/starting-fares`) from the owner's pricing settings; none is ever written into a page, and with
+no reliable price the photograph stays alone. No title, meta description, H1, URL, link or structured data changes, and
+`scripts/check-no-public-from-prices.ts` is unchanged: a fixed public price anywhere is still not allowed.
+
+**Airport page starting prices (owner, 31 Dec 2026, PR #1424):** the same limited exception, extended to exactly eleven more
+pages and no others: `/airports/` belfast-international, belfast-city, dublin and city-of-derry; and `/transfers/`
+belfast-to-belfast-international, belfast-to-belfast-city, belfast-to-dublin-airport, belfast-to-city-of-derry,
+dublin-airport-to-belfast, dublin-to-belfast and belfast-to-dublin-city. They show the home page's three-airport photograph in
+place of their own, the live prices for the page's own journey and, there and on the home page, the approved benefits
+(`src/lib/journey-benefits.ts`). No title, meta description, H1, URL, canonical, link or structured data changes. Everything
+else in the freeze stands. The owner accepted that this interrupts the Belfast ⇄ Dublin measurement that began on 27 Dec 2026:
+compare those four pages only from the day this went live.
+
+**Vehicle names, 8-Seater Minibus and request starting prices (owner, 30 Dec 2026, #1395):** a limited exception. Asked
+about the two 7-seater pages under the freeze, the owner answered "change regardless of SEO". He confirmed the exact
+wording list recorded on pull request #1429 on 30 Dec 2026. It is a narrow exception: nothing else in the freeze changes.
+- Names: Saloon (Sedan), Estate (Station Wagon), Business Class (Executive Sedan) and 8-Seater Minibus
+  (Minivan). `shared/vehicle-display.ts` is the one source; stored vehicle identifiers never change.
+- 7-seater wording becomes 8-seater wherever it appears, including the titles, meta descriptions, H1s, links and FAQs of
+  `/transfers/7-seater-airport-transfers-belfast/`, `/transfers/belfast-to-dublin-airport-7-seater/` and the pages that
+  mention the vehicle. The page addresses do not change: this host cannot redirect them.
+- The minibus carries up to eight passengers, not counting the driver. Eight is always a request, never an instant price.
+- "From" prices for the request-only vehicles on the quote screen only, beside the total once that vehicle is chosen and never on
+  its card (`shared/request-starting-prices.ts`): Business Class is the dashboard's minimum fare, read live; the 8-seater is the owner's £70. `scripts/check-no-public-from-prices.ts`
+  is unchanged. No other page's SEO may change, and the 7 January review stays in place.
+- **The customer chooses the vehicle (owner, 31 Dec 2026, #1454).** Nothing is preselected on any quote page, and no total,
+  offer, Continue, Save or payment appears until a vehicle is chosen. A choice that still fits is kept; one that no longer fits
+  is asked for again, never swapped. Do not bring back an automatic choice.
+- **No price until a vehicle is chosen (owner, 1 Jan 2027):** "I don’t think the site should show a price unless the customer
+  selects a vehicle. Once selected the price appears on the right hand side." No vehicle card ever shows a price. The chosen
+  vehicle's fare, offer and breakdown are in the right-hand panel on desktop and the bottom bar on phones and tablets.
+- Every vehicle card carries a "Luggage guide", described as a guide and not a guarantee. Saloon is 2 standard 23kg suitcases +
+  3 small bags; Estate is 4 large suitcases + 3 small bags and Business Class is 2 large suitcases + 3 small bags (owner, 1 Jan 2027).
+  The 8-seater says space is confirmed on request. The quote form counts suitcases only, so the fit rules are unchanged.
+- "Your own vehicle. Your party only." is removed from the quote screen (owner, #1448).
+
+**No prices in the animations (owner, 31 Dec 2026):** "I need the prices removed from all the animations as a priority". The
+home page and the eleven pages above show the photograph and benefits only (`src/components/HeroBenefits.tsx`): no price, no
+discount, and no request for one. `HeroStartingPrices` and the Worker's prices stay, unused, for a dashboard switch he may
+want later; do not put them back without his approval. No title, meta description, H1, URL, link or structured data changes.
+
+**Belfast ⇄ Dublin route pages (owner, 26 Dec 2026):** a limited exception for one release on the four Belfast ⇄ Dublin
+pages (`/transfers/belfast-to-dublin-airport/`, `/transfers/dublin-airport-to-belfast/`, `/transfers/belfast-to-dublin-city/`,
+`/transfers/dublin-to-belfast/`). Asked whether to lift the freeze for this one release and build the fixes as a draft pull
+request, with nothing going live until he says so, the owner answered "Yes, build the draft". No title, meta description, H1,
+existing H2, URL or canonical changes. Three things only:
+- Internal links: a "Belfast ⇄ Dublin transfers" row in the footer of every page, one link to each of the four pages
+  (`DUBLIN_FOOTER_LINKS` in `src/lib/dublin-journey-links.ts`). The Dublin Airport → Belfast page's closing links now name
+  the Dublin city → Belfast page first.
+- One direction per page: the arrivals page's booking advice and summary line, and the departures page's Business Class note,
+  read for their own direction. The Belfast → Dublin city page no longer presents itself as both directions (eyebrow, intro,
+  first highlight, its "Dublin city to Belfast" paragraph with a link to that page, and one FAQ answer).
+- Private transfer, coach or train: a short factual section on the two airport pages (`comparison` in the route content: no
+  operator names, fares or timetables) and one comparison question in the FAQs of the two airport pages and the
+  Dublin → Belfast page. Those questions and the changed FAQ answer also appear in the pages' FAQ structured data.
+  The owner chose the wording Dot's review recommended (26 Dec 2026): the comparison says how each is priced (a coach per
+  person, a private transfer for the whole vehicle) and makes no claim about which costs more or less.
+`scripts/check-dublin-route-structure.ts` holds the unchanged titles, meta descriptions and H1s and the new structure. Exact
+before/after wording and the live date are recorded in pull request #1345, so the change can be measured in Search Console.
+The plan the owner sent with his decision: one controlled release, independent review and testing before publication, then
+four weeks without SEO changes to these four pages so the result can be measured. Site-wide template wording, policy
+statements and every other page's content are unchanged, apart from the one correction below. The wider freeze and the
+7 January review stay in place for every other proposal, and #1116 stays on hold.
+
+**Dublin Airport collection wording, in the same release (owner, 27 Dec 2026; approach decided by Dot at the owner's
+request):** every Dublin Airport passenger is met in Arrivals (owner, Oct 2026, confirmed 27 Dec 2026: "Dublin airport met
+in arrivals"), which the booking emails already say. Two website passages said otherwise. Pull request #1345 corrects them
+in a separate factual commit, and nothing else:
+- The last sentence of the route pages' "Vehicles, luggage and airport access" paragraph, on the 32 Dublin Airport route
+  pages only: "At Dublin Airport, Saloon, Estate and 7 Seater passengers are met by their driver in Arrivals at Terminal 1
+  or Terminal 2." Every other airport's route pages keep "use the agreed airport pickup point".
+- One passage of the Dublin Airport guide (`/airports/dublin/`), which keeps its warning not to go to the public taxi rank.
+Only Business Class and the paid Meet & Greet add the name board. No title, meta description, H1, H2, URL, canonical, FAQ
+or structured data changes come with this correction. Not included, and each needs its own decision: the home page's
+"Business Class Meet & Greet" card, because its text also generates the WhatsApp assistant's knowledge
+(`shared/whatsapp-knowledge.ts`, Worker code); and the out-of-date example emails in `public/email-previews/`.
+
+**Home page links to the Dublin city pages (owner, 1 Jan 2027):** Google was showing the home page, not the route pages,
+for "belfast to dublin taxi" and "dublin to belfast taxi". Asked about the freeze, the owner said "Can you make the changes
+regardless of SEO freeze" and chose "Homepage links only" over also changing the home page heading or title, or waiting
+until 24 January. One sentence only, in the home page's "Popular Belfast Airport Transfers" section
+(`src/components/PopularBelfastTransfers.tsx`): "Travelling between Belfast and Dublin city? See our Belfast to Dublin
+taxi and Dublin to Belfast taxi pages for door-to-door transfers to and from your Dublin hotel, home or office." The home
+page title, meta description, H1, design and quote form are unchanged, and the four route pages themselves are not
+touched. The wider freeze and the 7 January review stay in place for every other proposal.
+
 **Concerts & Events (owner, 7–8 Dec 2026):** the freeze is lifted only for (1) the artist / tour landing
 pages the owner publishes himself from Owner Dashboard → Tour pages, and (2) the `/events/` meta description
 used while the Events request pages are switched on (its title and H1 do not change). Both are off until the

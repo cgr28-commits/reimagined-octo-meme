@@ -1,4 +1,7 @@
 import type { Metadata } from "next";
+// White page and navy quote card, as on the home page (#1391). Every rule starts from <main data-white-quote>.
+import "../../home-white-canvas.css";
+import "../../white-quote-pages.css";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import Footer from "@/components/Footer";
@@ -19,6 +22,7 @@ import {
   TOWN_HUB_PAGES,
 } from "@/lib/location-pages";
 import { withBasePath } from "@/lib/paths";
+import { townHeadingName } from "@/lib/town-heading-names";
 import { getBreadcrumbJsonLd, getServiceAreaJsonLd } from "@/lib/structured-data";
 import { getTownDesign3Hero, getTownDesign3HeroImageUrl } from "@/lib/town-design3-heroes";
 
@@ -103,11 +107,11 @@ export default async function TownHubPage({ params }: Props) {
         dangerouslySetInnerHTML={{ __html: JSON.stringify(serviceLd) }}
       />
       <Header />
-      <main className={LANDING_PAGE_MAIN_WITH_QUOTE_HERO_CLASS}>
+      <main className={LANDING_PAGE_MAIN_WITH_QUOTE_HERO_CLASS} data-white-quote="">
         {/* Quote tool first: same Design 3 hero shell as the homepage. */}
         <HeroSlideshow
           heading={page.h1}
-          headingSubject={page.town.name}
+          headingSubject={townHeadingName(page.town)}
           intro={`Door-to-door airport taxis from ${page.town.name} to Belfast International, Belfast City and Dublin Airport. Fixed price before you pay.`}
           airportQuickPicks
           {...(design3Hero
@@ -119,6 +123,9 @@ export default async function TownHubPage({ params }: Props) {
               }
             : {})}
         />
+        {/* Homepage "Book. Stay informed. Relax." showcase, once per hub, directly under the quote tool
+            (owner, 18 Dec 2026; above the photo strip since 23 Dec 2026). */}
+        <DriverUpdatesShowcase />
         {/* Design 3 batch: photograph lives in the quote hero — no separate photo card.
             Other towns keep the existing desktop/tablet strip until approved. */}
         {!design3Hero ? (
@@ -126,8 +133,6 @@ export default async function TownHubPage({ params }: Props) {
             <LandingHeroMedia baseName={page.heroBase} alt={page.heroAlt} />
           </div>
         ) : null}
-        {/* Homepage "Book. Stay informed. Relax." showcase, once per hub, below the quote area (owner, 18 Dec 2026). */}
-        <DriverUpdatesShowcase />
 
         <div className="mx-auto max-w-3xl px-4 sm:px-6 lg:px-8">
           <LandingBreadcrumbs

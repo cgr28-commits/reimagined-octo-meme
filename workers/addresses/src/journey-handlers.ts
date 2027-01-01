@@ -83,6 +83,8 @@ import {
 } from "./tracking-store";
 import { getPaidBookingRecord, paidBookingStoreConfigured, savePaidBookingRecord } from "./paid-booking-store";
 import { resolveDublinArrivalTerminalForJob } from "./dublin-terminal-resolve";
+import { belfastTerminalAccessAlwaysIncluded } from "./belfast-collection";
+import { companyVoiceCollectionAccessOption } from "../shared/company-voice-journey";
 import type { PaidBookingDetails } from "../shared/booking-notifications";
 import { buildReviewRequestSummary } from "./review-request-handlers";
 import {
@@ -149,6 +151,8 @@ export async function sendArrivalNotificationIfNeeded(
 
   const channels = arrivalChannelReport(env);
   const next: TrackingJobRecord = { ...job };
+  // Owner, 25 Dec 2026: where a Belfast pickup booked with the free option is collected.
+  const terminalAccessAlwaysIncluded = await belfastTerminalAccessAlwaysIncluded(env.TRACKING_STORE);
 
   // WhatsApp "driver has arrived" — at airports with where to go + map (approved template only).
   {
@@ -156,8 +160,9 @@ export async function sendArrivalNotificationIfNeeded(
       job.paymentReference && paidBookingStoreConfigured(env.TRACKING_STORE)
         ? await getPaidBookingRecord(env.TRACKING_STORE, job.paymentReference)
         : null;
-    const pickup = airportPickupContext(airportPickupReminderInput(job, paid));
+    const pickup = airportPickupContext(airportPickupReminderInput(job, paid, terminalAccessAlwaysIncluded));
     // Free Long Stay pick-ups: on hold (owner, Oct 2026) until the free pick-up maps are agreed.
+    // pickup.access is what the booking stores, so the hold is unchanged by where it is collected.
     if (pickup?.access !== "free") await sendDriverArrivedWhatsApp(env, {
       jobKey: job.token,
       customerName: job.customerName || paid?.customerName,
@@ -198,22 +203,25 @@ export async function sendArrivalNotificationIfNeeded(
     return next;
   }
 
+  const arrivedDetails = {
+    trackUrl: buildPublicTrackUrl(job.token),
+    customerName: job.customerName || customerFirstName(emailAddress),
+    bookedPickupTime: job.tripTime,
+    pickupLabel: job.pickupLabel,
+    isAirportPickup: isAirportPickupJob(job),
+    airportCode: job.airportCode ?? paidBooking?.airportCode,
+    airportAccessOption:
+      legPickupAirportAccessOption(paidBooking, job.journeyLeg, job.airportCode ?? paidBooking?.airportCode) ??
+      paidBooking?.airportAccessOption,
+    expressDropOffSelected: paidBooking?.expressDropOffSelected,
+    expressDropOffAirport: paidBooking?.expressDropOffAirport,
+    expressDropOffFee: paidBooking?.expressDropOffFee,
+    dublinArrivalTerminal: await resolveDublinArrivalTerminalForJob(job, env),
+  };
   const email = buildDriverArrivedPickupEmail(
-    {
-      trackUrl: buildPublicTrackUrl(job.token),
-      customerName: job.customerName || customerFirstName(emailAddress),
-      bookedPickupTime: job.tripTime,
-      pickupLabel: job.pickupLabel,
-      isAirportPickup: isAirportPickupJob(job),
-      airportCode: job.airportCode ?? paidBooking?.airportCode,
-      airportAccessOption:
-        legPickupAirportAccessOption(paidBooking, job.journeyLeg, job.airportCode ?? paidBooking?.airportCode) ??
-        paidBooking?.airportAccessOption,
-      expressDropOffSelected: paidBooking?.expressDropOffSelected,
-      expressDropOffAirport: paidBooking?.expressDropOffAirport,
-      expressDropOffFee: paidBooking?.expressDropOffFee,
-      dublinArrivalTerminal: await resolveDublinArrivalTerminalForJob(job, env),
-    },
+    // The email template takes the pickup option, not the owner's switch: a free Belfast pickup
+    // collected from the paid area is handed over as Terminal Access. Switch off: as stored.
+    { ...arrivedDetails, airportAccessOption: companyVoiceCollectionAccessOption({ ...arrivedDetails, terminalAccessAlwaysIncluded }) },
     BUSINESS_NAME,
   );
   const result = await sendDriverStatusEmail(env, job, "arrived", emailAddress.trim(), email);
@@ -416,6 +424,7 @@ async function manualCustomerWhatsAppMessage(
     expressDropOffAirport: paidBooking?.expressDropOffAirport,
     expressDropOffFee: paidBooking?.expressDropOffFee,
     dublinArrivalTerminal: await resolveDublinArrivalTerminalForJob(job, env),
+    terminalAccessAlwaysIncluded: await belfastTerminalAccessAlwaysIncluded(env.TRACKING_STORE),
     authenticatedRole: voice,
   });
 }

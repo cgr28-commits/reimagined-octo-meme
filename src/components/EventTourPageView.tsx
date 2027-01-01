@@ -97,7 +97,7 @@ export default function EventTourPageView({ tour, published, heroOverride }: { t
           <Benefit title="Pre-booked outward and return" note="There, back or both, your choice" />
           <Benefit title="Return collection arranged" note="Set for after the last race" />
           <Benefit title="Price agreed in advance" note={instant ? "Fixed before you book" : "Personal quote before you travel"} />
-          <Benefit title="7-seater group transport" note={instant ? <RaceSevenSeaterNote eventId={eventId} /> : "Subject to availability"} />
+          <Benefit title="8-seater group transport" note={instant ? <RaceSevenSeaterNote eventId={eventId} /> : "Subject to availability"} />
         </ul>
         </section>
       ) : (

@@ -2,6 +2,7 @@
  * Belfast events hub + public request pages: model, Worker routes and page guards.
  * Run: npx tsx scripts/check-belfast-events.ts
  */
+import { knownToTheServer } from "./lib/known-address";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -192,6 +193,7 @@ async function main(): Promise<void> {
   assert.equal(reopened.status, 200);
   await saveOwnerPricingSettings(store, { ...defaultOwnerPricingSettings(), specialDateFares: [] });
   const fare = async (address: string) => {
+    await knownToTheServer(address, "The O2 Belfast, Belfast"); // A route from the browser is only priced once the server knows both addresses (#1451).
     const response = await handleQuoteCalculateRequest(new Request("https://worker.example/quote/calculate", {
       method: "POST", body: JSON.stringify({ pickupAddress: address, dropoffAddress: "Dublin Airport",
         vehicleType: "Standard Saloon (1–4 passengers)", passengers: 4, suitcases: 0, returnJourney: false,
@@ -276,8 +278,8 @@ async function main(): Promise<void> {
     .join("\n");
   assert.ok(!/guarantee/i.test(pageCopy), "never promise a vehicle");
   assert.ok(!/minibus|coach|16[- ]seater|people carrier|limousine|stretch/i.test(pageCopy), "no vehicles we do not run");
-  assert.match(pageCopy, /7-seater[\s\S]{0,40}subject to availability/i, "7-seater always subject to availability");
-  assert.match(read("src/lib/bespoke-public.ts"), /EVENT_REQUEST_MAX_PASSENGERS = 7/);
+  assert.match(pageCopy, /8-seater[\s\S]{0,40}subject to availability/i, "8-seater always subject to availability");
+  assert.match(read("src/lib/bespoke-public.ts"), /EVENT_REQUEST_MAX_PASSENGERS = MINIBUS_MAX_PASSENGERS/);
   const form = read("src/components/BespokeRequestForm.tsx");
   assert.match(form, /BUSINESS_CLASS_MAX_PASSENGERS : EVENT_REQUEST_MAX_PASSENGERS/, "Business Class form capped by the shared 3-passenger limit");
   assert.match(form, /\/bespoke-quotes\/request|submitBespokeRequest/, "uses the existing bespoke backend");

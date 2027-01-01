@@ -16,6 +16,7 @@
  */
 
 import { businessWhatsAppChatUrl } from "./business-email";
+import { fareComparisonFigures, fareFigureName as figureName, type FareComparisonEmailBox } from "./fare-comparison-card";
 
 export const BRAND_NAVY = "#071C38";
 export const BRAND_EMERALD = "#2FBF4A";
@@ -97,6 +98,8 @@ export type BrandedEmailSpec = {
    * (e.g. "Phone Charging Available" under the guest Wi-Fi button). Optional; unused by other emails.
    */
   sectionsAfterButton?: Array<{ title: string; paragraphs: string[] }>;
+  /** "Fixed fare vs metered fare" (#1416): real text in two price tiles, below the button. Festive quotations only. */
+  fareComparison?: FareComparisonEmailBox;
   secondaryLink?: { label: string; url: string };
   /**
    * "Save our details" box (owner, 20 Dec 2026): a heading, a sentence and a navy button that opens
@@ -220,6 +223,68 @@ function journeysHtml(items: BrandedEmailJourney[]): string {
     .join("");
 }
 
+/** Amounts and the waiting time stay on one line; everything else wraps. */
+const keepTogether = (text: string) =>
+  escapeEmailHtml(text).replace(/0–\d+ min waiting|cross-border|[£€][\d,.]*\d/g, (words) => `<span style="white-space:nowrap;">${words}</span>`);
+
+/**
+ * "Fixed fare vs metered fare", as on the website. Ordinary amounts sit side by side at every width; long ones
+ * side by side on a wide screen and one above the other on a phone (inline blocks, so no media query is needed).
+ */
+function fareComparisonHtml(box: FareComparisonEmailBox): string {
+  const line = (text: string, style: string) => `<div style="${style}${WRAP}">${text}</div>`;
+  const tile = (label: string, amount: string, ours: boolean) =>
+    `<div style="font:600 13px/1.35 ${SANS};color:${INK};">${escapeEmailHtml(label)}</div>` +
+    `<div style="font:800 20px/1.25 ${SANS};color:${ours ? GREEN_TEXT : INK};margin-top:4px;white-space:nowrap;">${escapeEmailHtml(amount)}</div>`;
+  const cell = (ours: boolean) => `padding:12px 10px;border:1px solid ${ours ? "#BFE3C7" : "#D6DFEA"};border-radius:12px;background:${ours ? "#EFF9F1" : "#F8FAFC"};vertical-align:top;text-align:left;`;
+  const small = (text: string) => line(keepTogether(text), `margin-top:4px;font:13px/1.5 ${SANS};color:${MUTED};`);
+  const bg = (ours: boolean) => (ours ? "#EFF9F1" : "#F8FAFC");
+  const c = box.comparison;
+  const figures = c ? fareComparisonFigures(c) : [];
+  let tiles = "";
+  if (c) {
+    const prices: Array<[string, string, boolean]> = [["Your fixed fare", box.fixedFareLabel, true], [c.label, c.range, false]];
+    tiles =
+      box.fixedFareLabel.length + c.range.length <= 13
+        ? `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:12px 0 0;border-collapse:separate;"><tr>` +
+          prices.map(([label, amount, ours]) => `<td width="${ours ? "39%" : "59%"}" bgcolor="${bg(ours)}" style="${cell(ours)}">${tile(label, amount, ours)}</td>`).join(`<td width="2%" style="width:2%;min-width:6px;padding:0 3px;font-size:0;">&nbsp;</td>`) +
+          `</tr></table>`
+        : `<div style="margin:4px 0 0;font-size:0;">` +
+          prices.map(([label, amount, ours]) => `<div style="display:inline-block;width:100%;max-width:226px;margin:8px 8px 0 0;vertical-align:top;"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse:separate;"><tr><td bgcolor="${bg(ours)}" style="${cell(ours)}">${tile(label, amount, ours)}</td></tr></table></div>`).join("") +
+          `</div>`;
+    // The Irish figure is the smaller one, in euro, across the box under the two prices (#1427).
+    if (c.also) {
+      tiles +=
+        `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:8px 0 0;border-collapse:separate;"><tr><td bgcolor="${bg(false)}" style="${cell(false)}">` +
+        `<span style="font:600 13px/1.5 ${SANS};color:${INK};">${escapeEmailHtml(c.also.label)}</span> ` +
+        `<span style="font:700 15px/1.5 ${SANS};color:${INK};white-space:nowrap;">${escapeEmailHtml(c.also.range)}</span></td></tr></table>`;
+    }
+  }
+  return (
+    `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:${BRAND_WHITE};border:1px solid #BCD8C2;border-radius:14px;margin:8px 0 20px;border-collapse:separate;" bgcolor="${BRAND_WHITE}"><tr><td style="padding:16px;">` +
+    `<div style="font:700 13px/1.3 ${SANS};letter-spacing:.04em;text-transform:uppercase;color:${GREEN_TEXT};">${escapeEmailHtml(box.title)}</div>` +
+    tiles +
+    figures.map((one) => line(keepTogether(figures.length > 1 ? `${figureName(one.label)}: ${one.basis}` : one.basis), `margin-top:12px;font:600 14px/1.45 ${SANS};color:${INK};`) + one.notes.map(small).join("")).join("") +
+    box.details.map(small).join("") +
+    `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin-top:12px;${c || box.details.length ? `border-top:1px solid ${LINE};` : ""}">` +
+    box.points
+      .map((point, i) => `<tr><td width="22" style="width:22px;padding:${i ? 5 : 10}px 0 0;font:700 14px/1.45 ${SANS};color:${GREEN_TEXT};vertical-align:top;">&#10003;</td><td style="padding:${i ? 5 : 10}px 0 0;font:600 14px/1.45 ${SANS};color:${INK};${WRAP}">${escapeEmailHtml(point)}</td></tr>`)
+      .join("") +
+    `</table></td></tr></table>`
+  );
+}
+
+function fareComparisonText(box: FareComparisonEmailBox): string[] {
+  const c = box.comparison;
+  return [
+    box.title,
+    ...(c ? [`Your fixed fare: ${box.fixedFareLabel}`, ...fareComparisonFigures(c).flatMap((one) => [`${one.label}: ${one.range}`, one.basis, ...one.notes])] : []),
+    ...box.details,
+    ...box.points.map((point) => `✓ ${point}`),
+    "",
+  ];
+}
+
 const para = (p: string) => `<p style="margin:0 0 14px;font:15px/1.6 ${SANS};color:${INK};${WRAP}">${escapeEmailHtml(p)}</p>`;
 
 
@@ -330,7 +395,7 @@ export function renderBrandedEmail(spec: BrandedEmailSpec): RenderedBrandedEmail
 <a href="${BRAND_WEBSITE_URL}/" style="text-decoration:none;display:block;"><img src="${BRAND_HEADER_IMAGE_URL}" alt="My Airport Taxi NI" width="600" style="display:block;width:100%;max-width:600px;height:auto;margin:0 auto;border:0;color:${BRAND_WHITE};font:700 16px ${SANS};"></a></td></tr>
 <tr><td class="pad" style="padding:${s.compactSans ? "22px 28px 6px" : "30px 36px 8px"};">
 ${s.compactSans ? compactHeadHtml(s) : defaultHeadHtml(s)}
-${status}${s.paragraphs.map(s.compactSans ? paraCompact : para).join("")}${journeys}${summary}${payment}${sections}${note}${button}${afterButton}${secondary}${saveContact}${badges}${s.compactSans ? compactClosingHtml(s.closingParagraphs ?? []) : (s.closingParagraphs ?? []).map(para).join("")}
+${status}${s.paragraphs.map(s.compactSans ? paraCompact : para).join("")}${journeys}${summary}${payment}${sections}${note}${button}${s.fareComparison ? fareComparisonHtml(s.fareComparison) : ""}${afterButton}${secondary}${saveContact}${badges}${s.compactSans ? compactClosingHtml(s.closingParagraphs ?? []) : (s.closingParagraphs ?? []).map(para).join("")}
 ${s.compactSans ? compactPanelFooterHtml(s) : ""}${s.compactSans ? "" : s.omitSignoff ? `<div style="height:${s.compactSans ? 6 : 18}px;line-height:${s.compactSans ? 6 : 18}px;font-size:0;">&nbsp;</div>` : `<p style="margin:8px 0 26px;font:15px/1.6 ${SANS};color:${INK};">Kind regards,<br><strong>My Airport Taxi NI</strong></p>`}
 </td></tr>
 ${s.compactSans ? "" : `<tr><td align="center" style="background:${BRAND_NAVY};padding:24px 24px 26px;" bgcolor="${BRAND_NAVY}">
@@ -360,6 +425,7 @@ WhatsApp <a href="${WHATSAPP_HREF}" style="color:${BRAND_EMERALD};text-decoratio
   }
   if (s.note) lines.push(s.note, "");
   if (s.button) lines.push(textLink(s.button.label, s.button.url), "");
+  if (s.fareComparison) lines.push(...fareComparisonText(s.fareComparison));
   for (const sec of s.sectionsAfterButton ?? []) lines.push(sec.title, ...sec.paragraphs, "");
   if (s.secondaryLink) lines.push(textLink(s.secondaryLink.label, s.secondaryLink.url), "");
   if (s.saveContact) lines.push(s.saveContact.heading, s.saveContact.text, textLink(s.saveContact.label, s.saveContact.url), "");

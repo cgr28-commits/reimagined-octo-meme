@@ -17,6 +17,7 @@ import {
   PERSONAL_QUOTE_PASSENGER_LIMIT_ERROR,
 } from "../../shared/personal-quote";
 import { getPaymentBookingBlockers } from "../../shared/paid-booking-gate";
+import { MEET_GREET_PRICING_ON_TOP, MEET_GREET_PRICING_RULE } from "../../shared/meet-greet";
 import { getAirportPickupFlightNumberBlockers } from "../../shared/flight-lookup";
 import { resolvePaymentAirportContextFromAddresses } from "../../shared/open-website-payment-fares";
 import {
@@ -383,6 +384,9 @@ export async function createPaymentCheckout(
     },
     body: JSON.stringify({
       quoteProtocol: "optional-terminal-access-v4",
+      // Tells the Worker which rule this page totals Meet & Greet by, so it charges by the same one
+      // (shared/meet-greet.ts, owner 25 Dec 2026). Sent only by a page that totals it on top.
+      ...(MEET_GREET_PRICING_RULE === "on-top" ? { meetGreetPricing: MEET_GREET_PRICING_ON_TOP } : {}),
       amount: request.amount,
       description: request.description,
       meetGreetSelected: request.meetGreetSelected === true,
@@ -488,7 +492,7 @@ export async function createPaymentCheckout(
       const message =
         typeof (payload as { error?: unknown }).error === "string"
           ? String((payload as { error: string }).error)
-          : "7 Seater Minibus is currently unavailable for online booking. Please choose another vehicle or contact us.";
+          : "8-Seater Minibus is currently unavailable for online booking. Please choose another vehicle or contact us.";
       const unavailable = new Error(message) as PaymentVehicleUnavailableError;
       unavailable.code = "vehicle_unavailable";
       throw unavailable;

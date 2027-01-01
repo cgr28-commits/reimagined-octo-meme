@@ -84,7 +84,8 @@ export type GreaterBelfastClassifyResult = {
 
 function postcodeDistrict(postcode: string): string | null {
   const normalised = postcode.replace(/\s+/g, "").toUpperCase();
-  const match = normalised.match(/^(BT\d{1,2})/);
+  // Full postcode: the last digit and two letters are the second half ("BT9 5AA" is BT9, not BT95).
+  const match = normalised.match(/^(BT\d{1,2})\d[A-Z]{2}$/) ?? normalised.match(/^(BT\d{1,2})/);
   return match?.[1] ?? null;
 }
 

@@ -62,3 +62,21 @@ workers/addresses/wrangler.bespoke-preview.generated.toml
 
 # Published artist / tour pages resolved at build time (scripts/generate-sitemap.mjs). Generated, never committed.
 /public/events/tour-pages.json
+
+# Screenshots from the Private Tours browser check
+/test-results/private-tours/
+
+# Screenshots from the owner panel browser check
+/test-results/owner-panels/
+
+# Screenshots from the white home page browser check
+/test-results/homepage-white-canvas/
+/test-results/white-quote-pages/
+/test-results/white-quote-results/
+/test-results/website-fare-comparison/
+/test-results/email-readability/
+/test-results/whatsapp-picture-cards/
+
+# Screenshots from the driver Remember me browser check (PR #1300)
+/test-results/driver-remember-chromium/
+/test-results/driver-remember-webkit/

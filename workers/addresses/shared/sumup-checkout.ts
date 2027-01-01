@@ -3,7 +3,10 @@ import {
   getStripeTransactionDetails,
   isStripeCheckoutId,
   isStripePaymentIntentId,
+  isStripeSessionPaid,
   refundStripePayment,
+  retrieveStripeCheckoutSession,
+  type StripeCheckoutSession,
 } from "./stripe-payments";
 export type SumUpCheckoutRequest = {
   amount: number;
@@ -149,6 +152,35 @@ export async function getSumUpCheckout(
   }
 
   return payload;
+}
+
+/**
+ * Certain that this page took nothing and never can: Stripe reports the session expired and unpaid, and its payment is
+ * absent, never started or cancelled. A hold, a payment still going through, or anything not recognised is not certain.
+ */
+export function isStripeSessionClosedUnpaid(session: StripeCheckoutSession): boolean {
+  if (session.status !== "expired" || session.payment_status !== "unpaid") return false;
+  const payment = session.payment_intent;
+  // Stripe says null when no payment was started. Missing or malformed proves nothing.
+  if (payment === null) return true;
+  // Both amounts must be there and be nothing: a reply without them proves nothing.
+  return typeof payment === "object" && payment?.amount_received === 0 && payment.amount_capturable === 0 &&
+    (payment.status === "requires_payment_method" || payment.status === "canceled");
+}
+
+/** What a customer's earlier payment page came to. "unclear" is anything not certain: never treat it as closed. */
+export type EarlierPage = "paid" | "closed_unpaid" | "open" | "unclear";
+export async function earlierPaymentPage(apiKey: string, checkoutId: string): Promise<EarlierPage> {
+  if (isStripeCheckoutId(checkoutId)) {
+    const session = await retrieveStripeCheckoutSession(checkoutId.trim());
+    if (isStripeSessionPaid(session)) return "paid";
+    if (isStripeSessionClosedUnpaid(session)) return "closed_unpaid";
+    return session.status === "open" && session.payment_status === "unpaid" ? "open" : "unclear";
+  }
+  const checkout = await getSumUpCheckout(apiKey, checkoutId);
+  if (isSumUpCheckoutPaid(checkout)) return "paid";
+  if (checkout.status === "EXPIRED") return checkout.transactions?.some((t) => t.status !== "FAILED" && t.status !== "CANCELLED") ? "unclear" : "closed_unpaid";
+  return checkout.status === "PENDING" ? "open" : "unclear";
 }
 
 export function isSumUpCheckoutPaid(checkout: SumUpCheckoutDetails): boolean {

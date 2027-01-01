@@ -24,8 +24,8 @@ export default function VitoGroupTransfersSection() {
           <div>
             <SectionHeading
               eyebrow="Group travel"
-              title="7-Seater Group Transfers"
-              description="A private 7-seater for up to seven passengers plus the driver. Door-to-door airport, hen, stag and group journeys, with the fixed fare shown before you book."
+              title="8-Seater Group Transfers"
+              description="A private 8-seater for up to eight passengers plus the driver. Door-to-door airport, hen, stag and group journeys, with your fixed fare confirmed before you pay."
               align="left"
               navId="vito-group-transfers"
             />
@@ -58,7 +58,7 @@ export default function VitoGroupTransfersSection() {
               Get an Instant Quote
             </QuoteNavLink>
           </div>
-          <VitoVehiclePlaceholder />
+          <VitoVehiclePlaceholder lazy />
         </div>
       </div>
     </section>

@@ -1,0 +1,87 @@
+name: Website saved-quote offer review
+# The optional 10% saved-quote offer (#1407): the published build in Chrome's engine and Safari's, from the quote screen to
+# the payment request, answered by the Worker's own code with in-memory storage and stand-ins. No live service, no secrets.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - 'shared/promotional-offer.ts'
+      - 'shared/saved-quote.ts'
+      - 'shared/saved-quote-branded.ts'
+      - 'shared/quick-quote.ts'
+      - 'workers/addresses/migrations/driver-db/0010_promotional_offers.sql'
+      - 'workers/addresses/src/promotional-offer.ts'
+      - 'workers/addresses/src/promotional-offer-store.ts'
+      - 'workers/addresses/src/quote-handlers.ts'
+      - 'workers/addresses/src/quick-quote-handlers.ts'
+      - 'workers/addresses/src/saved-quote-handlers.ts'
+      - 'src/app/book-quote/**'
+      - 'src/app/quote/**'
+      - 'src/app/saved-quote-offer.css'
+      - 'src/components/SavedQuoteOffer.tsx'
+      - 'src/components/QuoteCard.tsx'
+      - 'src/components/QuoteVehicleCategories.tsx'
+      - 'src/components/SmartJourneyQuoteOffer.tsx'
+      - 'scripts/check-smart-journey-offer-browser.mjs'
+      - 'scripts/check-website-saved-quote-offer.ts'
+      - 'scripts/check-website-saved-quote-offer-browser.mjs'
+      - 'scripts/lib/offer-harness.ts'
+      - '.github/workflows/website-saved-quote-offer-review.yml'
+permissions:
+  contents: read
+
+concurrency:
+  # A newer push to the same pull request cancels this run; the newest commit always gets every check.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  website-saved-quote-offer:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        shell: bash ${{ github.workspace }}/scripts/ci/test-shell.sh {0}
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci && npm ci --prefix workers/addresses
+      - run: node scripts/sync-worker-shared.mjs
+      - run: node --import tsx scripts/check-website-saved-quote-offer.ts
+      - name: Build static export
+        run: |
+          for attempt in 1 2 3; do
+            GITHUB_PAGES=true npm run build && exit 0
+            echo "build attempt ${attempt} failed; retrying..."
+            sleep $((attempt * 5))
+          done
+          exit 1
+      - run: npm install --no-save --package-lock=false playwright@1.58.2
+      - name: Reuse the test browsers downloaded by earlier runs
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-ms-playwright-${{ github.workflow }}-${{ hashFiles('package-lock.json') }}
+      - run: npx playwright install --with-deps chromium webkit
+      - name: Quote screen to payment on phones, tablets and desktop, in both engines
+        run: |
+          python3 -m http.server 3000 --directory out &
+          status=0
+          for engine in chromium webkit; do
+            PLAYWRIGHT_BROWSER="$engine" node --import tsx scripts/check-website-saved-quote-offer-browser.mjs || status=1
+            # The Smart Journey fare on the same screen, and the two offers together (#1319). Serves out/ itself.
+            PLAYWRIGHT_BROWSER="$engine" node --import tsx scripts/check-smart-journey-offer-browser.mjs || status=1
+          done
+          exit "$status"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: website-saved-quote-offer
+          path: |
+            test-results/website-saved-quote-offer/
+            test-results/smart-journey-offer/
+          if-no-files-found: warn

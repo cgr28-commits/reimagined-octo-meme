@@ -1,7 +1,8 @@
 import { eventFareShareLabel } from "../shared/event-fare-share";
+import { isAnyCityCentreFareOn } from "../shared/city-centre-fare";
 import { normalizeDerryCorridor } from "../shared/corridor-fares";
 import { getBookingSettings } from "./booking-settings-store";
-import { sendWebQuoteLinkWhatsApp, tripWhen, whatsAppRecipient, type WhatsAppTemplateEnv } from "./whatsapp-templates";
+import { sendQuoteOfferWhatsApp, sendWebQuoteLinkWhatsApp, tripWhen, whatsAppRecipient, type WhatsAppTemplateEnv } from "./whatsapp-templates";
 import { VEHICLE_TYPES, type VehicleType } from "../../../src/lib/data";
 import { getReturnJourneySavingGbp } from "../shared/website-fare-breakdown";
 /**
@@ -41,7 +42,14 @@ import {
   type QuickQuoteRecord,
 } from "../shared/quick-quote";
 import { createPricedQuickQuote } from "./quick-quote-handlers";
-import { saveQuickQuote } from "./quick-quote-store";
+import { buildFareExplanationEmailBox, explainQuickQuote, isFestiveQuotation } from "../shared/fare-explanation";
+import type { FareComparisonEmailBox } from "../shared/fare-comparison-card";
+import { fareExplanationFigures } from "../shared/fare-explanation-settings";
+import { readFareExplanationSettings } from "./fare-explanation";
+import { fareExplanationEligibility } from "./fare-explanation-eligibility";
+import { getQuickQuote, saveQuickQuote } from "./quick-quote-store";
+import { withQuoteInternals } from "./quote-handlers";
+import { resolvePaymentAirportContextFromAddresses } from "../shared/open-website-payment-fares";
 import { mainQuoteRequestBody, priceWithMainQuoteTool, type MainQuoteEnv } from "./main-quote-pricing";
 import {
   buildSavedQuoteFinalReminderEmail,
@@ -68,6 +76,7 @@ import {
   listOpenSavedQuoteTokens,
   markSavedQuoteBooked,
   markSavedQuoteExpiredIfNeeded,
+  saveSavedQuoteRecord,
   patchSavedQuoteEmailTimestamps,
   tryClaimSavedQuoteReminder,
 } from "./saved-quote-store";
@@ -89,7 +98,9 @@ import {
   QUOTE_REMINDER_FINAL_EMAIL_TYPE,
   QUOTE_REMINDER_FIRST_EMAIL_TYPE,
 } from "../shared/quote-reminders-branded";
-import { buildSavedQuoteInitialBrandedEmail, SAVED_QUOTE_EMAIL_TYPE } from "../shared/saved-quote-branded";
+import { buildSavedQuoteInitialBrandedEmail, buildSavedQuoteOfferBrandedEmail, SAVED_QUOTE_EMAIL_TYPE } from "../shared/saved-quote-branded";
+import { formatOfferPence, OFFER_NOT_SENT_MESSAGE, promotionalOfferUntilLabel } from "../shared/promotional-offer";
+import { issueWebsiteOffer, settleWebsiteOffer, websiteOfferOpen, type IssuedWebsiteOffer, offerVehicleFareGbp } from "./promotional-offer";
 
 export type SavedQuoteEnv = WorkerEmailEnv & NonNullable<MainQuoteEnv> & {
   TRACKING_STORE: KVNamespace;
@@ -239,11 +250,31 @@ export async function buildAuthoritativeSavedQuotePricing(input: {
    * never price differently from the website. Omitted only by offline unit tests.
    */
   env?: MainQuoteEnv;
+  /**
+   * Price a journey between two served airports with the website's own quote tool alone, and count the access
+   * charge at both of them (#1438). The older calculation below only knows one airport and an address: it refuses
+   * some of these journeys and leaves out one airport's charge. Saved quotes set this. Booking changes don't, so
+   * their rules stay as they were.
+   */
+  airportToAirport?: boolean;
 }): Promise<
-  | { ok: true; pricing: SavedQuotePricingSnapshot; quote: Extract<QuoteServiceResult, { ok: true }> }
+  | {
+      ok: true;
+      pricing: SavedQuotePricingSnapshot;
+      quote: Extract<QuoteServiceResult, { ok: true }>;
+      /** Where the server itself placed the two ends, for the 10% offer. Never the browser's positions. */
+      ends: { pickup: { lat: number; lng: number } | null; dropoff: { lat: number; lng: number } | null };
+      /** The passenger's journey by road as this server measured it, or null. */
+      routeKm: number | null;
+      /** Set only between two airports: the Belfast access charges in the price, at both of them. */
+      twoAirportAccessGbp?: number;
+    }
   | { ok: false; message: string; reason: string }
 > {
-  const journey = input.journey;
+  // Which airports these are comes from the addresses, as on the quote page, never from the browser's flags.
+  const named = input.airportToAirport && input.env ? resolvePaymentAirportContextFromAddresses(input.journey.pickupLabel, input.journey.dropoffLabel) : null;
+  const twoAirports = named?.ok && named.context.isAirportToAirport ? named.context : null;
+  const journey = twoAirports ? { ...input.journey, airportCode: twoAirports.pickupAirportCode ?? undefined, isAirportTrip: true, isFromAirport: true } : input.journey;
   const airportCode = parseAirportCode(journey.airportCode);
   const isAirportTrip = Boolean(airportCode || journey.isAirportTrip);
 
@@ -255,7 +286,8 @@ export async function buildAuthoritativeSavedQuotePricing(input: {
   // payment resolver (the same one checkout re-quotes with) while it is ON.
   // The Derry corridor fare is matched on the same server-resolved coordinates.
   const paymentRoute = isPositioningChargeActive(ownerProfitability) ||
-    normalizeDerryCorridor(input.pricing?.derryCorridor).enabled
+    normalizeDerryCorridor(input.pricing?.derryCorridor).enabled ||
+    isAnyCityCentreFareOn(input.pricing)
     ? await resolveWorkerTripRouteMetricsForPayment({
         pickupAddress: journey.pickupLabel,
         dropoffAddress: journey.dropoffLabel,
@@ -306,7 +338,7 @@ export async function buildAuthoritativeSavedQuotePricing(input: {
         returnTime: journey.returnTime,
       });
 
-  const localQuote = calculateAuthoritativeWebsiteQuote({
+  const olderQuote = twoAirports ? null : calculateAuthoritativeWebsiteQuote({
     positioningChargeGbp: positioning.chargeGbp,
     corridorEndpoints: {
       pickup: paymentRoute?.ok ? paymentRoute.pickup ?? null : null,
@@ -329,12 +361,16 @@ export async function buildAuthoritativeSavedQuotePricing(input: {
     pricing: input.pricing,
   });
 
-  if (!localQuote.ok) {
-    return { ok: false, message: localQuote.message, reason: localQuote.reason };
+  if (olderQuote && !olderQuote.ok) {
+    return { ok: false, message: olderQuote.message, reason: olderQuote.reason };
   }
+  const localQuote = olderQuote?.ok ? olderQuote : null;
 
   // Single source of truth: the website's own quote tool prices the journey.
-  let quote: typeof localQuote = localQuote;
+  let quote: Extract<QuoteServiceResult, { ok: true }> | null = localQuote;
+  let ends: { pickup: { lat: number; lng: number } | null; dropoff: { lat: number; lng: number } | null } = { pickup: null, dropoff: null };
+  /** Only a distance this server measured itself. */
+  let routeKm: number | null = null;
   if (input.env) {
     const main = await priceWithMainQuoteTool(
       mainQuoteRequestBody({
@@ -353,7 +389,7 @@ export async function buildAuthoritativeSavedQuotePricing(input: {
         suitcases: journey.suitcases,
         vehicleType: journey.vehicle,
       }),
-      input.env,
+      withQuoteInternals(input.env, { onOfferFacts: (facts) => { ends = facts.ends; } }),
     );
     if (!main.ok) return { ok: false, message: main.message, reason: main.reason ?? "quote_unavailable" };
     const mainDiagnostics = (main.payload.diagnostics ?? {}) as { distanceKm?: number; routeMetricsSource?: string };
@@ -361,18 +397,26 @@ export async function buildAuthoritativeSavedQuotePricing(input: {
       JSON.stringify({
         event: "saved_quote_pricing_compare",
         websiteToolAmount: main.amount,
-        savedQuoteEngineAmount: localQuote.amount,
-        differs: Math.abs(main.amount - localQuote.amount) >= 0.005,
+        savedQuoteEngineAmount: localQuote?.amount ?? null,
+        differs: localQuote ? Math.abs(main.amount - localQuote.amount) >= 0.005 : false,
         websiteToolKm: mainDiagnostics.distanceKm ?? null,
         websiteToolRouteSource: mainDiagnostics.routeMetricsSource ?? null,
         savedQuoteEngineKm: routeMetrics ? Math.round(routeMetrics.distanceKm * 100) / 100 : null,
         airportCode: airportCode ?? null,
       }),
     );
+    routeKm = mainDiagnostics.routeMetricsSource === "worker" && Number(mainDiagnostics.distanceKm) > 0 ? Number(mainDiagnostics.distanceKm) : null;
     quote = {
-      ...localQuote,
+      ...(localQuote ?? {
+        ok: true,
+        amountLabel: String(main.payload.amountLabel ?? ""),
+        currency: "GBP",
+        premiumApplied: main.payload.premiumApplied === true,
+        source: "website-pricing-engine",
+        needsLuggageCapacityConfirmation: main.payload.needsLuggageCapacityConfirmation === true,
+      }),
       amount: main.amount,
-      vehicleType: (main.vehicleType || localQuote.vehicleType) as typeof localQuote.vehicleType,
+      vehicleType: (main.vehicleType || localQuote?.vehicleType || journey.vehicle) as VehicleType,
       returnJourney: main.returnJourney,
       journeyFareGbp: main.journeyFareGbp ?? main.amount,
       nightWeekendSurchargeGbp: main.nightWeekendSurchargeGbp,
@@ -382,6 +426,8 @@ export async function buildAuthoritativeSavedQuotePricing(input: {
       preserveBfsMinimumPence: main.preserveBfsMinimumPence === true,
     };
   }
+
+  if (!quote) return { ok: false, message: "We could not calculate a price for that journey.", reason: "quote_unavailable" };
 
   let serverAmount = quote.amount;
   let airportAccessChargeGbp = 0;
@@ -399,6 +445,7 @@ export async function buildAuthoritativeSavedQuotePricing(input: {
       expressLegs: express.legs,
       airportCode: airportCode ?? null,
       fromAirport: Boolean(journey.isFromAirport),
+      ...(twoAirports ? { isAirportToAirport: true, pickupAirportCode: twoAirports.pickupAirportCode, dropoffAirportCode: twoAirports.dropoffAirportCode } : {}),
       returnJourney: Boolean(journey.returnJourney),
       fees: input.pricing?.meetGreet ?? defaultMeetGreetFees(),
       meetGreetIncluded: isExecutiveVehicle(quote.vehicleType),
@@ -453,7 +500,7 @@ export async function buildAuthoritativeSavedQuotePricing(input: {
     Math.max(0, (quote.journeyFareGbp ?? quote.amount) - (quote.nightWeekendSurchargeGbp ?? 0)),
     ownerPricingEngineOptions(input.pricing).returnDiscountRate,
   ) : 0;
-  return { ok: true, pricing, quote };
+  return { ok: true, pricing, quote, ends, routeKm, ...(twoAirports ? { twoAirportAccessGbp: airportAccessChargeGbp } : {}) };
 }
 
 /**
@@ -516,12 +563,14 @@ export const SAVED_QUOTE_HOLD_ALIGN_MAX_GBP = 1;
 export function alignQuickQuoteToSavedPrice(
   record: QuickQuoteRecord,
   savedTotalGbp: number,
+  /** Between two airports: an access charge in the saved price that a quotation, which has one airport, can't hold as a fee. */
+  secondAirportAccessGbp = 0,
 ): QuickQuoteRecord | null {
   const target = roundQuickQuoteGbp(savedTotalGbp);
   const quoted = roundQuickQuoteGbp(record.quotedAmount);
-  const gap = Math.abs(target - quoted);
+  const gap = Math.abs(target - quoted - secondAirportAccessGbp);
   if (!Number.isFinite(gap) || gap >= SAVED_QUOTE_HOLD_ALIGN_MAX_GBP) return null;
-  if (gap < 0.005) return record;
+  if (gap < 0.005 && secondAirportAccessGbp === 0) return record;
   if ((record.discountType ?? "none") !== "none") return null;
   const calculated = typeof record.calculatedAmount === "number" ? record.calculatedAmount : quoted;
   const extras = roundQuickQuoteGbp(quoted - calculated);
@@ -547,6 +596,7 @@ export async function createSavedQuoteHeldPrice(
   pricing: SavedQuotePricingSnapshot,
   validityDays: number,
   now = new Date(),
+  twoAirportAccessGbp?: number,
 ): Promise<SavedQuoteHeldPrice | undefined> {
   const ttlSeconds = computeSavedQuoteHoldSeconds({ ...journey, validityDays, now });
   if (ttlSeconds == null || !savedQuoteHoldEligible(journey)) return undefined;
@@ -567,7 +617,10 @@ export async function createSavedQuoteHeldPrice(
       console.log(JSON.stringify({ event: "saved_quote_special_price_not_held", quickQuoteId: priced.record.id }));
       return undefined;
     }
-    const aligned = alignQuickQuoteToSavedPrice(priced.record, pricing.totalAmount);
+    // The quotation charges access at its own airport only. The other airport's goes into its fare, so the link,
+    // the booking page and payment all ask for the price the customer was shown.
+    const secondAirportAccess = twoAirportAccessGbp == null ? 0 : roundQuickQuoteGbp(Math.max(0, twoAirportAccessGbp - (priced.record.journey.expressDropOffFee ?? 0)));
+    const aligned = alignQuickQuoteToSavedPrice(priced.record, pricing.totalAmount, secondAirportAccess);
     if (!aligned || !aligned.expiresAt) {
       console.warn(
         JSON.stringify({
@@ -627,7 +680,7 @@ function shortPlaceLabel(label: string | undefined): string {
 export const SAVED_QUOTE_EMAIL_MAX_DELAY_MS = 60 * 60 * 1000;
 export function savedQuoteEmailNotAfter(record: SavedQuoteRecord, now: Date): string {
   const limits = [now.getTime() + SAVED_QUOTE_EMAIL_MAX_DELAY_MS];
-  for (const iso of [record.heldPrice?.heldUntil, record.expiresAt]) {
+  for (const iso of [record.heldPrice?.heldUntil, record.promotionalOffer?.expiresAt, record.expiresAt]) {
     const t = Date.parse(iso ?? "");
     if (Number.isFinite(t)) limits.push(t);
   }
@@ -639,14 +692,53 @@ export function savedQuoteEmailNotAfter(record: SavedQuoteRecord, now: Date): st
  * "quote_saved" is a live type (one per saved quote: the send key). Otherwise the existing
  * sender runs exactly as before.
  */
+/**
+ * The fare explanation for a "Quote saved" email (#1390): a journey on one of the four festive dates,
+ * whose price is held by a Quick Quote the calculator made, while the owner's email switch is on.
+ * Null in every other case, and on any error: the email is then exactly the usual one.
+ */
+export async function savedQuoteFareExplanation(
+  env: SavedQuoteEnv,
+  record: SavedQuoteRecord,
+  now: Date,
+): Promise<FareComparisonEmailBox | null> {
+  try {
+    const held = activeSavedQuoteHeldPrice(record, now);
+    if (!held) return null;
+    const settings = await readFareExplanationSettings(env.TRACKING_STORE);
+    if (settings.email !== "on") return null;
+    const quote = await getQuickQuote(env.TRACKING_STORE, held.quickQuoteId);
+    // Only for the price this email shows: never a figure for another amount.
+    if (!quote || !isFestiveQuotation(quote.journey) || Math.abs(quote.quotedAmount - held.amount) > 0.004) return null;
+    // Only for the journey this email shows: a held price moved to another time since is not this one.
+    const saved = record.journey;
+    const same = (a?: string | null, b?: string | null) => String(a ?? "").trim() === String(b ?? "").trim();
+    if (
+      !same(quote.journey.outboundDate, saved.tripDate) || !same(quote.journey.outboundTime, saved.tripTime) ||
+      Boolean(quote.journey.returnJourney) !== Boolean(saved.returnJourney) ||
+      (saved.returnJourney && (!same(quote.journey.returnDate, saved.returnDate) || !same(quote.journey.returnTime, saved.returnTime)))
+    ) return null;
+    const eligible = await fareExplanationEligibility(env, env.TRACKING_STORE!, quote, now);
+    if (!eligible.ok) return null;
+    const clarity = explainQuickQuote(quote, "festive_quotation", { basis: eligible.basis, ...fareExplanationFigures(settings), now });
+    return clarity ? buildFareExplanationEmailBox(clarity) : null;
+  } catch (err) {
+    console.warn("[saved-quote] fare explanation left out", err instanceof Error ? err.message : err);
+    return null;
+  }
+}
+
 export async function sendSavedQuoteInitialEmail(
   env: SavedQuoteEnv,
   record: SavedQuoteRecord,
   recipient: { to: string; name: string },
   existingEmail: { subject: string; text: string; html: string },
   deps: EmailCentreDeps = {},
-): Promise<{ sent: boolean; error?: string }> {
+): Promise<{ sent: boolean; error?: string; /** It may still arrive: held, being sent, or no clear answer. */ pending?: boolean }> {
   const centreEnv = env as unknown as EmailCentreEnv;
+  const now = deps.now ? deps.now() : new Date();
+  // Asked for with the 10% offer (#1407): that email and no other, whichever sender is in use.
+  const offerEmail = record.promotionalOffer ? buildSavedQuoteOfferBrandedEmail(record, record.promotionalOffer, { origin: siteOrigin(env), now }) : null;
   if (routeToEmailCentre(centreEnv, SAVED_QUOTE_EMAIL_TYPE, { to: recipient.to, isTest: false })) {
     const r = await sendCentralEmail(centreEnv, deps, {
       sendKey: `quote-saved-${record.reference}`.replace(/[^A-Za-z0-9_-]/g, "-").slice(0, 120),
@@ -654,24 +746,31 @@ export async function sendSavedQuoteInitialEmail(
       to: recipient.to,
       toName: recipient.name,
       ref: record.reference,
-      email: buildSavedQuoteInitialBrandedEmail(record, { origin: siteOrigin(env) }),
+      email: offerEmail ?? buildSavedQuoteInitialBrandedEmail(record, {
+        origin: siteOrigin(env),
+        fareExplanation: await savedQuoteFareExplanation(env, record, deps.now ? deps.now() : new Date()),
+      }),
       ownerCopy: true,
       // Never a late "Quote saved": a held email is skipped, not sent, after one hour, or once its
       // held price or the quote has expired, so it can never advertise an expired price.
       notAfter: savedQuoteEmailNotAfter(record, deps.now ? deps.now() : new Date()),
       // If held, re-checked before sending: quote still open (not booked / expired), held price still live.
-      relevance: { kind: "saved_quote_open", ref: `${record.token}|${activeSavedQuoteHeldPrice(record, deps.now ? deps.now() : new Date()) ? "held" : "open"}` },
+      relevance: { kind: "saved_quote_open", ref: `${record.token}|${offerEmail ? "offer" : activeSavedQuoteHeldPrice(record, deps.now ? deps.now() : new Date()) ? "held" : "open"}` },
     });
     return r.status === "accepted" || r.status === "delivered" || r.status === "delivery_delayed"
       ? { sent: true }
-      : { sent: false, error: `Email Centre: ${r.status}${r.error ? ` (${r.error})` : ""}` };
+      : {
+          sent: false,
+          error: `Email Centre: ${r.status}${r.error ? ` (${r.error})` : ""}`,
+          ...(["queued", "sending", "uncertain", "needs_review"].includes(r.status) ? { pending: true } : {}),
+        };
   }
   return trySendBrandedCustomerEmail(env, {
     to: recipient.to,
     toName: recipient.name,
-    subject: existingEmail.subject,
-    body: existingEmail.text,
-    htmlBody: existingEmail.html,
+    subject: offerEmail?.subject ?? existingEmail.subject,
+    body: offerEmail?.text ?? existingEmail.text,
+    htmlBody: offerEmail?.html ?? existingEmail.html,
   });
 }
 
@@ -711,6 +810,11 @@ export async function handleCreateSavedQuote(
       origin,
     );
   }
+  // The 10% offer (#1407) goes to one contact, by a message from us: never by a link the customer shares.
+  const claimingOffer = body.claimOffer === true;
+  if (claimingOffer && body.channel === "whatsapp") {
+    return jsonResponse({ error: "Please choose email or enter your WhatsApp number." }, 400, origin);
+  }
   const customerName = String(body.customerName ?? "").trim().slice(0, 100);
   const customerEmail = String(body.customerEmail ?? "").trim().toLowerCase();
   if (channel === "email" && (!isValidEmail(customerEmail) || customerEmail.length > 254)) {
@@ -730,6 +834,11 @@ export async function handleCreateSavedQuote(
     );
   }
 
+  if (claimingOffer) {
+    const open = await websiteOfferOpen(env, sendToMobile ? "whatsapp" : "email");
+    if (open !== true) return jsonResponse({ error: open.message, code: open.code }, open.status, origin);
+  }
+
   // Never trust client pricing — recalculate with the same engine as Quick Quote / QuoteCard.
   const clientPrice = readClientSubmittedAmount(body);
   const ownerPricing = await loadOwnerPricingOrDefault(env);
@@ -741,6 +850,7 @@ export async function handleCreateSavedQuote(
     getAddressApiKey: env.GETADDRESS_API_KEY,
     pricing: ownerPricing,
     env,
+    airportToAirport: true,
   });
   if (!priced.ok) {
     return jsonResponse(
@@ -759,7 +869,30 @@ export async function handleCreateSavedQuote(
     ...(priced.quote.vehicleType ? { vehicle: priced.quote.vehicleType } : {}),
   };
 
-  const heldPrice = await createSavedQuoteHeldPrice(env, journey, pricing, settings.validityDays);
+  const heldPrice = await createSavedQuoteHeldPrice(env, journey, pricing, settings.validityDays, undefined, priced.twoAirportAccessGbp);
+  let offer: IssuedWebsiteOffer | null = null;
+  if (claimingOffer) {
+    const issued = await issueWebsiteOffer(env, {
+      journey,
+      ends: priced.ends,
+      routeKm: priced.routeKm,
+      totalGbp: pricing.totalAmount,
+      vehicleFareGbp: offerVehicleFareGbp(pricing.totalAmount, [pricing.airportChargesGbp, priced.quote.dublinTollsGbp]),
+      heldAtMinimum: priced.quote.preserveBfsMinimumPence === true,
+      pricing: ownerPricing,
+      fullPriceQuoteId: heldPrice?.quickQuoteId,
+      channel: sendToMobile ? "whatsapp" : "email",
+      contact: sendToMobile ? whatsAppTo : customerEmail,
+      shownTotalPence: body.offerTotalPence,
+      noticeHours: (await getBookingSettings(env.TRACKING_STORE)).minimumBookingNoticeHours,
+      now: new Date(),
+    });
+    if (!issued.ok) {
+      console.log(JSON.stringify({ event: "website_offer_refused", reason: issued.reason }));
+      return jsonResponse({ error: issued.message, code: issued.code }, issued.status, origin);
+    }
+    offer = issued.offer;
+  }
   const storedAttribution = attributionForSavedQuoteStorage({
     attribution: body.attribution,
     measurementConsent: parseMeasurementConsent(body.measurementConsent),
@@ -774,9 +907,11 @@ export async function handleCreateSavedQuote(
       journey,
       pricing,
       ...(heldPrice ? { heldPrice } : {}),
+      ...(offer ? { promotionalOffer: offer.saved } : {}),
       ...storedAttribution,
     });
   } catch (err) {
+    if (offer) await settleWebsiteOffer(env, offer, "not_sent").catch(() => undefined);
     console.error("[saved-quote] create failed", err);
     return jsonResponse({ error: "Could not save your quote. Please try again." }, 500, origin);
   }
@@ -798,9 +933,11 @@ export async function handleCreateSavedQuote(
   const email = buildSavedQuoteInitialEmail(record, { origin: siteOrigin(env) });
   let emailSent = false;
   let emailError: string | undefined;
+  let offerOutcome: "accepted" | "uncertain" | "not_sent" = "not_sent";
   try {
     if (channel === "email") {
     const result = await sendSavedQuoteInitialEmail(env, record, { to: customerEmail, name: customerName }, email);
+    offerOutcome = result.sent ? "accepted" : result.pending ? "uncertain" : "not_sent";
     if (result.sent) {
       emailSent = true;
       await patchSavedQuoteEmailTimestamps(env.TRACKING_STORE, record.token, {
@@ -824,6 +961,7 @@ export async function handleCreateSavedQuote(
     }
     }
   } catch (err) {
+    offerOutcome = "uncertain";
     emailError = err instanceof Error ? err.message : String(err);
     await patchSavedQuoteEmailTimestamps(env.TRACKING_STORE, record.token, {
       lastEmailError: emailError,
@@ -845,15 +983,28 @@ export async function handleCreateSavedQuote(
       console.log(JSON.stringify({ event: "saved_quote_whatsapp_not_sent", reference: record.reference, reason: "no_held_price" }));
     } else {
       const fareShare = eventFareShareLabel(held.amount, record.journey);
-      const sent = await sendWebQuoteLinkWhatsApp(env as unknown as WhatsAppTemplateEnv, {
-        savedQuoteToken: record.token,
-        mobile: whatsAppTo,
-        journeyLabel: `${shortPlaceLabel(record.journey.pickupLabel)} to ${shortPlaceLabel(record.journey.dropoffLabel)}${record.journey.returnJourney ? " (return)" : ""}`,
-        whenLabel: tripWhen(record.journey.tripDate, record.journey.tripTime),
-        amountLabel: fareShare ? `${held.amountLabel} (${fareShare})` : held.amountLabel,
-        heldUntilLabel: held.heldUntilLabel,
-      });
+      const journeyLabel = `${shortPlaceLabel(record.journey.pickupLabel)} to ${shortPlaceLabel(record.journey.dropoffLabel)}${record.journey.returnJourney ? " (return)" : ""}`;
+      const whenLabel = tripWhen(record.journey.tripDate, record.journey.tripTime);
+      const sent = offer
+        ? await sendQuoteOfferWhatsApp(env as unknown as WhatsAppTemplateEnv, {
+            savedQuoteToken: record.token, mobile: whatsAppTo, journeyLabel, whenLabel,
+            priceLabel: formatOfferPence(offer.saved.totalPence),
+            originalLabel: formatOfferPence(offer.saved.originalPence),
+            savingLabel: formatOfferPence(offer.saved.savingPence),
+            untilLabel: promotionalOfferUntilLabel(offer.saved.expiresAt),
+            percentLabel: `${offer.saved.percent}%`,
+          })
+        : await sendWebQuoteLinkWhatsApp(env as unknown as WhatsAppTemplateEnv, {
+            savedQuoteToken: record.token,
+            mobile: whatsAppTo,
+            journeyLabel,
+            whenLabel,
+            amountLabel: fareShare ? `${held.amountLabel} (${fareShare})` : held.amountLabel,
+            heldUntilLabel: held.heldUntilLabel,
+          });
       whatsappSent = sent.sent;
+      // Refused by WhatsApp, or never asked: certainly not sent. No answer at all: it may have gone.
+      offerOutcome = sent.sent ? "accepted" : sent.reason === "send_failed" && !/^HTTP \d{3}/.test(("error" in sent && sent.error) || "") ? "uncertain" : "not_sent";
       if (!sent.sent) {
         whatsappUnavailableReason = sent.reason;
         console.log(JSON.stringify({
@@ -863,6 +1014,17 @@ export async function handleCreateSavedQuote(
           ...("error" in sent && sent.error ? { error: sent.error } : {}),
         }));
       }
+    }
+  }
+
+  if (offer) {
+    await settleWebsiteOffer(env, offer, offerOutcome).catch((err) => console.error("[saved-quote] offer outcome not recorded", err instanceof Error ? err.message : err));
+    console.log(JSON.stringify({ event: "website_offer", reference: record.reference, channel: offer.saved.channel, outcome: offerOutcome }));
+    if (offerOutcome === "not_sent") {
+      // Nothing reached the customer, so there is no offer: the saved quote goes back to its ordinary price.
+      const { promotionalOffer: _ended, ...ordinary } = (await getSavedQuoteByToken(env.TRACKING_STORE, record.token)) ?? record;
+      await saveSavedQuoteRecord(env.TRACKING_STORE, ordinary).catch(() => undefined);
+      return jsonResponse({ error: OFFER_NOT_SENT_MESSAGE[offer.saved.channel], code: "offer_not_sent" }, 502, origin);
     }
   }
 
@@ -912,6 +1074,7 @@ export async function handleCreateSavedQuote(
       quoteUrl: summary.bookUrl,
       priceHeld: Boolean(summary.heldPrice),
       ...(summary.heldPrice ? { heldPrice: summary.heldPrice } : {}),
+      ...(summary.offer ? { offer: summary.offer, offerMessage: offerOutcome === "accepted" ? "sent" : "not_confirmed" } : {}),
       quote: summary,
     },
     200,
@@ -1278,6 +1441,9 @@ export function buildOwnerSavedQuoteAlert(
     `Luggage: ${j.suitcases} large suitcase${j.suitcases === 1 ? "" : "s"}`,
     `Vehicle: ${j.vehicle}`,
     `Saved price: ${amount}`,
+    ...(record.promotionalOffer
+      ? [`${record.promotionalOffer.percent}% offer sent: ${formatOfferPence(record.promotionalOffer.totalPence)} (saving ${formatOfferPence(record.promotionalOffer.savingPence)}), valid until ${promotionalOfferUntilLabel(record.promotionalOffer.expiresAt)}`]
+      : []),
     ...(j.journeyDistance ? [`Journey: ${j.journeyDistance}${j.journeyDuration ? ` · ${j.journeyDuration}` : ""}`] : []),
     "",
     `Quote reference: ${record.reference}`,

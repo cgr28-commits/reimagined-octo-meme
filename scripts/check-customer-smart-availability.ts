@@ -404,7 +404,8 @@ console.log("\n=== Fail-open + refund-test skip + no alternative search ===");
   assert.match(gate, /previewWorkerEnforce: input.previewWorkerEnforce === true/);
   assert.match(gate, /shouldOfferCustomerAlternativeTimes/);
   assert.match(gate, /offerAlternatives:/);
-  assert.match(gate, /catch \{\n    return allow;/);
+  // Quoting still fails open. The payment step is refused first (check-payment-availability-known.ts, 27 Dec 2026).
+  assert.match(gate, /catch \(error\) \{\n    refuseIfTakingPayment\(input\.store, error\);\n    return allow;/);
   assert.match(gate, /Fail-open on unexpected errors/);
 
   const shadow = read("workers/addresses/src/smart-ops-handlers.ts");
@@ -1113,7 +1114,7 @@ console.log("\n=== Public booking/payment routes cannot bypass the worker gate =
   assert.match(payments, /isWithinMinimumBookingNotice\(/);
   assert.match(payments, /settings\.minimumBookingNoticeHours/);
   const quoteCardWiring = read("src/components/QuoteCard.tsx");
-  assert.match(quoteCardWiring, /result\.blocked && !isMinimumNoticeRequest/);
+  assert.match(quoteCardWiring, /result\.blocked && \(!isMinimumNoticeRequest \|\| result\.positioningBlocked\)/);
   assert.match(quoteCardWiring, /!smartAvailabilityBlocked \|\| isMinimumNoticeRequest/);
   const shortNoticeGateIdx = payments.indexOf("shortNoticeBlocked");
   const shortNoticeReuseIdx = payments.indexOf(

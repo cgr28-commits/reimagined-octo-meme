@@ -374,6 +374,7 @@ async function customerTimeBookable(env: SjOffersEnv, store: KVNamespace | undef
     enforceCustomerSmartAvailabilityGate({
       store,
       booking,
+      positioningEnv: env,
       origin: request.origin ?? null,
       previewRequested: request.availabilityPreview === true,
       previewWorkerEnforce: env.CUSTOMER_SMART_AVAILABILITY_PREVIEW_ENFORCE === "1",

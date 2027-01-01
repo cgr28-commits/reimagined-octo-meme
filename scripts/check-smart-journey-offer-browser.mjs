@@ -10,6 +10,7 @@
  *
  *   PLAYWRIGHT_BROWSER=chromium|webkit  SJ_SHOTS=<dir>  npx tsx scripts/check-smart-journey-offer-browser.mjs
  */
+import { chooseVehicle } from './playwright-choose-vehicle.mjs';
 import assert from "node:assert/strict";
 import http from "node:http";
 import fs from "node:fs/promises";
@@ -67,12 +68,14 @@ const OFFER = (over = {}) => ({
   expiresAt: new Date(Date.now() + 20 * 60_000).toISOString(),
   ...over,
 });
+/** The 10% saved-quote offer on the £70 fare. Fictional. */
+const TEN_PERCENT = { percent: 10, originalPence: 7000, vehicleFarePence: 7000, savingPence: 700, totalPence: 6300 };
 const GONE = "Sorry, that Smart Journey fare is no longer available. Your normal quote is still available.";
 const RECEIPT = "v4-optional-terminal-access.ISOLATED.RECEIPT";
 const ESTATE_RECEIPT = "v4-optional-terminal-access.ISOLATED.ESTATE-RECEIPT";
 
 /** Opens the homepage, asks for a quote and stops on the quote screen (no personal details entered). */
-async function start({ width = 390, offer = OFFER(), offerAfterPayment, payment = "uncertain", payPage = "serve", offerMode = "normal", offerDelayMs = 0, reducedMotion = "reduce", servicesGbp = 0 } = {}) {
+async function start({ width = 390, offer = OFFER(), offerAfterPayment, payment = "uncertain", payPage = "serve", offerMode = "normal", offerDelayMs = 0, reducedMotion = "reduce", servicesGbp = 0, tenPercent = false } = {}) {
   const browser = await { chromium, webkit }[engine].launch();
   browsers.push(browser);
   const profile = width < 768 ? { ...devices["iPhone 13"], viewport: { width, height: 844 } } : { viewport: { width, height: 900 } };
@@ -82,6 +85,7 @@ async function start({ width = 390, offer = OFFER(), offerAfterPayment, payment 
     const req = route.request();
     const u = new URL(req.url());
     if (u.origin === base) {
+      if (u.pathname.startsWith("/book-isolated-ten-percent")) return route.fulfill({ status: 200, contentType: "text/html", body: "ok" });
       if (u.pathname.startsWith("/pay/card")) {
         seen.payPageLoads += 1;
         // "204": the browser stays on the booking page, as it was when it left for payment (back-forward cache).
@@ -104,8 +108,10 @@ async function start({ width = 390, offer = OFFER(), offerAfterPayment, payment 
       const j = req.postDataJSON();
       const estate = /estate/i.test(String(j.vehicleType ?? ""));
       const fare = estate ? 75 : 70;
-      return json({ ok: true, amount: fare + servicesGbp, amountLabel: `£${fare + servicesGbp}`, vehicleType: j.vehicleType, vehicleChoice: estate ? "Estate" : "Saloon", premiumApplied: false, returnJourney: Boolean(j.returnJourney), journeyFareGbp: fare, airportFixedCostsGbp: servicesGbp, nightWeekendSurchargeGbp: 0, distanceKm: 62, durationMinutes: 48, quoteReceipt: estate ? ESTATE_RECEIPT : RECEIPT });
+      return json({ ok: true, amount: fare + servicesGbp, amountLabel: `£${fare + servicesGbp}`, vehicleType: j.vehicleType, vehicleChoice: estate ? "Estate" : "Saloon", premiumApplied: false, returnJourney: Boolean(j.returnJourney), journeyFareGbp: fare, airportFixedCostsGbp: servicesGbp, nightWeekendSurchargeGbp: 0, distanceKm: 62, durationMinutes: 48, quoteReceipt: estate ? ESTATE_RECEIPT : RECEIPT, ...(tenPercent ? { savedQuoteOffer: { ...TEN_PERCENT, minutes: 60, whatsapp: false } } : {}) });
     }
+    if (u.pathname.endsWith("/saved-quotes/settings")) return json(tenPercent ? { settings: { enabled: true, emailEnabled: true, whatsappEnabled: false } } : { settings: { enabled: false } });
+    if (req.method() === "POST" && u.pathname.endsWith("/saved-quotes")) return json({ token: "ISOLATED-SAVED-QUOTE", reference: "ISOLATED", offerMessage: "sent", offer: { ...TEN_PERCENT, channel: "email", expiresAt: new Date(Date.now() + 60 * 60_000).toISOString(), untilLabel: "Monday 1 February, 12:00pm (UK time)", bookingUrl: `${base}/book-isolated-ten-percent/` } });
     if (u.pathname.endsWith("/quote/smart-journey")) {
       seen.offerRequests.push(req.postDataJSON());
       // Smart Journey matching unavailable: down (500) or hanging (no answer for 25 seconds).
@@ -145,7 +151,7 @@ async function start({ width = 390, offer = OFFER(), offerAfterPayment, payment 
   await page.locator("#date").fill(DATE);
   await page.locator("#time").fill("11:00");
   const quoteClickedAt = Date.now();
-  await page.getByRole("button", { name: /Get My Fixed Price/ }).last().click();
+  await page.getByRole("button", { name: /Get My Fixed Price/ }).last().click(); await chooseVehicle(page);
   await mainContinue(page).waitFor();
   seen.quoteShownMs = Date.now() - quoteClickedAt;
   return { context, page, seen };
@@ -264,7 +270,7 @@ try {
     }
     // Until chosen, the quote's own price (desktop price panel, phone vehicle list) is the normal fare.
     for (const el of await page.locator("[data-quote-result-price]:visible").all()) assert.match(await el.innerText(), /£70(?!\d)/, "until chosen, the quote's own price is the normal fare");
-    assert.doesNotMatch((await page.locator("[data-vehicle-price-amount]:visible").allInnerTexts()).join(" "), /£56/, "until chosen, the vehicles show their normal fares");
+    assert.doesNotMatch((await page.locator("[data-vehicle-category]:visible").allInnerTexts()).join(" "), /£/, "no price on any vehicle card (#1454)");
     assert.equal(await panel.locator("[data-smart-journey-quote-total]").count(), 0, "nothing added: no extra line");
     await noSideways(page);
     await shot(page, `${width}-1-quote-offer`, panel);
@@ -316,6 +322,23 @@ try {
     console.log(`PASS ${engine} ${width}px: with £5 airport services, "${pick}" shows and charges £${total}`);
   }
 
+  // 1a2. The 10% saved-quote offer. Before it is claimed the Smart Journey fare stands beside it; once claimed, the 10%
+  // price is the price on screen and Continue goes to that quotation, so the Smart Journey buttons are not shown.
+  for (const width of [390, 1280]) {
+    const { context, page } = await start({ width, tenPercent: true });
+    await quoteOffer(page).waitFor();
+    await page.locator("[data-sqo-open]:visible").first().click();
+    await page.locator("[data-saved-quote-offer-dialog] input").fill("test@example.invalid");
+    await page.locator("[data-offer-send]").click();
+    await page.locator('[data-saved-quote-offer="claimed"]:visible').first().waitFor();
+    assert.equal(await page.locator("[data-smart-journey-quote-offer]:visible").count(), 0, "one discount at a time");
+    await shot(page, `${width}-1a2-ten-percent-claimed`);
+    await mainContinue(page).evaluate((el) => el.click());
+    await page.waitForURL(/book-isolated-ten-percent/);
+    await context.close();
+    console.log(`PASS ${engine} ${width}px: a claimed 10% price replaces the Smart Journey fare, and Continue goes to that price`);
+  }
+
   // 1b. Back on the quote screen after choosing the Smart Journey fare: its total shows that fare, and the normal Book
   // button keeps it (independent review, 22 Dec 2026). Only "Continue at the original fare" gives it up.
   for (const width of [390, 1280]) {
@@ -325,7 +348,7 @@ try {
     await quoteOffer(page).waitFor();
     const sticky = page.locator("[data-d2-sticky-price]:visible");
     if (await sticky.count()) assert.match(await sticky.first().innerText(), /£56(?!\d)/, "the sticky total is the chosen fare");
-    assert.match((await page.locator("[data-vehicle-price-amount]:visible").allInnerTexts()).join(" "), /£56(?!\d)/, "the chosen vehicle shows the chosen fare");
+    assert.doesNotMatch((await page.locator("[data-vehicle-category]:visible").allInnerTexts()).join(" "), /£/, "no price on any vehicle card (#1454)");
     const shownPrices = await page.locator("[data-quote-result-price]:visible").all();
     for (const el of shownPrices) assert.match(await el.innerText(), /£56(?!\d)/, "the quote screen's price is the chosen fare");
     if (width >= 1200) assert.equal(shownPrices.length, 1, "desktop: the price panel's total is checked");

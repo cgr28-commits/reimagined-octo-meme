@@ -15,6 +15,7 @@ import {
 import type { VehicleType } from "./data";
 import {
   INSTANT_QUOTE_MAX_PASSENGERS,
+  MINIBUS_MAX_PASSENGERS,
   OWNER_QUICK_QUOTE_MAX_PASSENGERS,
   OWNER_QUICK_QUOTE_MAX_SUITCASES,
   publicPassengerLimitMessage,
@@ -31,6 +32,7 @@ import {
   type PublicOwnerPricingConfig,
 } from "../../shared/owner-pricing-config";
 import { destinationEligibleForStandardAirportPickup } from "../../shared/airport-pickup-service-area";
+import { resolveCityCentreSaloonFareGbp } from "../../shared/city-centre-fare";
 import { resolveDerryCorridorSaloonFareGbp, type CorridorPoint } from "../../shared/corridor-fares";
 
 export const QUOTE_SERVICE_MAX_PASSENGERS = INSTANT_QUOTE_MAX_PASSENGERS; // 4
@@ -60,7 +62,7 @@ export type QuoteServiceInput = {
   /**
    * Override passenger ceiling (default = instant quote band of 4).
    * Owner/Driver Quick Quote Minibus may pass up to
-   * OWNER_QUICK_QUOTE_MAX_PASSENGERS (7). Public Live Quote must keep the default.
+   * OWNER_QUICK_QUOTE_MAX_PASSENGERS (8). Public Live Quote must keep the default.
    */
   maxPassengers?: number;
   /**
@@ -119,6 +121,8 @@ export type QuoteServiceSuccess = {
   dublinTollsGbp?: number;
   /** Derry corridor Saloon fare used (owner breakdown only; never shown to customers). */
   corridorSaloonFareGbp?: number;
+  /** Belfast city centre ↔ Belfast City Airport Saloon fare used (owner breakdown only; never shown to customers). */
+  cityCentreSaloonFareGbp?: number;
   source: "website-pricing-engine";
   /** High combined passenger + luggage load — quote shown, payment held. */
   needsLuggageCapacityConfirmation: boolean;
@@ -185,8 +189,8 @@ export function calculateAuthoritativeWebsiteQuote(
     };
   }
 
-  // Public default is 4. Public 7 Seater ON raises the ceiling to 7.
-  // Owner Quick Quote may raise the ceiling up to 7 even when public Minibus is OFF.
+  // Public default is 4. Public 7 Seater ON raises the ceiling to 8.
+  // Owner Quick Quote may raise the ceiling up to 8 even when public Minibus is OFF.
   const publicMinibusEnabled = input.pricing?.minibus.publicEnabled === true;
   const publicExecutiveEnabled = input.pricing
     ? ownerPricingEngineOptions(input.pricing).publicExecutiveEnabled !== false
@@ -294,11 +298,11 @@ export function calculateAuthoritativeWebsiteQuote(
       message: PUBLIC_MINIBUS_UNAVAILABLE_MESSAGE,
     };
   }
-  if (isPublicMinibusVehicle(vehicleType) && passengers > 7) {
+  if (isPublicMinibusVehicle(vehicleType) && passengers > MINIBUS_MAX_PASSENGERS) {
     return {
       ok: false,
       reason: "passenger_limit",
-      message: "We can only quote for up to 7 passengers in a 7 Seater Minibus.",
+      message: "We can only quote for up to 8 passengers in an 8-Seater Minibus.",
     };
   }
   const schedule = {
@@ -312,6 +316,16 @@ export function calculateAuthoritativeWebsiteQuote(
         settings: input.pricing,
         airportCode,
         fromAirport: Boolean(input.fromAirport),
+        pickup: input.corridorEndpoints.pickup ?? null,
+        dropoff: input.corridorEndpoints.dropoff ?? null,
+      })
+    : null;
+  const cityCentreSaloonFareGbp = input.corridorEndpoints
+    ? resolveCityCentreSaloonFareGbp({
+        settings: input.pricing,
+        airportCode,
+        fromAirport: Boolean(input.fromAirport),
+        vehicle: vehicleType,
         pickup: input.corridorEndpoints.pickup ?? null,
         dropoff: input.corridorEndpoints.dropoff ?? null,
       })
@@ -376,7 +390,7 @@ export function calculateAuthoritativeWebsiteQuote(
       Boolean(input.fromAirport),
       input.pricing,
       undefined,
-      { positioningChargeGbp: input.positioningChargeGbp, corridorSaloonFareGbp },
+      { positioningChargeGbp: input.positioningChargeGbp, corridorSaloonFareGbp, cityCentreSaloonFareGbp },
     );
   } else {
     const dropoff = (input.dropoffAddress ?? "").trim();
@@ -466,6 +480,7 @@ export function calculateAuthoritativeWebsiteQuote(
     ...(typeof quote.returnFixedGbp === "number" ? { returnFixedGbp: quote.returnFixedGbp } : {}),
     ...(typeof quote.dublinTollsGbp === "number" && quote.dublinTollsGbp > 0 ? { dublinTollsGbp: quote.dublinTollsGbp } : {}),
     ...(typeof quote.corridorSaloonFareGbp === "number" ? { corridorSaloonFareGbp: quote.corridorSaloonFareGbp } : {}),
+    ...(typeof quote.cityCentreSaloonFareGbp === "number" ? { cityCentreSaloonFareGbp: quote.cityCentreSaloonFareGbp } : {}),
     source: "website-pricing-engine",
     needsLuggageCapacityConfirmation: needsLuggageCapacityConfirmation(
       passengers,

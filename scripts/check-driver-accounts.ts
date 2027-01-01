@@ -17,12 +17,17 @@ import {
   type D1PreparedLike,
 } from "../workers/addresses/src/driver-accounts";
 
+/** When set, the session-renewal UPDATE fails, to prove renewal is best effort. */
+let failSessionRenewal = false;
 function d1(db: DatabaseSync): D1Like {
   const make = (sql: string, values: unknown[] = []): D1PreparedLike & { _run(): unknown } => ({
     bind: (...v: unknown[]) => make(sql, v),
     first: async <T>() => (db.prepare(sql).get(...(values as never[])) as T) ?? null,
     all: async <T>() => ({ results: db.prepare(sql).all(...(values as never[])) as T[] }),
-    run: async () => db.prepare(sql).run(...(values as never[])),
+    run: async () => {
+      if (failSessionRenewal && sql.startsWith("UPDATE driver_sessions SET expires_at")) throw new Error("D1 unavailable");
+      return db.prepare(sql).run(...(values as never[]));
+    },
     _run: () => db.prepare(sql).run(...(values as never[])),
   });
   return {
@@ -42,7 +47,7 @@ function d1(db: DatabaseSync): D1Like {
 }
 
 const sqlite = new DatabaseSync(":memory:");
-for (const file of ["0001_stage1_driver_accounts.sql", "0002_stage1_alerts_priority.sql", "0003_stage1_booking_review_items.sql"]) {
+for (const file of ["0001_stage1_driver_accounts.sql", "0002_stage1_alerts_priority.sql", "0003_stage1_booking_review_items.sql", "0009_driver_app_sessions.sql"]) {
   sqlite.exec(readFileSync(`workers/addresses/migrations/driver-db/${file}`, "utf8"));
 }
 const env = { DRIVER_DB: d1(sqlite) };
@@ -203,6 +208,106 @@ async function main() {
   // Sign out.
   assert.equal((await call("POST", "/driver-portal/account/sign-out", {}, asDriver(signIn.body.sessionToken))).status, 200);
   assert.equal((await call("GET", "/driver-portal/account/me", undefined, asDriver(signIn.body.sessionToken))).status, 401);
+
+  // Remember me (owner, 21 and 30 Dec 2026): a remembered session renews to 30 days at most once a day.
+  {
+    const renewLink = await call("POST", "/owner/driver-accounts/sign-in-link", { driverId }, owner);
+    const renewSignIn = await call("POST", "/driver-portal/account/sign-in", { token: renewLink.body.signInToken, remember: true });
+    assert.equal(renewSignIn.status, 200);
+    const token = renewSignIn.body.sessionToken as string;
+    const expiry = () => (sqlite.prepare("SELECT expires_at FROM driver_sessions ORDER BY created_at DESC, rowid DESC LIMIT 1").get() as { expires_at: string }).expires_at;
+    const first = expiry();
+    assert.equal(first, renewSignIn.body.expiresAt);
+    const day = 24 * 60 * 60 * 1000;
+    // Same day: no write.
+    clock = new Date(clock.getTime() + 2 * 60 * 60 * 1000);
+    assert.equal((await call("GET", "/driver-portal/account/me", undefined, asDriver(token))).status, 200);
+    assert.equal(expiry(), first, "not renewed within the first day");
+    // 29 days later, still valid: renewed to 30 days from now.
+    clock = new Date(clock.getTime() + 29 * day);
+    assert.equal((await call("GET", "/driver-portal/account/me", undefined, asDriver(token))).status, 200);
+    assert.equal(expiry(), new Date(clock.getTime() + 30 * day).toISOString(), "renewed while in use");
+    // A failed renewal write never blocks the driver; the session keeps its expiry.
+    {
+      const before = expiry();
+      failSessionRenewal = true;
+      clock = new Date(clock.getTime() + 2 * day);
+      const warn = console.warn;
+      console.warn = () => undefined;
+      try {
+        assert.equal((await call("GET", "/driver-portal/account/me", undefined, asDriver(token))).status, 200, "renewal failure does not block");
+      } finally {
+        console.warn = warn;
+        failSessionRenewal = false;
+      }
+      assert.equal(expiry(), before, "expiry unchanged when renewal fails");
+      clock = new Date(clock.getTime() - 2 * day);
+    }
+    // Another 29 days: past the original 30, still signed in because it was used.
+    clock = new Date(clock.getTime() + 29 * day);
+    assert.equal((await call("GET", "/driver-portal/account/me", undefined, asDriver(token))).status, 200);
+    // Unused for 31 days: expires as before, and an expired session is never renewed.
+    clock = new Date(clock.getTime() + 31 * day);
+    const stale = expiry();
+    assert.equal((await call("GET", "/driver-portal/account/me", undefined, asDriver(token))).status, 401);
+    assert.equal(expiry(), stale, "expired session not renewed");
+    // A signed-out session stays out even inside its renewal window.
+    const outLink = await call("POST", "/owner/driver-accounts/sign-in-link", { driverId }, owner);
+    const outSignIn = await call("POST", "/driver-portal/account/sign-in", { token: outLink.body.signInToken, remember: true });
+    clock = new Date(clock.getTime() + 2 * day);
+    assert.equal((await call("POST", "/driver-portal/account/sign-out", {}, asDriver(outSignIn.body.sessionToken))).status, 200);
+    assert.equal((await call("GET", "/driver-portal/account/me", undefined, asDriver(outSignIn.body.sessionToken))).status, 401);
+
+    // Not ticked (the default, and anything but an explicit true): 12 hours, never renewed.
+    for (const remember of [undefined, false, "true", 1]) {
+      const shortLink = await call("POST", "/owner/driver-accounts/sign-in-link", { driverId }, owner);
+      const shortSignIn = await call("POST", "/driver-portal/account/sign-in", { token: shortLink.body.signInToken, remember });
+      assert.equal(shortSignIn.status, 200);
+      assert.equal(shortSignIn.body.remember, false, `remember=${String(remember)} is not opt-in`);
+      assert.equal(shortSignIn.body.expiresAt, new Date(clock.getTime() + 12 * 60 * 60 * 1000).toISOString());
+      const shortToken = shortSignIn.body.sessionToken as string;
+      const shortExpiry = expiry();
+      clock = new Date(clock.getTime() + 11 * 60 * 60 * 1000);
+      assert.equal((await call("GET", "/driver-portal/account/me", undefined, asDriver(shortToken))).status, 200);
+      assert.equal(expiry(), shortExpiry, "short session not renewed");
+      clock = new Date(clock.getTime() + 2 * 60 * 60 * 1000);
+      assert.equal((await call("GET", "/driver-portal/account/me", undefined, asDriver(shortToken))).status, 401, "short session ends at 12 h");
+    }
+
+    // 90-day cap: used every day, a remembered session still ends 90 days after sign-in.
+    const capLink = await call("POST", "/owner/driver-accounts/sign-in-link", { driverId }, owner);
+    const capSignIn = await call("POST", "/driver-portal/account/sign-in", { token: capLink.body.signInToken, remember: true });
+    assert.equal(capSignIn.body.remember, true);
+    const capToken = capSignIn.body.sessionToken as string;
+    const signedInAt = clock.getTime();
+    for (let d = 1; d < 90; d++) {
+      clock = new Date(signedInAt + d * day);
+      assert.equal((await call("GET", "/driver-portal/account/me", undefined, asDriver(capToken))).status, 200, `day ${d}`);
+    }
+    assert.ok(Date.parse(expiry()) <= signedInAt + 90 * day, "never renewed past 90 days");
+    clock = new Date(signedInAt + 90 * day + 1000);
+    assert.equal((await call("GET", "/driver-portal/account/me", undefined, asDriver(capToken))).status, 401, "ends at the 90-day cap");
+
+    // A session from before this change (remember = 0, 30 days) keeps working until its own expiry, unrenewed.
+    const legacyLink = await call("POST", "/owner/driver-accounts/sign-in-link", { driverId }, owner);
+    const legacySignIn = await call("POST", "/driver-portal/account/sign-in", { token: legacyLink.body.signInToken });
+    const legacyExpiry = new Date(clock.getTime() + 30 * day).toISOString();
+    sqlite.prepare("UPDATE driver_sessions SET expires_at = ?, remember = 0 WHERE expires_at = ?").run(legacyExpiry, legacySignIn.body.expiresAt);
+    clock = new Date(clock.getTime() + 20 * day);
+    assert.equal((await call("GET", "/driver-portal/account/me", undefined, asDriver(legacySignIn.body.sessionToken))).status, 200, "legacy session still works");
+    assert.equal(expiry(), legacyExpiry, "legacy session not renewed");
+    clock = new Date(clock.getTime() + 11 * day);
+    assert.equal((await call("GET", "/driver-portal/account/me", undefined, asDriver(legacySignIn.body.sessionToken))).status, 401, "legacy session ends at its expiry");
+    // Suspension ends a remembered session at once.
+    const susLink = await call("POST", "/owner/driver-accounts/sign-in-link", { driverId }, owner);
+    const susSignIn = await call("POST", "/driver-portal/account/sign-in", { token: susLink.body.signInToken, remember: true });
+    assert.equal(susSignIn.body.remember, true);
+    clock = new Date(clock.getTime() + 2 * day);
+    assert.equal((await call("GET", "/driver-portal/account/me", undefined, asDriver(susSignIn.body.sessionToken))).status, 200);
+    assert.equal((await call("POST", "/owner/driver-accounts/status", { driverId, action: "suspend", reason: "Test suspension" }, owner)).status, 200);
+    assert.equal((await call("GET", "/driver-portal/account/me", undefined, asDriver(susSignIn.body.sessionToken))).status, 401, "suspension ends a remembered session");
+
+  }
 
   // Remove.
   assert.equal((await call("POST", "/owner/driver-accounts/status", { driverId, action: "remove", reason: "Left" }, owner)).status, 200);

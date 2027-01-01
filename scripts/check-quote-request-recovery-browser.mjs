@@ -1,4 +1,5 @@
 /** Isolated production-export tests. All external requests are mocked; no bookings/payments. */
+import { chooseVehicle } from './playwright-choose-vehicle.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -83,7 +84,7 @@ for(const scenario of scenarios){
   } else await page.waitForFunction(()=>document.getElementById('pickup')?.value.includes('City Hall'));
   await page.locator('#quote-section-passengers').selectOption('1');await page.locator('#quote-section-suitcases').selectOption('1');
   await page.locator('#date').fill('2026-10-24');await page.locator('#time').fill(scenario==='success'?'23:00':'09:59');
-  await page.getByRole('button',{name:/Get My Fixed Price/}).last().click();
+  await page.getByRole('button',{name:/Get My Fixed Price/}).last().click(); await chooseVehicle(page);
   const result=page.locator('[data-quote-result-card]');await result.waitFor();
   if(process.env.EXPECT_BASELINE_HANG){
    await page.waitForTimeout(22000);

@@ -1,10 +1,15 @@
 import Link from "next/link";
+// White page and navy quote card, as on the home page (#1391). Every rule starts from <main data-white-quote>.
+import "../app/home-white-canvas.css";
+import "../app/white-quote-pages.css";
 import Header from "@/components/Header";
 import Footer from "@/components/Footer";
 import LandingBreadcrumbs from "@/components/LandingBreadcrumbs";
 import { LandingPageQuoteCta } from "@/components/LandingPageQuoteCta";
 import HeroSlideshow from "@/components/HeroSlideshow";
+import DriverUpdatesShowcase from "@/components/DriverUpdatesShowcase";
 import FromAirportText from "@/components/FromAirportText";
+import RouteBothWaysLabel from "@/components/RouteBothWaysLabel";
 import { SITE } from "@/lib/data";
 import { firstSentence, LANDING_PAGE_MAIN_WITH_QUOTE_HERO_CLASS } from "@/lib/landing-page-layout";
 import { DERRY_TRANSFER_PAGE as page } from "@/lib/derry-transfer-content";
@@ -24,21 +29,25 @@ export default function DerryTransferLanding() {
       {schemas.map((schema, index) => <script key={index} type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(schema) }} />)}
       <Header />
       <style>{`@media (max-width: 767px) { body:has(.derry-transfer-page) [data-sticky-quote-bar] { display: none; } }`}</style>
-      <main className={`${LANDING_PAGE_MAIN_WITH_QUOTE_HERO_CLASS} derry-transfer-page`}>
+      <main className={`${LANDING_PAGE_MAIN_WITH_QUOTE_HERO_CLASS} derry-transfer-page`} data-white-quote="">
         {/* Quote tool first: the same quote hero as the homepage, with this page's heading. */}
         {/* Google Ads "Derry to Belfast" landings open with ?from=derry: same page, heading the other way round. */}
         <HeroSlideshow
-          heading={<FromAirportText text={page.title} fromAirportText="Derry to Belfast Taxi & Private Transfer" fromValue="derry" highlight="Derry" fromAirportHighlight="Belfast" />}
+          heading={<FromAirportText text={page.title} fromAirportText="Derry to Belfast Taxi & Private Transfer" fromValue="derry" highlight="Derry" fromAirportHighlight="Belfast" twoWay />}
           intro={firstSentence(page.intro)}
           introFromAirport="Pre-booked private taxi from Derry~Londonderry to Belfast, door to door from your home, hotel or office."
           introFromValue="derry"
           quoteCardTitle="Get Your Fixed Price"
           benefits="city"
+          // Belfast City Hall and Derry Guildhall behind the heading, one file per device (derry-hero.css, issue #1368).
+          design3TownHero
         />
+        {/* Homepage "Book. Stay informed. Relax." showcase, once per page, directly under the quote tool (owner, 23 Dec 2026). */}
+        <DriverUpdatesShowcase />
         <div className="mx-auto max-w-4xl px-4 pb-12 sm:px-6 lg:px-8">
           <LandingBreadcrumbs items={[{ name: "Home", href: "/" }, { name: "Long-distance transfers", href: "/long-distance-transfers/" }, { name: page.title }]} />
           <header className="mt-6">
-            <p className="text-sm font-semibold uppercase tracking-wider text-emerald">{page.eyebrow}</p>
+            <p className="text-sm font-semibold uppercase tracking-wider text-emerald"><RouteBothWaysLabel text={page.eyebrow} /></p>
             <p className="mt-5 max-w-3xl text-base leading-relaxed text-white/80 sm:text-lg">{page.intro}</p>
             <div className="mt-6 flex flex-wrap gap-3">
               <LandingPageQuoteCta label="Get a Fixed Quote" />

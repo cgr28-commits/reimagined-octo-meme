@@ -7,7 +7,7 @@ export const CRUISE_TERMINAL_H1 = "Belfast Cruise Terminal Transfers";
 export const CRUISE_TERMINAL_SEO_TITLE = "Belfast Cruise Terminal Transfers";
 
 export const CRUISE_TERMINAL_SEO_DESCRIPTION =
-  "Pre-book a private Belfast cruise transfer between Belfast Cruise Terminal, airports, hotels and onward destinations. Cars for up to 4 passengers; ask about a 7-seater.";
+  "Pre-book a private Belfast cruise transfer between Belfast Cruise Terminal, airports, hotels and onward destinations. Cars for up to 4 passengers; ask about an 8-seater.";
 
 export const CRUISE_TERMINAL_INTRO =
   "My Airport Taxi NI provides pre-booked private transfers for passengers arriving at or departing from Belfast Cruise Terminal. If you need a Belfast cruise port taxi after you leave the ship, or a morning collection from a hotel to the cruise port, we reserve a Saloon or Estate for your party rather than leaving you to find a car at the harbour.";
@@ -76,7 +76,7 @@ export const CRUISE_TERMINAL_NOTES = [
   },
   {
     title: "Vehicle and passengers",
-    body: "Saloon and Estate carry up to 4 passengers, subject to luggage capacity. For larger groups, enquire about a 7 Seater Minibus. Suitcases from a week at sea often decide the car before the passenger count does.",
+    body: "Saloon and Estate carry up to 4 passengers, subject to luggage capacity. For larger groups, enquire about an 8-Seater Minibus. Suitcases from a week at sea often decide the car before the passenger count does.",
   },
   {
     title: "How to book",
@@ -98,7 +98,7 @@ export const CRUISE_TERMINAL_FAQS = [
   {
     question: "How many passengers can travel?",
     answer:
-      "Saloon and Estate carry up to 4 passengers, subject to luggage capacity. Choose up to seven passengers in the quote tool to request the 7 Seater Minibus for larger groups, subject to availability.",
+      "Saloon and Estate carry up to 4 passengers, subject to luggage capacity. Choose up to eight passengers in the quote tool to request the 8-Seater Minibus for larger groups, subject to availability.",
   },
   {
     question: "Can I book a Belfast Cruise Terminal transfer to the airport?",

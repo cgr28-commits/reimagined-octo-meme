@@ -8,6 +8,8 @@ on:
       - 'src/lib/quote-assistant-submit.ts'
       - 'scripts/check-email-logo.ts'
       - 'scripts/check-email-readability-browser.mjs'
+      - 'scripts/check-fare-comparison-cards.ts'
+      - 'scripts/check-fare-comparison-email-browser.mjs'
       - '.github/workflows/customer-email-readability.yml'
 permissions:
   contents: read
@@ -41,8 +43,15 @@ jobs:
         with:
           path: ~/.cache/ms-playwright
           key: ${{ runner.os }}-ms-playwright-${{ github.workflow }}-${{ hashFiles('package-lock.json') }}
-      - run: npx playwright install --with-deps chromium
+      - run: npx playwright install --with-deps chromium webkit
       - run: node scripts/check-email-readability-browser.mjs
+      - name: Fixed fare vs metered fare in the quote email, in Chrome's engine and Safari's (#1416)
+        run: |
+          status=0
+          for engine in chromium webkit; do
+            PLAYWRIGHT_BROWSER="$engine" node --import tsx scripts/check-fare-comparison-email-browser.mjs || status=1
+          done
+          exit "$status"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

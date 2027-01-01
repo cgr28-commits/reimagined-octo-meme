@@ -1,4 +1,7 @@
 import type { Metadata } from "next";
+// White page and navy quote card, as on the home page (#1391). Every rule starts from <main data-white-quote>.
+import "../../home-white-canvas.css";
+import "../../white-quote-pages.css";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import Footer from "@/components/Footer";
@@ -22,7 +25,7 @@ import {
 import { getBreadcrumbJsonLd, getFaqPageJsonLd, getServiceAreaJsonLd } from "@/lib/structured-data";
 import { withBasePath } from "@/lib/paths";
 import GoogleReviewsBadge from "@/components/GoogleReviewsBadge";
-import { getAirportDesign3Hero, getAirportDesign3HeroImageUrl } from "@/lib/airport-design3-heroes";
+import { getAirportDesign3Hero } from "@/lib/airport-design3-heroes";
 
 type Props = { params: Promise<{ slug: string }> };
 
@@ -121,7 +124,7 @@ export default async function AirportTransferPage({ params }: Props) {
         />
       ) : null}
       <Header />
-      <main className={LANDING_PAGE_MAIN_WITH_QUOTE_HERO_CLASS}>
+      <main className={LANDING_PAGE_MAIN_WITH_QUOTE_HERO_CLASS} data-white-quote="">
         {/* Quote tool first: same Design 3 hero shell as the homepage. */}
         <HeroSlideshow
           heading={page.title}
@@ -129,22 +132,17 @@ export default async function AirportTransferPage({ params }: Props) {
           intro={`Pre-booked, fixed-price transfers to and from ${page.shortName}. ${page.durationNote}`}
           journey={{ airportCode: page.code, direction: "to-airport" }}
           airportQuickPicks
-          {...(design3Hero
-            ? {
-                design3TownHero: true,
-                desktopRoomy: true,
-                design3HeroImageUrl: getAirportDesign3HeroImageUrl(page.slug),
-              }
-            : {})}
+          startingPrices={{ place: page.code }}
         />
-        {/* Design 3: photograph lives in the quote hero — no separate airport photo card. */}
+        {/* Homepage "Book. Stay informed. Relax." showcase, once per hub, directly under the quote tool
+            (owner, 18 Dec 2026; above the photo card since 23 Dec 2026). */}
+        <DriverUpdatesShowcase />
+        {/* The photograph lives in the quote hero — no separate airport photo card. */}
         {!design3Hero ? (
           <div data-d2-airport-photo data-d2-badge={`${page.code} · ${D2_AIRPORT_PLACE[page.code] ?? page.shortName}`}>
             <LandingHeroMedia baseName={page.heroBase} alt={page.heroAlt} variant="airport" />
           </div>
         ) : null}
-        {/* Homepage "Book. Stay informed. Relax." showcase, once per hub, below the quote area (owner, 18 Dec 2026). */}
-        <DriverUpdatesShowcase />
 
         <div className="mx-auto max-w-3xl px-4 sm:px-6 lg:px-8">
           <Link
@@ -230,9 +228,9 @@ export default async function AirportTransferPage({ params }: Props) {
                 <p className="mt-3 text-sm leading-relaxed text-white/70">
                   For a collection, use “Swap pickup and drop-off” to put Dublin Airport in Pickup location,
                   then enter your Northern Ireland destination and flight arrival time. Add your flight number when completing the
-                  booking and share your arrival terminal when known. After collecting your luggage, follow
-                  the meeting point confirmed by your driver for Terminal 1 or Terminal 2. A pre-booked
-                  collection has its own instructions; do not assume the public taxi rank is your meeting point.
+                  booking and share your arrival terminal when known. After collecting your luggage, wait
+                  in Arrivals at Terminal 1 or Terminal 2, where your driver meets you. A pre-booked
+                  collection is not at the public taxi rank, so do not go there.
                   Landing at Dublin and heading north? See our{" "}
                   <Link href="/transfers/dublin-airport-to-belfast/" className="text-emerald underline underline-offset-4">Dublin Airport to Belfast taxi</Link>{" "}
                   page for that direction.
@@ -272,8 +270,7 @@ export default async function AirportTransferPage({ params }: Props) {
               <div>
                 <h2 className="text-lg font-bold text-white">Aldergrove Airport pickups and where to meet your driver</h2>
                 <p className="mt-3 text-sm leading-relaxed text-white/70">
-                  There is no airport pickup charge when your driver meets you at the Long Stay car park. If you would
-                  rather be collected beside the terminal, choose Express Pick-Up in the quote and the airport&apos;s charge is included in your fixed price.
+                  Your driver meets you at the Express Pick-Up area beside the terminal, and the airport&apos;s charge for it is included in your fixed price.
                   Collect your luggage first, then follow the collection instructions in your booking confirmation.
                   Business Class airport pickups include Meet &amp; Greet with a name board in arrivals.
                 </p>
@@ -317,8 +314,7 @@ export default async function AirportTransferPage({ params }: Props) {
                 <p className="mt-3 text-sm leading-relaxed text-white/70">
                   Enter your pickup and destination, travel date, time, passengers and suitcases, then choose
                   “Get My Fixed Price”. You see the total for each suitable vehicle before you book. The breakdown shows
-                  any airport access charge separately, and it is already included in the total. Where the quote
-                  offers an area with no airport charge, choosing it removes the Express charge. Read more about{" "}
+                  any airport access charge separately, and it is already included in the total. Read more about{" "}
                   <Link href="/airport-transfer-prices/" className="text-emerald underline underline-offset-4">how airport transfer prices work</Link>.
                 </p>
               </div>

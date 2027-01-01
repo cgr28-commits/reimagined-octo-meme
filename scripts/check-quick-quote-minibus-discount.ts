@@ -52,12 +52,12 @@ check("Vehicle choice parsing", () => {
 
 check("Passenger ceilings by vehicle", () => {
   assert.equal(QUICK_QUOTE_SALOON_MAX_PASSENGERS, 4);
-  assert.equal(QUICK_QUOTE_MINIBUS_MAX_PASSENGERS, 7);
+  assert.equal(QUICK_QUOTE_MINIBUS_MAX_PASSENGERS, 8);
   assert.equal(quickQuoteMaxPassengersForVehicle("Saloon"), 4);
-  assert.equal(quickQuoteMaxPassengersForVehicle("Minibus"), 7);
+  assert.equal(quickQuoteMaxPassengersForVehicle("Minibus"), 8);
   assert.deepEqual(quickQuotePassengerOptions("Saloon"), [1, 2, 3, 4]);
-  assert.deepEqual(quickQuotePassengerOptions("Minibus"), [1, 2, 3, 4, 5, 6, 7]);
-  assert.deepEqual([...QUICK_QUOTE_MINIBUS_PASSENGER_OPTIONS], [1, 2, 3, 4, 5, 6, 7]);
+  assert.deepEqual(quickQuotePassengerOptions("Minibus"), [1, 2, 3, 4, 5, 6, 7, 8]);
+  assert.deepEqual([...QUICK_QUOTE_MINIBUS_PASSENGER_OPTIONS], [1, 2, 3, 4, 5, 6, 7, 8]);
 });
 
 check("Zero discount leaves fare unchanged", () => {

@@ -1,8 +1,10 @@
+import { ZONE_BY_ID } from "./engine/zones.js";
+
 /**
  * Owner notification for a new Private Tours enquiry.
  *
  * Sends ONE short email through Resend when RESEND_API_KEY and TOURS_NOTIFY_EMAIL are both set; otherwise it does nothing
- * (staging sends nothing). The email carries only the reference, date, guest count, cruise flag and a link to the owner
+ * (staging sends nothing). The email carries only the reference, date, guest count, general start and finish areas, cruise and flight flags and a link to the owner
  * view. It never contains the customer's name, phone, email, notes or mobility preferences: those stay in the owner-only
  * enquiry record. Failures are swallowed by the caller; the enquiry is already stored.
  */
@@ -10,10 +12,16 @@ const FROM_DEFAULT = "bookings@myairporttaxini.co.uk";
 
 export function buildOwnerNotification(record, env) {
   const r = record.request || {};
+  const area = (id) => ZONE_BY_ID.get(id)?.label.replace(/ hotel or address| \(we confirm a supplement\)/, "") || null;
+  const start = area(r.pickupZoneId);
+  const finish = area(r.dropoffZoneId) || start;
   const lines = [
     `New Private Tours enquiry ${record.id}.`,
     `Date: ${r.date || "not given"}`,
     `Guests: ${r.guests ?? "not given"}`,
+    start ? `Start: ${start}` : null,
+    finish ? `Finish: ${finish}${record.flags?.differentFinish ? " (different from the start)" : ""}` : null,
+    record.flags?.flightDetailsMissing ? "Airport tour: flight details still to come from the customer." : r.flights?.arrival || r.flights?.departure ? "Airport tour: flight details are in the owner view." : null,
     record.cruise ? "Cruise guest: yes (check the all-aboard time)" : null,
     record.controls?.manualReview ? "Held for manual review by your emergency controls." : null,
     "Provisional price and journey times are estimates. Check them before you reply.",

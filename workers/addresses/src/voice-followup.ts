@@ -19,10 +19,11 @@
  */
 import { sendCallFollowUpWhatsApp, whatsAppRecipient, type WhatsAppTemplateEnv } from "./whatsapp-templates";
 import { appendVoiceCallLog } from "./voice-call-log-store";
-import { normalizeReceiptConfirmed } from "../shared/voice-call-log";
+import { normalizeReceiptConfirmed, VOICE_OUT_OF_AREA_OUTCOME } from "../shared/voice-call-log";
 import { claimLinkDeliveryAlert } from "./voice-link-delivery";
 import { notifyOwnerPush, type OwnerPushEnv } from "./owner-push";
 import type { WorkerEmailEnv } from "./worker-email";
+import { isVoiceOutOfAreaAddress, VOICE_OUT_OF_AREA_REASON } from "../shared/voice-service-area";
 import { callerMobileForLink, sendPromisedQuoteLink, type PromisedLinkResult } from "./voice-promised-link";
 
 export const VOICE_FOLLOWUP_QUEUE_KEY = "voice:followup:queue";
@@ -158,6 +159,20 @@ export async function markVoiceLinkSent(store: KVNamespace, mobile: string): Pro
   await store.put(`${LINK_SENT_PREFIX}${to}`, new Date().toISOString(), { expirationTtl: 6 * 60 * 60 });
 }
 
+/** fonio's quote_fail_reason when the caller was told the journey is outside our usual area. */
+const OUT_OF_AREA_REASON_TEXT = /\bout[\s-]of[\s-]area\b|outside (?:of )?our (?:usual )?area|\boutOfArea\b/i;
+
+/**
+ * fonio's structured After Call outcome for this call (quote_outcome), when the After Call tool
+ * declares it: "out_of_area" when Get Quote answered outOfArea on this call. Only this call's
+ * own fields are read. fonio has no call ID shared by Get Quote and After Call (its variables are
+ * the caller's number, the agent's number, time and channel), so nothing is carried between
+ * calls by phone number: two calls from one mobile can never borrow each other's result.
+ */
+function isOutOfAreaOutcome(value: string): boolean {
+  return /^out[\s_-]?of[\s_-]?area$/i.test(value.trim());
+}
+
 async function readQueue(store: KVNamespace): Promise<VoiceFollowUpEntry[]> {
   const value = await store.get<VoiceFollowUpEntry[]>(VOICE_FOLLOWUP_QUEUE_KEY, "json");
   return Array.isArray(value) ? value : [];
@@ -223,7 +238,24 @@ export async function handleVoiceCallEnded(request: Request, env: Env, now = new
     .filter(Boolean)
     .join(" ")
     .slice(0, 40);
-  const reason = (pick(input, ["quoteFailReason", "quote_fail_reason"]) || summary).slice(0, 120);
+  // Owner, 27 Dec 2026: Olivia gives no phone price for the far west (Fermanagh, Tyrone, Derry);
+  // the owner rings back with one. No automatic WhatsApp to the quote tool, which would price it.
+  // Signals from this call only, strongest first: fonio's structured quote outcome, its quote
+  // failure reason, then the addresses as heard (a confirmed postcode decides). A real quote on
+  // the call always wins, and an existing-booking or do-not-contact call is never turned into a
+  // promised ring-back. When none of these says so (a vague label and no reason), the call is
+  // treated as before: counted unsuccessful with the normal follow-up, never a lost booking.
+  const quoteFailReason = pick(input, ["quoteFailReason", "quote_fail_reason"]);
+  const quoteOutcome = pick(input, ["quoteOutcome", "quote_outcome"]);
+  const outOfArea =
+    !quoteId &&
+    !existingBooking &&
+    !doNotContact &&
+    (isOutOfAreaOutcome(quoteOutcome) ||
+      OUT_OF_AREA_REASON_TEXT.test(quoteFailReason) ||
+      isVoiceOutOfAreaAddress(pickup) ||
+      isVoiceOutOfAreaAddress(destination));
+  const reason = (outOfArea ? VOICE_OUT_OF_AREA_REASON : quoteFailReason || summary).slice(0, 120);
 
   // Olivia said the booking link was sent (fonio's after-call flag): make sure it really was. She once
   // said "I am sending it now" without calling Send Booking Link. Sent only to the caller's own caller ID
@@ -249,6 +281,7 @@ export async function handleVoiceCallEnded(request: Request, env: Env, now = new
   if (!mobile) await skip("not a UK or Irish mobile");
   else if (linkSentOnCall || existingBooking) await skip(linkSentOnCall ? "link sent on call" : "existing booking");
   else if (doNotContact) await skip("caller asked not to be contacted");
+  else if (outOfArea) await skip("out of area: owner rings back");
   else if (await store.get(`${LINK_SENT_PREFIX}${mobile}`)) await skip("link sent on call");
   else if (!pickup && !destination && !quoteId && !summary) await skip("no journey discussed");
   else {
@@ -271,7 +304,9 @@ export async function handleVoiceCallEnded(request: Request, env: Env, now = new
     }
   }
 
-  const outcome = followUpQueued
+  const outcome = outOfArea
+    ? VOICE_OUT_OF_AREA_OUTCOME
+    : followUpQueued
     ? "follow_up_queued"
     : promisedLink === "sent"
       ? "booking_link_sent_after_call"
@@ -295,6 +330,7 @@ export async function handleVoiceCallEnded(request: Request, env: Env, now = new
       bookingReference,
       enquiry,
       receiptConfirmed,
+      outOfArea,
       now,
     });
   } catch (error) {

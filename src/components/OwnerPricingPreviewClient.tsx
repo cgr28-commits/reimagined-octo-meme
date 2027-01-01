@@ -19,7 +19,7 @@ export default function OwnerPricingPreviewClient() {
         </p>
         <div className="mt-4 flex flex-wrap gap-3 text-sm">
           <Link className="font-semibold text-emerald underline-offset-2 hover:underline" href="/owner/pricing-preview/vehicles/">
-            View 7 Seater vehicle cards
+            View 8-Seater vehicle cards
           </Link>
           <Link className="font-semibold text-emerald underline-offset-2 hover:underline" href="/owner/pricing-preview/quote-off/">
             Public quote selectors — Minibus OFF

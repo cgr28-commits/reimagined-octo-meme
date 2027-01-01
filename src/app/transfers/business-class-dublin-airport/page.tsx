@@ -7,6 +7,7 @@ import LandingBreadcrumbs from "@/components/LandingBreadcrumbs";
 import { LandingPageQuoteCta } from "@/components/LandingPageQuoteCta";
 import LandingHeroMedia from "@/components/LandingHeroMedia";
 import HeroSlideshow from "@/components/HeroSlideshow";
+import DriverUpdatesShowcase from "@/components/DriverUpdatesShowcase";
 import { SITE } from "@/lib/data";
 import { LANDING_PAGE_MAIN_WITH_QUOTE_HERO_CLASS } from "@/lib/landing-page-layout";
 import {
@@ -110,6 +111,7 @@ export default function BusinessClassDublinAirportPage() {
           journey={{ airportCode: "DUB", direction: "to-airport" }}
           airportQuickPicks
         />
+        <DriverUpdatesShowcase executiveExample />
         <LandingHeroMedia
           baseName="business-class-executive-dublin"
           alt="Representative image: black executive saloon with driver collecting passengers at Dublin Airport Terminal 2"
@@ -164,7 +166,7 @@ export default function BusinessClassDublinAirportPage() {
             <section className={lightCardClass}>
               <h2 className="text-lg font-bold text-navy">Passengers and luggage</h2>
               <p className="mt-2 text-sm leading-relaxed text-[#1a2a3d]">
-                Business Class carries 1–3 passengers and up to 2 standard suitcases (23kg). If you
+                Business Class carries 1–3 passengers and up to 2 standard suitcases (23kg) + 3 small bags. If you
                 have 3 or 4 standard suitcases (23kg), select Estate instead.
               </p>
             </section>

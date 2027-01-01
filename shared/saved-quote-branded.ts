@@ -7,14 +7,22 @@
  */
 import { renderBrandedEmail, type RenderedBrandedEmail } from "./branded-email-template";
 import { BUSINESS_WEBSITE } from "./business-email";
-import { firstNameFromCustomerName, formatSavedQuoteExpiryLabel, SAVED_QUOTE_ADD_SCHEDULE_COPY, type SavedQuoteRecord } from "./saved-quote";
+import type { FareComparisonEmailBox } from "./fare-comparison-card";
+import { buildSavedQuoteCustomerUrl, firstNameFromCustomerName, formatSavedQuoteExpiryLabel, SAVED_QUOTE_ADD_SCHEDULE_COPY, type SavedQuotePromotionalOffer, type SavedQuoteRecord } from "./saved-quote";
+import { formatOfferPence, promotionalOfferScope, promotionalOfferUntilLabel } from "./promotional-offer";
 import { journeyScheduleLabel, offerCta, offerPrice, quoteDetails, savedQuoteOffer } from "./saved-quote-emails";
 
 export const SAVED_QUOTE_EMAIL_TYPE = "quote_saved";
 
 export function buildSavedQuoteInitialBrandedEmail(
   record: SavedQuoteRecord,
-  options?: { origin?: string; businessName?: string; now?: Date },
+  options?: {
+    origin?: string;
+    businessName?: string;
+    now?: Date;
+    /** The festive-date fare explanation (shared/fare-explanation.ts), under the Book now button. Omitted: the email is as before. */
+    fareExplanation?: FareComparisonEmailBox | null;
+  },
 ): RenderedBrandedEmail {
   const businessName = options?.businessName ?? "My Airport Taxi NI";
   const origin = options?.origin ?? BUSINESS_WEBSITE;
@@ -73,7 +81,53 @@ export function buildSavedQuoteInitialBrandedEmail(
     },
     note: `Your journey has not yet been booked. ${terms} ${ctaIntro}`,
     button: { label: cta.label, url: cta.url },
+    ...(offer.kind === "held" && options?.fareExplanation ? { fareComparison: options.fareExplanation } : {}),
     ...(offer.kind === "held" ? { secondaryLink: { label: "View or change your quote (a changed journey is priced again)", url: offer.savedUrl } } : {}),
+    showPaymentBadges: true,
+  });
+}
+
+/**
+ * The same email when the customer asked for their quote with the 10% offer (#1407): one journey, the
+ * original price, the saving, the new price and the exact time it ends, with one Book now button.
+ */
+export function buildSavedQuoteOfferBrandedEmail(
+  record: SavedQuoteRecord,
+  offer: SavedQuotePromotionalOffer,
+  options: { origin?: string; now?: Date } = {},
+): RenderedBrandedEmail {
+  const j = record.journey;
+  const until = promotionalOfferUntilLabel(offer.expiresAt, options.now ?? new Date());
+  const price = formatOfferPence(offer.totalPence), original = formatOfferPence(offer.originalPence), saving = formatOfferPence(offer.savingPence);
+  return renderBrandedEmail({
+    subject: `Your quote with ${offer.percent}% off: My Airport Taxi NI`,
+    preheader: `Offer valid until ${until} (UK time). Your journey has not yet been booked.`,
+    eyebrow: "Your quote",
+    headline: `Your price with ${offer.percent}% off is ${price}`,
+    status: { text: `Offer valid until ${until} (UK time)`, tone: "warn" },
+    paragraphs: ["Here is the quote you asked us to send. It is a fixed price for the journey below, and it is not booked yet."],
+    journeys: {
+      title: "Your journey",
+      items: [{ when: journeyScheduleLabel(j.tripDate, j.tripTime), from: j.pickupLabel, to: j.dropoffLabel }],
+    },
+    summary: {
+      title: "Your price",
+      rows: [
+        ["Original fixed price", original],
+        ["You save", saving],
+        ["Your price", price],
+        ["Offer valid until", `${until} (UK time)`],
+        ["Vehicle", j.vehicle],
+        ["Passengers", String(j.passengers)],
+        ["Large bags", String(j.suitcases)],
+        ["Quote reference", record.reference],
+      ],
+    },
+    note:
+      `${promotionalOfferScope(offer)} The offer is for this journey, date and time, and for the email address it was sent to. ` +
+      `When it ends you can still book at the full fixed price. We only use your details to send this quote: no marketing or follow-up messages.`,
+    button: { label: `Book now at ${price}`, url: offer.bookingUrl },
+    secondaryLink: { label: "View your saved quote", url: `${buildSavedQuoteCustomerUrl(record.token, options.origin ?? BUSINESS_WEBSITE)}&edit=1` },
     showPaymentBadges: true,
   });
 }

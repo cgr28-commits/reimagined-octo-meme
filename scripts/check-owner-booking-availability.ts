@@ -335,7 +335,11 @@ console.log("\n=== Dashboard wiring ===");
   const card = readFileSync(join(root, "src/components/OwnerLiveAvailabilityCard.tsx"), "utf8");
   assert.match(page, /OwnerLiveAvailabilityCard/);
   assert.match(page, /setOwnerToolTab\("availability"\)/);
-  assert.match(card, /resolveCurrentAvailabilityStatus/);
+  // The card's status comes from the loader it shares with the Availability page (26 Dec 2026), step by step:
+  assert.match(card, /useOwnerAvailabilityStatus\(ownerKey\)/);
+  assert.match(panel, /useOwnerAvailabilityStatus\(ownerKey\)/);
+  assert.match(readFileSync(join(root, "src/lib/use-owner-availability-status.ts"), "utf8"), /resolveOwnerAvailabilityView\(\{/);
+  assert.match(readFileSync(join(root, "src/lib/owner-vehicle-availability.ts"), "utf8"), /resolveCurrentAvailabilityStatus\(\{/);
   assert.match(panel, /Request only/);
   assert.match(panel, /grid grid-cols-7/);
   assert.match(panel, /section="manage"/);

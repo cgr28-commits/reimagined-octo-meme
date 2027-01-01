@@ -1,9 +1,13 @@
 import Link from "next/link";
+// White page and navy quote card, as on the home page (#1391). Every rule starts from <main data-white-quote>.
+import "../app/home-white-canvas.css";
+import "../app/white-quote-pages.css";
 import Footer from "@/components/Footer";
 import Header from "@/components/Header";
 import LandingBreadcrumbs from "@/components/LandingBreadcrumbs";
 import { LandingPageQuoteCta } from "@/components/LandingPageQuoteCta";
 import HeroSlideshow from "@/components/HeroSlideshow";
+import DriverUpdatesShowcase from "@/components/DriverUpdatesShowcase";
 import VitoVehiclePlaceholder from "@/components/VitoVehiclePlaceholder";
 import { SITE } from "@/lib/data";
 import { firstSentence, LANDING_PAGE_MAIN_WITH_QUOTE_HERO_CLASS } from "@/lib/landing-page-layout";
@@ -46,17 +50,20 @@ export default function VitoGroupLanding({ page }: { page: VitoPageContent }) {
         dangerouslySetInnerHTML={{ __html: JSON.stringify(faqLd) }}
       />
       <Header />
-      <main className={LANDING_PAGE_MAIN_WITH_QUOTE_HERO_CLASS}>
+      <main className={LANDING_PAGE_MAIN_WITH_QUOTE_HERO_CLASS} data-white-quote="">
         {/* Quote tool first: the same quote hero as the homepage, with this page's heading. */}
         <HeroSlideshow
           heading={page.h1}
           headingSubject={page.headingSubject}
+          twoWay={page.slug.includes("-to-")}
           intro={firstSentence(page.intro)}
           benefits={page.airportCode || page.slug.includes("airport") ? undefined : "city"}
           journey={{ airportCode: page.airportCode, direction: page.direction, preferMinibus: true }}
           // Airport pages only: the party and group pages are not airport quote tools.
           airportQuickPicks={Boolean(page.airportCode) || page.slug.includes("airport")}
         />
+        {/* Homepage "Book. Stay informed. Relax." showcase, once per page, directly under the quote tool (owner, 23 Dec 2026). */}
+        <DriverUpdatesShowcase />
         <div className="mx-auto max-w-3xl px-4 sm:px-6 lg:px-8">
           <LandingBreadcrumbs
             items={[

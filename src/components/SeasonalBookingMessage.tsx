@@ -51,12 +51,24 @@ export default function SeasonalBookingMessage({ tripDate, returnDate, pickup, d
   const message = seasonalBookingMessage(tripDate, { needsApproval });
   const demand = demandIndicatorFor({ tripDate, returnDate, pickup, dropoff, needsApproval });
   if (!message || !demand) return null;
+  // Owner, 27 Dec 2026: hide expected demand from every customer quote. Keep the
+  // neutral date, reassurance and cancellation line, without a demand claim or urgency.
+  // The underlying calendar, fare/availability decisions and other notices are unchanged.
+  const view: AvailabilityView = {
+    ...availabilityViewFor(demand),
+    kind: "none",
+    tone: "green",
+    heading: null,
+    showTrendIcon: false,
+    filledSegments: 0,
+    status: null,
+    bookEarly: false,
+  };
   return (
     <AvailabilityIndicatorCard
-      view={availabilityViewFor(demand)}
+      view={view}
       dateLabel={message.travelDateLabel}
       season={message.season}
-      level={demand.level}
       hideFreeCancellation={hideFreeCancellation}
     />
   );

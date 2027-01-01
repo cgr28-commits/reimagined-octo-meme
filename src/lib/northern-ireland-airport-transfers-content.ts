@@ -9,11 +9,11 @@ export const NI_TRANSFERS_DESCRIPTION =
   "Pre-booked airport transfers from anywhere in Northern Ireland to Belfast International, Belfast City, Dublin and City of Derry airports. Fixed price, flight monitoring, free cancellation up to 24 hours.";
 
 export const NI_TRANSFERS_INTRO =
-  "My Airport Taxi NI is a pre-booked, private airport transfer service covering all six counties — from Belfast and the Causeway Coast to Fermanagh, Tyrone, Armagh and Down. Choose your airport or your town below, or enter your pickup, destination, travel date, time, passengers and suitcases in the quote box for a fixed price before you book. Every journey is a private car or 7-seater for your party only, with the price agreed up front, not a meter.";
+  "My Airport Taxi NI is a pre-booked, private airport transfer service covering all six counties — from Belfast and the Causeway Coast to Fermanagh, Tyrone, Armagh and Down. Choose your airport or your town below, or enter your pickup, destination, travel date, time, passengers and suitcases in the quote box for a fixed price before you book. Every journey is a private car or 8-seater for your party only, with the price agreed up front, not a meter.";
 
 export const NI_TRANSFERS_INCLUDED: Array<{ title: string; text: string }> = [
   { title: "Fixed price", text: "The price you book is the price you pay — it won't change with traffic or delays." },
-  { title: "Pre-booked driver", text: "Your driver is arranged in advance, in a modern saloon or estate, with a 7-seater available on request." },
+  { title: "Pre-booked driver", text: "Your driver is arranged in advance, in a modern saloon or estate, with an 8-seater available on request." },
   { title: "Flight monitoring", text: "Add your flight number and we track your landing. Airport pickups include up to 60 minutes' waiting." },
   { title: "Free cancellation", text: "Cancel at least 24 hours before pickup for a full refund, so you can book with confidence." },
 ];
@@ -49,7 +49,7 @@ export const NI_TRANSFERS_FAQS: Array<{ question: string; answer: string }> = [
   {
     question: "Do you have larger vehicles for families and groups?",
     answer:
-      "Yes — saloons for up to 4 passengers, estates for extra luggage, and 7-seaters for larger families and groups. Choose the vehicle on the quote form and the fixed price updates to match.",
+      "Yes — saloons for up to 4 passengers, estates for extra luggage, and 8-seaters for larger families and groups. Choose the vehicle on the quote form and the fixed price updates to match.",
   },
   {
     question: "Can I cancel if my plans change?",

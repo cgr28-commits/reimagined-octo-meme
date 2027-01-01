@@ -49,6 +49,12 @@ import {
   isWhatsAppQuestion,
   buildWhatsAppQuoteReply,
   type WhatsAppConversation,
+  buildWhatsAppBookingQuestion,
+  buildWhatsAppBookingQuestionButtons,
+  whatsAppJourneyRequestDraft,
+  newWhatsAppBookingQuestionTag,
+  isWhatsAppNewQuoteRequest,
+  parseWhatsAppBookingAnswer,
 } from "../shared/whatsapp-quote-bot";
 import { addCalendarDays } from "../shared/quick-quote-parse";
 import { todayLondonDate } from "../shared/uk-time";
@@ -62,6 +68,8 @@ import {
 } from "../workers/addresses/src/whatsapp-handlers";
 import {
   buildWhatsAppAddressPrompt,
+  buildWhatsAppFullAddressRequest,
+  isWhatsAppPostcodeOnlyAddress,
   hasFullPostcode,
   parseWhatsAppAddressReply,
   whatsAppAddressFieldToCheck,
@@ -301,7 +309,7 @@ async function main() {
       outboundTime: "05:00",
       passengers: 9,
     });
-    assert.match(reply, /right vehicles/);
+    assert.match(reply, /check which vehicles are available for you/);
     const link = reply.match(/https:\/\/wa\.me\/(\d+)\?text=(\S+)/);
     assert.ok(link);
     assert.equal(link[1], "447549815538");
@@ -697,6 +705,20 @@ async function main() {
       );
       assert.doesNotMatch(oaSent.at(-1)!, /outside our usual area/, "a Greater Belfast journey goes to the price engine");
       assert.notEqual(oaKv.get(`whatsapp:paused:${inArea}`)?.value, "out_of_area");
+      // A single-digit Belfast postcode is not misread as a district outside the area (BT9 5AA is BT9, not BT95; #1371).
+      const south = "447700900323";
+      const southMsg = (id: string, body: string) => ({
+        object: "whatsapp_business_account",
+        entry: [{ changes: [{ field: "messages", value: { messages: [{ id, from: south, timestamp: String(Math.floor(Date.now() / 1000)), type: "text", text: { body } }] } }] }],
+      });
+      await processWhatsAppWebhook(
+        southMsg("ia3", `From 10 Example Street, Belfast BT9 5AA to 10 Sample St, Omagh BT78 9ZZ on ${day} at 10am, 2 people 1 bag one way`),
+        oaEnv,
+      );
+      assert.match(oaSent.at(-1)!, /Reply \*YES\*/, "BT9 5AA: details collected and summarised as normal");
+      await processWhatsAppWebhook(southMsg("ia4", "yes"), oaEnv);
+      assert.doesNotMatch(oaSent.at(-1)!, /outside our usual area/, "BT9 5AA is in Greater Belfast");
+      assert.notEqual(oaKv.get(`whatsapp:paused:${south}`)?.value, "out_of_area");
       console.log("OK  out-of-area: no price, owner emailed with contact + journey, paused until handed back");
     } finally {
       globalThis.fetch = realFetch2;
@@ -851,7 +873,7 @@ async function main() {
     });
     try {
       // Journey with everything but passengers: the reply asking for them carries the list.
-      const journey = "From BT9 6AA to Belfast International Airport tomorrow at 9am one way";
+      const journey = "From 12 Example Street, Lisburn BT28 1AA to Belfast International Airport tomorrow at 9am one way";
 
       // Switch unset (the default): plain question, exactly as before.
       await processWhatsAppWebhook(msgIn("q0", journey, "447700900320"), listEnv);
@@ -946,6 +968,48 @@ async function main() {
     assert.deepEqual(parseWhatsAppAddressReply("No", one), { kind: "none" });
     assert.equal(parseWhatsAppAddressReply("address 9", three), null);
     assert.equal(parseWhatsAppAddressReply("actually it's 9 Glen Manor Road", one), null);
+
+    // "Are you looking to make a booking?" answers (owner, 31 Dec 2026). Buttons are tagged
+    // per question: only a tap on the waiting question counts; any other tap is stale.
+    assert.equal(newWhatsAppBookingQuestionTag(() => 0), "baaaa");
+    assert.equal(parseWhatsAppBookingAnswer("booking yes ~bab3d", "bab3d"), "yes");
+    assert.equal(parseWhatsAppBookingAnswer("booking no ~bab3d", "bab3d"), "no");
+    assert.equal(parseWhatsAppBookingAnswer("booking yes ~bab3d", undefined), "stale", "no question waiting");
+    assert.equal(parseWhatsAppBookingAnswer("booking yes ~bzzzz", "bab3d"), "stale", "an older question");
+    assert.equal(parseWhatsAppBookingAnswer("booking yes", "bab3d"), "stale", "untagged tap");
+    assert.equal(parseWhatsAppBookingAnswer("Yes", "bab3d"), "yes");
+    assert.equal(parseWhatsAppBookingAnswer("yes I am 👍", "bab3d"), "yes");
+    assert.equal(parseWhatsAppBookingAnswer("👍", "bab3d"), "yes");
+    assert.equal(parseWhatsAppBookingAnswer("Yes", undefined), null, "a plain yes needs the question waiting");
+    assert.equal(parseWhatsAppBookingAnswer("No thanks", "bab3d"), "no");
+    assert.equal(parseWhatsAppBookingAnswer("Belfast city centre to Dublin Airport", "bab3d"), null, "the journey itself carries on");
+    assert.equal(isWhatsAppNewQuoteRequest("New"), true);
+    assert.equal(isWhatsAppNewQuoteRequest("new quote"), true);
+    assert.equal(isWhatsAppNewQuoteRequest("Cancel"), false, "cancel isn't a new quote");
+    assert.match(buildWhatsAppBookingQuestion("Alex Example"), /^No problem, Alex 👍 Are you looking to make a booking\?$/);
+    // Journey requests (owner, 31 Dec 2026: every one gets the quote form).
+    const webRequest = "Hi, I'd like a price for this journey:\nFrom: Belfast International Airport, Airport Rd, Aldergrove BT29 4AB, UK\nTo: 12 Example Street, Lisburn BT28 1AA\nDate: 2027-03-02\nOne way\nPassengers: 1\nSuitcases: 1";
+    assert.ok(whatsAppJourneyRequestDraft(webRequest), "the website's prefilled request");
+    assert.ok(whatsAppJourneyRequestDraft("From 12 Example Street, Lisburn to Belfast International Airport tomorrow at 9am"));
+    assert.ok(whatsAppJourneyRequestDraft("How much from Lisburn to Belfast International Airport?"), "a price question with both ends");
+    assert.ok(whatsAppJourneyRequestDraft("taxi to Dublin Airport tomorrow at 5am"), "one end and a date");
+    assert.equal(whatsAppJourneyRequestDraft("Do you go to Dublin Airport?"), null, "a question about one place");
+    assert.equal(whatsAppJourneyRequestDraft("Hi"), null);
+    assert.equal(whatsAppJourneyRequestDraft("What time do you start?"), null);
+    assert.equal(whatsAppJourneyRequestDraft("MAT-0101"), null);
+    const bookingButtons = buildWhatsAppBookingQuestionButtons("bab3d");
+    assert.deepEqual(bookingButtons.map((b) => b.id), ["txt:booking yes ~bab3d", "txt:booking no ~bab3d"]);
+    for (const b of bookingButtons) assert.ok(b.title.length <= 20, b.title);
+    // Only a postcode and house number (owner, 31 Dec 2026): asked for the full address.
+    assert.equal(isWhatsAppPostcodeOnlyAddress("12 BT28 1AA"), true);
+    assert.equal(isWhatsAppPostcodeOnlyAddress("BT28 1AA"), true);
+    assert.equal(isWhatsAppPostcodeOnlyAddress("12a, BT28 1AA, UK"), true);
+    assert.equal(isWhatsAppPostcodeOnlyAddress("No. 12 BT281AA Northern Ireland"), true);
+    assert.equal(isWhatsAppPostcodeOnlyAddress("12 Example Street, Lisburn BT28 1AA"), false);
+    assert.equal(isWhatsAppPostcodeOnlyAddress("12 Lisburn BT28 1AA"), false, "a town is enough to look up");
+    assert.equal(isWhatsAppPostcodeOnlyAddress("D02 EF83"), false, "an Eircode is one address");
+    assert.equal(isWhatsAppPostcodeOnlyAddress("12 Example Street"), false, "no postcode: the usual check");
+    assert.match(buildWhatsAppFullAddressRequest("dropoffAddress", "12 BT28 1AA"), /full destination address for "12 BT28 1AA"[\s\S]*house number, street name and town/);
 
     assert.equal(whatsAppDraftToQuoteBody({ pickupAddress: "x", pickupPlaceId: "p1" } as never).pickupPlaceId, "p1");
     assert.equal("pickupPlaceId" in whatsAppDraftToQuoteBody({ pickupAddress: "x" } as never), false);
@@ -1096,7 +1160,9 @@ async function main() {
       // Typing the address again instead of picking from the list (Cathrina, 16 Nov 2026):
       // a second list for the same address sends the quote form instead.
       const formEnv = { ...aenv, WHATSAPP_QUOTE_FORM: "all", WHATSAPP_QUOTE_FORM_ID: "1234567890" };
-      await processWhatsAppWebhook(said("f1", "From 12 Main Street to Dublin Airport tomorrow at 9am", "447700900406"), formEnv);
+      // (Started with the form off, so the journey is already in the chat: a journey request
+      // with the form on goes straight to the form, tested below.)
+      await processWhatsAppWebhook(said("f1", "From 12 Main Street to Dublin Airport tomorrow at 9am", "447700900406"), aenv);
       assert.equal(sentMsgs.at(-1)!.interactive?.type, "list");
       assert.equal(convo("447700900406").addressListsShown?.pickupAddress, 1);
       await processWhatsAppWebhook(said("f2", "12 Main St Lisburn", "447700900406"), formEnv);
@@ -1113,12 +1179,231 @@ async function main() {
       assert.equal(sentMsgs.at(-1)!.interactive?.type, "list");
 
       // Picking from the first list resets it: no form for that.
-      await processWhatsAppWebhook(said("h1", "From 12 Main Street to Dublin Airport tomorrow at 9am", "447700900408"), formEnv);
+      await processWhatsAppWebhook(said("h1", "From 12 Main Street to Dublin Airport tomorrow at 9am", "447700900408"), aenv);
       await processWhatsAppWebhook(tapped("h2", "txt:address 1", "447700900408"), formEnv);
       c = convo("447700900408");
       assert.equal(c.draft.pickupPlaceId, "m1");
       assert.equal(c.addressListsShown?.pickupAddress, undefined);
       assert.notEqual(sentMsgs.at(-1)!.interactive?.type, "flow");
+
+      // "Are you looking to make a booking?" (owner, 31 Dec 2026): "New" asks it instead of
+      // asking for the pickup; Yes sends the quote form; No asks how we can help.
+      const flows = () => sentMsgs.filter((m) => m.interactive?.type === "flow").length;
+      const bookingIds = (m: Record<string, any>) => (m.interactive?.action?.buttons ?? []).map((b: any) => b.reply.id as string);
+      const lookupsBeforeNew = lookups;
+      await processWhatsAppWebhook(said("n1", "New", "447700900409"), formEnv);
+      const bookingAsk = sentMsgs.at(-1)!;
+      assert.match(bodyOf(bookingAsk), /Are you looking to make a booking\?/);
+      assert.doesNotMatch(bodyOf(bookingAsk), /picked up from|pickup/i);
+      const tag1 = convo("447700900409").bookingAsked!;
+      assert.match(tag1, /^b[a-z0-9]{4}$/);
+      assert.deepEqual(bookingIds(bookingAsk), [`txt:booking yes ~${tag1}`, `txt:booking no ~${tag1}`]);
+      await processWhatsAppWebhook(tapped("n2", `txt:booking yes ~${tag1}`, "447700900409"), formEnv);
+      assert.equal(sentMsgs.at(-1)!.interactive?.type, "flow", "Yes sends the quote form");
+      assert.match(bodyOf(sentMsgs.at(-1)!), /enter your journey/);
+      assert.equal(convo("447700900409").bookingAsked, undefined);
+      assert.equal(lookups, lookupsBeforeNew, "no address guessed");
+
+      // The same Yes tapped again (duplicate or late): harmless, no second form.
+      let flowsBefore = flows();
+      const beforeDup = JSON.stringify(convo("447700900409"));
+      await processWhatsAppWebhook(tapped("n2b", `txt:booking yes ~${tag1}`, "447700900409"), formEnv);
+      assert.equal(flows(), flowsBefore, "no second form");
+      assert.match(bodyOf(sentMsgs.at(-1)!), /from earlier, so nothing has changed/);
+      assert.equal(JSON.stringify(convo("447700900409")), beforeDup, "chat unchanged");
+
+      // A typed "yes" counts while the question is waiting.
+      await processWhatsAppWebhook(said("n3", "new quote", "447700900410"), formEnv);
+      await processWhatsAppWebhook(said("n4", "Yes please", "447700900410"), formEnv);
+      assert.equal(sentMsgs.at(-1)!.interactive?.type, "flow");
+
+      // No: how can we help, and no form. A late tap on that question's Yes afterwards: no form.
+      await processWhatsAppWebhook(said("n5", "Start again", "447700900411"), formEnv);
+      const tag3 = convo("447700900411").bookingAsked!;
+      await processWhatsAppWebhook(tapped("n6", `txt:booking no ~${tag3}`, "447700900411"), formEnv);
+      assert.match(bodyOf(sentMsgs.at(-1)!), /How can we help\?/);
+      assert.notEqual(sentMsgs.at(-1)!.interactive?.type, "flow");
+      assert.equal(convo("447700900411").bookingAsked, undefined);
+      flowsBefore = flows();
+      await processWhatsAppWebhook(tapped("n6b", `txt:booking yes ~${tag3}`, "447700900411"), formEnv);
+      assert.equal(flows(), flowsBefore, "a late Yes after No sends no form");
+
+      // The whole journey typed instead of answering: every journey request gets the form
+      // (owner, 31 Dec 2026), opened with the typed address; the question is dropped.
+      await processWhatsAppWebhook(said("n9", "New", "447700900414"), formEnv);
+      const tag4 = convo("447700900414").bookingAsked!;
+      flowsBefore = flows();
+      await processWhatsAppWebhook(said("n10", "From 12 Main Street to Dublin Airport tomorrow at 9am", "447700900414"), formEnv);
+      let c4 = convo("447700900414");
+      assert.equal(c4.bookingAsked, undefined);
+      assert.equal(c4.draft.airportCode, "DUB");
+      assert.equal(flows(), flowsBefore + 1, "the journey gets the form");
+      assert.match(bodyOf(sentMsgs.at(-1)!), /To get your fixed price, tap below and enter your journey/);
+      assert.equal(c4.addressCheck, undefined, "no address list guessed");
+      // ...and a late tap on that question's Yes afterwards: no second form.
+      await processWhatsAppWebhook(tapped("n11", `txt:booking yes ~${tag4}`, "447700900414"), formEnv);
+      assert.equal(flows(), flowsBefore + 1);
+
+      // A journey already being put together in the chat (started with the form off), with an
+      // address list waiting: changes to it are handled as before, not sent a form.
+      await processWhatsAppWebhook(said("n10b", "From 12 Main Street to Dublin Airport tomorrow at 9am", "447700900414"), aenv);
+      assert.ok(convo("447700900414").addressCheck, "an address list waits");
+
+      // "New" while an address list waits: a fresh quote and the booking question.
+      await processWhatsAppWebhook(said("n12", "New", "447700900414"), formEnv);
+      c4 = convo("447700900414");
+      assert.equal(c4.addressCheck, undefined);
+      assert.ok(c4.bookingAsked);
+      assert.match(bodyOf(sentMsgs.at(-1)!), /Are you looking to make a booking\?/);
+
+      // A booking reference while the question waits: looked up as usual, no form, and the
+      // question is dropped, so its old Yes afterwards changes nothing.
+      const tagRef = convo("447700900414").bookingAsked!;
+      flowsBefore = flows();
+      await processWhatsAppWebhook(said("n13", "MAT-0101", "447700900414"), formEnv);
+      assert.equal(flows(), flowsBefore);
+      assert.doesNotMatch(bodyOf(sentMsgs.at(-1)!), /Are you looking to make a booking/);
+      assert.equal(convo("447700900414").bookingAsked, undefined, "booking reference drops the question");
+      await processWhatsAppWebhook(tapped("n13b", `txt:booking yes ~${tagRef}`, "447700900414"), formEnv);
+      assert.equal(flows(), flowsBefore, "old Yes after a booking check: no form");
+      assert.match(bodyOf(sentMsgs.at(-1)!), /from earlier, so nothing has changed/);
+
+      // "Send me the form" while the question waits: one form, the question dropped, its old Yes stale.
+      await processWhatsAppWebhook(said("n13c", "New", "447700900417"), formEnv);
+      const tagForm = convo("447700900417").bookingAsked!;
+      flowsBefore = flows();
+      await processWhatsAppWebhook(said("n13d", "form", "447700900417"), formEnv);
+      assert.equal(flows(), flowsBefore + 1, "the form asked for");
+      assert.equal(convo("447700900417").bookingAsked, undefined);
+      await processWhatsAppWebhook(tapped("n13e", `txt:booking yes ~${tagForm}`, "447700900417"), formEnv);
+      assert.equal(flows(), flowsBefore + 1, "old Yes after a direct form: no second form");
+
+      // Paused for the owner: a tap is not answered and nothing is sent.
+      await processWhatsAppWebhook(said("n14", "New", "447700900415"), formEnv);
+      const tag5 = convo("447700900415").bookingAsked!;
+      akv.set("whatsapp:paused:447700900415", "owner");
+      const sentBeforePause = sentMsgs.length;
+      await processWhatsAppWebhook(tapped("n15", `txt:booking yes ~${tag5}`, "447700900415"), formEnv);
+      assert.equal(sentMsgs.length, sentBeforePause, "paused: nothing sent");
+      akv.delete("whatsapp:paused:447700900415");
+
+      // "Stop" while the question waits: no form.
+      flowsBefore = flows();
+      await processWhatsAppWebhook(said("n16", "stop", "447700900415"), formEnv);
+      assert.equal(flows(), flowsBefore);
+
+      // WhatsApp refuses the form: the chat asks for the journey instead.
+      await processWhatsAppWebhook(said("n17", "New", "447700900416"), formEnv);
+      const tag6 = convo("447700900416").bookingAsked!;
+      const okFetch = globalThis.fetch;
+      globalThis.fetch = (async (url: string, init?: RequestInit) => {
+        const body = String(init?.body ?? "");
+        if (String(url).startsWith("https://graph.facebook.com/") && body.includes('"type":"flow"')) {
+          return new Response(JSON.stringify({ error: { message: "refused" } }), { status: 400 });
+        }
+        return okFetch(url, init);
+      }) as typeof fetch;
+      try {
+        flowsBefore = flows();
+        await processWhatsAppWebhook(tapped("n18", `txt:booking yes ~${tag6}`, "447700900416"), formEnv);
+        assert.equal(flows(), flowsBefore);
+        assert.match(bodyOf(sentMsgs.at(-1)!), /Where would you like picking up from/);
+        assert.equal(convo("447700900416").awaiting, "pickupAddress");
+
+        // "Get a quote" on the menu with an older quote in the chat, and the form refused: a new
+        // journey is asked for and the old quote is not picked up again.
+        await processWhatsAppWebhook(said("n19", "From 12 Main Street to Dublin Airport tomorrow at 9am", "447700900418"), aenv);
+        assert.equal(convo("447700900418").draft.airportCode, "DUB", "an older quote is in the chat");
+        await processWhatsAppWebhook(tapped("n20", "txt:menu quote", "447700900418"), formEnv);
+        assert.equal(flows(), flowsBefore);
+        assert.match(bodyOf(sentMsgs.at(-1)!), /Where would you like picking up from/);
+        const c8 = convo("447700900418");
+        assert.deepEqual(c8.draft, {}, "the old journey is not resurrected");
+        assert.equal(c8.addressCheck, undefined);
+        // A new journey typed with an older quote in the chat, and the form refused: the chat goes
+        // on with the new journey, never the older quote's draft (Dot, 31 Dec 2026).
+        const oldKey = [...akv.keys()].find((k) => k.includes("conv") && k.includes("447700900418"))!.replace("447700900418", "447700900417");
+        akv.set(oldKey, JSON.stringify({
+          stage: "quoted",
+          draft: { pickupAddress: "12 Example Street, Lisburn BT28 1AA", dropoffAddress: "Dublin Airport", airportCode: "DUB", fromAirport: false, outboundDate: "2027-05-19", outboundTime: "09:00", passengers: 3, suitcases: 2, flightNumber: "EI1234" },
+          lastQuoteUrl: "https://example.invalid/q/old",
+          updatedAt: new Date().toISOString(),
+        }));
+        await processWhatsAppWebhook(said("n22", "From 3 Example Avenue, Bangor to Belfast International Airport on 20 May 2027 at 6am", "447700900417"), formEnv);
+        assert.equal(flows(), flowsBefore, "the form was refused");
+        const c9 = convo("447700900417");
+        assert.notEqual(c9.draft.airportCode, "DUB", "the older Dublin quote is not picked up again");
+        assert.doesNotMatch(String(c9.draft.dropoffAddress ?? ""), /Dublin/);
+        assert.notEqual(c9.draft.passengers, 3, "the older quote's passengers are not carried over");
+        assert.equal(c9.draft.flightNumber, undefined, "the older quote's flight is not carried over");
+        assert.equal(c8.awaiting, "pickupAddress");
+      } finally {
+        globalThis.fetch = okFetch;
+      }
+
+      // A journey typed straight away (no "New" first): the form, opened with the typed address.
+      flowsBefore = flows();
+      const lookupsBeforeJourney = lookups;
+      await processWhatsAppWebhook(said("j1", "From 12 Main Street to Dublin Airport tomorrow at 9am", "447700900419"), formEnv);
+      assert.equal(flows(), flowsBefore + 1);
+      const jForm = sentMsgs.at(-1)!;
+      assert.match(bodyOf(jForm), /To get your fixed price, tap below and enter your journey/);
+      const jToken = jForm.interactive.action.parameters.flow_token as string;
+      const jSession = JSON.parse(akv.get(`whatsapp:quote-form:session:${jToken}`)!);
+      // The customer enters the address in the form; a named airport, the date, time and
+      // passengers are filled in from the chat (owner, 31 Dec 2026).
+      assert.equal(jSession.prefill.pickup, "", "the typed street address is not filled in");
+      assert.match(jSession.prefill.dropoff, /Dublin Airport/);
+      assert.match(jSession.prefill.date ?? "", /^\d{4}-\d{2}-\d{2}$/);
+      assert.equal(jSession.prefill.time, "09:00");
+      assert.equal(jSession.schema, 1, "pinned to the Flow published now (setting unset)");
+      // A group for the 8-Seater Minibus gets the form too. Its starting price waits for the priced
+      // reply, where it is only named when believable for the journey (#1429 rule).
+      flowsBefore = flows();
+      await processWhatsAppWebhook(said("j4", "From 12 Main Street to Dublin Airport tomorrow at 9am, 6 passengers", "447700900424"), formEnv);
+      assert.equal(flows(), flowsBefore + 1, "the form for an 8-Seater group too");
+      assert.match(bodyOf(sentMsgs.at(-1)!), /we use our 8-Seater Minibus\.\n\nThanks! To get your fixed price, tap below/);
+      const j4Token = sentMsgs.at(-1)!.interactive.action.parameters.flow_token as string;
+      assert.equal(JSON.parse(akv.get(`whatsapp:quote-form:session:${j4Token}`)!).prefill.passengers, 6, "the group size carried into the form");
+      assert.equal(lookups, lookupsBeforeJourney, "no Google lookup before the form");
+      assert.equal(convo("447700900419").addressCheck, undefined);
+      // A question about one place is answered as before, no form.
+      flowsBefore = flows();
+      await processWhatsAppWebhook(said("j2", "Do you go to Dublin Airport?", "447700900422"), formEnv);
+      assert.equal(flows(), flowsBefore);
+      // Form switched off: the journey is handled as before (address list).
+      await processWhatsAppWebhook(said("j3", "From 12 Main Street to Dublin Airport tomorrow at 9am", "447700900423"), aenv);
+      assert.equal(sentMsgs.at(-1)!.interactive?.type, "list");
+
+      // "Get a quote" on the welcome menu: the form straight away.
+      await processWhatsAppWebhook(tapped("n7", "txt:menu quote", "447700900412"), formEnv);
+      assert.equal(sentMsgs.at(-1)!.interactive?.type, "flow");
+
+      // Form switched off: "New" works as before (no booking question).
+      await processWhatsAppWebhook(said("n8", "New", "447700900413"), aenv);
+      assert.doesNotMatch(bodyOf(sentMsgs.at(-1)!), /Are you looking to make a booking/);
+      // Only a postcode and house number for the destination, from the website's prefilled
+      // request style or typed: the full address is asked for, and nothing is priced
+      // (owner, 31 Dec 2026). The airport end is never asked.
+      for (const env of [aenv, { ...aenv, WHATSAPP_ADDRESS_CHECK: undefined }]) {
+        const who = env === aenv ? "447700900420" : "447700900421";
+        const sentBefore = sentMsgs.length;
+        await processWhatsAppWebhook(said(`pc1${who}`, "From Belfast International Airport to 12 BT28 1AA tomorrow at 9am, 1 passenger", who), env);
+        assert.equal(sentMsgs.length, sentBefore + 1);
+        assert.match(bodyOf(sentMsgs.at(-1)!), /full destination address for "12 BT28 1AA"/);
+        const cp = convo(who);
+        assert.equal(cp.stage, "collecting");
+        assert.equal(cp.awaiting, "dropoffAddress");
+        assert.equal(cp.lastQuoteUrl, undefined, "no price");
+        // "yes" can't price it either.
+        await processWhatsAppWebhook(said(`pc2${who}`, "yes", who), env);
+        assert.doesNotMatch(bodyOf(sentMsgs.at(-1)!), /£\d/);
+        assert.equal(convo(who).lastQuoteUrl, undefined);
+      }
+      // The full address sent: the chat carries on with it.
+      await processWhatsAppWebhook(said("pc3", "12 Example Street, Lisburn BT28 1AA", "447700900421"), { ...aenv, WHATSAPP_ADDRESS_CHECK: undefined });
+      assert.doesNotMatch(bodyOf(sentMsgs.at(-1)!), /full destination address/);
+      assert.match(convo("447700900421").draft.dropoffAddress ?? "", /Example Street/);
 
       // Switch off (default): no lookups at all.
       const offBefore = lookups;

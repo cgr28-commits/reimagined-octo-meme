@@ -1,4 +1,5 @@
 // Mocked APIs only: never sends owner emails or starts real payments.
+const chooseVehicle = async (...args) => (await import('./playwright-choose-vehicle.mjs')).chooseVehicle(...args);
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const assert=require('node:assert/strict'), fs=require('node:fs');
 const {spawn}=require('node:child_process');
@@ -29,7 +30,7 @@ async function main(){
    await page.getByRole('button',{name:'Decline all',exact:true}).click();
    await page.waitForFunction(()=>document.querySelector('#pickup')?.value && document.querySelector('#dropoff')?.value);
    await page.evaluate(()=>window.dispatchEvent(new CustomEvent('quote-prefill-draft',{detail:{passengers:1,suitcases:1,vehicle:'Standard Saloon (1–4 passengers)',returnJourney:false,tripDate:new Date(Date.now()+10*86400000).toISOString().slice(0,10),tripTime:'12:00'}})));
-   await page.getByRole('button',{name:'Get My Fixed Price',exact:false}).click();
+   await page.getByRole('button',{name:'Get My Fixed Price',exact:false}).click(); await chooseVehicle(page);
    await page.locator('#quote-book-now-button:visible').waitFor();
    assert.equal(events.filter(e=>e.kind==='booking_started').length,0);
    await page.locator('#quote-book-now-button:visible').click();

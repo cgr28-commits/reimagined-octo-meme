@@ -8,6 +8,8 @@ import {
   matchServedAirportCode,
 } from "./served-airports";
 
+import { isOnIslandOfIreland } from "./ireland-service-area";
+
 const BT_POSTCODE_PATTERN = /\bBT\d{1,2}\s?\d[A-Z]{2}\b/i;
 const BT_OUTCODE_PATTERN = /\bBT\d{1,2}\b/i;
 const BT_POSTCODE_QUERY_PATTERN = /\bBT\d{1,2}(?:\s?\d[A-Z]{2})?\b/i;
@@ -296,6 +298,11 @@ export function isAddressAllowedForAirport(
 
   // Never accept England / Scotland / Wales — even when country is “GB”/“UK”.
   if (isGreatBritainMainlandParts(parts)) {
+    return false;
+  }
+
+  // A known position decides (#1451): "Newcastle" or "Bangor" alone reads as a Northern Ireland town.
+  if (typeof parts.lat === "number" && typeof parts.lng === "number" && !isOnIslandOfIreland(parts.lat, parts.lng)) {
     return false;
   }
 

@@ -24,6 +24,7 @@ type Phase =
   | { kind: "loading" }
   | { kind: "signed-out"; message?: string }
   | { kind: "apply"; token: string }
+  | { kind: "confirm-sign-in"; token: string; message?: string }
   | { kind: "ready"; me: DriverMe };
 
 const inputStyle: CSSProperties = {
@@ -87,16 +88,9 @@ export default function DriverPortalClient() {
         return;
       }
       if (signin) {
+        // The link leaves the address bar at once and is used only after the driver chooses "Remember me".
         clearFragment();
-        setPhase({ kind: "loading" });
-        driverAccount
-          .signIn(signin)
-          .then(({ sessionToken }) => {
-            storeDriverSession(sessionToken);
-            setSession(sessionToken);
-            return loadMe(sessionToken);
-          })
-          .catch((e) => setPhase({ kind: "signed-out", message: e instanceof Error ? e.message : "This link did not work." }));
+        setPhase({ kind: "confirm-sign-in", token: signin });
         return;
       }
       if (fromHashChange) return;
@@ -135,11 +129,26 @@ export default function DriverPortalClient() {
         <main className={styles.main} style={{ gap: 14 }}>
           {phase.kind === "loading" ? <p className={styles.empty}>Loading…</p> : null}
           {phase.kind === "signed-out" ? <SignedOut message={phase.message} /> : null}
+          {phase.kind === "confirm-sign-in" ? (
+            <ConfirmSignIn
+              message={phase.message}
+              onSignIn={async (remember) => {
+                try {
+                  const { sessionToken } = await driverAccount.signIn(phase.token, remember);
+                  storeDriverSession(sessionToken, remember);
+                  setSession(sessionToken);
+                  await loadMe(sessionToken);
+                } catch (e) {
+                  setPhase({ kind: "signed-out", message: e instanceof Error ? e.message : "This link did not work." });
+                }
+              }}
+            />
+          ) : null}
           {phase.kind === "apply" ? (
             <ApplyForm
               token={phase.token}
-              onApplied={(token) => {
-                storeDriverSession(token);
+              onApplied={(token, remember) => {
+                storeDriverSession(token, remember);
                 setSession(token);
                 setToast("Application sent");
                 void loadMe(token);
@@ -152,10 +161,15 @@ export default function DriverPortalClient() {
               session={session}
               onChanged={() => loadMe(session)}
               onToast={setToast}
-              onSignedOut={() => {
+              onSignedOut={(confirmed) => {
                 storeDriverSession("");
                 setSession("");
-                setPhase({ kind: "signed-out", message: "You are signed out." });
+                setPhase({
+                  kind: "signed-out",
+                  message: confirmed
+                    ? "You are signed out on this phone and on the server."
+                    : "You are signed out on this phone, but the server couldn't confirm it. If the phone is lost or shared, ask the office to end your sessions.",
+                });
               }}
             />
           ) : null}
@@ -180,18 +194,62 @@ function SignedOut({ message }: { message?: string }) {
       <h2 className={styles.sectionTitle}>Sign in with your link</h2>
       <p style={{ margin: 0, fontSize: 15, color: "#33445C", lineHeight: 1.5 }}>
         Each driver has their own account. Ask the office for a sign-in link — it works once and expires after 30 minutes. Open it on this
-        phone to stay signed in.
+        phone and choose whether to stay signed in.
       </p>
     </section>
   );
 }
 
-function ApplyForm({ token, onApplied }: { token: string; onApplied: (session: string) => void }) {
+/** Opt-in "Remember me on this iPhone" (owner, 30 Dec 2026). Off by default. */
+function RememberMe({ checked, onChange }: { checked: boolean; onChange: (value: boolean) => void }) {
+  return (
+    <label style={{ display: "flex", gap: 10, alignItems: "flex-start", fontSize: 14, color: "#071C38" }}>
+      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} style={{ width: 22, height: 22, marginTop: 1 }} />
+      <span>
+        <span style={{ display: "block", fontWeight: 800 }}>Remember me on this iPhone</span>
+        <span style={{ display: "block", marginTop: 2, color: "#5B6B80" }}>
+          {checked
+            ? "Stays signed in for 30 days each time you use it, up to 90 days. Sign out to forget this phone."
+            : "Not ticked: you stay signed in for up to 12 hours."}{" "}
+          Don&apos;t tick on a shared or borrowed phone.
+        </span>
+      </span>
+    </label>
+  );
+}
+
+function ConfirmSignIn({ message, onSignIn }: { message?: string; onSignIn: (remember: boolean) => Promise<void> }) {
+  const [remember, setRemember] = useState(false);
+  const [busy, setBusy] = useState(false);
+  return (
+    <section className={`${styles.card} ${styles.cardPad}`} style={{ display: "grid", gap: 14 }}>
+      {message ? <div className={`${styles.notice} ${styles.amber}`}>{message}</div> : null}
+      <h2 className={styles.sectionTitle}>Sign in</h2>
+      <p style={{ margin: 0, fontSize: 15, color: "#33445C", lineHeight: 1.5 }}>Your sign-in link is ready. Choose whether this phone should stay signed in.</p>
+      <RememberMe checked={remember} onChange={setRemember} />
+      <button
+        type="button"
+        className={styles.emeraldButton}
+        disabled={busy}
+        onClick={async () => {
+          setBusy(true);
+          await onSignIn(remember);
+          setBusy(false);
+        }}
+      >
+        {busy ? "Signing in…" : "Sign in"}
+      </button>
+    </section>
+  );
+}
+
+function ApplyForm({ token, onApplied }: { token: string; onApplied: (session: string, remember: boolean) => void }) {
   const [mobile, setMobile] = useState("");
   const [operatorName, setOperatorName] = useState("");
   const [operatorLicenceNumber, setOperatorLicenceNumber] = useState("");
   const [vehicleSummary, setVehicleSummary] = useState("");
   const [confirm, setConfirm] = useState(false);
+  const [remember, setRemember] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -204,8 +262,8 @@ function ApplyForm({ token, onApplied }: { token: string; onApplied: (session: s
         setBusy(true);
         setError("");
         try {
-          const res = await driverAccount.acceptInvite({ token, mobile, operatorName, operatorLicenceNumber, vehicleSummary, confirmOwnOperatorLicence: confirm });
-          onApplied(res.sessionToken);
+          const res = await driverAccount.acceptInvite({ token, mobile, operatorName, operatorLicenceNumber, vehicleSummary, confirmOwnOperatorLicence: confirm, remember });
+          onApplied(res.sessionToken, remember);
         } catch (err) {
           setError(err instanceof Error ? err.message : "Could not send your application.");
         } finally {
@@ -231,6 +289,7 @@ function ApplyForm({ token, onApplied }: { token: string; onApplied: (session: s
       <label style={{ display: "flex", gap: 10, alignItems: "flex-start", fontSize: 14, color: "#071C38", fontWeight: 600 }}>
         <input type="checkbox" checked={confirm} onChange={(e) => setConfirm(e.target.checked)} style={{ width: 22, height: 22, marginTop: 1 }} />I hold my own valid taxi operator licence and hire &amp; reward insurance.
       </label>
+      <RememberMe checked={remember} onChange={setRemember} />
       {error ? <div className={`${styles.notice} ${styles.red}`}>{error}</div> : null}
       <button type="submit" className={styles.emeraldButton} disabled={busy || !confirm || !operatorName.trim() || !operatorLicenceNumber.trim()}>
         {busy ? "Sending…" : "Send application"}
@@ -250,7 +309,7 @@ function Home({
   session: string;
   onChanged: () => Promise<void> | void;
   onToast: (t: string) => void;
-  onSignedOut: () => void;
+  onSignedOut: (serverConfirmed: boolean) => void;
 }) {
   const d = me.driver;
   const approved = d.status === "approved";
@@ -388,8 +447,12 @@ function Home({
         type="button"
         className={styles.dangerButton}
         onClick={async () => {
-          await driverAccount.signOut(session).catch(() => undefined);
-          onSignedOut();
+          // This phone forgets the session either way; the message says whether the server confirmed it.
+          const confirmed = await driverAccount.signOut(session).then(
+            (res) => res?.ok === true,
+            () => false,
+          );
+          onSignedOut(confirmed);
         }}
       >
         Sign out of this phone

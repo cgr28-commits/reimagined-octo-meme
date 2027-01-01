@@ -1,8 +1,10 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import "./private-tours.css";
-import Logo from "@/components/Logo";
+import Footer from "@/components/Footer";
+import Header from "@/components/Header";
 import FloatingItinerary from "@/components/private-tours/FloatingItinerary";
+import ToursNav from "@/components/private-tours/ToursNav";
 import { TOURS_LIVE } from "@/lib/private-tours-mode";
 
 export const metadata: Metadata = TOURS_LIVE
@@ -20,23 +22,26 @@ export const metadata: Metadata = TOURS_LIVE
 
 export default function PrivateToursLayout({ children }: { children: React.ReactNode }) {
   return (
-    <div className="pt">
-      {TOURS_LIVE ? null : <div className="pt-banner" role="note"><b>Staging preview.</b> Provisional journey estimates and prices. Nothing here is live, bookable or charged.</div>}
-      <div className="pt-nav" role="banner">
-        <Link href="/private-tours/" className="pt-brand" aria-label="My Airport Taxi NI: Private Tours home"><Logo wide theme="light" priority className="h-10 sm:h-12 w-auto" /></Link>
-        <nav aria-label="Private Tours">
-          <Link href="/private-tours/#tours">Signature tours</Link>
-          <Link href="/private-tours/attractions/">Attractions</Link>
-          <Link href="/private-tours/plan/">Plan your day</Link>
-          <Link href="/private-tours/cruise-excursions/">Cruise guests</Link>
-        </nav>
+    <>
+      <Header />
+      <div className="pt">
+        <ToursNav />
+        {TOURS_LIVE ? null : <div className="pt-banner" role="note"><b>Staging preview.</b> Provisional journey estimates and prices. Nothing here is live, bookable or charged.</div>}
+        <main id="pt-main">{children}</main>
+        <FloatingItinerary />
+        <aside className="pt-foot" aria-label="About our private tours">
+          <p>
+            Your driver is a private local driver. Tours are driven, not guided. Journey times are provisional estimates until your private quote is confirmed.
+            Entry tickets are not included unless your quote says so.
+          </p>
+          <p className="pt-foot-links">
+            <Link href="/private-tours/">Private Tours home</Link>
+            <Link href="/private-tours/#tours">Signature tours</Link>
+            <Link href="/">Main website</Link>
+          </p>
+        </aside>
       </div>
-      <main>{children}</main>
-      <FloatingItinerary />
-      <footer className="pt-foot">
-        Your driver is a private local driver. Tours are driven, not guided. Journey times are provisional estimates until your private quote is confirmed.
-        Entry tickets are not included unless your quote says so.
-      </footer>
-    </div>
+      <Footer />
+    </>
   );
 }

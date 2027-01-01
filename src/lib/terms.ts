@@ -57,7 +57,7 @@ const BASE_TERMS_SECTIONS = [
       "Pickups from elsewhere in Northern Ireland to a Greater Belfast destination receive a live online quote where route pricing is available. Other out-of-area pickups (for example outside Northern Ireland, or NI pickups to destinations outside Greater Belfast) require manual approval, do not receive an automatic online price, and cannot be paid for immediately online until we confirm a fixed quote.",
     ],
     footer:
-      "All journeys are subject to vehicle availability. Saloon and Estate or similar larger vehicle carry up to 4 passengers. Business Class carries up to 3 passengers. A 7 Seater Minibus carries up to 7 when it is offered and available. Business Class is a premium executive vehicle: on journeys of 50 miles or more it can be booked at the fixed price shown; on shorter journeys it is a request and we confirm the price and availability before you pay.",
+      "All journeys are subject to vehicle availability. Saloon and Estate or similar larger vehicle carry up to 4 passengers. Business Class carries up to 3 passengers. An 8-Seater Minibus carries up to 8 when it is offered and available. Business Class is a premium executive vehicle: on journeys of 50 miles or more it can be booked at the fixed price shown; on shorter journeys it is a request and we confirm the price and availability before you pay.",
   },
   {
     title: "Cross-border & Republic of Ireland journeys",
@@ -73,7 +73,7 @@ const BASE_TERMS_SECTIONS = [
     title: "Vehicles & capacity",
     content: [
       "Saloon and estate car transfers for up to 4 passengers are fulfilled by My Airport Taxi NI using our own licensed vehicles and drivers.",
-      "A 7 Seater Minibus carries up to 7 passengers when it is offered and available. Business Class is a premium executive vehicle: on journeys of 50 miles or more it can be booked at the fixed price shown; on shorter journeys it is a request and we confirm the price and availability before you pay.",
+      "An 8-Seater Minibus carries up to 8 passengers when it is offered and available. Business Class is a premium executive vehicle: on journeys of 50 miles or more it can be booked at the fixed price shown; on shorter journeys it is a request and we confirm the price and availability before you pay.",
       "We remain your point of contact for booking, payment (where applicable), and customer service.",
     ],
   },
@@ -269,7 +269,7 @@ const BASE_TERMS_SECTIONS = [
       "Oversized luggage is advised in advance.",
     ],
     footer:
-      "We reserve the right to refuse luggage that cannot safely be accommodated for your passenger count (which may require a different vehicle or change the fare). Saloon and Estate are booked for up to 4 passengers; Business Class for up to 3 passengers. A 7 Seater Minibus is booked for up to 7 when it is offered.",
+      "We reserve the right to refuse luggage that cannot safely be accommodated for your passenger count (which may require a different vehicle or change the fare). Saloon and Estate are booked for up to 4 passengers; Business Class for up to 3 passengers. An 8-Seater Minibus is booked for up to 8 when it is offered.",
   },
   {
     title: "Lost Property",

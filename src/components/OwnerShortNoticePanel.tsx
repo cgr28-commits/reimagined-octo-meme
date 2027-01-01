@@ -833,7 +833,7 @@ export default function OwnerShortNoticePanel({
             <h2 className="mt-1 text-lg font-bold text-white">Short-notice period</h2>
             <p className="mt-1 break-words text-sm text-white/65">
               Bookings inside this period require owner approval before payment. This applies to
-              Saloon and Estate. Executive and the 7-Seater each have their own availability.
+              Saloon and Estate. Executive and the 8-Seater each have their own availability.
             </p>
           </div>
         </div>

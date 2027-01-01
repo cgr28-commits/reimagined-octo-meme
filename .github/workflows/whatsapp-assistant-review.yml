@@ -28,6 +28,8 @@ on:
       - 'scripts/check-voice-recipient.ts'
       - 'scripts/check-voice-inbound-provisional.ts'
       - 'scripts/check-voice-promised-link.ts'
+      - 'scripts/check-voice-out-of-area.ts'
+      - 'scripts/check-voice-out-of-area-report.ts'
       - 'docs/fonio-*.md'
       - 'scripts/check-unfinished-payment.ts'
       - 'scripts/check-quote-contact-followup.ts'
@@ -63,6 +65,8 @@ jobs:
       - run: node --import tsx scripts/check-whatsapp-quote-bot.ts
       - run: node --import tsx scripts/check-whatsapp-claude-led.ts
       - run: node --import tsx scripts/check-whatsapp-quote-form.ts
+      - run: node --import tsx scripts/check-whatsapp-large-group.ts
+      - run: node --import tsx scripts/check-whatsapp-postcode-only.ts
       - run: node --import tsx scripts/check-whatsapp-airport-address.ts
       - run: node --import tsx scripts/check-whatsapp-templates.ts
       - run: node --import tsx scripts/check-whatsapp-pickup-info.ts
@@ -89,6 +93,8 @@ jobs:
       - run: node --import tsx scripts/check-voice-website-link.ts
       - run: node --import tsx scripts/check-voice-recipient.ts
       - run: node --import tsx scripts/check-voice-promised-link.ts
+      - run: node --import tsx scripts/check-voice-out-of-area.ts
+      - run: node --import tsx scripts/check-voice-out-of-area-report.ts
       - run: node --import tsx scripts/check-voice-auth.ts
       - run: node --import tsx scripts/check-unfinished-payment.ts
       - run: node --import tsx scripts/check-quote-contact-followup.ts

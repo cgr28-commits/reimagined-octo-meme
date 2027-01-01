@@ -48,8 +48,6 @@ export const DUBLIN_TO_BELFAST_PAGE: BelfastDublinLandingContent = {
   ],
   quoteText:
     "Enter your Dublin pickup address and your Belfast drop-off address, your travel date and time, and the number of passengers and suitcases. Where an instant fare is shown you can book and pay online in minutes. Otherwise send the request and we confirm a fixed price and availability before you pay.",
-  // Behind the heading and quote tool on every screen size; the credited photo below, reframed (owner, 23 Dec 2026).
-  design3HeroImageUrl: "/images/hero/optimized/belfast-big-fish-hero-960.webp",
   hero: {
     base: "belfast-big-fish",
     alt: "The Big Fish landmark on Donegall Quay in Belfast",
@@ -76,6 +74,11 @@ export const DUBLIN_TO_BELFAST_PAGE: BelfastDublinLandingContent = {
         "Usually around two hours, depending on where you start and finish and on traffic, especially leaving Dublin city. Allow extra time if you need to arrive for a fixed start time.",
     },
     {
+      question: "How is a private transfer different from the coach or train?",
+      answer:
+        "A coach or train sells individual seats on a fixed timetable between stations. A private transfer is your own vehicle and driver, booked for the time you choose, collecting you from your Dublin address and taking you straight to your Belfast door.",
+    },
+    {
       question: "I'm flying into Dublin Airport. Is this the right page?",
       answer:
         "For a pickup at Dublin Airport use our Dublin Airport to Belfast page. Your driver meets you in Arrivals, tracks your flight and airport pickups include up to 60 minutes' waiting.",
@@ -98,7 +101,7 @@ export const DUBLIN_TO_BELFAST_PAGE: BelfastDublinLandingContent = {
     {
       question: "Which vehicle should I choose?",
       answer:
-        "Enter everyone travelling and every suitcase before choosing a vehicle. A Saloon suits up to four passengers with standard luggage, an Estate gives extra boot space, and a 7-Seater Minibus is offered for larger groups when available.",
+        "Enter everyone travelling and every suitcase before choosing a vehicle. A Saloon suits up to four passengers with standard luggage, an Estate gives extra boot space, and an 8-Seater Minibus is offered for larger groups when available.",
     },
   ],
 };

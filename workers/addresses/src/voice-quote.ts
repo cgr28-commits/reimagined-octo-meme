@@ -18,27 +18,37 @@ import {
 } from "../shared/voice-greeting";
 import { whatsAppDraftToQuoteBody, whatsAppQuoteLinkHours, WHATSAPP_SHORT_NOTICE_LINK_HOURS } from "../shared/whatsapp-quote-bot";
 import { resolveGooglePlaceDetails } from "../shared/google-places";
+import { btDistrict, isVoiceOutOfAreaJourney, VOICE_OUT_OF_AREA_SAY } from "../shared/voice-service-area";
 import { servedAirportFromPlaceId } from "../shared/served-airports";
 import { parseHouseNumberPlaceId, withCallerHouseNumber } from "../shared/voice-address-guards";
 import { createPricedQuickQuote } from "./quick-quote-handlers";
+import { buildFestiveQuotationSpoken, buildPriceObjectionSpoken, explainQuickQuote, isFestiveQuotation } from "../shared/fare-explanation";
+import { fareExplanationFigures } from "../shared/fare-explanation-settings";
+import { readFareExplanationSettings } from "./fare-explanation";
+import { fareExplanationEligibility } from "./fare-explanation-eligibility";
 import { consumeQuickQuoteCreateQuota } from "./quick-quote-store";
 import { checkWhatsAppAvailability, sendWhatsAppQuoteFormTo, type WhatsAppEnv } from "./whatsapp-handlers";
-import { sendQuoteLinkWhatsApp, tripWhen, type WhatsAppTemplateEnv } from "./whatsapp-templates";
+import { linkOutcome, sendQuoteLinkWhatsApp, tripWhen, type WhatsAppTemplateEnv } from "./whatsapp-templates";
 import { markVoiceLinkSent } from "./voice-followup";
 import { checkVoiceRecipient, cleanVoiceField, voiceWhatsAppMobile } from "./voice-recipient";
 import { voiceBookingToolsEnabled, VOICE_BOOKING_TOOLS_DISABLED_SAY } from "../shared/voice-live-gates";
-import { sendEmail, type WorkerEmailEnv } from "./worker-email";
+import { sendEmail, trySendResendOnlyCustomerEmail, type WorkerEmailEnv } from "./worker-email";
+import { spokenAmountLabel, voiceLinkFor, VOICE_MEMO_TTL_SECONDS, voiceMemoKey, type VoiceLink, type VoiceQuoteMemo } from "./voice-offer";
+import { atOfferPrice, checkPriceOffer, whatsAppOfferPermission } from "./price-offer";
+import { anyOffer, offerDb } from "./promotional-offer";
+import { readPromotionalOfferSettings } from "./promotional-offer-store";
+import type { PromoEnv } from "./promo-store";
+import { formatOfferPence, promotionalOfferDurationLabel, promotionalOfferMinutesFor } from "../shared/promotional-offer";
 import { recordLinkDelivered, recordLinkDeliveryFailure, type LinkDeliveryFailureReason } from "./voice-link-delivery";
 
 type Env = Omit<Parameters<typeof createPricedQuickQuote>[1], "TRACKING_STORE"> &
-  WorkerEmailEnv & {
+  WorkerEmailEnv &
+  PromoEnv & {
     TRACKING_STORE?: KVNamespace;
+    OWNER_APPROVAL_WHATSAPP?: string;
     GOOGLE_PLACES_API_KEY?: string;
     VOICE_ENABLE_BOOKING_TOOLS?: string;
   };
-
-/** What a phone quote priced, so "send me the link" can only send links this endpoint made. */
-type VoiceQuoteMemo = { amountLabel: string; journeyLabel: string; whenLabel: string; heldFor: string; bookingUrl?: string };
 
 /** Ready-to-send text message with the booking link (fonio "Send SMS" backup to WhatsApp). */
 function smsText(memo: VoiceQuoteMemo, bookingUrl: string): string {
@@ -48,8 +58,14 @@ function smsText(memo: VoiceQuoteMemo, bookingUrl: string): string {
   }
   return `My Airport Taxi NI: your fixed price for ${memo.journeyLabel} on ${memo.whenLabel} is ${memo.amountLabel}, held for ${memo.heldFor}. Check your details and book here: ${bookingUrl}`;
 }
-const MEMO_TTL_SECONDS = 3 * 60 * 60;
-const memoKey = (id: string) => `voice:quote:${id}`;
+const MEMO_TTL_SECONDS = VOICE_MEMO_TTL_SECONDS;
+const memoKey = voiceMemoKey;
+
+/** "BT74" from a formatted address, or null (Google sometimes leaves postalCode empty). */
+function btPostcodeIn(address: string | undefined): string | null {
+  const district = btDistrict(String(address ?? ""));
+  return district == null ? null : `BT${district}`;
+}
 
 function placeName(label: string | undefined): string {
   return String(label ?? "").split(",")[0]!.trim();
@@ -83,7 +99,7 @@ async function resolveVoicePlaceLabel(
   env: Env,
   placeId: string,
   suggestionName?: string,
-): Promise<{ label: string; formattedAddress: string; placeId: string; placeName: string | null } | null> {
+): Promise<{ label: string; formattedAddress: string; placeId: string; placeName: string | null; postalCode?: string | null } | null> {
   const id = placeId.trim();
   if (!id) return null;
   // Caller's own house number on a nearby place in the same street + postcode (owner, 14 Dec 2026):
@@ -117,7 +133,14 @@ async function resolveVoicePlaceLabel(
     formattedAddress: details.formattedAddress,
     placeId: details.placeId,
     placeName: details.placeName,
+    postalCode: details.postalCode ?? null,
   };
+}
+
+/** "24 hours", or "30 minutes" for a pickup less than a day away: the owner's length for this journey. */
+async function offerLasts(env: PromoEnv, draft: { outboundDate?: string; outboundTime?: string }): Promise<string> {
+  const { minutes } = await readPromotionalOfferSettings(offerDb(env)!);
+  return promotionalOfferDurationLabel(promotionalOfferMinutesFor({ now: new Date(), minutes, pickupDate: draft.outboundDate ?? "", pickupTime: draft.outboundTime ?? "" }));
 }
 
 export async function handleVoiceQuote(request: Request, env: Env): Promise<Response> {
@@ -141,11 +164,15 @@ export async function handleVoiceQuote(request: Request, env: Env): Promise<Resp
   let dropoffText = String(input.dropoff ?? "").trim();
   let resolvedPickupPlaceId = pickupPlaceId;
   let resolvedDropoffPlaceId = dropoffPlaceId;
+  // Postcodes Google gave for the confirmed places, for the out-of-area check below.
+  let pickupPostalCode: string | null = null;
+  let dropoffPostalCode: string | null = null;
   if (pickupPlaceId) {
     const resolved = await resolveVoicePlaceLabel(env, pickupPlaceId, pickupText || undefined);
     if (resolved) {
       pickupText = resolved.label;
       resolvedPickupPlaceId = resolved.placeId;
+      pickupPostalCode = resolved.postalCode ?? btPostcodeIn(resolved.formattedAddress);
     }
   }
   if (dropoffPlaceId) {
@@ -153,6 +180,7 @@ export async function handleVoiceQuote(request: Request, env: Env): Promise<Resp
     if (resolved) {
       dropoffText = resolved.label;
       resolvedDropoffPlaceId = resolved.placeId;
+      dropoffPostalCode = resolved.postalCode ?? btPostcodeIn(resolved.formattedAddress);
     }
   }
 
@@ -172,6 +200,24 @@ export async function handleVoiceQuote(request: Request, env: Env): Promise<Resp
   }
   const draft = checked.draft;
 
+  // Owner decision (27 Dec 2026, phone only): no price when the home / hotel end is in Fermanagh,
+  // Tyrone or the Derry / Mid-Ulster west. The drive out from our base isn't in the fare, so the
+  // owner prices these himself: Olivia takes the details and the after-call alert asks him to ring back.
+  if (
+    isVoiceOutOfAreaJourney({
+      pickupAddress: draft.pickupAddress ?? "",
+      dropoffAddress: draft.dropoffAddress ?? "",
+      airportCode: draft.airportCode,
+      fromAirport: draft.fromAirport,
+      pickupPostalCode,
+      dropoffPostalCode,
+    })
+  ) {
+    console.log(JSON.stringify({ event: "voice_quote_out_of_area" }));
+    // quoteOutcome is for fonio's After Call quote_outcome field: the call's own record of the answer.
+    return reply({ ok: false, outOfArea: true, quoteOutcome: "out_of_area", takeDetailsForCallback: true, say: VOICE_OUT_OF_AREA_SAY });
+  }
+
   if ((await consumeQuickQuoteCreateQuota(store, "voice:fonio", VOICE_QUOTES_PER_HOUR)) === "limited") {
     return reply({
       ok: false,
@@ -190,10 +236,14 @@ export async function handleVoiceQuote(request: Request, env: Env): Promise<Resp
     ...(resolvedPickupPlaceId ? { pickupPlaceId: resolvedPickupPlaceId } : {}),
     ...(resolvedDropoffPlaceId ? { dropoffPlaceId: resolvedDropoffPlaceId } : {}),
   };
+  // The owner's offer (#1458): the WhatsApp switches decide for the phone too. Owner only: his own caller ID.
+  const offerEnv = { ...env, TRACKING_STORE: store };
+  const callerPhone = voiceWhatsAppMobile((input as Record<string, unknown>).callerNumber);
+  const offering = !requestOnly && anyOffer(await whatsAppOfferPermission(offerEnv, callerPhone));
   const priced = await createPricedQuickQuote(
     quoteBody,
     { ...env, TRACKING_STORE: store },
-    { createdByOwner: false },
+    { createdByOwner: false, ...(offering ? { withOfferPricing: true } : {}) },
   );
   if (!priced.ok) {
     return reply({
@@ -213,19 +263,43 @@ export async function handleVoiceQuote(request: Request, env: Env): Promise<Resp
     heldFor: `${linkHours} hours`,
     bookingUrl: priced.bookingUrl,
   };
+  const checkedOffer = priced.offerPricing ? await checkPriceOffer(offerEnv, priced.record, {}, callerPhone, new Date(), { pricing: priced.offerPricing }) : null;
+  const offer = checkedOffer?.ok ? checkedOffer : null;
+  if (offer) {
+    memo.offer = { amounts: offer.amounts, journeyKey: offer.identity.journeyKey, placeKey: offer.identity.placeKey, belfastDublin: offer.belfastDublin, noticeHours: offer.noticeHours };
+  }
+  /** The quotation as the caller hears it: at the offer's price when there is one. */
+  const told = offer ? atOfferPrice(priced.record, offer.amounts) : priced.record;
   await store.put(memoKey(priced.record.id), JSON.stringify(memo), { expirationTtl: MEMO_TTL_SECONDS });
+  // Fare explanation (#1390; off unless the owner switched it on). Off: the reply is exactly as before.
+  const settings = await readFareExplanationSettings(store);
+  // A journey the owner confirms first (or that could not be checked) keeps today's answer.
+  const eligible = settings.phone === "on" && !requestOnly ? await fareExplanationEligibility(env, store, priced.record) : null;
+  const explaining = eligible?.ok ? { basis: eligible.basis, ...fareExplanationFigures(settings) } : null;
+  const objection = explaining ? explainQuickQuote(told, "price_objection", explaining) : null;
+  const festive = explaining && isFestiveQuotation(priced.record.journey) ? explainQuickQuote(told, "festive_quotation", explaining) : null;
   return reply({
     ok: true,
     quoteId: priced.record.id,
-    price: priced.record.quotedAmountLabel,
-    priceGbp: amount,
+    price: told.quotedAmountLabel,
+    priceGbp: told.quotedAmount,
+    ...(offer ? { offer: true, offerPercent: offer.amounts.percent, fullPrice: priced.record.quotedAmountLabel } : {}),
     returnJourney: Boolean(draft.returnJourney),
     requestOnly,
-    priceHeldHours: linkHours,
-    bookingLink: priced.bookingUrl,
-    smsText: smsText(memo, priced.bookingUrl),
+    // With an offer, its own link is made when Send Booking Link knows who it is for: the full-price one is not read out or sent.
+    ...(offer ? {} : { priceHeldHours: linkHours, bookingLink: priced.bookingUrl, smsText: smsText(memo, priced.bookingUrl) }),
     vehicle: priced.record.journey.vehicleType ?? null,
-    say: voiceQuoteSay({ amount, draft, vehicle: priced.record.journey.vehicleType, requestOnly, shortNotice }),
+    say: voiceQuoteSay({
+      amount,
+      draft,
+      vehicle: priced.record.journey.vehicleType,
+      requestOnly,
+      shortNotice,
+      ...(offer ? { offer: { percent: offer.amounts.percent, totalGbp: told.quotedAmount, lasts: await offerLasts(offerEnv, draft) } } : {}),
+      ...(festive ? { explanation: buildFestiveQuotationSpoken(festive) } : {}),
+    }),
+    // Spoken only if the caller says the price is too high (review copy of the prompt, not pasted into fonio).
+    ...(objection ? { priceObjectionSay: buildPriceObjectionSpoken(objection) } : {}),
   });
 }
 
@@ -260,27 +334,41 @@ const AFTER_LINK_RECEIPT = {
   stayOnLineAsk: VOICE_STAY_ON_LINE_ASK,
 };
 
+/** Resend answered and said no, or was never asked. No answer, or a fault at their end, is not a no: it may have arrived. */
+const certainlyNotEmailed = (error = "") =>
+  /^Resend is not configured/.test(error) || (/^Resend request failed: /.test(error) && !/^Resend request failed: (?:HTTP 5|internal_server_error|application_error)/.test(error));
+
 async function emailBookingLink(
   env: Env,
-  input: { email: string; name: string; memo: VoiceQuoteMemo; bookingUrl: string },
-): Promise<{ ok: true } | { ok: false; error: string }> {
+  input: { email: string; name: string; memo: VoiceQuoteMemo; link: VoiceLink },
+): Promise<{ ok: true } | { ok: false; error: string; uncertain?: boolean }> {
+  const { link } = input, bookingUrl = link.bookingUrl;
   const first = input.name.trim().split(/\s+/)[0] || "there";
   const subject = `Your transfer booking link — My Airport Taxi NI`;
   // No date or time given on the call (not asked while no time-based surcharge is on).
   const whenPart = input.memo.whenLabel ? ` on ${input.memo.whenLabel}` : "";
+  // The offer's own line: the amounts, the deadline and the email address it belongs to.
+  const offerLines = link.offer
+    ? [
+        `That's ${link.offer.amounts.percent}% off your ${formatOfferPence(link.offer.amounts.vehicleFarePence)} vehicle fare: was ${formatOfferPence(link.offer.amounts.originalPence)}, you save ${formatOfferPence(link.offer.amounts.savingPence)}.`,
+        `Offer valid until ${link.offer.untilLabel} (UK time). Please book with this email address.`,
+      ]
+    : [];
+  const held = link.offer ? "" : ` (held for ${link.heldFor})`;
   const body = [
     `Hi ${first},`,
     "",
-    `Your fixed price for ${input.memo.journeyLabel}${whenPart} is ${input.memo.amountLabel} (held for ${input.memo.heldFor}).`,
+    `Your fixed price for ${input.memo.journeyLabel}${whenPart} is ${link.amountLabel}${held}.`,
     "",
+    ...offerLines.flatMap((line) => [line, ""]),
     input.memo.whenLabel ? `Check your details and complete booking here:` : `Choose your date and time and complete booking here:`,
-    input.bookingUrl,
+    bookingUrl,
     "",
     `My Airport Taxi NI`,
   ].join("\n");
-  const htmlBody = `<p>Hi ${first},</p><p>Your fixed price for <strong>${input.memo.journeyLabel}</strong>${whenPart} is <strong>${input.memo.amountLabel}</strong> (held for ${input.memo.heldFor}).</p><p><a href="${input.bookingUrl}">${input.memo.whenLabel ? "Check your details and complete booking" : "Choose your date and time and complete booking"}</a></p><p>My Airport Taxi NI</p>`;
+  const htmlBody = `<p>Hi ${first},</p><p>Your fixed price for <strong>${input.memo.journeyLabel}</strong>${whenPart} is <strong>${link.amountLabel}</strong>${held}.</p>${offerLines.map((line) => `<p>${line}</p>`).join("")}<p><a href="${bookingUrl}">${input.memo.whenLabel ? "Check your details and complete booking" : "Choose your date and time and complete booking"}</a></p><p>My Airport Taxi NI</p>`;
   try {
-    await sendEmail(env, {
+    const email = {
       to: input.email,
       toName: input.name || undefined,
       subject,
@@ -288,7 +376,13 @@ async function emailBookingLink(
       htmlBody,
       requireHtml: true,
       customerDelivery: true,
-    });
+    };
+    if (link.offer) {
+      // Resend alone, whose answer can be trusted: an offer has to know whether its link went.
+      const sent = await trySendResendOnlyCustomerEmail(env, email);
+      return sent.sent ? { ok: true } : { ok: false, error: sent.error ?? "email_failed", uncertain: !certainlyNotEmailed(sent.error) };
+    }
+    await sendEmail(env, email);
     return { ok: true };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : "email_failed" };
@@ -326,7 +420,7 @@ export async function handleVoiceSendLink(request: Request, env: Env & WhatsAppT
   if (!memo) return reply({ ok: false, say: "That price has timed out. Let me get a fresh one, then I'll send the link." });
   // Owner, 14 Dec 2026: every failed or successful send is recorded for the quote, so a link the
   // caller wanted but never got raises one immediate owner alert when the call ends.
-  const memoDetails = { journey: memo.journeyLabel, price: memo.amountLabel, when: memo.whenLabel };
+  const memoDetails = { journey: memo.journeyLabel, price: spokenAmountLabel(memo), when: memo.whenLabel };
   const linkFailed = (reason: LinkDeliveryFailureReason, failedChannel: "whatsapp" | "email") =>
     recordLinkDeliveryFailure(store, quoteId, { reason, channel: failedChannel }, memoDetails).catch(() => undefined);
   if (!memo.bookingUrl) {
@@ -359,8 +453,18 @@ export async function handleVoiceSendLink(request: Request, env: Env & WhatsAppT
   const waTo = recipient.mobile ?? "";
   const callerWa = voiceWhatsAppMobile(String(input.callerNumber ?? ""));
 
+  // The link for the price they were told: an offer is claimed here, for the number or address just confirmed (#1458).
+  const link = await voiceLinkFor(env, store, quoteId, { ...memo, bookingUrl: memo.bookingUrl }, {
+    channel: recipientChannel, contact: recipientChannel === "email" ? recipient.email! : waTo, callerPhone: callerWa,
+  });
+  if (!link.ok) return reply({ ok: false, sent: false, offerEnded: true, price: memo.amountLabel, say: link.say });
+  /** Said after "sent", so the caller knows the deadline that is now running. */
+  const withDeadline = (line: string) => (link.offer ? `${line} Your offer price is valid until ${link.offer.untilLabel}.` : line);
+
   if (recipientChannel === "email") {
-    const mailed = await emailBookingLink(env, { email: recipient.email!, name, memo, bookingUrl: memo.bookingUrl });
+    const mailed = await emailBookingLink(env, { email: recipient.email!, name, memo, link });
+    // Refused: the offer is free again. No clear answer: it may have arrived, so its link stays good until another place is given.
+    await link.settle(mailed.ok ? "accepted" : mailed.uncertain ? "uncertain" : "not_sent");
     if (!mailed.ok) {
       console.log(JSON.stringify({ event: "voice_send_link_email_failed", error: mailed.error }));
       await linkFailed("email_failed", "email");
@@ -378,22 +482,23 @@ export async function handleVoiceSendLink(request: Request, env: Env & WhatsAppT
       channel: "email",
       messageStatus: "accepted",
       delivered: false,
-      say: afterLinkSay(VOICE_LINK_SENT_EMAIL_SAY),
+      say: afterLinkSay(withDeadline(VOICE_LINK_SENT_EMAIL_SAY)),
       ...AFTER_LINK_RECEIPT,
     });
   }
 
   if (recipientChannel === "whatsapp") {
     const sent = await sendQuoteLinkWhatsApp(env, {
-      quoteId,
+      quoteId: link.quoteId,
       customerName: name,
       mobile: waTo,
       journeyLabel: memo.journeyLabel,
       // The approved WhatsApp template needs a value here; with no date given yet it says so.
       whenLabel: memo.whenLabel || "a date you choose",
-      amountLabel: memo.amountLabel,
-      heldFor: memo.heldFor,
+      amountLabel: link.amountLabel,
+      heldFor: link.heldFor,
     });
+    await link.settle(linkOutcome(sent));
     if (sent.sent || sent.reason === "already_sent") {
       await markVoiceLinkSent(store, waTo).catch(() => undefined);
       await recordLinkDelivered(store, quoteId, "whatsapp").catch(() => undefined);
@@ -402,7 +507,7 @@ export async function handleVoiceSendLink(request: Request, env: Env & WhatsAppT
         channel: "whatsapp",
         messageStatus: "accepted",
         delivered: false,
-        say: afterLinkSay(VOICE_LINK_SENT_WHATSAPP_SAY),
+        say: afterLinkSay(withDeadline(VOICE_LINK_SENT_WHATSAPP_SAY)),
         ...AFTER_LINK_RECEIPT,
       });
     }

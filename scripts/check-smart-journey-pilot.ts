@@ -552,7 +552,9 @@ async function main() {
       const BASE = 263.8; // the corridor fare with no surcharge (as in the scenarios above)
       const nextDate = (md: string) => {
         const year = Number(new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(NOW).slice(0, 4));
-        for (const y of [year, year + 1]) {
+        // Three years, not two: in the last two days of December the next 1 January is too close and the one
+        // after it is two calendar years on. With two years this threw "01-01" from 30 Dec (midday) to 31 Dec.
+        for (const y of [year, year + 1, year + 2]) {
           const d = `${y}-${md}`;
           if (Date.parse(`${d}T12:00:00Z`) - NOW.getTime() > 2 * 86_400_000) return d;
         }

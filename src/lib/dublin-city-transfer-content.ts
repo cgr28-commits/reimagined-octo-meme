@@ -1,4 +1,8 @@
-/** Content for the Belfast ↔ Dublin city (not airport) private transfer page. */
+/**
+ * Content for the Belfast → Dublin city (not airport) private transfer page.
+ * It reads Belfast to Dublin throughout: Dublin → Belfast has had its own page since 16 Nov 2026,
+ * so this one points there instead of covering both directions (owner, 26 Dec 2026).
+ */
 export const DUBLIN_CITY_TRANSFER_PATH = "/transfers/belfast-to-dublin-city/";
 
 export const DUBLIN_CITY_TRANSFER_PAGE = {
@@ -6,11 +10,11 @@ export const DUBLIN_CITY_TRANSFER_PAGE = {
   h1: "Belfast to Dublin City Taxi",
   description:
     "Pre-booked taxi transfer from Belfast to Dublin city, door to door to your hotel, home or office. Fixed price agreed before you pay. Returns available.",
-  eyebrow: "Belfast ⇄ Dublin city · Private taxi",
+  eyebrow: "Belfast → Dublin city · Private taxi",
   intro:
-    "Travel between Belfast and Dublin city in one pre-booked private car, door to door. We collect from your Belfast home, hotel or office and drive you to your Dublin address, or collect you in Dublin and bring you home to Belfast. Your price is fixed and agreed before you pay, with no meter running and no change of bus or train on the way.",
+    "Travel from Belfast to Dublin city in one pre-booked private car, door to door. We collect you from your Belfast home, hotel or office and take you to the Dublin address you need, whether that is a hotel, an office, a venue or a family home. Your price is fixed and agreed before you pay, with no meter running and no change of bus or train on the way. Coming back the same day or later in the week? Choose Return on the quote form and book both journeys together.",
   heroHighlights: [
-    "Door to door, in either direction",
+    "Collected from your Belfast address",
     "Fixed price agreed before you pay",
     "Pre-booked local NI driver",
   ],
@@ -22,7 +26,7 @@ export const DUBLIN_CITY_TRANSFER_PAGE = {
     "We collect from your exact Belfast address: a city-centre hotel, an office, a home in south or north Belfast, or Belfast Grand Central Station. Enter the full Dublin drop-off address or Eircode so the quote covers the right journey. A hotel on St Stephen's Green, an office in the Docklands and the Aviva Stadium or 3Arena are all different drop-off points.",
   dublinToBelfastTitle: "Dublin city to Belfast",
   dublinToBelfastText:
-    "We collect from your Dublin hotel, home, office or venue at the time you choose and take you straight to your Belfast door. Give us the full pickup address and any access notes, such as a hotel's side entrance or a venue's pickup area. See our Dublin to Belfast taxi page for the journey home.",
+    "Starting in Dublin, or booking only the journey home? That journey has its own page, with pickups from Dublin hotels, homes, offices and venues. If you are travelling both ways, choose Return on the quote form on this page instead.",
   timeTitle: "How long does it take?",
   timeText:
     "Belfast to Dublin city is usually around two hours on the A1/M1, depending on the exact addresses, the time of day and traffic in Dublin. The quote shows a mapped estimate for your journey. If you have a show, match, meeting or onward connection, tell us the time you need to be there and we will plan the pickup with a sensible buffer.",
@@ -51,7 +55,7 @@ export const DUBLIN_CITY_TRANSFER_PAGE = {
     {
       question: "Can you collect me in Dublin and take me to Belfast?",
       answer:
-        "Yes. Enter your Dublin hotel, home or office as the pickup and your Belfast address as the drop-off, with your travel date, time, passengers and suitcases. The fixed price is agreed before you book.",
+        "Yes. Our Dublin to Belfast taxi page is set up for that journey. You can also book it here: enter your Dublin hotel, home or office as the pickup and your Belfast address as the drop-off, with your travel date, time, passengers and suitcases. The fixed price is agreed before you book.",
     },
     {
       question: "How long is the journey between Belfast and Dublin?",
@@ -76,7 +80,7 @@ export const DUBLIN_CITY_TRANSFER_PAGE = {
     {
       question: "Which vehicle should I choose?",
       answer:
-        "Enter everyone travelling and every suitcase before choosing a vehicle. A Saloon suits up to four passengers with standard luggage, an Estate gives extra boot space, and a 7-Seater Minibus is offered for larger groups when available.",
+        "Enter everyone travelling and every suitcase before choosing a vehicle. A Saloon suits up to four passengers with standard luggage, an Estate gives extra boot space, and an 8-Seater Minibus is offered for larger groups when available.",
     },
   ],
 } as const;

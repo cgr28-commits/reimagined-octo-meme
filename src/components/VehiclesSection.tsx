@@ -11,6 +11,9 @@ import SectionHeading from "./SectionHeading";
 import { fetchPublicPricingConfig } from "@/lib/owner-pricing-api";
 import {
   ESTATE_CUSTOMER_DESCRIPTION,
+  ESTATE_CUSTOMER_NAME,
+  EXECUTIVE_CUSTOMER_NAME,
+  SALOON_CUSTOMER_NAME,
   MINIBUS_CUSTOMER_DESCRIPTION,
   MINIBUS_CUSTOMER_NAME,
 } from "../../shared/vehicle-display";
@@ -30,21 +33,21 @@ function vehicleSrcSet(ext: "avif" | "webp"): string {
 const FLEET = [
   {
     id: "saloon",
-    title: "Saloon",
+    title: SALOON_CUSTOMER_NAME,
     detail: "1–4 passengers",
     image: SALOON_IMAGE,
     imageScale: 0.84,
   },
   {
     id: "estate",
-    title: "Estate or similar larger vehicle",
+    title: ESTATE_CUSTOMER_NAME,
     detail: ESTATE_CUSTOMER_DESCRIPTION,
     image: ESTATE_IMAGE,
     imageScale: 0.8,
   },
   {
     id: "executive",
-    title: "Business Class",
+    title: EXECUTIVE_CUSTOMER_NAME,
     detail: "Mercedes, BMW, Lexus or similar",
     image: BUSINESS_CLASS_IMAGE,
     imageScale: 1,
@@ -81,8 +84,8 @@ export default function VehiclesSection() {
           navId="vehicles"
           description={
             minibusOn
-              ? "Professional private airport transfer. Choose a Saloon, Estate or similar larger vehicle, Business Class, or a 7-seater when it suits your passengers and luggage."
-              : "Saloon and Estate airport transfers for up to 4 passengers, plus Business Class and a 7-seater when available. Enter your passengers and luggage to see the vehicles offered for your journey."
+              ? "Professional private airport transfer. Choose a Saloon, Estate or similar larger vehicle, Business Class, or an 8-seater when it suits your passengers and luggage."
+              : "Saloon and Estate airport transfers for up to 4 passengers, plus Business Class and an 8-seater when available. Enter your passengers and luggage to see the vehicles offered for your journey."
           }
         />
 
@@ -135,7 +138,7 @@ export default function VehiclesSection() {
                       href="/transfers/7-seater-airport-transfers-belfast/"
                       className="mt-2 inline-block text-sm font-semibold text-emerald hover:text-emerald-light"
                     >
-                      7-seater airport transfers
+                      8-seater airport transfers
                     </Link>
                   ) : null}
                 </div>

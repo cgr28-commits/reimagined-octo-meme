@@ -157,10 +157,23 @@ export async function processDueStripeHolds(
 
 export type CheckoutHoldState = {
   sessionStatus: "open" | "complete" | "expired" | null;
+  sessionPaymentStatus?: string;
+  /** Explicit Stripe null means no intent exists; an unexpanded/missing field is unknown. */
+  intentAbsent?: boolean;
   paymentIntentId?: string;
   /** requires_capture = held; succeeded = charged; canceled = released. */
   paymentIntentStatus?: string;
   amountGbp?: number;
+  checkoutReference?: string;
+  shortNoticeReference?: string;
+  intentShortNoticeReference?: string;
+  intentCheckoutReference?: string;
+  currency?: string;
+  intentCurrency?: string;
+  captureMethod?: string;
+  intentAmountPence?: number;
+  capturablePence?: number;
+  receivedPence?: number;
 };
 
 export async function getCheckoutHoldState(checkoutId: string): Promise<CheckoutHoldState> {
@@ -169,16 +182,42 @@ export async function getCheckoutHoldState(checkoutId: string): Promise<Checkout
     session.payment_intent && typeof session.payment_intent === "object" ? session.payment_intent : null;
   return {
     sessionStatus: session.status,
-    ...(pi ? { paymentIntentId: pi.id, paymentIntentStatus: pi.status } : {}),
+    sessionPaymentStatus: session.payment_status ?? undefined,
+    intentAbsent: session.payment_intent === null,
+    checkoutReference: session.client_reference_id ?? undefined,
+    shortNoticeReference: session.metadata?.short_notice_reference,
+    currency: session.currency ?? undefined,
+    ...(pi ? {
+      paymentIntentId: pi.id, paymentIntentStatus: pi.status,
+      intentShortNoticeReference: pi.metadata?.short_notice_reference,
+      intentCheckoutReference: pi.metadata?.checkout_reference,
+      intentCurrency: pi.currency, captureMethod: pi.capture_method,
+      intentAmountPence: pi.amount, capturablePence: pi.amount_capturable,
+      receivedPence: pi.amount_received,
+    } : {}),
     ...(typeof session.amount_total === "number" ? { amountGbp: session.amount_total / 100 } : {}),
   };
+}
+
+/** Definitive unpaid closure only: a complete session with a canceled
+ * manual-capture intent is closed; an expired session is safe only when Stripe
+ * says unpaid and has no processing, capturable or successful intent. */
+export function checkoutHoldConfirmedUnpaid(state: CheckoutHoldState): boolean {
+  if (state.paymentIntentStatus === "canceled" && state.receivedPence === 0 && state.capturablePence === 0) return true;
+  return state.sessionStatus === "expired" && state.sessionPaymentStatus === "unpaid" &&
+    (state.intentAbsent === true || (["requires_payment_method","requires_confirmation"].includes(state.paymentIntentStatus ?? "") &&
+      state.receivedPence === 0 && state.capturablePence === 0));
 }
 
 /** Charge a held card. Safe to call twice: an already-charged hold is fine. */
 export async function captureCheckoutHold(
   checkoutId: string,
+  exact?: { amountGbp: number; matches: (state: CheckoutHoldState) => boolean },
 ): Promise<{ ok: true; alreadyCaptured: boolean } | { ok: false; error: string; state: CheckoutHoldState }> {
   const state = await getCheckoutHoldState(checkoutId);
+  if (exact && !exact.matches(state)) {
+    return { ok: false, error: "Card authorisation no longer matches the exact approved fare", state };
+  }
   if (state.paymentIntentStatus === "succeeded") return { ok: true, alreadyCaptured: true };
   if (state.paymentIntentStatus !== "requires_capture" || !state.paymentIntentId) {
     return {
@@ -190,7 +229,7 @@ export async function captureCheckoutHold(
       state,
     };
   }
-  await captureStripePaymentIntent(state.paymentIntentId);
+  await captureStripePaymentIntent(state.paymentIntentId, exact?.amountGbp);
   return { ok: true, alreadyCaptured: false };
 }
 

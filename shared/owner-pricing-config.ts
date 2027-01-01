@@ -27,6 +27,7 @@ import {
 import { RETURN_JOURNEY_DISCOUNT_RATE } from "./return-journey-discount";
 import { NIGHT_WEEKEND_SURCHARGE_RATE } from "./night-weekend-surcharge";
 import { DEFAULT_EXECUTIVE_MULTIPLIER, isExecutiveVehicle } from "./executive-vehicle";
+import { MAX_PASSENGERS, MINIBUS_INSTANT_MAX_PASSENGERS, MINIBUS_MAX_PASSENGERS } from "./passenger-limits";
 
 /** Business Class: instant price from this one-way road distance up; under it is request-only (owner, 15 Nov 2026). */
 export const DEFAULT_BUSINESS_CLASS_INSTANT_FROM_MILES = 50;
@@ -37,6 +38,7 @@ import {
 } from "./business-class-minimum";
 import { defaultMeetGreetFees, type MeetGreetFeesGbp } from "./meet-greet";
 import { roundGbp } from "./gbp";
+import { DEFAULT_BFS_CITY_CENTRE_FARE, DEFAULT_CITY_CENTRE_FARE, normalizeBfsCityCentreFare, normalizeCityCentreFare, validateCityCentreFareInput, type CityCentreFareSettings } from "./city-centre-fare";
 import {
   DEFAULT_DERRY_CORRIDOR,
   normalizeDerryCorridor,
@@ -87,7 +89,7 @@ export const DEFAULT_PUBLIC_MINIBUS_ENABLED = false;
 
 export const PUBLIC_MINIBUS_UNAVAILABLE_CODE = "vehicle_unavailable";
 export const PUBLIC_MINIBUS_UNAVAILABLE_MESSAGE =
-  "7 Seater Minibus is currently unavailable for online booking. Please choose another vehicle or contact us.";
+  "8-Seater Minibus is currently unavailable for online booking. Please choose another vehicle or contact us.";
 
 export const PRICE_CHANGED_CODE = "fare_mismatch";
 export const PRICE_CHANGED_MESSAGE = "The price for this journey has been updated.";
@@ -100,7 +102,7 @@ export const BANK_HOLIDAY_BEHAVIOUR_NOTE =
   "Daytime bank holidays are not an extra surcharge. There is no separate Bank Holiday calendar. Saturday and Sunday already qualify as Weekend. A weekday bank-holiday daytime journey is charged at the standard weekday rate unless another enabled premium applies.";
 
 export const MINIBUS_LUGGAGE_DECISION_NOTE =
-  "When public 7 Seater Minibus is ON, the public selector allows 0–7 large bags and 1–7 passengers. 5–7 passengers and 5–7 large bags require 7 Seater Minibus; Saloon/Estate keep their existing 1–4 passenger and 0–2 / 3–4 suitcase rules. 7 passengers + 7 large bags is accepted as a Minibus quote only — physical fit of every 7-seat vehicle for that combination has not been validated and is not treated as a Request Quote rule.";
+  "When public 8-Seater Minibus is ON, the public selector allows 0–7 large bags and 1–8 passengers. 5–8 passengers and 5–7 large bags require 8-Seater Minibus; Saloon/Estate keep their existing 1–4 passenger and 0–2 / 3–4 suitcase rules. 8 passengers + 7 large bags is accepted as a Minibus quote only — physical fit of every 8-seat vehicle for that combination has not been validated and is not treated as a Request Quote rule.";
 
 export type OwnerPricingSchemaVersion = typeof OWNER_PRICING_SCHEMA_VERSION;
 
@@ -126,6 +128,10 @@ export type OwnerPricingSettings = {
    * when lower. Missing stored values = OFF. Never touches Dublin or LDY.
    */
   derryCorridor?: DerryCorridorSettings;
+  /** Belfast city centre ↔ Belfast City Airport Saloon price. Missing stored values = OFF. */
+  cityCentreFare?: CityCentreFareSettings;
+  /** The same for Belfast city centre ↔ Belfast International. Missing stored values = OFF. */
+  bfsCityCentreFare?: CityCentreFareSettings;
   schemaVersion: OwnerPricingSchemaVersion;
   version: number;
   updatedAt: string;
@@ -232,6 +238,10 @@ export type PublicOwnerPricingConfig = {
   postcodeRules?: PostcodePricingRule[];
   postcodePricingEnabled?: boolean;
   derryCorridor?: DerryCorridorSettings;
+  /** Belfast city centre ↔ Belfast City Airport Saloon price. Missing stored values = OFF. */
+  cityCentreFare?: CityCentreFareSettings;
+  /** The same for Belfast city centre ↔ Belfast International. Missing stored values = OFF. */
+  bfsCityCentreFare?: CityCentreFareSettings;
   schemaVersion: OwnerPricingSchemaVersion;
   version: number;
   updatedAt: string;
@@ -322,6 +332,8 @@ export function defaultOwnerPricingSettings(
     postcodeRules: [],
     postcodePricingEnabled: false,
     derryCorridor: { ...DEFAULT_DERRY_CORRIDOR },
+    cityCentreFare: { ...DEFAULT_CITY_CENTRE_FARE },
+    bfsCityCentreFare: { ...DEFAULT_BFS_CITY_CENTRE_FARE },
     updatedAt: now.toISOString(),
     saloon: {
       minimumFareGbp: UNIVERSAL_SALOON_MINIMUM_GBP,
@@ -413,6 +425,8 @@ export function validateOwnerPricingInput(
   if (input.postcodePricingEnabled != null && typeof input.postcodePricingEnabled !== "boolean") errors.push({ field: "postcodePricingEnabled", message: "Postcode pricing switch must be on or off." });
   for (const message of postcodes.errors) errors.push({ field: "postcodeRules", message });
   for (const message of validateDerryCorridorInput(input.derryCorridor)) errors.push({ field: "derryCorridor", message });
+  for (const message of validateCityCentreFareInput(input.cityCentreFare)) errors.push({ field: "cityCentreFare", message });
+  for (const message of validateCityCentreFareInput(input.bfsCityCentreFare, "Belfast International")) errors.push({ field: "bfsCityCentreFare", message });
   const defaults = defaultOwnerPricingSettings();
 
   const bfsMinimum = input.bfsMinimumSaloonFareGbp === undefined
@@ -516,7 +530,7 @@ export function validateOwnerPricingInput(
   }
 
   if (minibusRaw.requestQuote != null && typeof minibusRaw.requestQuote !== "boolean") {
-    reject(errors, "minibus.requestQuote", "7-Seater quote mode must be instant price or personal quote.");
+    reject(errors, "minibus.requestQuote", "8-Seater quote mode must be instant price or personal quote.");
   }
 
   if (executiveRaw.requestQuote != null && typeof executiveRaw.requestQuote !== "boolean") {
@@ -526,12 +540,12 @@ export function validateOwnerPricingInput(
   const minibusMultiplier = readRate(minibusRaw.multiplier, "minibus.multiplier", errors);
   if (minibusMultiplier != null) {
     if (minibusMultiplier <= 0) {
-      reject(errors, "minibus.multiplier", "7 Seater multiplier must be greater than zero.");
+      reject(errors, "minibus.multiplier", "8-Seater multiplier must be greater than zero.");
     } else if (minibusMultiplier < 1 || minibusMultiplier > 3) {
       reject(
         errors,
         "minibus.multiplier",
-        "7 Seater multiplier must be between 1.00 and 3.00. Invalid values are rejected, not adjusted.",
+        "8-Seater multiplier must be between 1.00 and 3.00. Invalid values are rejected, not adjusted.",
       );
     }
   }
@@ -742,6 +756,8 @@ export function validateOwnerPricingInput(
       postcodeRules: postcodes.rules,
       postcodePricingEnabled: postcodePricingIsEnabled(input.postcodePricingEnabled, postcodes.rules),
       derryCorridor: normalizeDerryCorridor(input.derryCorridor),
+      cityCentreFare: normalizeCityCentreFare(input.cityCentreFare),
+      bfsCityCentreFare: normalizeBfsCityCentreFare(input.bfsCityCentreFare),
       schemaVersion: OWNER_PRICING_SCHEMA_VERSION,
       version: Number.isInteger(expectedVersion) && expectedVersion > 0 ? expectedVersion : defaults.version,
       updatedAt: typeof input.updatedAt === "string" ? input.updatedAt : defaults.updatedAt,
@@ -851,6 +867,8 @@ export function toPublicOwnerPricingConfig(
     postcodeRules: postcodePricingIsEnabled(settings.postcodePricingEnabled, settings.postcodeRules) ? (settings.postcodeRules ?? []).filter(r => r.enabled && postcodeRuleApproved(r)).map(({ district, airportCode, saloonFareGbp, enabled, direction }) => ({ district, airportCode, saloonFareGbp, enabled, direction, approvalStatus: "approved" as const })) : [],
     saloonFormula: { ...(settings.saloonFormula ?? DEFAULT_SALOON_FORMULA) },
     derryCorridor: normalizeDerryCorridor(settings.derryCorridor),
+    cityCentreFare: normalizeCityCentreFare(settings.cityCentreFare),
+    bfsCityCentreFare: normalizeBfsCityCentreFare(settings.bfsCityCentreFare),
     saloon: settings.saloon,
     estate: settings.estate,
     minibus: {
@@ -974,6 +992,18 @@ export function describeOwnerPricingValue(path: string, settings: OwnerPricingSe
       return `£${settings.estate.upliftGbp.toFixed(2)}`;
     case "postcodeRules":
       return JSON.stringify(settings.postcodeRules ?? []);
+    case "cityCentreFare.enabled":
+      return normalizeCityCentreFare(settings.cityCentreFare).enabled ? "ON" : "OFF";
+    case "cityCentreFare.saloonFareGbp":
+      return `£${normalizeCityCentreFare(settings.cityCentreFare).saloonFareGbp.toFixed(2)}`;
+    case "cityCentreFare.nightExtraGbp":
+      return `£${normalizeCityCentreFare(settings.cityCentreFare).nightExtraGbp.toFixed(2)}`;
+    case "bfsCityCentreFare.enabled":
+      return normalizeBfsCityCentreFare(settings.bfsCityCentreFare).enabled ? "ON" : "OFF";
+    case "bfsCityCentreFare.saloonFareGbp":
+      return `£${normalizeBfsCityCentreFare(settings.bfsCityCentreFare).saloonFareGbp.toFixed(2)}`;
+    case "bfsCityCentreFare.nightExtraGbp":
+      return `£${normalizeBfsCityCentreFare(settings.bfsCityCentreFare).nightExtraGbp.toFixed(2)}`;
     case "derryCorridor.enabled":
       return normalizeDerryCorridor(settings.derryCorridor).enabled ? "ON" : "OFF";
     case "derryCorridor.bfsSaloonFareGbp":
@@ -1062,6 +1092,12 @@ const DIFF_PATHS = [
   "saloonFormula",
   "postcodePricingEnabled",
   "postcodeRules",
+  "cityCentreFare.enabled",
+  "cityCentreFare.saloonFareGbp",
+  "cityCentreFare.nightExtraGbp",
+  "bfsCityCentreFare.enabled",
+  "bfsCityCentreFare.saloonFareGbp",
+  "bfsCityCentreFare.nightExtraGbp",
   "derryCorridor.enabled",
   "derryCorridor.bfsSaloonFareGbp",
   "derryCorridor.belfastSaloonFareGbp",
@@ -1112,6 +1148,12 @@ const DIFF_LABELS: Record<(typeof DIFF_PATHS)[number], string> = {
   "saloonFormula": "Saloon mileage formula",
   "postcodeRules": "Postcode Pricing rules (district to airport)",
   "postcodePricingEnabled": "Postcode Pricing feature switch",
+  "cityCentreFare.enabled": "Belfast city centre ↔ Belfast City Airport price",
+  "cityCentreFare.saloonFareGbp": "Belfast city centre ↔ Belfast City Airport — Saloon price",
+  "cityCentreFare.nightExtraGbp": "Belfast city centre ↔ Belfast City Airport — extra at night",
+  "bfsCityCentreFare.enabled": "Belfast city centre ↔ Belfast International price",
+  "bfsCityCentreFare.saloonFareGbp": "Belfast city centre ↔ Belfast International — Saloon price",
+  "bfsCityCentreFare.nightExtraGbp": "Belfast city centre ↔ Belfast International — extra at night",
   "derryCorridor.enabled": "Derry corridor fare",
   "derryCorridor.bfsSaloonFareGbp": "Derry corridor — Belfast International Saloon fare",
   "derryCorridor.belfastSaloonFareGbp": "Derry corridor — Belfast City / Greater Belfast Saloon fare",
@@ -1119,9 +1161,9 @@ const DIFF_LABELS: Record<(typeof DIFF_PATHS)[number], string> = {
   "saloon.floorMiles": "Saloon floor distance",
   "saloon.knots": "Saloon distance rates",
   "estate.upliftGbp": "Estate uplift",
-  "minibus.publicEnabled": "7 Seater Minibus offer online",
-  "minibus.requestQuote": "7 Seater Minibus quote mode",
-  "minibus.multiplier": "7 Seater Minibus multiplier",
+  "minibus.publicEnabled": "8-Seater Minibus offer online",
+  "minibus.requestQuote": "8-Seater Minibus quote mode",
+  "minibus.multiplier": "8-Seater Minibus multiplier",
   "executive.requestQuote": "Business Class quote mode",
   "executive.instantFromMiles": "Business Class instant-price distance",
   "executive.publicEnabled": "Offer Executive online",
@@ -1224,7 +1266,7 @@ export function isPublicMinibusVehicle(vehicleType: string | null | undefined): 
 }
 
 export function publicMaxPassengers(publicMinibusEnabled: boolean): number {
-  return publicMinibusEnabled === true ? 7 : 4;
+  return publicMinibusEnabled === true ? MINIBUS_MAX_PASSENGERS : MAX_PASSENGERS;
 }
 
 export function publicMaxSuitcases(publicMinibusEnabled: boolean): number {
@@ -1475,7 +1517,7 @@ export function publicMinibusRequiresPersonalQuote(
   return !ownerMode && isPublicMinibusVehicle(vehicleType) && settings.minibus.requestQuote === true;
 }
 export const MINIBUS_PERSONAL_QUOTE_CODE = "personal_quote_required";
-export const MINIBUS_PERSONAL_QUOTE_MESSAGE = "Please request a personal quote for your 7 Seater Minibus journey. We’ll confirm your fare before payment.";
+export const MINIBUS_PERSONAL_QUOTE_MESSAGE = "Please request a personal quote for your 8-Seater Minibus journey. We’ll confirm your fare before payment.";
 
 /** Business Class instant-price distance (miles): instant at this distance or more. 0 = any distance. */
 export function businessClassInstantFromMiles(
@@ -1505,15 +1547,18 @@ export function businessClassShortJourneyNeedsQuote(
 /**
  * Each public vehicle follows its own mode; owner-priced payment links are exempt.
  * `journeyMiles` (one-way road miles) applies the Business Class distance rule.
+ * `passengers`: a party of eight is always a request, even if the minibus is switched to instant prices.
  */
 export function publicVehicleRequiresPersonalQuote(
   vehicleType: string | null | undefined,
   settings: OwnerPricingSettings | PublicOwnerPricingConfig,
   ownerMode = false,
   journeyMiles?: number | null,
+  passengers?: number | null,
 ): boolean {
   if (ownerMode) return false;
   if (publicMinibusRequiresPersonalQuote(vehicleType, settings)) return true;
+  if (isPublicMinibusVehicle(vehicleType) && Number(passengers) > MINIBUS_INSTANT_MAX_PASSENGERS) return true;
   if (!isExecutiveVehicle(vehicleType)) return false;
   return settings.executive.requestQuote === true || businessClassShortJourneyNeedsQuote(settings, journeyMiles);
 }

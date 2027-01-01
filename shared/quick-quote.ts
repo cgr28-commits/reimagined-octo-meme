@@ -7,6 +7,7 @@
  * - Optional discretionary discount AFTER the canonical fare is calculated
  */
 
+import { promotionalOfferUntilLabel, type PublicPromotionalOffer, type QuotationPromotionalOffer } from "./promotional-offer";
 import {
   INSTANT_QUOTE_MAX_PASSENGERS,
   OWNER_QUICK_QUOTE_MAX_PASSENGERS,
@@ -24,7 +25,7 @@ import { formatQuoteBenefitLines, quoteBenefitsForQuotedJourney } from "./quote-
 /** Saloon / Estate public-style capacity (instant quote band). */
 export const QUICK_QUOTE_SALOON_MAX_PASSENGERS = INSTANT_QUOTE_MAX_PASSENGERS; // 4
 /** Minibus capacity — Owner/Driver Quick Quote only (not public Live Quote). */
-export const QUICK_QUOTE_MINIBUS_MAX_PASSENGERS = OWNER_QUICK_QUOTE_MAX_PASSENGERS; // 7
+export const QUICK_QUOTE_MINIBUS_MAX_PASSENGERS = OWNER_QUICK_QUOTE_MAX_PASSENGERS; // 8
 /** @deprecated Prefer QUICK_QUOTE_SALOON_MAX_PASSENGERS / vehicle-aware helpers. */
 export const QUICK_QUOTE_MAX_PASSENGERS = QUICK_QUOTE_SALOON_MAX_PASSENGERS;
 export const QUICK_QUOTE_TTL_SECONDS = 60 * 60 * 24; // 24 hours (legacy default when validity omitted)
@@ -157,6 +158,8 @@ export type QuickQuoteRecord = {
   paymentReference?: string;
   paidAt?: string;
   createdByOwner?: boolean;
+  /** The calculator that priced this had confirmed both ends are on the island of Ireland (#1451). Older links have none. */
+  serviceAreaChecked?: true;
   /**
    * Present when the stored fare is an Empty Run special price (Phase 0 safety fix). It lets
    * the Worker check, before the price is shown again or charged, that the empty journey
@@ -169,6 +172,46 @@ export type QuickQuoteRecord = {
    * page shows the change, and payment is refused while their page still shows the old price.
    */
   specialPriceEnded?: QuickQuoteSpecialPriceEnded;
+  /**
+   * How the calculator's price divides between the journeys, and the passenger's own route (#1390).
+   * Kept only while the fare explanation is switched on (shared/fare-explanation.ts), only for prices
+   * the calculator made. Never sent to the browser and never an input to a price.
+   */
+  fareParts?: QuickQuoteFareParts;
+  /**
+   * A 10% promotional offer (#1407): this quotation is the offer, with the saving already taken off.
+   * Payment also checks the claim it belongs to. The ordinary quotation is a separate one.
+   */
+  promotionalOffer?: QuotationPromotionalOffer;
+};
+
+/** The calculator's own figures for a Quick Quote. A figure it did not give is left out, never zero. */
+export type QuickQuoteFareParts = {
+  outboundOneWayBeforeAccessGbp?: number;
+  returnOneWayBeforeAccessGbp?: number;
+  outboundFixedGbp?: number;
+  returnFixedGbp?: number;
+  /** Airport access charges in the quoted total, for each journey (0 when the journey has none). */
+  outboundAccessGbp?: number;
+  returnAccessGbp?: number;
+  returnDiscountRate?: number;
+  wholePoundTotal: boolean;
+  /** The passenger's journey by road, one way. The return is priced on the same road distance. Never empty running. */
+  routeDistanceKm?: number;
+  routeDurationMinutes?: number;
+  /**
+   * True only when the calculator's drive-to-pickup charge is inside this fare. Yes or no: the
+   * charge, the miles and the base address are never kept here or shown.
+   */
+  travelToPickupInFare: boolean;
+  /**
+   * The city the server resolved each end to when it priced this journey (belfast-dublin-ends.ts):
+   * within 6 km of Belfast City Hall or of O'Connell Bridge in Dublin. Missing when the end is
+   * outside both, or was not found by the server looking up the address text itself: an end that
+   * came with a place id or a position from the request is never placed. The position is not kept.
+   */
+  pickupCity?: "belfast" | "dublin";
+  dropoffCity?: "belfast" | "dublin";
 };
 
 export type QuickQuoteSpecialPriceEnded = {
@@ -188,6 +231,8 @@ export type QuickQuotePublicSummary = {
   pricingSource?: QuickQuotePriceSource;
   /** The price is no longer the one first quoted, and why. Shown to the customer before they pay. */
   priceChange?: { reason: "special_price_ended"; previousAmountLabel: string };
+  /** The 10% offer inside this price, for the booking page (#1407). */
+  offer?: PublicPromotionalOffer;
 };
 
 export function quickQuoteKey(id: string): string {
@@ -219,6 +264,17 @@ export function isQuickQuoteExpired(record: Pick<QuickQuoteRecord, "expiresAt" |
   }
   const expires = Date.parse(record.expiresAt);
   return Number.isFinite(expires) && expires <= Date.now();
+}
+
+/**
+ * Strictly still open at `now`: not paid, cancelled or expired, and any time limit can be read.
+ * Stricter than isQuickQuoteExpired, which treats an unreadable time limit as still open.
+ */
+export function quickQuoteStandsAt(record: Pick<QuickQuoteRecord, "expiresAt" | "status">, now: Date): boolean {
+  if (record.status !== "open" && record.status !== "checkout_created") return false;
+  if (record.expiresAt === null) return true;
+  const expires = Date.parse(record.expiresAt ?? "");
+  return Number.isFinite(expires) && expires > now.getTime();
 }
 
 export function formatQuickQuoteAmount(amount: number): string {
@@ -274,6 +330,8 @@ export function buildQuickQuoteWhatsAppReply(input: {
   eventName?: string;
   /** Set for short holds (a few hours): the customer is told when the price goes. */
   heldUntil?: string | null;
+  /** The festive-date fare explanation (shared/fare-explanation.ts). Omitted: the message is as before. */
+  fareNote?: string | null;
 }): string {
   const included = input.journey
     ? `*What's included:*\n${formatQuoteBenefitLines(quoteBenefitsForQuotedJourney(input.journey, input.now)).join("\n")}\n\n`
@@ -284,6 +342,7 @@ export function buildQuickQuoteWhatsAppReply(input: {
     `Hi, thanks for contacting My Airport Taxi NI.\n\n` +
     `Your fixed fare for ${trip} is ${input.amountLabel}.${input.fareShare ? ` ${input.fareShare}.` : ""}\n\n` +
     included +
+    (input.fareNote ? `${input.fareNote}\n\n` : "") +
     held +
     `You can review the journey details, confirm your booking and pay securely here:\n\n` +
     `${input.bookingUrl}`
@@ -306,6 +365,16 @@ export function toQuickQuotePublicSummary(record: QuickQuoteRecord): QuickQuoteP
           priceChange: {
             reason: "special_price_ended" as const,
             previousAmountLabel: record.specialPriceEnded.previousAmountLabel,
+          },
+        }
+      : {}),
+    ...(record.promotionalOffer && record.expiresAt
+      ? {
+          offer: {
+            ...record.promotionalOffer.amounts,
+            channel: record.promotionalOffer.channel,
+            expiresAt: record.expiresAt,
+            untilLabel: promotionalOfferUntilLabel(record.expiresAt),
           },
         }
       : {}),

@@ -1,10 +1,14 @@
 import Link from "next/link";
+// White page and navy quote card, as on the home page (#1391). Every rule starts from <main data-white-quote>.
+import "../app/home-white-canvas.css";
+import "../app/white-quote-pages.css";
 import Header from "@/components/Header";
 import Footer from "@/components/Footer";
 import LandingBreadcrumbs from "@/components/LandingBreadcrumbs";
 import LandingHeroMedia from "@/components/LandingHeroMedia";
 import { LandingPageQuoteCta } from "@/components/LandingPageQuoteCta";
 import HeroSlideshow from "@/components/HeroSlideshow";
+import DriverUpdatesShowcase from "@/components/DriverUpdatesShowcase";
 import { SITE } from "@/lib/data";
 import { firstSentence, LANDING_PAGE_MAIN_WITH_QUOTE_HERO_CLASS } from "@/lib/landing-page-layout";
 import { CORK_TRANSFER_PAGES, type CorkTransferDirection } from "@/lib/cork-transfer-content";
@@ -37,14 +41,17 @@ export default function CorkTransferLanding({ direction }: { direction: CorkTran
           body:has(.cork-transfer-page) [data-sticky-quote-bar] { display: none; }
         }
       `}</style>
-      <main className={`${LANDING_PAGE_MAIN_WITH_QUOTE_HERO_CLASS} cork-transfer-page cork-transfer-${direction}`}>
+      <main className={`${LANDING_PAGE_MAIN_WITH_QUOTE_HERO_CLASS} cork-transfer-page cork-transfer-${direction}`} data-white-quote="">
         {/* Quote tool first: the same quote hero as the homepage, with this page's heading. */}
         <HeroSlideshow
           heading={page.title}
           headingSubject={direction === "belfast-to-cork" ? "Cork" : "Belfast"}
+          twoWay
           intro={firstSentence(page.intro)}
           benefits="city"
         />
+        {/* Homepage "Book. Stay informed. Relax." showcase, once per page, directly under the quote tool (owner, 23 Dec 2026). */}
+        <DriverUpdatesShowcase />
         <LandingHeroMedia baseName={hero.base} alt={hero.alt} />
         <div className="mx-auto max-w-4xl px-4 pb-12 sm:px-6 lg:px-8">
           <LandingBreadcrumbs items={[{ name: "Home", href: "/" }, { name: "Long-distance transfers", href: "/long-distance-transfers/" }, { name: page.title }]} />
@@ -56,7 +63,7 @@ export default function CorkTransferLanding({ direction }: { direction: CorkTran
               <a className="inline-flex min-h-11 items-center rounded-full border border-white/20 px-5 py-3 text-sm font-semibold text-white" href={`https://wa.me/${SITE.whatsappAssistantLive ? SITE.whatsappAssistant : SITE.whatsapp}?text=${encodeURIComponent("Hello, I would like a quote for a " + direction.replaceAll("-", " ") + " transfer.")}`} target="_blank" rel="noopener noreferrer">Message us on WhatsApp</a>
             </div>
             <ul className="mt-7 grid gap-3 text-sm text-white/80 sm:grid-cols-3">
-              {["Private, door-to-door travel", "Price agreed before payment", "Cars and 7-seaters when available"].map(item => <li key={item} className="rounded-xl border border-emerald/20 bg-emerald/5 px-4 py-3">{item}</li>)}
+              {["Private, door-to-door travel", "Price agreed before payment", "Cars and 8-seaters when available"].map(item => <li key={item} className="rounded-xl border border-emerald/20 bg-emerald/5 px-4 py-3">{item}</li>)}
             </ul>
           </header>
           <div className="mt-10 space-y-6 sm:mt-14">
@@ -77,7 +84,7 @@ export default function CorkTransferLanding({ direction }: { direction: CorkTran
             </section>
             <section className={cardClass}>
               <h2 className="text-xl font-bold text-white sm:text-2xl">Match the vehicle to your party and baggage</h2>
-              <p className="mt-4 leading-relaxed text-white/75">Enter every passenger and suitcase before selecting a vehicle. Saloon suits up to four passengers with 2 standard 23kg suitcases + 2 small bags. Estate offers extra luggage space for a smaller party with more bags. For a larger group, choose a 7-Seater Minibus when the quote offers one. Availability and capacity restrictions still apply.</p>
+              <p className="mt-4 leading-relaxed text-white/75">Enter every passenger and suitcase before selecting a vehicle. Saloon suits up to four passengers with 2 standard 23kg suitcases + 3 small bags. Estate offers extra luggage space for a smaller party with more bags. For a larger group, choose an 8-Seater Minibus when the quote offers one. Availability and capacity restrictions still apply.</p>
               <p className="mt-3 leading-relaxed text-white/75">If you have oversized baggage or select 5+ suitcases, confirm the capacity with us before booking. Child or booster seats are requested subject to availability.</p>
             </section>
             <section className="rounded-2xl border border-emerald/30 bg-emerald/10 p-5 sm:p-7">

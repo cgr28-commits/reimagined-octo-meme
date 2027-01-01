@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import Link from "@/components/PageLink";
 import type { ComponentProps, MouseEvent } from "react";
 import {
   AIRPORT_PREFILL_KEY,

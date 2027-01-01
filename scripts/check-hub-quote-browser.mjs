@@ -1,3 +1,4 @@
+import { chooseVehicle } from './playwright-choose-vehicle.mjs';
 import { setQuoteCount, checkQuoteCountDefaults } from "./playwright-quote-count.mjs";
 /** Isolated hub/transfer quote regression; external services are mocked. */
 import assert from 'node:assert/strict';
@@ -5,6 +6,7 @@ import fs from 'node:fs/promises';
 import { chromium, webkit } from 'playwright';
 import { defaultOwnerPricingSettings, toPublicOwnerPricingConfig } from '../shared/owner-pricing-config';
 import { skipCookieConsent } from './playwright-cookie-consent.mjs';
+import { gotoWhenQuiet } from './playwright-open-when-quiet.mjs';
 const base = process.env.TEST_BASE_URL || 'http://localhost:3000';
 const engine = process.env.PLAYWRIGHT_BROWSER || 'chromium';
 const output = `test-results/homepage-booking/${engine}`;
@@ -48,7 +50,7 @@ try {
     for (const item of cases) {
       // No previewMinibus flag: it deliberately bypasses authoritative quotes
       // on localhost and would not exercise the customer's real booking flow.
-      await page.goto(`${base}${item.path}`);
+      await gotoWhenQuiet(page, `${base}${item.path}`);
       await page.locator('#quote-section-passengers').waitFor();
       assert.equal(await page.locator('[data-quote-presentation="homepage"]').count(),1);
       await checkQuoteCountDefaults(page);
@@ -57,7 +59,7 @@ try {
       const cta = page.locator('a[data-landing-quote-cta]').first();
       assert.equal(await cta.getAttribute('href'),'#quote');
       if(await cta.isVisible()) await cta.click();
-      else await page.goto(base+item.path+'#quote');
+      else await gotoWhenQuiet(page, base+item.path+'#quote');
       await page.waitForTimeout(1100);
       assert.equal(new URL(page.url()).hash,'#quote');
       await page.locator('#quote-section-passengers').scrollIntoViewIfNeeded();
@@ -89,8 +91,8 @@ try {
         const quoteStart = quotes.length;
         await page.locator('#date').fill(date);
         await page.locator('#time').fill('12:00');
-        await page.getByRole('button',{name:/Get My Fixed Price/}).last().click();
-        const fare=page.locator('[data-vehicle-category][aria-pressed="true"]:visible').getByText(/^£[\d,]+(?:\.\d{2})?$/).first();
+        await page.getByRole('button',{name:/Get My Fixed Price/}).last().click(); await chooseVehicle(page);
+        const fare=page.locator('[data-d2-sticky-price]:visible, [data-quote-result-price]:visible').getByText(/^£[\d,]+(?:\.\d{2})?$/).first();
         const confirmed=page.locator('[data-quote-fare-status="ready"]');
         await confirmed.waitFor({state:'attached'});
         const customerPrice=(await confirmed.textContent()).trim();
@@ -121,7 +123,7 @@ try {
         assert.match(await page.locator(`#${item.field}`).inputValue(),item.airport);
         assert.equal(await page.locator('#date').inputValue(),date);
         assert.equal(await page.locator('#time').inputValue(),'12:00');
-        if(editing) await page.getByRole('button',{name:/Get My Fixed Price/}).last().click();
+        if(editing) await page.getByRole('button',{name:/Get My Fixed Price/}).last().click(); await chooseVehicle(page);
         await page.getByRole('button',{name:new RegExp(`^(BOOK THIS TRANSFER — ${customerPrice.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}|Continue (?:with .+ →|to booking(?: details)?))$`)}).click();
         await page.locator('#name').waitFor({state:'visible'});
         assert.equal(await page.locator('#name').inputValue(),'Preview Test');

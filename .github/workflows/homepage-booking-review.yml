@@ -11,6 +11,11 @@ on:
       - 'src/app/globals.css'
       - 'src/components/HomepageQuoteFields.tsx'
       - 'src/components/QuoteCard.tsx'
+      - 'scripts/preview-website-return-legs.mjs'
+      - 'src/components/QuoteFareTrust.tsx'
+      - 'src/components/QuoteClarity.tsx'
+      - 'src/lib/website-return-legs.ts'
+      - 'shared/return-leg-breakdown.ts'
       - 'src/components/QuoteActionDialog.tsx'
       - 'src/components/SaveQuoteModal.tsx'
       - 'src/components/QuoteVehicleCategories.tsx'
@@ -29,11 +34,33 @@ on:
       - 'scripts/check-return-vehicle-stability.mjs'
       - 'scripts/check-hub-quote-browser.mjs'
       - 'scripts/check-airport-quick-picks-browser.mjs'
+      - 'scripts/check-address-early-typing-browser.mjs'
       - 'src/components/AirportQuickPicks.tsx'
       - 'src/lib/airport-quick-pick.ts'
       - 'scripts/check-journey-benefits-browser.mjs'
       - 'src/components/JourneyBenefits.tsx'
       - 'src/lib/journey-benefits.ts'
+      - 'src/app/page.tsx'
+      - 'src/app/home-white-canvas.css'
+      - 'src/lib/homepage-hero-preload.ts'
+      - 'src/components/KeepTogether.tsx'
+      - 'src/lib/keep-together.ts'
+      - 'scripts/check-homepage-white-canvas-browser.mjs'
+      - 'src/components/HeroBenefits.tsx'
+      - 'src/components/HeroStartingPrices.tsx'
+      - 'src/components/HeroStartingPrices.module.css'
+      - 'src/lib/starting-fares-api.ts'
+      - 'scripts/check-hero-benefits-browser.mjs'
+      - 'src/app/white-quote-pages.css'
+      - 'src/components/HubHeadingText.tsx'
+      - 'src/components/TwoWayHeadingText.tsx'
+      - 'src/components/FromAirportText.tsx'
+      - 'src/components/PopularEventPicker.tsx'
+      - 'scripts/lib/line-reader.mjs'
+      - 'scripts/lib/house-prompt.mjs'
+      - 'scripts/check-white-quote-pages.ts'
+      - 'scripts/check-white-quote-pages-browser.mjs'
+      - 'scripts/check-white-quote-results-browser.mjs'
       - '.github/workflows/homepage-booking-review.yml'
 permissions:
   contents: read
@@ -113,6 +140,8 @@ jobs:
             PLAYWRIGHT_BROWSER=$engine QUOTE_BASELINE_URL=http://127.0.0.1:3001 QUOTE_UPDATED_URL=http://127.0.0.1:3000 node --import tsx scripts/check-homepage-quote-height-compare.mjs || status=1
             PLAYWRIGHT_BROWSER=$engine TEST_BASE_URL=http://127.0.0.1:3000 node --import tsx scripts/check-homepage-field-layout.mjs || status=1
             PLAYWRIGHT_BROWSER=$engine TEST_BASE_URL=http://127.0.0.1:3000 node --import tsx scripts/check-homepage-booking-browser.mjs || status=1
+            # The outbound and return rows of a return quote (#1390): on screen, adding up, readable, in both engines.
+            PLAYWRIGHT_BROWSER=$engine TEST_BASE_URL=http://127.0.0.1:3000 node --import tsx scripts/preview-website-return-legs.mjs --screenshots test-results/return-journey-rows/$engine || status=1
           done
           exit "$status"
       - uses: actions/upload-artifact@v4
@@ -124,6 +153,7 @@ jobs:
             test-results/journey-benefits/
             test-results/homepage-layout-compare/
             test-results/homepage-fields/
+            test-results/return-journey-rows/
           if-no-files-found: warn
 
   browser-review:
@@ -185,7 +215,10 @@ jobs:
             node --import tsx scripts/check-return-vehicle-stability.mjs || status=1
             node --import tsx scripts/check-hub-quote-browser.mjs || status=1
             node --import tsx scripts/check-airport-quick-picks-browser.mjs || status=1
+            node --import tsx scripts/check-address-early-typing-browser.mjs || status=1
             node --import tsx scripts/check-journey-benefits-browser.mjs || status=1
+            node --import tsx scripts/check-homepage-white-canvas-browser.mjs || status=1
+            node --import tsx scripts/check-hero-benefits-browser.mjs || status=1
             node --import tsx scripts/check-email-logo-browser.mjs || status=1
             node --import tsx scripts/check-payment-confirmation-browser.mjs || status=1
           done
@@ -198,3 +231,55 @@ jobs:
             test-results/mobile-result/
             test-results/homepage-booking/
             test-results/greater-belfast-ireland/
+            test-results/address-early-typing/
+            test-results/homepage-white-canvas/
+
+  # The other pages with the quote tool (#1391): every page, in both engines. Its own job, so it runs beside the
+  # longer one above instead of after it.
+  white-quote-pages:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        shell: bash ${{ github.workspace }}/scripts/ci/test-shell.sh {0}
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Build static export
+        run: |
+          for attempt in 1 2 3; do
+            GITHUB_PAGES=true npm run build && exit 0
+            echo "build attempt ${attempt} failed; retrying..."
+            sleep $((attempt * 5))
+          done
+          exit 1
+      - run: node --import tsx scripts/check-white-quote-pages.ts
+      - run: npm install --no-save --package-lock=false playwright@1.58.2
+      - name: Reuse the test browsers downloaded by earlier runs
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-ms-playwright-${{ github.workflow }}-${{ hashFiles('package-lock.json') }}
+      - run: npx playwright install --with-deps chromium webkit
+      - name: White quote pages on phone, tablet and desktop
+        run: |
+          python3 -m http.server 3000 --directory out &
+          status=0
+          for engine in chromium webkit; do
+            PLAYWRIGHT_BROWSER="$engine" node --import tsx scripts/check-white-quote-pages-browser.mjs || status=1
+            PLAYWRIGHT_BROWSER="$engine" node --import tsx scripts/check-white-quote-results-browser.mjs || status=1
+          done
+          exit "$status"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: white-quote-pages
+          path: |
+            test-results/white-quote-pages/
+            test-results/white-quote-results/
+          if-no-files-found: warn

@@ -17,6 +17,7 @@
  * ask for it. Never render it on a customer surface.
  */
 
+import { cityCentreFareForAirport } from "../../shared/city-centre-fare";
 import { applyBfsMinimumFare } from "../../shared/bfs-minimum-fare";
 import { getAirportLegFixedCosts } from "../../shared/airport-fixed-costs";
 import { isExecutiveVehicle } from "../../shared/executive-vehicle";
@@ -171,15 +172,16 @@ export function buildOwnerFareBreakdown(input: {
   profitabilityProtectionApplied?: boolean;
   /** Derry corridor Saloon fare the engine used instead of mileage + drive charge. */
   corridorSaloonFareGbp?: number | null;
+  /** Belfast city centre ↔ Belfast airport fare the engine used instead of mileage, minimum and drive charge. */
+  cityCentreSaloonFareGbp?: number | null;
 }): OwnerFareBreakdown {
   const engine = ownerPricingEngineOptions(input.pricing ?? undefined);
   const miles = universalDrivingMilesFromKm(input.distanceKm);
   const mileage = describeMileage(miles, input.pricing);
   const notes: string[] = [];
-  const corridorSaloon =
-    Number.isFinite(Number(input.corridorSaloonFareGbp)) && Number(input.corridorSaloonFareGbp) > 0
-      ? Number(input.corridorSaloonFareGbp)
-      : null;
+  const cityCentre = Number(input.cityCentreSaloonFareGbp) > 0;
+  const setFare = Number(cityCentre ? input.cityCentreSaloonFareGbp : input.corridorSaloonFareGbp);
+  const corridorSaloon = Number.isFinite(setFare) && setFare > 0 ? setFare : null;
 
   const universal = calculateUniversalJourneyFareGbp(miles, input.vehicleType, {
     minibusMultiplier: engine.minibusMultiplier,
@@ -214,12 +216,15 @@ export function buildOwnerFareBreakdown(input: {
     const afterDublin = journeyType === "airport-transfer"
       ? dublinAirportJourneyFareGbp(vehicleFare, isDub, dublinRate)
       : vehicleFare;
-    const afterMinimum = journeyType === "airport-transfer" && airport
+    const afterMinimum = journeyType === "airport-transfer" && airport && !cityCentre
       ? applyBfsMinimumFare(afterDublin, fareVehicleType, [airport], input.pricing)
       : afterDublin;
     const surchargeBase = roundGbp(afterMinimum + positioning);
     const legVehicleFare = roundGbp(surchargeBase + estateSupplement);
-    const schedule = legSchedule(input.schedule, leg === "return");
+    const schedule = {
+      ...legSchedule(input.schedule, leg === "return"),
+      ...(cityCentre ? { nightExtraGbp: cityCentreFareForAirport(input.pricing, airport)?.nightExtraGbp ?? 0 } : {}),
+    };
     const surcharge = applyTripPremium(
       surchargeBase,
       schedule,
@@ -293,7 +298,9 @@ export function buildOwnerFareBreakdown(input: {
   }
 
   if (corridorSaloon != null) {
-    notes.push(`Derry corridor fare £${corridorSaloon} used instead of the mileage fare and drive-to-pickup charge.`);
+    notes.push(cityCentre
+      ? `Belfast city centre ↔ ${airport === "BFS" ? "Belfast International" : "Belfast City Airport"} price used instead of the mileage fare, airport minimum and drive-to-pickup charge.`
+      : `Derry corridor fare £${corridorSaloon} used instead of the mileage fare and drive-to-pickup charge.`);
   }
   if (journeyType === "address-to-address" && positioning > 0) {
     notes.push("Address-to-address drive charge is measured from home to the further end of the journey.");

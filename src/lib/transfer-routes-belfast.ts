@@ -51,7 +51,7 @@ export const TRANSFER_ROUTE_BELFAST: TransferRouteContent[] = [
       {
         question: "What if I have several suitcases for a holiday flight?",
         answer:
-          "Enter the suitcase count on the quote form so the booking matches the vehicle offered. Saloon and Estate carry up to 4 passengers; Business Class carries up to 3 passengers; a 7 Seater Minibus is available when offered in the quote. Enter all passengers and luggage before choosing your vehicle.",
+          "Enter the suitcase count on the quote form so the booking matches the vehicle offered. Saloon and Estate carry up to 4 passengers; Business Class carries up to 3 passengers; an 8-Seater Minibus is available when offered in the quote. Enter all passengers and luggage before choosing your vehicle.",
       },
       {
         question: "Can I book a return collection at Belfast International?",
@@ -127,11 +127,33 @@ export const TRANSFER_ROUTE_BELFAST: TransferRouteContent[] = [
       "One fixed price for the whole cross-border trip, M1 tolls included, confirmed before you pay.",
     localAreasText:
       "Anywhere in Belfast: city-centre hotels and offices, the Titanic Quarter, and homes in north, south, east and west Belfast. Enter your full address so the price covers the right pickup.",
+    comparison: {
+      title: "Private transfer, coach or train to Dublin Airport?",
+      options: [
+        {
+          name: "Coach",
+          text: "Direct coaches run from Belfast city centre to both Dublin Airport terminals. You buy a seat, travel to their timetable and make your own way to the coach stop with your bags. Coach fares are per person, while a private transfer is priced for the whole vehicle.",
+        },
+        {
+          name: "Train",
+          text: "Trains run from Belfast Grand Central Station to Dublin Connolly in the city centre, not to the airport, so you still need a bus or taxi across Dublin to reach your terminal.",
+        },
+        {
+          name: "Private transfer",
+          text: "One vehicle for your party only, collected from your Belfast door at the time you choose and driven straight to your terminal. The fixed price covers the whole vehicle, with M1 tolls included, which is useful when a family or group compares door-to-door costs. It also suits early flights and heavy luggage.",
+        },
+      ],
+    },
     faqs: [
       {
         question: "Can I get a taxi from Belfast to Dublin Airport?",
         answer:
           "Yes. Pre-book a private taxi on this page and we collect you from your Belfast address and drive you straight to Dublin Airport, door to door. It usually takes around two hours, the price is fixed before you pay, and M1 tolls are included.",
+      },
+      {
+        question: "How is a private transfer to Dublin Airport different from the coach?",
+        answer:
+          "A coach sells individual seats on a fixed timetable between its own stops. A private transfer is your own vehicle and driver, booked for the time you choose, collecting you from your Belfast address and taking you straight to your terminal.",
       },
       {
         question: "How much is a taxi from Belfast to Dublin Airport?",

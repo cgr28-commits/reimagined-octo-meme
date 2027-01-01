@@ -1,4 +1,6 @@
 import type { Metadata } from "next";
+// White canvas and navy quote card, home page only (#1386). Every rule starts from <main data-home-white>.
+import "./home-white-canvas.css";
 import ChristmasVideoSection from "@/components/ChristmasVideoSection";
 import Design3QuickLinks from "@/components/Design3QuickLinks";
 import Header from "@/components/Header";
@@ -18,7 +20,9 @@ import ChauffeurSection from "@/components/ChauffeurSection";
 import EmergePromoCard from "@/components/EmergePromoCard";
 import Footer from "@/components/Footer";
 import { HOMEPAGE_SEO_DESCRIPTION, HOMEPAGE_SEO_TITLE, SERVICE_FLAGS, SITE } from "@/lib/data";
-import { absoluteSiteUrl } from "@/lib/paths";
+import { THREE_AIRPORTS_HERO } from "@/lib/homepage-desktop-hero";
+import { HOMEPAGE_FRAMED_PHOTO_PRELOAD } from "@/lib/homepage-hero-preload";
+import { absoluteSiteUrl, withBasePath } from "@/lib/paths";
 import { isChristmasVideoLive } from "@/lib/seasonal";
 import { getFaqPageJsonLd } from "@/lib/structured-data";
 
@@ -53,11 +57,28 @@ export default function Home() {
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(faqLd) }}
       />
+      {/* Phones: start the hero photo with the page, not after the stylesheet (23 Dec 2026).
+          Loading only: nothing on the page looks different. See src/lib/homepage-hero-preload.ts.
+          Since the white home page (#1386) the phone photo is the framed picture of the three airports. */}
+      <link
+        rel="preload"
+        as="image"
+        href={withBasePath(HOMEPAGE_FRAMED_PHOTO_PRELOAD.href)}
+        type={HOMEPAGE_FRAMED_PHOTO_PRELOAD.type}
+        media={HOMEPAGE_FRAMED_PHOTO_PRELOAD.media}
+        fetchPriority="high"
+      />
       <Header />
-      <main className="overflow-x-clip">
+      {/* data-home-white: the home page's white canvas and navy quote card (src/app/home-white-canvas.css).
+          A styling hook only; no other page sets it. */}
+      <main className="overflow-x-clip" data-white-quote="" data-home-white="">
         {/* Desktop (1200px+): no rotating boxes; the wording has more room and the quote tool
-            sits lower and bigger (owner, 17 Nov 2026). Phones and tablets are unchanged. */}
-        <HeroSlideshow homepageQuickPicks desktopRoomy />
+            sits lower and bigger (owner, 17 Nov 2026). Phones and tablets are unchanged.
+            The photograph is the home page's own: Belfast International, Dublin Airport and Belfast City
+            side by side (owner, 29 Dec 2026, white home page preview #1386; before that, the two-airport
+            picture of 25 Dec 2026, which the airports hub and the Belfast and Dublin Airport pages keep).
+            See src/lib/homepage-desktop-hero.ts. */}
+        <HeroSlideshow homepageQuickPicks desktopRoomy heroBackground={THREE_AIRPORTS_HERO} />
         {/* "Book. Stay informed. Relax." driver updates showcase, directly below the quote
             calculator (owner, 12 Dec 2026). Replaces the Stay Connected card further down. */}
         <DriverUpdatesShowcase />

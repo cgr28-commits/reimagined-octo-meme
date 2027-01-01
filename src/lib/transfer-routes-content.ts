@@ -72,7 +72,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
     metaDescription:
       "Private taxi from Newtownabbey to George Best Belfast City Airport. Fixed-price transfers, online booking and flight monitoring on airport pickups.",
     intro:
-      "George Best Belfast City Airport is the shorter of the two Belfast terminals from much of Newtownabbey, especially Whiteabbey and Jordanstown on the Shore Road. My Airport Taxi NI runs pre-booked private transfers to City Airport so a business or short-haul flight is not left to a last-minute car. The quote box on this page already has Belfast City Airport selected; you add the pickup street, travel date, time, passengers and suitcases. We use the A2 / M3 / Sydenham Bypass corridor rather than sending you across the city without a plan. Business Class airport pickups include Meet & Greet with a name board. Saloon, Estate and 7 Seater pickups use the agreed airport pickup point. If you also fly from Aldergrove or Dublin, those journeys have their own Newtownabbey pages — this one is only for City Airport. Returns, flight monitoring on inbound collections and WhatsApp contact work the same way as our other routes. The mapped distance and time appear after you enter the address, because traffic on the Shore Road changes through the day.",
+      "George Best Belfast City Airport is the shorter of the two Belfast terminals from much of Newtownabbey, especially Whiteabbey and Jordanstown on the Shore Road. My Airport Taxi NI runs pre-booked private transfers to City Airport so a business or short-haul flight is not left to a last-minute car. The quote box on this page already has Belfast City Airport selected; you add the pickup street, travel date, time, passengers and suitcases. We use the A2 / M3 / Sydenham Bypass corridor rather than sending you across the city without a plan. Business Class airport pickups include Meet & Greet with a name board. Saloon, Estate and 8-Seater pickups use the agreed airport pickup point. If you also fly from Aldergrove or Dublin, those journeys have their own Newtownabbey pages — this one is only for City Airport. Returns, flight monitoring on inbound collections and WhatsApp contact work the same way as our other routes. The mapped distance and time appear after you enter the address, because traffic on the Shore Road changes through the day.",
     journeyInfo: `Newtownabbey to City Airport usually follows the Shore Road or the M3 towards the Sydenham Bypass, depending on the pickup street. ${TRAFFIC}`,
     goingToAirport:
       "Door-to-door collection from your Newtownabbey address, booked in advance so the drop-off sits before your check-in. City Airport security is often quicker than Aldergrove, but we still leave a buffer for the A2. Express Drop-Off and the applicable airport access charge are included in your fixed fare.",
@@ -621,7 +621,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
     townSlug: "bangor",
     airportCode: "BFS",
     title: "Bangor to Belfast International Airport Taxi",
-    h1: "Bangor to Belfast International Airport Taxi",
+    h1: "Bangor, Co. Down to Belfast International Airport Taxi",
     metaDescription:
       "Bangor to Belfast International Airport taxi. Fixed-price North Down transfer with flight monitoring and secure online booking.",
     intro:
@@ -672,11 +672,11 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
     townSlug: "bangor",
     airportCode: "BHD",
     title: "Bangor to Belfast City Airport Taxi",
-    h1: "Bangor to Belfast City Airport Taxi",
+    h1: "Bangor, Co. Down to Belfast City Airport Taxi",
     metaDescription:
       "Bangor to Belfast City Airport taxi. Fixed-price A2 private transfer with flight monitoring and online booking.",
     intro:
-      "Belfast City Airport is the shorter airport from Bangor: the A2 towards Holywood and the Sydenham Bypass is the usual path. My Airport Taxi NI still pre-books it. A slow A2 or a full local taxi list is a poor start to a business flight. This page selects City Airport in the quote box. Enter your Bangor, Ballyholme or Helen’s Bay address, travel date, time, passengers and suitcases, and the calculator returns your fixed price. Business Class airport pickups include Meet & Greet with a name board. Saloon, Estate and 7 Seater pickups use the agreed airport pickup point. If you are flying from Aldergrove or Dublin, use those Bangor pages instead. Inbound collections use flight monitoring and complimentary airport waiting. Returns can be added on the form. Use the mapped time in the quote rather than assuming a clear dual carriageway from the marina to Sydenham.",
+      "Belfast City Airport is the shorter airport from Bangor: the A2 towards Holywood and the Sydenham Bypass is the usual path. My Airport Taxi NI still pre-books it. A slow A2 or a full local taxi list is a poor start to a business flight. This page selects City Airport in the quote box. Enter your Bangor, Ballyholme or Helen’s Bay address, travel date, time, passengers and suitcases, and the calculator returns your fixed price. Business Class airport pickups include Meet & Greet with a name board. Saloon, Estate and 8-Seater pickups use the agreed airport pickup point. If you are flying from Aldergrove or Dublin, use those Bangor pages instead. Inbound collections use flight monitoring and complimentary airport waiting. Returns can be added on the form. Use the mapped time in the quote rather than assuming a clear dual carriageway from the marina to Sydenham.",
     journeyInfo: `Bangor to City Airport is typically an A2 / Sydenham Bypass run. ${TRAFFIC}`,
     goingToAirport:
       "We collect at your Bangor-area door and take you to Belfast City Airport. Book ahead of check-in and allow for A2 traffic at Holywood. Express Drop-Off and the applicable airport access charge are included in your fixed fare.",
@@ -723,7 +723,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
     townSlug: "bangor",
     airportCode: "DUB",
     title: "Bangor to Dublin Airport Taxi",
-    h1: "Bangor to Dublin Airport Taxi",
+    h1: "Bangor, Co. Down to Dublin Airport Taxi",
     metaDescription:
       "Bangor to Dublin Airport taxi. Fixed-price North Down to Dublin transfer with flight monitoring, included tolls and online booking.",
     intro:
@@ -1538,11 +1538,33 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
       "A fixed price confirmed before you pay, a driver booked for your arrival and waiting in Arrivals, and flight tracking so a delay doesn't leave you stranded at Dublin Airport.",
     localAreasText:
       "We drop across Belfast including the city centre, Titanic Quarter, south Belfast, the university area and city hotels. Enter the full street or hotel name so the price covers the right drop-off.",
+    comparison: {
+      title: "Private transfer, coach or train from Dublin Airport?",
+      options: [
+        {
+          name: "Coach",
+          text: "Direct coaches to Belfast city centre call at both terminals. You buy a seat, wait for the next departure and then make your own way from the Belfast stop to your address. A coach ticket is priced per person, and a private transfer has one price for the whole vehicle.",
+        },
+        {
+          name: "Train",
+          text: "There is no railway station at Dublin Airport. Trains to Belfast leave from Dublin Connolly in the city centre, so you would first need a bus or taxi into Dublin.",
+        },
+        {
+          name: "Private transfer",
+          text: "Your driver is booked for your flight, meets you in Arrivals and takes your party straight to your Belfast door, with no second journey at the other end. The fixed price covers the whole vehicle, with M1 tolls and up to 60 minutes' free waiting included, so a family or group can compare the full door-to-door cost. It also suits late arrivals and heavy luggage.",
+        },
+      ],
+    },
     faqs: [
       {
         question: "Can I get a taxi from Dublin Airport to Belfast?",
         answer:
           "Yes. Pre-book a private taxi on this page and your driver meets you in Arrivals at Dublin Airport and drives you straight to your Belfast address, door to door. It takes around two hours, the price is fixed when you book, and M1 tolls are included.",
+      },
+      {
+        question: "How is a private transfer from Dublin Airport different from the coach?",
+        answer:
+          "A coach sells individual seats and leaves at set times for its stop in Belfast. A private transfer is your own vehicle and driver, booked for your flight, meeting you in Arrivals and taking your party straight to your Belfast address.",
       },
       {
         question: "How much is a taxi from Dublin Airport to Belfast?",
@@ -1577,7 +1599,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
       {
         question: "What about luggage on this transfer?",
         answer:
-          "Enter your suitcase count on the quote form so the booking matches the vehicle offered. Saloon and Estate carry up to 4 passengers; Business Class carries up to 3 passengers; a 7 Seater Minibus is available when offered in the quote. Enter all passengers and luggage before choosing your vehicle.",
+          "Enter your suitcase count on the quote form so the booking matches the vehicle offered. Saloon and Estate carry up to 4 passengers; Business Class carries up to 3 passengers; an 8-Seater Minibus is available when offered in the quote. Enter all passengers and luggage before choosing your vehicle.",
       },
       {
         question: "Can I book this Dublin Airport transfer online?",
