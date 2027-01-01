@@ -194,6 +194,8 @@ export const ownerDrivers = {
     request<OwnerDriverDetail>(`/owner/driver-accounts/detail?id=${encodeURIComponent(id)}`, { headers: owner(key) }),
   invite: (key: string, body: { name: string; email: string; mobile: string }) =>
     request<{ driverId: string; inviteToken: string; expiresAt: string }>("/owner/driver-accounts/invite", { headers: owner(key), body }),
+  inviteLink: (key: string, driverId: string) =>
+    request<{ inviteToken: string; expiresAt: string }>("/owner/driver-accounts/invite-link", { headers: owner(key), body: { driverId } }),
   signInLink: (key: string, driverId: string) =>
     request<{ signInToken: string; expiresAt: string }>("/owner/driver-accounts/sign-in-link", { headers: owner(key), body: { driverId } }),
   setStatus: (key: string, driverId: string, action: string, reason: string) =>
