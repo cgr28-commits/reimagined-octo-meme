@@ -17,6 +17,12 @@ export const metadata: Metadata = {
   alternates: {
     canonical: "/driver/",
   },
+  // Home Screen identity: a "D" icon, so it isn't mistaken for the Owner Dashboard (#1410).
+  // Not forced to open as a standalone app: My Jobs links open in Safari, and iOS keeps a
+  // standalone app's storage separate, so the pinned app would not be signed in.
+  manifest: "/driver.webmanifest",
+  appleWebApp: { capable: false, title: "MATNI Driver" },
+  icons: { icon: "/favicon-32.png", apple: "/driver-apple-touch-icon.png" },
 };
 
 export default function DriverPage() {
