@@ -354,6 +354,8 @@ export function promotionalOfferScope(amounts: Pick<PromotionalOfferAmounts, "or
 /** What the quote page is told: the figures for one exact total, never a promise that it is claimed. */
 export type WebsiteQuoteOffer = PromotionalOfferAmounts & {
   minutes: number;
+  /** When the whole promotion ends, only when the owner has set an end. Never a claimed offer's own deadline. */
+  promotionEndsAt?: string;
   /** WhatsApp has approved a message for this offer. Otherwise it goes by email only. */
   whatsapp: boolean;
 };
@@ -361,13 +363,14 @@ export type WebsiteQuoteOffer = PromotionalOfferAmounts & {
 /** The server's reply read back. Anything that doesn't add up is no offer at all. */
 export function parseWebsiteQuoteOffer(raw: unknown): WebsiteQuoteOffer | null {
   if (!raw || typeof raw !== "object") return null;
-  const { percent, originalPence, vehicleFarePence, savingPence, totalPence, minutes } = raw as Record<string, unknown>;
+  const { percent, originalPence, vehicleFarePence, savingPence, totalPence, minutes, promotionEndsAt } = raw as Record<string, unknown>;
   if (!whole(percent, 1, PROMOTIONAL_OFFER_PERCENT)) return null;
   if (!whole(minutes, PROMOTIONAL_OFFER_MIN_MINUTES, PROMOTIONAL_OFFER_MAX_MINUTES)) return null;
   if (![originalPence, vehicleFarePence, savingPence, totalPence].every((v) => whole(v, 1, 1_000_000))) return null;
   const again = promotionalOfferAmounts(Number(originalPence) / 100, Number(vehicleFarePence) / 100, Number(percent));
   if (!again || again.savingPence !== savingPence || again.totalPence !== totalPence) return null;
-  return { ...again, minutes: minutes as number, whatsapp: (raw as { whatsapp?: unknown }).whatsapp === true };
+  if (promotionEndsAt !== undefined && !(typeof promotionEndsAt === "string" && Number.isFinite(Date.parse(promotionEndsAt)))) return null;
+  return { ...again, minutes: minutes as number, whatsapp: (raw as { whatsapp?: unknown }).whatsapp === true, ...(promotionEndsAt ? { promotionEndsAt: promotionEndsAt as string } : {}) };
 }
 
 /** Kept with a quotation that carries an offer. The claim itself is in the offers table. */

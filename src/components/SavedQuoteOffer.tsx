@@ -14,7 +14,7 @@ import type { BuildSaveQuotePayloadResult } from "@/lib/save-quote-payload";
 import { saveQuote, SaveQuoteRefused, type SaveQuoteResult } from "@/lib/saved-quote-api";
 import type { SaveQuoteSettings } from "../../shared/save-quote-settings";
 import type { SavedQuotePromotionalOfferPublic } from "../../shared/saved-quote";
-import { formatOfferPence, promotionalOfferDurationLabel, promotionalOfferScope, type WebsiteQuoteOffer } from "../../shared/promotional-offer";
+import { formatOfferPence, promotionalOfferDurationLabel, promotionalOfferScope, promotionalOfferUntilLabel, type WebsiteQuoteOffer } from "../../shared/promotional-offer";
 
 export type ClaimedQuoteOffer = {
   offer: SavedQuotePromotionalOfferPublic;
@@ -38,6 +38,9 @@ export function OfferDeadline({ label }: { label: string }) {
   const [weekday = "", ...date] = day.split(" ");
   return <>Offer valid until {weekday} <span data-sqo-kept>{date.join(" ")},</span> <span data-sqo-kept>{time}</span> <span data-sqo-kept>(UK time)</span></>;
 }
+
+/** Owner, 1 Jan 2027. The same words wherever it can be claimed. */
+export const claimOfferLabel = (offer: Pick<WebsiteQuoteOffer, "percent">) => `Claim your ${offer.percent}% discount`;
 
 export function SavedQuoteOfferPanel({ offer, claimed, unsettled = null, atBooking = false, onOpen }: {
   offer: WebsiteQuoteOffer | null;
@@ -76,9 +79,10 @@ export function SavedQuoteOfferPanel({ offer, claimed, unsettled = null, atBooki
   if (!offer) return null;
   return (
     <section data-saved-quote-offer="open" data-sqo-at={atBooking ? "booking" : undefined} aria-label="Optional offer">
+      <p data-sqo="saving">Save {formatOfferPence(offer.savingPence)} on this journey</p>
       <p data-sqo="prices"><strong>{formatOfferPence(offer.totalPence)}</strong> <span>instead of {formatOfferPence(offer.originalPence)}</span></p>
-      <button type="button" data-sqo-open aria-haspopup="dialog" onClick={onOpen}>{atBooking ? `Save ${offer.percent}% and book at ${formatOfferPence(offer.totalPence)}` : `Save ${offer.percent}% — send me my quote`}</button>
-      <p data-sqo="small">{promotionalOfferScope(offer)} Optional, and lasts up to {promotionalOfferDurationLabel(offer.minutes)}.</p>
+      <button type="button" data-sqo-open aria-haspopup="dialog" onClick={onOpen}>{claimOfferLabel(offer)}</button>
+      <p data-sqo="small">{promotionalOfferScope(offer)} Optional. Valid for up to {promotionalOfferDurationLabel(offer.minutes)} from claiming.{offer.promotionEndsAt ? ` ${offer.percent}% offer ends ${promotionalOfferUntilLabel(offer.promotionEndsAt)}.` : ""}</p>
     </section>
   );
 }
@@ -155,10 +159,10 @@ export function SavedQuoteOfferDialog({ offer, settings, atBooking = false, type
 
   const email = channel === "email";
   return (
-    <QuoteActionDialog title={atBooking ? `Save ${offer.percent}% on this booking` : `Save ${offer.percent}%: send me my quote`} onClose={() => { if (!busy) onClose(); }} closeDisabled={busy}>
+    <QuoteActionDialog title={claimOfferLabel(offer)} onClose={() => { if (!busy) onClose(); }} closeDisabled={busy}>
       <form className="space-y-4 text-sm text-white" data-saved-quote-offer-dialog onSubmit={(event) => { event.preventDefault(); void send(); }}>
         <p>
-          We’ll send this quote once, at <strong>{formatOfferPence(offer.totalPence)}</strong> instead of {formatOfferPence(offer.originalPence)}. {atBooking ? "You’ll then go straight on to book at that price. " : ""}The offer lasts up to {promotionalOfferDurationLabel(offer.minutes)}.
+          We’ll send this quote once, at <strong>{formatOfferPence(offer.totalPence)}</strong> instead of {formatOfferPence(offer.originalPence)}. {atBooking ? "You’ll then go straight on to book at that price. " : ""}The offer lasts up to {promotionalOfferDurationLabel(offer.minutes)} from now.
         </p>
         {both ? (
           <div role="radiogroup" aria-label="How should we send it?" className="flex flex-wrap gap-2">

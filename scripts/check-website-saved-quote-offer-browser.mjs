@@ -65,7 +65,7 @@ function faultsIn(selector) {
   return faults;
 }
 
-async function start(browser, env, { width, height = width < 768 ? 844 : width < 1200 ? 1180 : 900, scale = 1, url = '/', date = nextDate(), from = HOME, to = 'BFS', locale = 'en-GB', reviewLine = false, place: where = { lat: 54.66, lng: -5.67, countryCode: 'GB', postalCode: 'BT20 3AA' } }) {
+async function start(browser, env, { width, height = width < 768 ? 844 : width < 1200 ? 1180 : 900, scale = 1, url = '/', date = nextDate(), from = HOME, to = 'BFS', locale = 'en-GB', reviewLine = false, promotionEndsAt, place: where = { lat: 54.66, lng: -5.67, countryCode: 'GB', postalCode: 'BT20 3AA' } }) {
   const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: width < 768 ? 2 : 1, isMobile: width < 768, hasTouch: width < 1200, reducedMotion: 'reduce', locale, timezoneId: 'Europe/London', serviceWorkers: 'block' });
   await skipCookieConsent(context);
   const errors = [], posts = [], lookups = [];
@@ -87,7 +87,9 @@ async function start(browser, env, { width, height = width < 768 ? 844 : width <
         method: request.method(), headers: { Origin: 'https://www.myairporttaxini.co.uk', 'Content-Type': 'application/json', 'CF-Connecting-IP': `192.0.2.${1 + (posts.length % 250)}` }, ...(request.method() === 'POST' ? { body: request.postData() } : {}),
       }), env, { waitUntil: () => {}, passThroughOnException: () => {} });
       if (request.method() === 'POST') posts.push({ path: target.pathname, body: JSON.parse(request.postData() || '{}'), status: response.status });
-      const body = await response.text();
+      let body = await response.text();
+      // The promotion's end date comes from its own change (#1481). Until that is on main, this puts it in the Worker's answer.
+      if (promotionEndsAt && target.pathname === '/quote/calculate' && body.includes('"savedQuoteOffer"')) { const quoted = JSON.parse(body); if (quoted.savedQuoteOffer) quoted.savedQuoteOffer.promotionEndsAt = promotionEndsAt; body = JSON.stringify(quoted); }
       if (target.pathname.endsWith('/by-token')) lookups.push(`${response.status} ${body.slice(0, 80)}`);
       return route.fulfill({ status: response.status, contentType: 'application/json', headers, body });
     }
@@ -596,7 +598,7 @@ try {
       await page.getByRole('button', { name: /Back to your quote/ }).first().click();
       await page.locator(`${box}:visible`).first().waitFor();
       assert.equal(await page.locator(`${box}:visible`).count(), 1, 'once on the quote screen');
-      assert.match(await page.locator('[data-sqo-open]:visible').textContent(), /send me my quote/);
+      assert.match(await page.locator('[data-sqo-open]:visible').textContent(), /^Claim your 10% discount$/);
       await done();
     });
   }
@@ -641,6 +643,58 @@ try {
       await done();
     });
   }
+  // Owner, 1 Jan 2027: "Claim your 10% discount", the saving in pounds, and a second way to it beside the full price.
+  for (const [width, scale] of sizes) {
+    const tag = `${width}${scale === 1 ? '' : '-large-text'}`;
+    await check(`${width}px${scale === 1 ? '' : ' at 150% text'}: Claim your 10% discount: the exact saving, the end date, and the same claim from the phone bar`, async () => {
+      const { page, posts, done } = await start(browser, await offerEnv(), { width, scale, promotionEndsAt: '2099-01-07T23:59:00.000Z' });
+      const offer = page.locator(`${box}:visible`), full = await priceOf(page);
+      const pounds = (text) => Number(text.replace(/[£,]/g, ''));
+      const [offerPrice, was] = amounts(await offer.locator('[data-sqo="prices"]').textContent()), [saving] = amounts(await offer.locator('[data-sqo="saving"]').textContent());
+      assert.equal(was, full);
+      assert.equal(Math.round((pounds(offerPrice) + pounds(saving)) * 100), Math.round(pounds(full) * 100), 'the three figures add up');
+      assert.match(await offer.locator('[data-sqo="saving"]').textContent(), /^Save £[\d.]+ on this journey$/);
+      assert.match(await offer.locator('[data-sqo="small"]').textContent(), / Optional\. Valid for up to 24 hours from claiming\. 10% offer ends Wednesday 7 January 2099, 11:59pm\.$/);
+      assert.equal(await offer.locator('[data-sqo-open]').textContent(), 'Claim your 10% discount');
+      assert.deepEqual(await page.evaluate(faultsIn, box), []);
+      const link = page.locator('[data-sqo-sticky-open]:visible');
+      assert.equal(await link.count(), width < 1200 ? 1 : 0, 'desktop has the button itself under the total');
+      const before = posts.length;
+      if (width < 1200) {
+        await page.screenshot({ path: `${SHOTS}/${engine}-claim-${tag}.png` });
+        const clear = await page.evaluate(() => {
+          const el = document.querySelector('[data-sqo-sticky-open]'), r = el.getBoundingClientRect(), edge = getComputedStyle(el, '::after');
+          const others = [...document.querySelectorAll('[data-d2-sticky] button')].filter((b) => b !== el && b.getClientRects().length);
+          const touches = others.some((b) => { const o = b.getBoundingClientRect(); return o.left < r.right && o.right > r.left && o.top < r.bottom && o.bottom > r.top; });
+          const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+          // The words themselves: the button's own overflow is its invisible tap area.
+          const range = document.createRange(); range.selectNodeContents(el); const w = range.getBoundingClientRect();
+          return { onTop: el.contains(top), touches, cut: w.left < 0 || w.right > r.right + 1 || w.height > r.height + parseFloat(getComputedStyle(el).fontSize) / 2 || r.top < 0 || r.bottom > innerHeight || others.some((b) => b.getBoundingClientRect().right > innerWidth + 1), colour: getComputedStyle(el).webkitTextFillColor, tap: Math.round(r.height - parseFloat(edge.top) - parseFloat(edge.bottom)) };
+        });
+        assert.ok(clear.tap >= 44, `it can be tapped over ${clear.tap}px`);
+        assert.deepEqual([clear.onTop, clear.touches, clear.cut, clear.colour], [true, false, false, 'rgb(20, 97, 47)']);
+        assert.deepEqual([await link.textContent(), await link.getAttribute('aria-label')], ['Claim 10% off', 'Claim your 10% discount']);
+        await link.click();
+      } else {
+        await page.screenshot({ path: `${SHOTS}/${engine}-claim-${tag}.png` });
+        await offer.locator('[data-sqo-open]').click();
+      }
+      assert.equal(await page.locator('[data-saved-quote-offer-dialog]:visible').count(), 1, 'one picker');
+      assert.equal(await priceOf(page), full, 'nothing changes until it is claimed');
+      assert.equal(posts.length, before, 'and nothing is sent');
+      await page.locator('[data-saved-quote-offer-dialog] input').fill(alex.email);
+      await page.locator('[data-offer-send]').click();
+      await page.locator('[data-saved-quote-offer="claimed"]:visible').waitFor();
+      assert.deepEqual([await priceOf(page), await link.count()], [offerPrice, 0]);
+      await done();
+    });
+  }
+  await check('the promotion has ended since the price was worked out: no offer, nothing in the bar, the ordinary price stays', async () => {
+    const { page, done } = await start(browser, await offerEnv(), { width: 390, promotionEndsAt: '2026-12-31T23:59:00.000Z' });
+    assert.deepEqual([await page.locator(`${box}:visible`).count(), await page.locator('[data-sqo-sticky-open]:visible').count()], [0, 0]);
+    assert.match(await page.locator('[data-d3-sticky-save-quote-note]:visible').textContent(), /Save now, book later/);
+    await done();
+  });
   // The longest things that can be shown: a four-figure price, on the dearer vehicle, and a long email address once claimed.
   for (const width of [320, 390, 1440].filter((w) => !only || only.includes(w))) {
     await check(`${width}px: a price over £1,000 and a long email address, claimed, with nothing cut or covered`, async () => {

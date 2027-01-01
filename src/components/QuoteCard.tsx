@@ -296,7 +296,7 @@ import {
 } from "@/components/QuoteFareTrust";
 import { WebsiteFareComparisonPanel } from "@/components/WebsiteFareComparison";
 import type { WebsiteQuoteOffer } from "../../shared/promotional-offer";
-import { SavedQuoteOfferDialog, SavedQuoteOfferPanel, UnsettledOfferDialog, type ClaimedQuoteOffer, type UnsettledOffer } from "@/components/SavedQuoteOffer";
+import { claimOfferLabel, SavedQuoteOfferDialog, SavedQuoteOfferPanel, UnsettledOfferDialog, type ClaimedQuoteOffer, type UnsettledOffer } from "@/components/SavedQuoteOffer";
 import { offerContactFrom, rememberOfferContact } from "@/lib/offer-contact";
 import { websiteFareComparisonFor } from "../../shared/website-fare-comparison";
 import ShortNoticeRequestReceived from "@/components/ShortNoticeRequestReceived";
@@ -9729,6 +9729,8 @@ function QuoteCard({
   /** The offer that can be claimed for the price on screen, or null. Never again for a journey already claimed here. */
   function openQuoteOffer() {
     const offer = currentServerFareParts?.savedQuoteOffer;
+    // The whole promotion has ended since this price was worked out (the server refuses it then too).
+    if (offer?.promotionEndsAt && Date.parse(offer.promotionEndsAt) <= Date.now()) return null;
     if (!offer || !saveQuoteSettings.enabled || !(saveQuoteSettings.emailEnabled || (saveQuoteSettings.whatsappEnabled && offer.whatsapp))) return null;
     if (claimedOffer?.journeyKey === offerJourneyKey() || bookingMeetGreetActive || childSeats > 0) return null;
     // Booking details: never beside a payment page already made, or a changed fare still to be agreed.
@@ -10766,6 +10768,8 @@ function QuoteCard({
     : null;
   // Sticky bar (phones and tablets): "Save my quote" can be used only beside a price. While it cannot, its
   // row keeps its place, hidden and switched off, so the bar stays one height (owner, 25 Dec 2026).
+  /** Only when the box above offers it too: never once claimed, or asked for with no answer. */
+  const stickyOffer = quoteStep === 1 && !currentClaimedOffer() && !currentUnsettledOffer() ? openQuoteOffer() : null;
   const stickySaveQuoteUsable = vehicleChosen && Boolean(liveQuote) && !isVehiclePersonalQuote;
   const eventFareShare = vehicleChosen && !isVehiclePersonalQuote && !isEnquiryOnly && !isManualQuoteJourney &&
     !isTownGuidePickup && !authoritativeQuoteFailed && testChargeAmount == null
@@ -11601,7 +11605,7 @@ function QuoteCard({
                             data-d2-sticky
                             // For the stylesheet only: which of its three states the bar is in.
                             data-d2-sticky-state={!vehicleChosen ? "choose" : isVehiclePersonalQuote ? "request" : vehicleStepTotal != null ? "price" : "pending"}
-                            data-sqo-sticky={claimedOfferSavingGbp() ? "" : undefined}
+                            data-sqo-sticky={claimedOfferSavingGbp() || stickyOffer ? "" : undefined}
                             role="region"
                             aria-label="Selected vehicle and continue"
                           >
@@ -11655,7 +11659,10 @@ function QuoteCard({
                                 {/* On request: its starting price takes this line's place, so the bar stays one height. */}
                                 {requestStartingPrice
                                   ? <p data-d3-sticky-save-quote-note data-d2-sticky-from style={{ visibility: "visible" }}>Prices from {requestStartingPrice}</p>
-                                  : <p data-d3-sticky-save-quote-note>Save now, book later</p>}
+                                  : stickyOffer
+                                    /* Under the full price, in this line's place, so the bar stays one height (owner, 1 Jan 2027). Opens the same picker as the box above. */
+                                    ? <button type="button" data-sqo-sticky-open aria-haspopup="dialog" aria-label={claimOfferLabel(stickyOffer)} onClick={() => setOfferDialogOpen(true)}>Claim {stickyOffer.percent}% off</button>
+                                    : <p data-d3-sticky-save-quote-note>Save now, book later</p>}
                                 <button
                                   type="button"
                                   data-d3-sticky-send-quote
