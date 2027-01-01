@@ -78,3 +78,31 @@ CREATE TABLE IF NOT EXISTS journey_notices (
   PRIMARY KEY (booking_reference, leg, holder_id, kind)
 );
 CREATE INDEX IF NOT EXISTS journey_notices_claim ON journey_notices (claim_id);
+
+-- What the owner says he paid a driver for one accepted journey. Nothing here moves money. One live record per
+-- acceptance; a correction closes it and keeps it. Kept 6 years: the driver's name, no contact details.
+CREATE TABLE IF NOT EXISTS journey_payments (
+  id TEXT PRIMARY KEY,
+  booking_reference TEXT NOT NULL,
+  leg TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  -- The job it was recorded on, which finds it again once the live job has expired.
+  tracking_token TEXT NOT NULL,
+  driver_id TEXT NOT NULL DEFAULT '',
+  driver_name TEXT NOT NULL DEFAULT '',
+  amount_pence INTEGER NOT NULL CHECK (amount_pence > 0),
+  method TEXT NOT NULL,
+  provider_reference TEXT NOT NULL DEFAULT '',
+  paid_at TEXT NOT NULL,
+  corrected_at TEXT NOT NULL DEFAULT ''
+);
+CREATE UNIQUE INDEX IF NOT EXISTS journey_payments_live ON journey_payments (booking_reference, leg, version) WHERE corrected_at = '';
+CREATE INDEX IF NOT EXISTS journey_payments_token ON journey_payments (tracking_token);
+CREATE TRIGGER IF NOT EXISTS journey_payments_locked BEFORE UPDATE ON journey_payments
+WHEN OLD.corrected_at <> '' OR NEW.corrected_at = '' OR NEW.id <> OLD.id OR NEW.booking_reference <> OLD.booking_reference OR NEW.leg <> OLD.leg
+  OR NEW.version <> OLD.version OR NEW.tracking_token <> OLD.tracking_token OR NEW.driver_id <> OLD.driver_id OR NEW.driver_name <> OLD.driver_name OR NEW.amount_pence <> OLD.amount_pence
+  OR NEW.method <> OLD.method OR NEW.provider_reference <> OLD.provider_reference OR NEW.paid_at <> OLD.paid_at
+BEGIN SELECT RAISE(ABORT, 'a payment record can only be corrected, once'); END;
+CREATE TRIGGER IF NOT EXISTS journey_payments_no_delete BEFORE DELETE ON journey_payments
+WHEN OLD.paid_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-6 years')
+BEGIN SELECT RAISE(ABORT, 'payment records are kept for 6 years'); END;

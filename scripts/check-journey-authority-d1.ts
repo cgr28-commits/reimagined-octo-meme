@@ -8,6 +8,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import type { D1Like } from "../workers/addresses/src/driver-accounts";
+import { recordPayment } from "../workers/addresses/src/journey-authority-records";
 import { claimJourney, NOBODY, readHolder, type Holder } from "../workers/addresses/src/journey-authority";
 
 /** One statement per entry, keeping trigger bodies whole. */
@@ -60,6 +61,24 @@ async function main() {
     assert.equal(unproved.ok, false);
     assert.deepEqual([(await readHolder(db, "D1PROOF", "outbound"))!.kind, await linked("D1PROOF")], ["none", 0]);
     console.log("OK  a claim whose portal job wasn't written is undone whole");
+
+    // Ten different payments for one acceptance, while the journey may be taken by another driver at the same moment.
+    for (let round = 0; round < 5; round++) {
+      const reference = `D1PAY${round}`;
+      await take(reference, "sam");
+      const journey = { reference, leg: "outbound" as const, version: 2, token: `token${round}`, driverName: "sam" };
+      const facts = (i: number) => ({ amountPence: 4500, method: i % 2 ? "cash" : "bank_transfer", providerReference: `INVENTED-${i}`, paidAt: "2027-01-01T10:00:00.000Z" });
+      const [moved, ...paid] = await Promise.all([take(reference, "pat", { decide: () => null }), ...Array.from({ length: 10 }, (_, i) => recordPayment(env as never, journey, facts(i)))]);
+      assert.equal(moved.ok, true);
+      const rows = (await db.prepare("SELECT version, provider_reference AS r FROM journey_payments WHERE booking_reference = ?").bind(reference).all<{ version: number; r: string }>()).results!;
+      assert.ok(rows.length <= 1 && rows.every((x) => x.version === 2), "at most one, and only for Sam's acceptance");
+      assert.equal(paid.filter((x) => x?.same).length, rows.length, "only the attempt that was kept says so");
+      assert.ok(paid.every((x) => !x || x.payment.providerReference === rows[0].r), "the others are told what it says");
+      assert.equal(await recordPayment(env as never, { ...journey, token: "late", reference: `${reference}X` }, facts(1)), null, "nobody holds it: nothing is recorded");
+    }
+    await assert.rejects(db.prepare("UPDATE journey_payments SET amount_pence = 1").run());
+    await assert.rejects(db.prepare("DELETE FROM journey_payments").run());
+    console.log("OK  10 different payments at once during a change of driver, 5 times: at most one is kept, for the right driver, and it can't be edited");
     console.log("\ncheck-journey-authority-d1: all checks passed.");
   } finally {
     await mf.dispose();

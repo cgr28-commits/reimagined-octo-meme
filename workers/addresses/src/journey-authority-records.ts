@@ -1,8 +1,9 @@
 /** The lock's link to today's job and booking records (#1411). See journey-authority.ts. */
+import type { D1Like } from "./driver-accounts";
 import type { TrackingJobRecord } from "../shared/tracking";
 import { getBookingJob } from "./booking-job-store";
 import {
-  authorityMode, holderOfBookingJob, holderOfTracking, journeyLeg, journeyReference, NOBODY, readHolder, repairJob,
+  authorityMode, holderOfBookingJob, holderOfTracking, FURTHEST_TRIP_DAYS, journeyLeg, journeyReference, NOBODY, readHolder, repairJob,
   type AuthorityEnv, type AuthorityMode, type ClaimResult, type Holder, type HolderRow, type Leg,
 } from "./journey-authority";
 import { notifyOwnerPush, type OwnerPushEnv } from "./owner-push";
@@ -137,7 +138,7 @@ async function tripDateNow(store: KVNamespace, reference: string, leg: Leg): Pro
   }
   const booking = await getBookingJob(store, reference);
   const date = jobs.find((j) => journeyLeg(j) === leg)?.tripDate ?? (leg === "return" ? booking?.returnDate : booking?.tripDate);
-  return date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : null;
+  return date && /^\d{4}-\d{2}-\d{2}$/.test(date) && !Number.isNaN(Date.parse(`${date}T00:00:00Z`)) ? date : null;
 }
 
 const addDays = (ymd: string, days: number) => new Date(Date.parse(`${ymd}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
@@ -151,41 +152,99 @@ export async function keepLockTidy(env: AuthorityEnv, now: Date): Promise<void> 
   const { DRIVER_DB: db, TRACKING_STORE: store } = env;
   if (!db || !store || (await authorityMode(env)) === "off") return;
   const today = now.toISOString().slice(0, 10);
-  const due = await db.prepare("SELECT booking_reference AS reference, leg, updated_at AS changed FROM journey_holders WHERE keep_until < ? AND (details <> '{}' OR holder_name <> '') ORDER BY keep_until LIMIT 25").bind(today).all<{ reference: string; leg: Leg; changed: string }>();
-  for (const { reference, leg, changed } of due.results ?? []) {
+  const due = await db.prepare("SELECT booking_reference AS reference, leg, updated_at AS changed, version, keep_until AS until FROM journey_holders WHERE keep_until < ? AND (details <> '{}' OR holder_name <> '') ORDER BY keep_until LIMIT 25").bind(today).all<{ reference: string; leg: Leg; changed: string; version: number; until: string }>();
+  for (const { reference, leg, changed, version, until: was } of due.results ?? []) {
     const trip = await tripDateNow(store, reference, leg);
-    // No trip to be found isn't proof that it's over: keep the details and look again in a month, until 400 days after
-    // the last change, when nothing the site takes bookings for can still be ahead.
-    const until = trip ? addDays(trip, 30) : changed.slice(0, 10) > addDays(today, -400) ? addDays(today, 30) : "";
-    if (until >= today) await db.prepare("UPDATE journey_holders SET keep_until = ? WHERE booking_reference = ? AND leg = ?").bind(until, reference, leg).run();
-    else await db.prepare("UPDATE journey_holders SET details = '{}', holder_name = '' WHERE booking_reference = ? AND leg = ? AND keep_until < ?").bind(reference, leg, today).run();
+    // No trip to be found isn't proof that it's over: keep the details and look again in a month, until no trip the site
+    // can take a booking for could still be ahead.
+    const until = trip ? addDays(trip, 30) : changed.slice(0, 10) > addDays(today, -FURTHEST_TRIP_DAYS) ? addDays(today, 30) : "";
+    // Only the row that was looked at: a driver or date changed meanwhile has its own details and its own date.
+    const same = "WHERE booking_reference = ? AND leg = ? AND version = ? AND updated_at = ? AND keep_until = ?";
+    await (until >= today
+      ? db.prepare(`UPDATE journey_holders SET keep_until = ? ${same}`).bind(until, reference, leg, version, changed, was)
+      : db.prepare(`UPDATE journey_holders SET details = '{}', holder_name = '' ${same}`).bind(reference, leg, version, changed, was)
+    ).run();
   }
   if (now.getUTCHours() !== 3) return; // Deleting needs a wider look, so once a night is enough.
   const old = addDays(today, -400);
   await db.batch([
     db.prepare("DELETE FROM journey_holders WHERE keep_until < ? AND keep_until <> '' AND details = '{}' AND holder_name = ''").bind(old),
     ...["journey_notices", "journey_claims"].map((t) => db.prepare(`DELETE FROM ${t} WHERE created_at < ? AND NOT EXISTS (SELECT 1 FROM journey_holders h WHERE h.booking_reference = ${t}.booking_reference AND h.leg = ${t}.leg)`).bind(old)),
+    db.prepare("DELETE FROM journey_payments WHERE paid_at < ?").bind(addDays(today, -6 * 366)),
     db.prepare("DELETE FROM journey_driver_ids WHERE kind <> 'key' AND created_at < ? AND NOT EXISTS (SELECT 1 FROM journey_holders h WHERE h.holder_id = journey_driver_ids.driver_id)").bind(old),
   ]);
 }
 
-const PAYMENT_PREFIX = "driver-payment-record:";
-export type DriverPaymentRecord = { at: string; reference: string; leg: Leg; driverName: string; profileKey?: string; amountPence: number; method: string; version: number };
+export type DriverPaymentFacts = { amountPence: number; method: string; providerReference?: string; paidAt: string };
+export type DriverPaymentRecord = DriverPaymentFacts & { id: string; driverName: string; version: number; correctedAt?: string };
+/** `closed`: the live job has gone, so nobody can be given it any more and there is no holder to ask. */
+export type PaidJourney = { reference: string; leg: Leg; version: number; token: string; driverName: string; closed?: true };
+
+/** True when payments go through the database: once the lock has been enforced. */
+export const paymentsLocked = async (env: AuthorityEnv): Promise<boolean> => LOCKED.has(await authorityMode(env));
+export const paidJourney = (job: TrackingJobRecord): PaidJourney => ({
+  reference: journeyReference(job), leg: journeyLeg(job), version: job.assignmentVersion ?? 0, token: job.token, driverName: job.assignedDriverName?.trim() || job.driverPayDriverName?.trim() || "",
+});
+
+type PaymentRow = { id: string; driver_name: string; version: number; amount_pence: number; method: string; provider_reference: string; paid_at: string; corrected_at: string };
+const paymentFrom = (r: PaymentRow): DriverPaymentRecord => ({
+  id: r.id, driverName: r.driver_name, version: Number(r.version), amountPence: Number(r.amount_pence), method: r.method, paidAt: r.paid_at,
+  ...(r.provider_reference ? { providerReference: r.provider_reference } : {}), ...(r.corrected_at ? { correctedAt: r.corrected_at } : {}),
+});
+export async function livePayment(db: D1Like, j: PaidJourney): Promise<DriverPaymentRecord | null> {
+  const row = await db.prepare("SELECT * FROM journey_payments WHERE booking_reference = ? AND leg = ? AND version = ? AND corrected_at = ''").bind(j.reference, j.leg, j.version).first<PaymentRow>();
+  return row ? paymentFrom(row) : null;
+}
+export const samePayment = (a: DriverPaymentFacts, b: DriverPaymentFacts): boolean =>
+  a.amountPence === b.amountPence && a.method === b.method && (a.providerReference ?? "") === (b.providerReference ?? "");
 
 /**
- * A payment the owner says he has made, kept by itself before the job is changed: this driver, this leg, this amount.
- * It stays as it was if the job then goes to someone else. Once per acceptance, so a repeat isn't a second payment.
+ * Records a payment the owner says he has made, in one statement: only while that driver still has the journey, and only
+ * once for that acceptance. Two attempts at the same moment leave one record, and the other is told what it says.
+ * Null when the journey has changed hands. Throws when the database gives no clear answer.
  */
-export async function keepDriverPayment(store: KVNamespace, job: TrackingJobRecord, payment: { amountPence: number; method: string; at: string }): Promise<void> {
-  const key = `${PAYMENT_PREFIX}${job.token}:${job.assignmentVersion ?? 0}`;
-  if (await store.get(key)) return;
-  const record: DriverPaymentRecord = {
-    ...payment, reference: journeyReference(job), leg: journeyLeg(job), driverName: job.assignedDriverName?.trim() || "",
-    ...(job.assignedDriverProfileKey ? { profileKey: job.assignedDriverProfileKey } : {}), version: job.assignmentVersion ?? 0,
-  };
-  await store.put(key, JSON.stringify(record), { expirationTtl: 6 * 366 * 86_400 });
+export async function recordPayment(env: AuthorityEnv, j: PaidJourney, facts: DriverPaymentFacts): Promise<{ payment: DriverPaymentRecord; same: boolean } | null> {
+  const db = env.DRIVER_DB;
+  if (!db) throw new Error("no driver database");
+  const id = `pay_${crypto.randomUUID()}`;
+  // No version: the driver was given the job before the lock, so nothing enforced may say otherwise.
+  const held = j.closed ? "? <> '' AND ? <> '' AND ? >= 0" : j.version
+    ? "EXISTS (SELECT 1 FROM journey_holders WHERE booking_reference = ? AND leg = ? AND version = ? AND holder_kind IN ('driver','owner'))"
+    : "NOT EXISTS (SELECT 1 FROM journey_holders WHERE booking_reference = ? AND leg = ? AND version >= ? AND enforced = 1)";
+  let failed: unknown = null;
+  await db
+    .prepare(
+      `INSERT INTO journey_payments (id, booking_reference, leg, version, tracking_token, driver_id, driver_name, amount_pence, method, provider_reference, paid_at)
+       SELECT ?, ?, ?, ?, ?, COALESCE((SELECT holder_id FROM journey_holders WHERE booking_reference = ? AND leg = ? AND version = ?), ''), ?, ?, ?, ?, ? WHERE ${held}
+       ON CONFLICT (booking_reference, leg, version) WHERE corrected_at = '' DO NOTHING`,
+    )
+    .bind(id, j.reference, j.leg, j.version, j.token, j.reference, j.leg, j.version, j.driverName, facts.amountPence, facts.method, facts.providerReference ?? "", facts.paidAt, j.reference, j.leg, j.version)
+    .run()
+    .catch((error: unknown) => { failed = error; });
+  const payment = await livePayment(db, j);
+  if (payment) return { payment, same: payment.id === id || samePayment(payment, facts) };
+  if (failed) throw failed;
+  return null;
 }
-export async function driverPayments(store: KVNamespace, token: string): Promise<DriverPaymentRecord[]> {
-  const { keys } = await store.list({ prefix: `${PAYMENT_PREFIX}${token}:`, limit: 50 });
-  return (await Promise.all(keys.map((k) => store.get(k.name, "json")))).filter(Boolean) as DriverPaymentRecord[];
+
+/** A journey whose live job has expired: the acceptance its last payment was recorded against, or its own when there is none. */
+export async function closedJourney(env: AuthorityEnv, d: { trackingToken: string; journeyLeg?: Leg; driverName?: string }): Promise<PaidJourney> {
+  if (!env.DRIVER_DB) throw new Error("no driver database");
+  const last = await env.DRIVER_DB.prepare("SELECT booking_reference AS reference, leg, version, driver_name AS name FROM journey_payments WHERE tracking_token = ? ORDER BY version DESC, paid_at DESC LIMIT 1").bind(d.trackingToken).first<{ reference: string; leg: Leg; version: number; name: string }>();
+  const driverName = d.driverName?.trim() ?? "";
+  const mine = last && last.name === driverName;
+  return { reference: mine ? last.reference : `track-${d.trackingToken}`, leg: mine ? last.leg : d.journeyLeg ?? "outbound", version: mine ? Number(last.version) : 0, token: d.trackingToken, driverName, closed: true };
+}
+
+/** Closes the live record when the owner says it was a mistake. The record itself stays. */
+export async function correctPayment(env: AuthorityEnv, j: PaidJourney, at: string): Promise<void> {
+  if (!env.DRIVER_DB) throw new Error("no driver database");
+  await env.DRIVER_DB.prepare("UPDATE journey_payments SET corrected_at = ? WHERE booking_reference = ? AND leg = ? AND version = ? AND corrected_at = ''").bind(at, j.reference, j.leg, j.version).run();
+}
+
+/** Every payment recorded for a journey, to any driver, for the owner's journey record. */
+export async function driverPayments(env: AuthorityEnv, job: TrackingJobRecord): Promise<DriverPaymentRecord[]> {
+  if (!env.DRIVER_DB || !(await paymentsLocked(env))) return [];
+  const { results } = await env.DRIVER_DB.prepare("SELECT * FROM journey_payments WHERE tracking_token = ? ORDER BY paid_at LIMIT 50").bind(job.token).all<PaymentRow>();
+  return (results ?? []).map(paymentFrom);
 }

@@ -17,6 +17,7 @@
  * with the live assignment, to repair its copy, and cleared 30 days after the trip (clearOldDetails).
  */
 import type { D1Like, D1PreparedLike } from "./driver-accounts";
+import { applyDriverPayAssignment, mutateDriverPayFields, oweDriverPayOnCompletion } from "../shared/driver-pay-ledger";
 import type { TrackingJobRecord } from "../shared/tracking";
 import { jobAssignmentStatus } from "../shared/tracking";
 
@@ -186,10 +187,12 @@ export type ClaimResult =
   | { ok: true; mode: AuthorityMode; done?: boolean; versions: Partial<Record<Leg, number>> }
   | { ok: false; status: 409 | 503; error: string; unclear?: boolean };
 
-/** 30 days after the trip, or 400 days from now when its date isn't known. */
+/** Longer than any trip can be ahead: bookings and quotes stop at 18 months, plus the 30 days a trip's details are kept. */
+export const FURTHEST_TRIP_DAYS = 600;
+/** 30 days after the trip, or as long as any trip could take when its date isn't known. */
 function keepUntil(tripDate: string | undefined, at: string): string {
   const trip = /^\d{4}-\d{2}-\d{2}$/.test(tripDate ?? "") ? Date.parse(`${tripDate}T00:00:00Z`) : NaN;
-  return new Date(Number.isNaN(trip) ? Date.parse(at) + 400 * 86_400_000 : trip + 30 * 86_400_000).toISOString().slice(0, 10);
+  return new Date(Number.isNaN(trip) ? Date.parse(at) + FURTHEST_TRIP_DAYS * 86_400_000 : trip + 30 * 86_400_000).toISOString().slice(0, 10);
 }
 
 /** The statements that move one leg. The last fails the whole batch unless the first one won. Portal changes cover one leg. */
@@ -366,7 +369,15 @@ export function repairJob(job: TrackingJobRecord, holder: HolderRow): boolean {
   for (const key of ASSIGNED) delete target[key];
   if (holder.kind === "driver") Object.assign(target, holder.details);
   // A payment record belongs to the driver it was made for.
-  if (was !== [job.assignedDriverProfileKey, job.assignedDriverEmail, job.assignedDriverName].join("|")) for (const key of PAY_RECORD) delete target[key];
+  if (was !== [job.assignedDriverProfileKey, job.assignedDriverEmail, job.assignedDriverName].join("|")) {
+    for (const key of PAY_RECORD) delete target[key];
+    // The new driver's own agreed pay starts as it does when he is given the job, so it still shows as owed to him.
+    if (holder.kind === "driver" && job.driverPayAmount) {
+      const nowIso = new Date().toISOString();
+      const pay = applyDriverPayAssignment(job, { amountInput: job.driverPayAmount, driverName: job.assignedDriverName ?? "", profileKey: job.assignedDriverProfileKey, nowIso });
+      if (pay.ok) mutateDriverPayFields(job, job.journeyStatus === "completed" ? oweDriverPayOnCompletion(pay.record, { nowIso, cancelled: false }).job : pay.record);
+    }
+  }
   job.assignmentVersion = holder.version;
   return true;
 }

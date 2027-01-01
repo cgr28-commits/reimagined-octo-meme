@@ -22,6 +22,7 @@ for (const f of ["0001_stage1_driver_accounts.sql", "0009_driver_app_sessions.sq
 let down = false;
 const db = {
   prepare: (sql: string) => ({
+    first: async () => { if (down) throw new Error("down"); return sqlite.prepare(sql).get() ?? null; },
     bind: (...v: unknown[]) => ({
       first: async () => { if (down) throw new Error("down"); return sqlite.prepare(sql).get(...(v as never[])) ?? null; },
       run: async () => { if (down) throw new Error("down"); return sqlite.prepare(sql).run(...(v as never[])); },

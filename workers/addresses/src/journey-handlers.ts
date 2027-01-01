@@ -637,7 +637,7 @@ export async function handleJourneyTransitionRequest(
       mutateDriverPayFields(record, owed.job);
       await saveTrackingJob(env.TRACKING_STORE, record);
     }
-    await syncDurableDriverPayFromTracking(env.TRACKING_STORE, record);
+    await syncDurableDriverPayFromTracking(env.TRACKING_STORE, record, env);
     const tip = await tipPayloadForCompletedJob(record);
     return jsonResponse(
       {
@@ -754,7 +754,7 @@ export async function handleJourneyTransitionRequest(
 
   await saveTrackingJob(env.TRACKING_STORE, next);
   if (action === "complete_journey") {
-    await syncDurableDriverPayFromTracking(env.TRACKING_STORE, next);
+    await syncDurableDriverPayFromTracking(env.TRACKING_STORE, next, env);
     // Completion is saved. Start the booking's review sequence if this was its final journey.
     // Never throws and never changes this response.
     if (reviewSequenceOn) await startReviewSequenceForJob(env, next);
@@ -943,7 +943,7 @@ export async function handleJourneyEvidenceRequest(
   }
 
   const unconfirmed = await unconfirmedUpdates(store, record.token).catch(() => []);
-  const paidDrivers = await driverPayments(store, record.token).catch(() => []);
+  const paidDrivers = await driverPayments(env as never, record).catch(() => []);
   const points = await getDriverLocationHistory(store, record.token);
   const fields = pointFieldPresence(points);
   const firstPoint = points[0];

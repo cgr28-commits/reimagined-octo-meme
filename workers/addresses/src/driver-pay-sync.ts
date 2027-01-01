@@ -7,12 +7,34 @@ import type { TrackingJobRecord } from "../shared/tracking";
 import { legHasOwnDriverPayLedger, driverPayShownForLeg } from "../shared/driver-pay-ledger";
 import { getPaidBookingRecord, paidBookingStoreConfigured } from "./paid-booking-store";
 import { persistTrackingDriverPay } from "./driver-pay-store";
-import { findTrackingJobsByPaymentReference } from "./tracking-store";
+import type { AuthorityEnv } from "./journey-authority";
+import { jobAsHeld, paymentsLocked } from "./journey-authority-records";
+import { findTrackingJobsByPaymentReference, getTrackingJob } from "./tracking-store";
 
+/**
+ * With `env`, the saved row also follows the lock (#1411): if the journey changed hands while this was being written,
+ * it is written again for whoever has it now. Returns false when it had.
+ */
 export async function syncDurableDriverPayFromTracking(
   store: KVNamespace,
   job: TrackingJobRecord,
-): Promise<void> {
+  env?: unknown,
+): Promise<boolean> {
+  await writeDurableDriverPay(store, job);
+  if (!env || !(await paymentsLocked(env as AuthorityEnv))) return true;
+  let written = job;
+  for (let i = 0; i < 3; i++) {
+    const latest = await getTrackingJob(store, job.token);
+    if (!latest) break;
+    const held = await jobAsHeld(env as AuthorityEnv, latest);
+    if (!held.confirmed || held.job.assignmentVersion === written.assignmentVersion) break;
+    written = held.job;
+    await writeDurableDriverPay(store, written);
+  }
+  return written === job;
+}
+
+async function writeDurableDriverPay(store: KVNamespace, job: TrackingJobRecord): Promise<void> {
   let bookingReference: string | undefined;
   const paymentReference = job.paymentReference?.trim();
   if (paymentReference && paidBookingStoreConfigured(store)) {

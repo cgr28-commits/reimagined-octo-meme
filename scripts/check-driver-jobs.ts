@@ -268,7 +268,9 @@ async function main() {
   assert.equal(done.status, 200);
   assert.equal(done.body.locationVerified, false);
   assert.equal((await status(winner.session, job1.id, "completed")).status, 409);
-  assert.deepEqual(paymentsBefore, [], "there is no payment table at all in this stage");
+  // The one payment table is the owner's own note of what he says he paid (#1411). Finishing a job never writes to it.
+  assert.deepEqual(paymentsBefore.map((t) => t.name), ["journey_payments"]);
+  assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM journey_payments").get()!.n, 0, "a finished job records no payment");
   assert.equal(audit("job.completed")[0].paymentTriggered, false);
   assert.equal(audit("job.completed")[0].locationVerified, false);
   assert.equal(audit("job.arrived")[0].accuracyMetres, 12.4);

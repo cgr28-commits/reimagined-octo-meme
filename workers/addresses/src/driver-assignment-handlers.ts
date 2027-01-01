@@ -411,7 +411,7 @@ export async function handleDriverAssignRequest(
   if (claim.versions[leg]) record.assignmentVersion = claim.versions[leg];
 
   await saveTrackingJob(env.TRACKING_STORE, record);
-  await syncDurableDriverPayFromTracking(env.TRACKING_STORE, record);
+  await syncDurableDriverPayFromTracking(env.TRACKING_STORE, record, env);
   // Shared reservations (Stage 2c): until the new driver accepts, the job is the owner's time
   // (also when it was another driver's before this change).
   await returnJobToOwnerOnLedger(env, record);
@@ -660,7 +660,7 @@ export async function handleDriverDeassignRequest(
   clearJobAssignment(record);
   if (claim.versions[leg]) record.assignmentVersion = claim.versions[leg];
   await saveTrackingJob(env.TRACKING_STORE, record);
-  await syncDurableDriverPayFromTracking(env.TRACKING_STORE, record);
+  await syncDurableDriverPayFromTracking(env.TRACKING_STORE, record, env);
   // Shared reservations (Stage 2c): the job is the owner's own again, so its time is his again.
   await returnJobToOwnerOnLedger(env, record);
 

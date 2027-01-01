@@ -14,13 +14,16 @@ import { DRIVER_ACCOUNT_SESSION_HEADER, hashToken, type D1Like, type D1PreparedL
 import { handleDriverAssignmentResponseRequest, handleDriverAssignRequest, handleDriverDeassignRequest } from "../workers/addresses/src/driver-assignment-handlers";
 import { buildDriverJobsDeps } from "../workers/addresses/src/driver-jobs-wiring";
 import { handleDriverJobsRequest, runDriverJobsMaintenance } from "../workers/addresses/src/driver-jobs";
-import { handleRecordDriverPaidRequest } from "../workers/addresses/src/driver-pay-handlers";
+import { DRIVER_PAY_INDEX_KEY, driverPayJourneyKey } from "../workers/addresses/shared/driver-pay-ledger";
+import { syncDurableDriverPayFromTracking } from "../workers/addresses/src/driver-pay-sync";
+import { getDurableDriverPay } from "../workers/addresses/src/driver-pay-store";
+import { handleCorrectDriverPaidRequest, handleRecordDriverPaidRequest } from "../workers/addresses/src/driver-pay-handlers";
 import { driverDetailsStillCurrent, driverStatusStillCurrent } from "../workers/addresses/src/journey-email-centre";
 import { handleJourneySessionRequest, handleJourneyTransitionRequest } from "../workers/addresses/src/journey-handlers";
 import { handleDriverLocationRequest, handleDriverSharingRequest } from "../workers/addresses/src/tracking-handlers";
 import { createDriverPortalLink, exchangeDriverPortalLink } from "../workers/addresses/src/driver-portal-session";
 import { authorityMode, authorityReport, claimJourney, NOBODY, noticeOnce, readHolder } from "../workers/addresses/src/journey-authority";
-import { jobAsHeld, jobsAsHeld, driverPayments, keepLockTidy, unconfirmedUpdates } from "../workers/addresses/src/journey-authority-records";
+import { jobAsHeld, jobsAsHeld, driverPayments, keepLockTidy, paidJourney, recordPayment, unconfirmedUpdates } from "../workers/addresses/src/journey-authority-records";
 import { savePaidBookingRecord } from "../workers/addresses/src/paid-booking-store";
 import { createTrackingJobFromBooking, findTrackingJobsByPaymentReference, getTrackingJob, saveTrackingJob } from "../workers/addresses/src/tracking-store";
 
@@ -37,10 +40,12 @@ const rows = new Map<string, string>();
 /** Runs once, when this key is next written: another route finishing in the middle of a save. */
 let duringPut: { match: string; run: () => Promise<void> } | null = null;
 let failGet = false;
+let duringGet: { match: string; run: () => Promise<void> } | null = null;
 let failPut: ((key: string) => boolean) | null = null;
 const kv = {
   get: async (key: string, type?: string | { type?: string }) => {
     if (failGet) throw new Error("storage down");
+    if (duringGet && key.includes(duringGet.match)) { const g = duringGet; duringGet = null; await g.run(); }
     const value = rows.get(key) ?? null;
     return value !== null && (type === "json" || (type as { type?: string })?.type === "json") ? JSON.parse(value) : value;
   },
@@ -610,35 +615,147 @@ assert.equal((await share(true)).status, 200);
     assert.match((await paid()).body.error!, /driver on this job has changed/, "no payment against an out-of-date driver");
     assert.equal((await b.who())[0], pat.name);
 
-    // Paid while the job goes to Pat: the payment stays Sam's, and Pat isn't marked as paid.
-    for (const when of ["just before the save", "as it is saved"]) {
-      const c = await book();
-      await ask(c, sam, "outbound", env, "45");
-      await myJobs(c, sam);
-      const t = (await c.job()).token;
-      const k = [...rows.keys()].find((x) => x.endsWith(t) && /job/.test(x))!;
-      rows.set(k, JSON.stringify({ ...JSON.parse(rows.get(k)!), journeyStatus: "completed", driverPayStatus: "unpaid" }));
-      const pay = async () => reply(await handleRecordDriverPaidRequest(post({ token: t, method: "cash" }), env as never, null));
-      duringPut = { match: when === "just before the save" ? `:${(await c.job()).assignmentVersion}` : t, run: async () => void (await ask(c, pat, "outbound", env, "60")) };
-      const r = await pay();
-      assert.equal(duringPut, null, when);
-      assert.equal(r.status, 409, `${when}: ${JSON.stringify(r.body)}`);
-      assert.match(r.body.error!, new RegExp(`payment to ${sam.name}.* is kept`));
-      const kept = await driverPayments(kv, t);
-      assert.deepEqual(kept.map((x) => [x.driverName, x.leg, x.amountPence]), [[sam.name, "outbound", 4500]]);
-      const now = await c.job();
-      assert.equal(now.assignedDriverName, pat.name);
-      assert.notEqual(now.driverPayStatus, "paid");
-    }
-    const d = await book();
-    await ask(d, sam, "outbound", env, "45");
-    await myJobs(d, sam);
-    const dt = (await d.job()).token;
-    const dk = [...rows.keys()].find((x) => x.endsWith(dt) && /job/.test(x))!;
-    rows.set(dk, JSON.stringify({ ...JSON.parse(rows.get(dk)!), journeyStatus: "completed", driverPayStatus: "unpaid" }));
-    for (let i = 0; i < 2; i++) assert.equal((await reply(await handleRecordDriverPaidRequest(post({ token: dt, method: "cash" }), env as never, null))).status, 200);
-    assert.equal((await driverPayments(kv, dt)).length, 1, "recorded twice is one payment");
     ok("While the lock can't be read, and after a driver has changed: no customer update, location, status or payment from the old copy");
+  }
+
+  // ── Driver payments ──────────────────────────────────────────────────────────────────────────
+  {
+    const finished = async () => {
+      const b = await book();
+      await ask(b, sam, "outbound", env, "45");
+      await myJobs(b, sam);
+      const token = (await b.job()).token;
+      const key = [...rows.keys()].find((x) => x.endsWith(token) && /job/.test(x))!;
+      rows.set(key, JSON.stringify({ ...JSON.parse(rows.get(key)!), journeyStatus: "completed", driverPayStatus: "unpaid" }));
+      return { b, token, key };
+    };
+    const pay = async (token: string, body: object = { method: "cash" }, e: object = env) => reply(await handleRecordDriverPaidRequest(post({ token, ...body }), e as never, null));
+    const undo = async (token: string) => reply(await handleCorrectDriverPaidRequest(post({ token }), env as never, null));
+    const kept = async (token: string) => (await driverPayments(env as never, { token } as never)).map((x) => [x.driverName, x.amountPence, x.method, x.providerReference ?? "", x.correctedAt ? "corrected" : "live"]);
+    const shown = async (token: string) => getDurableDriverPay(kv, token);
+
+    // The job goes to Pat as it's being marked as paid: Sam's payment stays his, and Pat isn't marked as paid.
+    {
+      const { b, token, key } = await finished();
+      duringPut = { match: key, run: async () => void assert.equal((await ask(b, pat, "outbound", env, "60")).status, 200) };
+      const r = await pay(token);
+      assert.equal(duringPut, null);
+      assert.equal(r.status, 409, JSON.stringify(r.body));
+      assert.match(r.body.error!, new RegExp(`payment to ${sam.name}.* is kept`));
+      assert.deepEqual(await kept(token), [[sam.name, 4500, "cash", "", "live"]]);
+      assert.deepEqual([(await b.job()).assignedDriverName, (await b.job()).driverPayStatus === "paid"], [pat.name, false]);
+      const list = await shown(token);
+      assert.deepEqual([list?.driverName, list?.driverPayAmountPence, list?.status], [pat.name, 6000, "unpaid"], "what's owed to Pat is on the pay list, and nothing of Sam's");
+    }
+    // Once it's marked, the job can't be given away: at the pay list, or just after it.
+    for (const match of ["pay list", "index"]) {
+      const { b, token } = await finished();
+      duringPut = { match: match === "index" ? DRIVER_PAY_INDEX_KEY : driverPayJourneyKey(token), run: async () => void assert.equal((await ask(b, pat, "outbound", env, "60")).status, 409) };
+      assert.equal((await pay(token)).status, 200, match);
+      assert.equal(duringPut, null, match);
+      const list = await shown(token);
+      assert.deepEqual([list?.driverName, list?.status, (await b.job()).assignedDriverName], [sam.name, "paid", sam.name]);
+    }
+    // The pay list written from a copy read before the job moved, before, during and after the move: Pat's entry stands.
+    for (const when of ["before", "pay list", "index"]) {
+      const { b, token } = await finished();
+      const old = { ...(await b.job()), driverPayStatus: "paid", driverPayMethod: "cash", driverPayPaidAt: new Date().toISOString() };
+      const move = async () => void assert.equal((await ask(b, pat, "outbound", env, "60")).status, 200);
+      if (when === "before") await move();
+      else duringPut = { match: when === "index" ? DRIVER_PAY_INDEX_KEY : driverPayJourneyKey(token), run: move };
+      assert.equal(await syncDurableDriverPayFromTracking(kv, old as never, env), false, when);
+      assert.equal(duringPut, null, when);
+      const list = await shown(token);
+      assert.deepEqual([list?.driverName, list?.driverPayAmountPence, list?.status], [pat.name, 6000, "unpaid"], when);
+    }
+
+    // Given to Pat just before the record is written: nothing is recorded for Sam.
+    {
+      const { b, token } = await finished();
+      const before = paidJourney(await b.job());
+      await ask(b, pat, "outbound", env, "60");
+      assert.equal(await recordPayment(env as never, before, { amountPence: 4500, method: "cash", paidAt: new Date().toISOString() }), null);
+      assert.deepEqual(await kept(token), []);
+    }
+
+    // Two different payments at the same moment, then again: one record, and the other is told what it says.
+    {
+      const { token } = await finished();
+      const both = await Promise.all([pay(token, { method: "cash" }), pay(token, { method: "bank transfer", reference: "INVENTED-1" })]);
+      assert.deepEqual(both.map((r) => r.status).sort(), [200, 409], JSON.stringify(both.map((r) => r.body.error)));
+      assert.match(both.find((r) => r.status === 409)!.body.error!, /already recorded as £45\.00 by (cash|bank transfer \(INVENTED-1\))\./);
+      const [record] = await kept(token);
+      assert.equal((await kept(token)).length, 1);
+      const list = (await shown(token))!;
+      assert.deepEqual([list.status, list.paymentMethod, list.paymentReference ?? ""], ["paid", record[2], record[3]], "the pay list says what the record says");
+      const again = record[2] === "cash" ? { method: "cash" } : { method: "bank transfer", reference: "INVENTED-1" };
+      assert.equal((await pay(token, again)).status, 200, "the same again is the same payment");
+      assert.equal((await pay(token, { method: "other" })).status, 409, "a different one is refused, not written over it");
+      assert.equal((await kept(token)).length, 1);
+
+      // Corrected, then recorded properly: both stay on the record.
+      assert.equal((await undo(token)).status, 200);
+      assert.equal((await pay(token, { method: "other", reference: "INVENTED-2" })).status, 200);
+      assert.deepEqual((await kept(token)).map((x) => x.slice(2)).sort(), [[...record.slice(2, 4), "corrected"], ["other", "INVENTED-2", "live"]].sort());
+
+      // Once the live job has expired, the same record is still the one that counts.
+      for (const k of [...rows.keys()]) if (k.endsWith(token) && k !== driverPayJourneyKey(token)) rows.delete(k);
+      assert.equal(await getTrackingJob(kv, token), null);
+      assert.equal((await pay(token, { method: "cash" })).status, 409);
+      assert.equal((await pay(token, { method: "other", reference: "INVENTED-2" })).status, 200);
+      assert.equal((await undo(token)).status, 200);
+      const later = await Promise.all([pay(token, { method: "cash" }), pay(token, { method: "other" })]);
+      assert.deepEqual(later.map((r) => r.status).sort(), [200, 409]);
+      assert.equal((await kept(token)).filter((x) => x[4] === "live").length, 1, "never two live payments for one piece of work");
+    }
+
+    // A correction from a copy that's out of date changes nothing.
+    {
+      const { b, token, key } = await finished();
+      assert.equal((await recordPayment(env as never, paidJourney(await b.job()), { amountPence: 4500, method: "cash", paidAt: new Date().toISOString() }))!.same, true);
+      const old = JSON.stringify({ ...(await b.job()), driverPayStatus: "paid", driverPayMethod: "cash", driverPayPaidAt: new Date().toISOString() });
+      assert.equal((await ask(b, pat, "outbound", env, "60")).status, 200);
+      rows.set(key, old);
+      const r = await undo(token);
+      assert.deepEqual([r.status, await kept(token), (await b.job()).assignedDriverName], [409, [[sam.name, 4500, "cash", "", "live"]], pat.name], JSON.stringify(r.body));
+    }
+
+    // The job's save fails after the record is made: trying again finishes it with the first facts.
+    {
+      const { b, token, key } = await finished();
+      failPut = (k) => k === key;
+      await assert.rejects(() => pay(token));
+      failPut = null;
+      assert.equal((await kept(token)).length, 1);
+      assert.equal((await pay(token, { method: "other" })).status, 409);
+      assert.equal((await pay(token)).status, 200);
+      assert.deepEqual([(await b.job()).driverPayStatus, (await kept(token)).length], ["paid", 1]);
+    }
+
+    // No answer, or no database
+    {
+      const { b, token } = await finished();
+      const job = await b.job();
+      const facts = { amountPence: 4500, method: "cash", paidAt: new Date().toISOString() };
+      await assert.rejects(() => recordPayment({ ...env, DRIVER_DB: { prepare: () => ({ bind: () => ({ run: async () => { throw new Error("no answer"); }, first: async () => { throw new Error("no answer"); } }) }) } } as never, paidJourney(job), facts), "never called saved or not saved");
+      down = true;
+      assert.equal((await pay(token)).status, 503);
+      down = false;
+      assert.deepEqual([(await b.job()).driverPayStatus, await kept(token)], ["unpaid", []]);
+      assert.equal((await pay(token)).status, 200);
+      down = true;
+      assert.equal((await undo(token)).status, 503, "no correction either");
+      down = false;
+      assert.deepEqual([(await b.job()).driverPayStatus, await kept(token)], ["paid", [[sam.name, 4500, "cash", "", "live"]]]);
+    }
+
+    // The facts can't be edited, removed, or given contact details.
+    assert.throws(() => sqlite.exec("UPDATE journey_payments SET amount_pence = 1, corrected_at = 'x' WHERE corrected_at = ''"), /only be corrected/);
+    assert.throws(() => sqlite.exec("UPDATE journey_payments SET corrected_at = 'x' WHERE corrected_at <> ''"), /only be corrected/);
+    assert.throws(() => sqlite.exec("DELETE FROM journey_payments"), /6 years/);
+    const all = JSON.stringify(sqlite.prepare("SELECT * FROM journey_payments").all());
+    for (const p of [sam, pat]) assert.ok(!all.includes(p.email) && !all.includes(p.mobile));
+    ok("Driver payments: one record per acceptance, kept with its driver through a reassignment, a clash, a failed save and an expired job");
   }
 
   // ── Observation only ─────────────────────────────────────────────────────────────────────────
@@ -814,20 +931,50 @@ assert.equal((await share(true)).status, 200);
     const names = sqlite.prepare("SELECT booking_reference AS r FROM journey_holders WHERE holder_name <> ''").all() as Array<{ r: string }>;
     assert.deepEqual(names.map((x) => x.r).filter((r) => !r.startsWith("NAMEONLY")), [c.reference], "everything past is cleared, and the trip that moved is not");
     assert.equal((await jobAsHeld(env as never, { ...(await a.job()), assignmentVersion: 1 } as never)).job.assignedDriverName, sam.name, "a cleared row wipes nothing");
+    // The driver, or the date, changes while the clean-up is looking the trip up: that change stands.
+    for (const change of ["driver", "date"]) {
+      const r = await book();
+      await ask(r, sam);
+      sqlite.prepare("UPDATE journey_holders SET keep_until = ? WHERE booking_reference = ?").run(day(1), r.reference);
+      duringGet = { match: r.reference, run: async () => {
+        if (change === "driver") await ask(r, pat);
+        else sqlite.prepare("UPDATE journey_holders SET keep_until = ? WHERE booking_reference = ?").run(day(300), r.reference);
+      } };
+      const atClean = new Date(`${day(60)}T12:00:00Z`);
+      sqlite.exec("SAVEPOINT others; UPDATE journey_holders SET keep_until = '9999-01-01' WHERE booking_reference <> '" + r.reference + "'");
+      await keepLockTidy(env, atClean);
+      assert.equal(duringGet, null, change);
+      const row = sqlite.prepare("SELECT details, keep_until FROM journey_holders WHERE booking_reference = ?").get(r.reference) as { details: string; keep_until: string };
+      sqlite.exec("ROLLBACK TO others; RELEASE others");
+      if (change === "driver") assert.ok(row.details.includes(pat.email), "Pat's details aren't cleared with Sam's");
+      else assert.deepEqual([row.keep_until, row.details !== "{}"], [day(300), true]);
+    }
+    // Nor is a date that isn't one.
+    {
+      const r = await book();
+      await ask(r, sam);
+      await saveTrackingJob(kv, { ...(await r.job()), tripDate: "2027-13-45" } as never);
+      sqlite.prepare("UPDATE journey_holders SET keep_until = ? WHERE booking_reference = ?").run(day(1), r.reference);
+      await tidy(later(60));
+      assert.ok((sqlite.prepare("SELECT details FROM journey_holders WHERE booking_reference = ?").get(r.reference) as { details: string }).details.includes(sam.email));
+      rows.delete([...rows.keys()].find((x) => JSON.stringify(rows.get(x)).includes("2027-13-45"))!);
+    }
     // A trip that can't be found isn't proof that it's over.
     sqlite.prepare("UPDATE journey_holders SET details = ?, holder_name = 'Kept', keep_until = ? WHERE booking_reference = 'NAMEONLY1'").run('{"assignedDriverName":"Kept"}', day(30));
     await tidy(later(60));
     assert.ok(dump("journey_holders").includes("Kept"), "not found: kept, and looked for again later");
-    await tidy(later(450));
+    await tidy(later(560));
+    assert.ok(dump("journey_holders").includes("Kept"), "a trip can be booked 18 months ahead, so not before that");
+    await tidy(later(660));
     assert.ok(!dump("journey_holders").includes("Kept"), "but not for ever");
     await tidy(later(200));
     const claimsLeft = () => sqlite.prepare("SELECT COUNT(*) AS n FROM journey_claims").get()!.n as number;
     assert.ok(claimsLeft() > 0);
     assert.throws(() => sqlite.exec("DELETE FROM journey_claims"), /kept for 400 days/);
     sqlite.exec("DROP TRIGGER journey_claims_no_delete; DROP TRIGGER journey_claims_no_update");
-    await tidy(later(900, 12));
+    await tidy(later(1200, 12));
     assert.ok(claimsLeft() > 0, "deleting runs at night only");
-    await keepLockTidy(env, later(900, 3));
+    await keepLockTidy(env, later(1200, 3));
     for (const t of ["journey_holders", "journey_claims", "journey_notices", "journey_driver_ids"]) assert.equal(sqlite.prepare(`SELECT COUNT(*) AS n FROM ${t}${t === "journey_driver_ids" ? " WHERE kind <> 'key'" : ""}`).get()!.n, 0, `${t} is emptied in the end`);
     sqlite.exec("ROLLBACK");
     await saveTrackingJob(kv, moved);
