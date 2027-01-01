@@ -139,7 +139,7 @@ export async function handleVoiceProvisionalBooking(request: Request, env: Env):
 
   const origin = (env.SITE_ORIGIN?.trim() || "https://www.myairporttaxini.co.uk").replace(/\/+$/, "");
   // Told an offer price (#1458): its own link is made by Send Booking Link, so the full-price one is not given out here.
-  // Until then the hold is at the full price, and both are said. Once claimed, and still good, it is at the offer's.
+  // The hold is always at the full price: an offer belongs to its own link, which has its own deadline. Both are said.
   let claimed = memo.claimed ?? null;
   try {
     if (!(await claimedOfferNow(env, memo))) claimed = null;
@@ -147,8 +147,10 @@ export async function handleVoiceProvisionalBooking(request: Request, env: Env):
     // Which price stands can't be told, so none is held.
     return reply({ ok: false, say: "I can't save that booking just now. Can I take your details so the team can call you back?" }, 503);
   }
-  const price = claimed?.amountLabel ?? quote.quotedAmountLabel;
-  const offerSay = memo.offer && !claimed ? ` Your offer price of ${spokenAmountLabel(memo)} starts once I've sent your booking link.` : "";
+  const price = quote.quotedAmountLabel;
+  const offerSay = !memo.offer ? "" : claimed
+    ? ` The booking link I've sent you is at your offer price of ${claimed.amountLabel}.`
+    : ` Your offer price of ${spokenAmountLabel(memo)} starts once I've sent your booking link.`;
   const linkFields = (link: string, smsText: string) => (memo.offer ? {} : { bookingLink: link, smsText });
   const bookingUrl = memo.bookingUrl || `${origin}${buildQuickQuoteCustomerUrl(quote.id)}`;
 
@@ -172,7 +174,7 @@ export async function handleVoiceProvisionalBooking(request: Request, env: Env):
   const job = await createBookingJobFromSubmission(store, {
     bookingReference,
     kind: "booking-request",
-    message: `Phone provisional booking (fonio). Quote ${quote.id}. Awaiting secure payment via Quick Quote link.`,
+    message: `Phone provisional booking (fonio). Quote ${quote.id}. Awaiting secure payment via Quick Quote link.${memo.offer ? ` Told an offer price of ${spokenAmountLabel(memo)}, which is on its own booking link until its deadline. The price here is the full one.` : ""}`,
     booking: {
       customerName,
       customerEmail,

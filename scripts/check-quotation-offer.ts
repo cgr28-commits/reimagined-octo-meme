@@ -569,111 +569,96 @@ async function main() {
     assert.ok(mail.text.includes(third.price) && mail.text.includes(third.fullPrice) && /could no longer be given/.test(mail.text));
   });
 
-  await check("a booking held on the phone: one record and one reference, always at the price its link charges, through to payment", async () => {
-    const hold = (env: Env, quoteId: string) => call(env, "/voice/provisional-booking", { quoteId, name: alex.name, email: alex.email, mobile: alex.mobile, termsAccepted: "yes" }).then((r) => r.body);
+  const hold = (env: Env, quoteId: string) => call(env, "/voice/provisional-booking", { quoteId, name: alex.name, email: alex.email, mobile: alex.mobile, termsAccepted: "yes" }).then((r) => r.body);
+
+  await check("a booking held on the phone: one record at the full price, saying an offer was told; the offer's link never writes to it, through to payment", async () => {
     const env = await envWith();
     const said = await spoken(env);
     const held = await hold(env, said.quoteId);
-    // Nothing is claimed yet, so the hold is at the full price, and both are said.
     assert.deepEqual([held.ok, held.price, held.bookingLink, held.smsText, held.paymentStatus], [true, said.fullPrice, undefined, undefined, "awaiting_payment"]);
     assert.ok(held.say.includes(`for ${said.fullPrice}. Your offer price of ${said.price} starts once I've sent your booking link.`), held.say);
-    const job = async (e: Env = env, reference: string = held.bookingReference) => (await getBookingJob(e.TRACKING_STORE, reference))!;
-    assert.deepEqual([(await job()).quotedPrice, (await job()).status], [said.fullPrice, "awaiting_payment"]);
-    // The link is claimed and sent: the same record now says what that link charges, and which quotation it is.
+    const job = (await getBookingJob(env.TRACKING_STORE, held.bookingReference))!;
+    assert.deepEqual([job.quotedPrice, job.status], [said.fullPrice, "awaiting_payment"]);
+    assert.ok(job.message!.includes(`Told an offer price of ${said.price}`));
     assert.equal((await sendTo(env, said.quoteId, alex)).ok, true);
-    const quote = await byId(env, templates.at(-1)!.link);
-    const now = await job();
-    assert.deepEqual([now.id, now.quotedPrice, now.quoteTransactionId], [held.bookingReference, quote.quotedAmountLabel, `voice_${said.quoteId.slice(0, 40)}`]);
-    assert.ok(now.message!.includes(`quote ${quote.id}, ${said.price} until`) && now.message!.includes(`then ${said.fullPrice}`));
     const again = await hold(env, said.quoteId);
-    assert.deepEqual([again.deduplicated, again.bookingReference], [true, held.bookingReference]);
-    assert.ok(again.say.includes(`at ${said.price}.`) && !again.say.includes("starts once"));
-    // Paid on that link: exactly the held price, and still one record.
-    const paid = await pay(env, quote, alex);
-    assert.equal(paid.status, 200, JSON.stringify(paid.body));
-    assert.equal(`£${pages.at(-1)!.amount.toFixed(2)}`.replace(".00", ""), (await job()).quotedPrice!.replace(/(\.\d)$/, "$10"));
-    assert.deepEqual((await listAllBookingJobs(env.TRACKING_STORE)).map((j) => j.id), [held.bookingReference]);
-
-    // The message is refused, or the offer can't be given: the hold is at the full price again, and is never called the offer's.
-    const refused = await envWith();
-    const second = await spoken(refused), held2 = await hold(refused, second.quoteId);
-    templateAnswers.push(400);
-    assert.equal((await sendTo(refused, second.quoteId, alex)).ok, false);
-    assert.deepEqual([(await job(refused, held2.bookingReference)).quotedPrice, / Offer link/.test((await job(refused, held2.bookingReference)).message!)], [second.fullPrice, false]);
-    await switches(refused, { general: "off" });
-    assert.equal((await sendTo(refused, second.quoteId, alex)).offerEnded, true);
-    const after = await hold(refused, second.quoteId);
-    assert.ok(after.say.includes(`at ${second.fullPrice}.`) && !after.say.includes(second.price));
-    assert.ok(after.bookingLink.endsWith(second.quoteId), "and the full-price link may be given again");
-    assert.equal((await job(refused, held2.bookingReference)).quotedPrice, second.fullPrice);
-    // Made after the link went: at the offer's price from the start.
-    const later = await envWith();
-    const third = await spoken(later);
-    await sendTo(later, third.quoteId, alex);
-    const held3 = await hold(later, third.quoteId);
-    assert.deepEqual([held3.price, (await job(later, held3.bookingReference)).quotedPrice], [third.price, third.price]);
+    assert.deepEqual([again.deduplicated, again.bookingReference, again.bookingLink], [true, held.bookingReference, undefined]);
+    assert.ok(again.say.includes(`at ${said.fullPrice}. The booking link I've sent you is at your offer price of ${said.price}.`), again.say);
+    const quote = await byId(env, templates.at(-1)!.link);
+    assert.equal((await pay(env, quote, alex)).status, 200);
+    assert.equal(pence(pages.at(-1)!.amount), pence(quote.quotedAmount));
+    assert.deepEqual(await listAllBookingJobs(env.TRACKING_STORE), [job], "one record, exactly as it was made");
+    // It can't be given: the hold never said it could, and the full-price link may be given again.
+    const gone = await envWith();
+    const second = await spoken(gone);
+    await hold(gone, second.quoteId);
+    await switches(gone, { general: "off" });
+    assert.equal((await sendTo(gone, second.quoteId, alex)).offerEnded, true);
+    const after = await hold(gone, second.quoteId);
+    assert.ok(after.say.includes(`at ${second.fullPrice}.`) && !after.say.includes(second.price) && after.bookingLink.endsWith(second.quoteId));
   });
 
-  await check("a held booking that can't be read or saved: nothing is sent, and the hold and the offer still agree; asking again works", async () => {
-    const hold = (env: Env, quoteId: string) => call(env, "/voice/provisional-booking", { quoteId, name: alex.name, email: alex.email, mobile: alex.mobile, termsAccepted: "yes" }).then((r) => r.body.bookingReference as string);
-    const price = async (env: Env, reference: string) => (await getBookingJob(env.TRACKING_STORE, reference))!.quotedPrice;
-    /** The next `times` reads or writes of held bookings fail. */
-    const failing = (env: Env, op: "get" | "put", prefix: string, times: number) => {
-      const store = env.TRACKING_STORE as unknown as Record<string, (...args: unknown[]) => unknown>, real = store[op]!;
-      let left = times;
-      if (!times) { store[op] = (...args) => (String(args[0]).startsWith(prefix) ? Promise.resolve(null) : real.apply(store, args)); return () => { store[op] = real; return 0; }; }
-      store[op] = (...args) => { if (String(args[0]).startsWith(prefix) && left > 0) { left -= 1; return Promise.reject(new Error("storage down")); } return real.apply(store, args); };
-      return () => { store[op] = real; return left; };
-    };
-    for (const [why, op, prefix, times] of [
-      ["is there a hold?", "get", "voice:provisional:", 1], ["the hold read", "get", "booking-job:", 1], ["the hold not there yet", "get", "booking-job:", 0], ["the hold saved", "put", "booking-job:", 1],
-      ["its day list", "put", "booking-job-day:", 1],
+  await check("a held booking he changes at any moment stays exactly as he left it, and no link goes out for one he has closed", async () => {
+    const closed = [{ status: "paid", amountPaidLabel: "£90" }, { status: "cancelled" }, { sentQuoteReference: "MATNI-AQ-TEST", sentQuotePriceLabel: "£80.00" }] as const;
+    for (const change of closed) {
+      // His change lands before the link step, while the offer is being claimed, and after the link went.
+      for (const when of ["before", "during", "after"] as const) {
+        const env = await envWith();
+        const said = await spoken(env), reference = (await hold(env, said.quoteId)).bookingReference as string;
+        if (when === "after") await sendTo(env, said.quoteId, alex);
+        const his = { ...(await getBookingJob(env.TRACKING_STORE, reference))!, ...change };
+        const store = env.TRACKING_STORE as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>, get = store.get!;
+        if (when === "during") {
+          let reads = 0;
+          store.get = async (...args) => {
+            const value = await get.apply(store, args);
+            // Just after the first look at the hold: what was read is now out of date.
+            if (args[0] === `booking-job:${reference}` && (reads += 1) === 1) await saveBookingJob(env.TRACKING_STORE, his as never);
+            return value;
+          };
+        } else await saveBookingJob(env.TRACKING_STORE, his as never);
+        const before = templates.length, offers = rows(env).length, name = `${JSON.stringify(change)} ${when}`;
+        const told = await sendTo(env, said.quoteId, alex);
+        store.get = get;
+        assert.deepEqual([told.ok, templates.length, rows(env).length], [false, before, offers], name);
+        assert.match(told.say, /^Our team has already updated that booking/, name);
+        assert.deepEqual(await getBookingJob(env.TRACKING_STORE, reference), his, name);
+      }
+    }
+    // Nothing in this step writes to a booking, whatever becomes of the message.
+    for (const answer of [null, 400, "network"] as const) {
+      const env = await envWith();
+      const said = await spoken(env);
+      await hold(env, said.quoteId);
+      const store = env.TRACKING_STORE as unknown as Record<string, (...args: unknown[]) => unknown>, put = store.put!, writes: string[] = [];
+      store.put = (...args) => { if (String(args[0]).startsWith("booking-job")) writes.push(String(args[0])); return put.apply(store, args); };
+      if (answer) templateAnswers.push(answer);
+      assert.equal((await sendTo(env, said.quoteId, alex)).ok, answer === null);
+      assert.deepEqual(writes, []);
+    }
+  });
+
+  await check("the held booking or the call's own note can't be read or saved: nothing is sent, nothing is left claimed, and asking again works", async () => {
+    for (const [why, op, prefix, skip] of [
+      ["is there a hold?", "get", "voice:provisional:", 0], ["the hold", "get", "booking-job:", 0], ["the hold, once claimed", "get", "booking-job:", 1], ["the note of the claim", "put", "voice:quote:", 0], ["the hold isn't there yet", "missing", "booking-job:", 0],
     ] as const) {
       const env = await envWith();
-      const said = await spoken(env), reference = await hold(env, said.quoteId);
-      if (prefix === "booking-job-day:") await env.TRACKING_STORE.delete(`booking-job-day:${DAY}`); // so that list has to be written
-      const before = templates.length, restore = failing(env, op, prefix, times);
-      const told = await sendTo(env, said.quoteId, alex);
-      assert.equal(restore(), 0, `${why}: it did fail`);
-      assert.deepEqual([told.ok, templates.length], [false, before], why);
+      const said = await spoken(env);
+      await hold(env, said.quoteId);
+      const store = env.TRACKING_STORE as unknown as Record<string, (...args: unknown[]) => unknown>, name = op === "missing" ? "get" : op, real = store[name]!;
+      let seen = 0;
+      store[name] = (...args) => {
+        if (!String(args[0]).startsWith(prefix) || (seen += 1) !== skip + 1) return real.apply(store, args);
+        return op === "missing" ? Promise.resolve(null) : Promise.reject(new Error("storage down"));
+      };
+      const before = templates.length, told = await sendTo(env, said.quoteId, alex);
+      store[name] = real;
+      assert.ok(seen > skip, `${why}: it did fail`);
+      assert.deepEqual([told.ok, templates.length, rows(env).length], [false, before, 0], why);
       assert.match(told.say, /couldn't check that offer just now/, why);
-      // Either nothing is claimed and the hold is at the full price, or the undelivered offer stands until they ask again.
-      if (!rows(env).length) assert.equal(await price(env, reference), said.fullPrice, why);
-      else assert.deepEqual([rows(env).length, rows(env)[0]!.delivery], [1, "pending"], why);
       const done = await sendTo(env, said.quoteId, alex);
-      assert.equal(done.ok, true, `${why}: ${JSON.stringify(done)}`);
-      assert.deepEqual([rows(env).length, rows(env)[0]!.delivery, await price(env, reference), templates.length], [1, "accepted", said.price, before + 1], why);
+      assert.deepEqual([done.ok, templates.length, rows(env).length], [true, before + 1, 1], why);
       assert.equal((await pay(env, await byId(env, templates.at(-1)!.link), alex)).status, 200, why);
-    }
-    // WhatsApp refuses it and the hold can't be put back: the offer stays beside it, and the next try delivers that one.
-    const env = await envWith();
-    const said = await spoken(env), reference = await hold(env, said.quoteId);
-    templateAnswers.push(400);
-    let writes = 0;
-    const store = env.TRACKING_STORE as unknown as Record<string, (...args: unknown[]) => unknown>, real = store.put!;
-    store.put = (...args) => { if (String(args[0]).startsWith("booking-job:") && (writes += 1) === 2) return Promise.reject(new Error("storage down")); return real.apply(store, args); };
-    assert.equal((await sendTo(env, said.quoteId, alex)).whatsappFailed, true);
-    store.put = real;
-    assert.deepEqual([writes, await price(env, reference), rows(env).length], [2, said.price, 1]);
-    assert.equal((await sendTo(env, said.quoteId, alex)).ok, true);
-    assert.deepEqual([rows(env).length, await price(env, reference), templates.at(-1)!.body[3]], [1, said.price, said.price]);
-  });
-
-  await check("a held booking he has marked paid, cancelled or priced himself is never rewritten, and no link goes out for it", async () => {
-    for (const change of [{ status: "paid", amountPaidLabel: "£90" }, { status: "cancelled" }, { sentQuoteReference: "MATNI-AQ-TEST", sentQuotePriceLabel: "£80.00" }] as const) {
-      for (const after of ["hold", "link"] as const) {
-        const env = await envWith();
-        const said = await spoken(env);
-        const reference = (await call(env, "/voice/provisional-booking", { quoteId: said.quoteId, name: alex.name, email: alex.email, mobile: alex.mobile, termsAccepted: "yes" })).body.bookingReference as string;
-        if (after === "link") await sendTo(env, said.quoteId, alex);
-        const job = { ...(await getBookingJob(env.TRACKING_STORE, reference))!, ...change };
-        await saveBookingJob(env.TRACKING_STORE, job as never);
-        const before = templates.length, offers = rows(env).length;
-        const told = await sendTo(env, said.quoteId, alex);
-        assert.deepEqual([told.ok, templates.length, rows(env).length], [false, before, offers], JSON.stringify(change));
-        assert.match(told.say, /^Our team has already updated that booking/);
-        assert.deepEqual(await getBookingJob(env.TRACKING_STORE, reference), job);
-      }
     }
   });
 
