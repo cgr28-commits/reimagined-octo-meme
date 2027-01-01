@@ -3574,8 +3574,8 @@ export default function DriverPageClient({
 
           {savedKey && !isOwnerPortal && ownerKeyNotRemembered ? (
             <p role="status" data-owner-key-note className="mb-6 rounded-2xl p-4 text-sm font-semibold" style={{ background: "#fff4d6", color: "#5c3b00", WebkitTextFillColor: "#5c3b00", border: "1px solid #d99a00" }}>
-              That was your owner key, so this device wasn&apos;t remembered here. To stay signed in with it, use your{" "}
-              <a href="/owner/" className="underline">Owner Dashboard</a> and tick &ldquo;Remember this device&rdquo;.
+              That&apos;s your owner key, so it isn&apos;t remembered here. To stay signed in, use your{" "}
+              <a href="/owner/" className="underline">Owner Dashboard</a>.
             </p>
           ) : null}
 
@@ -3756,9 +3756,9 @@ export default function DriverPageClient({
                     <span className="block font-semibold text-white">Remember me on this device</span>
                     <span className="mt-1 block text-white/65">
                       {rememberKeyDevice
-                        ? "Stays signed in for 30 days each time you use it, up to 90 days. Your key isn't saved. Sign out to forget this device."
-                        : "Not ticked: you'll need your key again next time."}{" "}
-                      Don&apos;t tick on a shared or borrowed phone.
+                        ? "Stays signed in for 30 days after each use, 90 at most. Your key isn't saved."
+                        : "You'll need your key again next time."}{" "}
+                      Don&apos;t tick on a shared phone.
                     </span>
                   </span>
                 </label>

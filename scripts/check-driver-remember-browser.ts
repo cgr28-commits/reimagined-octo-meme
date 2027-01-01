@@ -490,9 +490,18 @@ async function main() {
       };
       const go = (page: import("playwright").Page) => page.getByRole("button", { name: "Open with access key" }).click();
 
-      for (const [width, height] of [[320, 640], [390, 844], [820, 1180], [1280, 800]]) {
+      for (const [width, height] of [[320, 640], [360, 740], [390, 844], [430, 932], [820, 1180], [1280, 800]]) {
         const { context, page } = await open("", false);
         await page.setViewportSize({ width, height });
+        if (width === 390) {
+          // Text enlarged by half, as someone may have their phone set.
+          await page.getByRole("checkbox", { name: /Remember me on this device/ }).check();
+          await page.addStyleTag({ content: "html{font-size:24px!important}" });
+          assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), "enlarged text: no sideways scrolling");
+          await page.screenshot({ path: join(shotsDir, "9-key-large-text-390.png"), fullPage: true });
+          await page.evaluate(() => document.querySelectorAll("style").forEach((s) => s.textContent?.includes("24px!important") && s.remove()));
+          await page.getByRole("checkbox", { name: /Remember me on this device/ }).uncheck();
+        }
         for (const ticked of [false, true]) {
           if (ticked) await page.getByRole("checkbox", { name: /Remember me on this device/ }).check();
           assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `${width}: no sideways scrolling`);
@@ -581,7 +590,7 @@ async function main() {
         await owner.page.locator("[data-revoke-go]").click();
         const done = owner.page.locator('[data-revoke-result="done"]');
         await done.waitFor({ timeout: 15000 });
-        assert.match((await done.textContent()) ?? "", /Signed out 1 active My Jobs session for the company access key\..*change the key in Cloudflare/);
+        assert.match((await done.textContent()) ?? "", /Signed out 1 device remembered with the company access key\. Jobs are unchanged\..*sign these devices out first/);
         await owner.context.close();
         assert.equal(await keySession(token), false);
         assert.ok(await serverSession(other.sessionToken), "drivers' own phones stay signed in");

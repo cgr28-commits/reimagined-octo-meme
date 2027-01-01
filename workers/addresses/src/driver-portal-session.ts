@@ -254,6 +254,9 @@ export async function readDriverPortalSession(
   if (!isPortalSessionToken(token)) {
     return null;
   }
+  // A company-key session lives only in the database, and only its own kind of token can open one.
+  const companyToken = token.startsWith(COMPANY_SESSION_PREFIX);
+  if (companyToken && !options.db) return null;
   if (options.db) {
     const now = (options.now ?? (() => new Date()))();
     const tokenHash = await hashSessionToken(token);
@@ -276,8 +279,17 @@ export async function readDriverPortalSession(
         return null;
       }
       const company = row.profile_key.startsWith(COMPANY_KEY_PREFIX);
-      // The company key has been changed or removed since: this sign-in has ended.
-      if (company && row.profile_key !== options.companyKeyId) return null;
+      if (company !== companyToken) return null;
+      // A key has been changed or removed since. Every sign-in made with other keys is ended for good, so putting the old
+      // key back doesn't bring them back.
+      if (company && row.profile_key !== options.companyKeyId) {
+        await options.db
+          .prepare("UPDATE driver_app_sessions SET revoked_at = ? WHERE substr(profile_key, 1, ?) = ? AND profile_key <> ? AND revoked_at IS NULL")
+          .bind(now.toISOString(), COMPANY_KEY_PREFIX.length, COMPANY_KEY_PREFIX, options.companyKeyId ?? "")
+          .run()
+          .catch(() => undefined);
+        return null;
+      }
       let expiresAt = row.expires_at;
       if (row.remember === 1 && at - Date.parse(row.renewed_at) >= APP_SESSION_RENEW_AFTER_MS) {
         const renewed = new Date(Math.min(at + APP_SESSION_REMEMBER_MS, Date.parse(row.absolute_expires_at))).toISOString();
@@ -307,13 +319,15 @@ export async function readDriverPortalSession(
       if (company) return { profileKey: "", driverName: row.driver_name, expiresAt, company };
       return { profileKey: row.profile_key, driverName: row.driver_name, expiresAt };
     }
+    if (companyToken) return null;
     // Not in D1: an older KV session (issued before 30 Dec 2026), read below until it expires.
   }
   const record = await store.get<PortalSessionRecord>(sessionKey(token), "json");
   if (!record || !stillValid(record.expiresAt) || !record.profileKey?.trim()) {
     return null;
   }
-  return record;
+  // Only what an older session holds: nothing stored there can claim to be the company driver.
+  return { profileKey: record.profileKey, driverName: record.driverName, expiresAt: record.expiresAt };
 }
 
 /**

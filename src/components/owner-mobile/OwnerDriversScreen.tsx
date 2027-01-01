@@ -1058,7 +1058,7 @@ function MyJobsPhones({ ownerKey, onBack, onToast }: Props) {
       if (res.kind === "done") {
         setOutcome({ kind: "done", displayName: res.displayName || profile.displayName, revoked: res.revoked, company: profile.company });
         setConfirming(null);
-        onToast(`${profile.company ? "Company access key" : res.displayName || profile.displayName}: ${res.revoked} session${res.revoked === 1 ? "" : "s"} signed out`);
+        onToast(`${profile.company ? "Company access key" : res.displayName || profile.displayName}: ${res.revoked} ${profile.company ? "device" : "session"}${res.revoked === 1 ? "" : "s"} signed out`);
       } else if (res.kind === "refused") {
         setOutcome({ kind: "refused", message: res.message });
         setConfirming(null);
@@ -1074,7 +1074,7 @@ function MyJobsPhones({ ownerKey, onBack, onToast }: Props) {
   const olderNote =
     "Sign-ins from before this update can't be counted or signed out here; they end by themselves within 30 days.";
   const companyNote =
-    "Anyone who has the company access key can still sign in again. To stop that, change the key in Cloudflare: that also signs out every remembered device.";
+    "Anyone with the key can still sign in again. To stop that, sign these devices out first, then change the key in Cloudflare to a new one.";
   const linkNote =
     "This doesn't cancel their My Jobs link: it keeps working until it expires (up to 14 days), and sending a new link does not stop the old one. So this isn't full protection for a lost phone.";
 
@@ -1085,7 +1085,11 @@ function MyJobsPhones({ ownerKey, onBack, onToast }: Props) {
         {outcome?.kind === "done" ? (
           <div className={`${styles.notice} ${styles.green}`} role="status" data-revoke-result="done" style={{ display: "grid", gap: 6 }}>
             <span>
-              {outcome.revoked === 0
+              {outcome.company
+                ? outcome.revoked === 0
+                  ? "No devices were remembered with the company access key."
+                  : `Signed out ${outcome.revoked} device${outcome.revoked === 1 ? "" : "s"} remembered with the company access key. Jobs are unchanged.`
+                : outcome.revoked === 0
                 ? `No active My Jobs sessions made since this update were found for ${outcome.displayName}.`
                 : `Signed out ${outcome.revoked} active My Jobs session${outcome.revoked === 1 ? "" : "s"} for ${outcome.displayName}. Their jobs are unchanged.`}
             </span>
@@ -1148,7 +1152,7 @@ function MyJobsPhones({ ownerKey, onBack, onToast }: Props) {
         ) : (
           <section className={styles.card} style={{ overflow: "hidden" }}>
             <p style={{ margin: 0, padding: "14px 16px 6px", fontSize: 14, color: "#33445C", lineHeight: 1.5 }}>
-              Choose whose My Jobs sessions to sign out.
+              Choose who to sign out.
             </p>
             {profiles === null ? <p className={styles.empty}>Loading…</p> : null}
             {profiles && profiles.length === 0 && !loadError ? <p className={styles.empty}>No saved driver profiles yet.</p> : null}
