@@ -25,7 +25,7 @@ import { formatQuoteBenefitLines, quoteBenefitsForQuotedJourney } from "./quote-
 /** Saloon / Estate public-style capacity (instant quote band). */
 export const QUICK_QUOTE_SALOON_MAX_PASSENGERS = INSTANT_QUOTE_MAX_PASSENGERS; // 4
 /** Minibus capacity — Owner/Driver Quick Quote only (not public Live Quote). */
-export const QUICK_QUOTE_MINIBUS_MAX_PASSENGERS = OWNER_QUICK_QUOTE_MAX_PASSENGERS; // 7
+export const QUICK_QUOTE_MINIBUS_MAX_PASSENGERS = OWNER_QUICK_QUOTE_MAX_PASSENGERS; // 8
 /** @deprecated Prefer QUICK_QUOTE_SALOON_MAX_PASSENGERS / vehicle-aware helpers. */
 export const QUICK_QUOTE_MAX_PASSENGERS = QUICK_QUOTE_SALOON_MAX_PASSENGERS;
 export const QUICK_QUOTE_TTL_SECONDS = 60 * 60 * 24; // 24 hours (legacy default when validity omitted)

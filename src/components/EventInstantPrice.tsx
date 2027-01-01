@@ -2,12 +2,13 @@
 
 import FestivePricingNotice from "@/components/FestivePricingNotice";
 import type { InstantQuoteView } from "@/lib/event-instant-api";
+import { ESTATE_CUSTOMER_NAME, SALOON_CUSTOMER_NAME } from "../../shared/vehicle-display";
 import type { InstantLegKind, InstantVehicle } from "../../shared/event-instant-booking";
 
 const LEG: Record<InstantLegKind, string> = { to_event: "To the races", from_event: "Home from the races" };
 const CAR: Record<InstantVehicle, { name: string; note: string }> = {
-  saloon: { name: "Saloon", note: "Up to 4 passengers" },
-  estate: { name: "Estate", note: "Up to 4 passengers. More room for comfort" },
+  saloon: { name: SALOON_CUSTOMER_NAME, note: "Up to 4 passengers" },
+  estate: { name: ESTATE_CUSTOMER_NAME, note: "Up to 4 passengers. More room for comfort" },
 };
 /** Button and helper wording for an eligible journey before its price is ready. Every other journey keeps the request wording. */
 export const INSTANT_COPY = {
@@ -15,7 +16,7 @@ export const INSTANT_COPY = {
   checking: "Checking your price…",
   chooseTime: "Choose an available time",
   help: "Complete your journey details to see your fixed price, then book and pay securely online.",
-  sevenSeaterFull: "No 7-Seater availability",
+  sevenSeaterFull: "No 8-Seater availability",
   sevenSeaterHelp: "Choose up to 4 passengers to see your fixed price for a Saloon or Estate.",
 } as const;
 

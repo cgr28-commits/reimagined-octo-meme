@@ -185,29 +185,29 @@ async function main() {
   assert.equal(untagged.resource, "owner");
 
   const minibusAt11 = decision([executiveJob], MINIBUS, "11:00");
-  assert.equal(minibusAt11.available, true, "A. Executive booking must not block the 7-Seater");
+  assert.equal(minibusAt11.available, true, "A. Executive booking must not block the 8-Seater");
   assert.equal(
     decision([saloonJob], MINIBUS, "11:00").available,
     true,
-    "B. Saloon booking must not block the 7-Seater",
+    "B. Saloon booking must not block the 8-Seater",
   );
   assert.equal(
     decision([minibusJob], EXECUTIVE, "11:00").available,
     true,
-    "C. 7-Seater booking must not block Executive",
+    "C. 8-Seater booking must not block Executive",
   );
   assert.equal(
     decision([minibusJob], SALOON, "11:00").available,
     true,
-    "K. 7-Seater booking must not block Saloon",
+    "K. 8-Seater booking must not block Saloon",
   );
   assert.equal(
     decision([minibusJob], ESTATE, "11:00").available,
     true,
-    "K. 7-Seater booking must not block Estate",
+    "K. 8-Seater booking must not block Estate",
   );
   const minibusConflict = decision([minibusJob], MINIBUS, "11:00");
-  assert.equal(minibusConflict.available, false, "D. 7-Seater must conflict with another 7-Seater");
+  assert.equal(minibusConflict.available, false, "D. 8-Seater must conflict with another 8-Seater");
   assert.equal(
     decision([executiveJob], SALOON, "11:00").available,
     true,
@@ -236,7 +236,7 @@ async function main() {
   assert.equal(
     decision([untagged], MINIBUS, "11:00").available,
     true,
-    "An untagged booking is not guessed as a 7-Seater",
+    "An untagged booking is not guessed as an 8-Seater",
   );
 
   const fullDay = [
@@ -247,7 +247,7 @@ async function main() {
   assert.equal(
     decision(fullDay, MINIBUS, "11:00").available,
     true,
-    "L. A full owner diary must not block the 7-Seater",
+    "L. A full owner diary must not block the 8-Seater",
   );
   assert.equal(
     decision(fullDay, EXECUTIVE, "11:00").available,
@@ -295,7 +295,7 @@ async function main() {
     booking(MINIBUS, "2026-10-05", "14:00"),
     now,
   );
-  assert.equal(far.shortNotice, false, "E. 30 hours away is the normal 7-Seater payment path");
+  assert.equal(far.shortNotice, false, "E. 30 hours away is the normal 8-Seater payment path");
   assert.equal(far.noAvailability, false);
   assert.equal(far.tooSoon, false);
   assert.equal(far.minimumNoticeHours, 24);
@@ -306,7 +306,7 @@ async function main() {
     booking(MINIBUS, "2026-10-04", "18:00"),
     now,
   );
-  assert.equal(near.shortNotice, true, "F. 10 hours away requests 7-Seater availability");
+  assert.equal(near.shortNotice, true, "F. 10 hours away requests 8-Seater availability");
   assert.equal(near.underMinimumNotice, true);
   assert.equal(near.tooSoon, false);
   assert.equal(near.noAvailability, false);
@@ -328,14 +328,14 @@ async function main() {
   assert.equal(
     afterMinibusChange.minimumBookingNoticeHours,
     12,
-    "H. Changing 7-Seater notice must not change the owner short-notice period",
+    "H. Changing 8-Seater notice must not change the owner short-notice period",
   );
   const eighteenHours = await shouldForceShortNotice(
     store,
     booking(MINIBUS, "2026-10-05", "02:00"),
     now,
   );
-  assert.equal(eighteenHours.shortNotice, false, "G. 18 hours follows the new 12-hour 7-Seater notice");
+  assert.equal(eighteenHours.shortNotice, false, "G. 18 hours follows the new 12-hour 8-Seater notice");
   assert.equal(eighteenHours.minimumNoticeHours, 12);
 
   await updateMinimumBookingNoticeHours(store, 36);
@@ -344,7 +344,7 @@ async function main() {
   assert.equal(
     afterOwnerChange.minibusMinimumBookingNoticeHours,
     12,
-    "I. Changing owner short-notice must not change the 7-Seater notice",
+    "I. Changing owner short-notice must not change the 8-Seater notice",
   );
   const ownerNear = await shouldForceShortNotice(
     store,
@@ -366,7 +366,7 @@ async function main() {
   assert.equal(
     publicMinibusAllowed(MINIBUS, { publicMinibusEnabled: false, ownerMode: false }),
     false,
-    "J. Public 7-Seater stays off when the offer switch is off",
+    "J. Public 8-Seater stays off when the offer switch is off",
   );
   assert.equal(
     publicMinibusAllowed(SALOON, { publicMinibusEnabled: false, ownerMode: false }),
@@ -422,12 +422,12 @@ async function main() {
   const quoteCard = read("src/components/QuoteCard.tsx");
   assert.match(quoteCard, /MINIBUS_NOTICE_CTA/);
   assert.match(quoteCard, /isMinibusNoticeRequest/);
-  assert.equal(MINIBUS_NOTICE_CTA, "Request 7-Seater Availability");
-  assert.equal(MINIBUS_NOTICE_HEADING, "7-Seater availability confirmation required");
+  assert.equal(MINIBUS_NOTICE_CTA, "Request 8-Seater Availability");
+  assert.equal(MINIBUS_NOTICE_HEADING, "8-Seater availability confirmation required");
   const panel = read("src/components/OwnerPricingPanel.tsx");
-  assert.match(panel, /7-Seater minimum booking notice/);
+  assert.match(panel, /8-Seater minimum booking notice/);
   assert.match(panel, /Bookings inside this period require confirmation before payment/);
-  assert.match(panel, /Offer 7 Seater Minibus online/);
+  assert.match(panel, /Offer 8-Seater Minibus online/);
   assert.match(panel, /resource: "minibus"/);
 
   const morning = new Date("2026-10-05T06:00:00+01:00");

@@ -492,7 +492,7 @@ export async function createPaymentCheckout(
       const message =
         typeof (payload as { error?: unknown }).error === "string"
           ? String((payload as { error: string }).error)
-          : "7 Seater Minibus is currently unavailable for online booking. Please choose another vehicle or contact us.";
+          : "8-Seater Minibus is currently unavailable for online booking. Please choose another vehicle or contact us.";
       const unavailable = new Error(message) as PaymentVehicleUnavailableError;
       unavailable.code = "vehicle_unavailable";
       throw unavailable;

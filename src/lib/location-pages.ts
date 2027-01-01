@@ -85,9 +85,9 @@ const AIRPORT_PAGES_ALL: AirportPage[] = [
     metaDescription:
       "Pre-book a fixed-fare taxi to or from Belfast International Airport (Aldergrove). Instant online quote, flight tracking, 60 mins free waiting. Book online 24/7.",
     intro:
-      `Pre-book a Belfast International Airport taxi to or from Aldergrove (BFS), door to door at a fixed price. We collect from homes and hotels in Belfast, Newtownabbey, Antrim, Lisburn and the surrounding towns, and bring you home again when you land. Enter your pickup and destination, travel date, time, passengers and suitcases to receive your fixed-price quote, with applicable airport access charges included in the total. Choose a car, or a 7 Seater Minibus when available. ${FLIGHT_MONITORING_SHORT}`,
+      `Pre-book a Belfast International Airport taxi to or from Aldergrove (BFS), door to door at a fixed price. We collect from homes and hotels in Belfast, Newtownabbey, Antrim, Lisburn and the surrounding towns, and bring you home again when you land. Enter your pickup and destination, travel date, time, passengers and suitcases to receive your fixed-price quote, with applicable airport access charges included in the total. Choose a car, or an 8-Seater Minibus when available. ${FLIGHT_MONITORING_SHORT}`,
     highlights: [
-      "Fixed online prices for cars and 7 Seater Minibus when available",
+      "Fixed online prices for cars and 8-Seater Minibus when available",
       "Up to 60 minutes complimentary waiting time on airport pickups",
       "Applicable airport access charges included in your fixed fare",
       "Business Class airport pickups include Meet & Greet with a name board",
@@ -154,7 +154,7 @@ const AIRPORT_PAGES_ALL: AirportPage[] = [
       {
         question: "Can you take a family or group with lots of luggage?",
         answer:
-          "Yes, subject to availability. An Estate has additional luggage space compared with a standard Saloon, and a 7 Seater Minibus suits larger groups when available. Enter everyone travelling and every suitcase in the quote to see suitable vehicles, and contact us before booking to confirm oversized luggage.",
+          "Yes, subject to availability. An Estate has additional luggage space compared with a standard Saloon, and an 8-Seater Minibus suits larger groups when available. Enter everyone travelling and every suitcase in the quote to see suitable vehicles, and contact us before booking to confirm oversized luggage.",
       },
       {
         question: "Do you cover early-morning flights from Belfast International?",

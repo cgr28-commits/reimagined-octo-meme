@@ -32,7 +32,7 @@ async function main(){
    const payload=await response.json();
    const request=vehicle===EXECUTIVE_VEHICLE?businessRequest:vehicle===MINIBUS_VEHICLE?minibusRequest:false;
    assert.equal(response.status,request?409:200,JSON.stringify(payload));
-   if(request) {assert.equal(payload.code,"personal_quote_required");assert.match(payload.message,vehicle===EXECUTIVE_VEHICLE?/Business Class/:/7 Seater/);}
+   if(request) {assert.equal(payload.code,"personal_quote_required");assert.match(payload.message,vehicle===EXECUTIVE_VEHICLE?/Business Class/:/8-Seater/);}
   }
  }
  assert.ok(diffOwnerPricingSettings(defaults,{...defaults,executive:{...defaults.executive,requestQuote:true}}).some(c=>c.setting==="Business Class quote mode"));

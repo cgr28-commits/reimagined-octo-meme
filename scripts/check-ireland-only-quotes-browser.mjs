@@ -81,6 +81,11 @@ for (const width of [320, 390, 430, 820, 1024, 1200, 1440]) for (const [reason, 
     assert.equal(await page.locator('[data-quote-price-retry]:visible').count(), 0, 'no pointless Try again');
     assert.equal(await page.locator('[data-quote-fare-status="ready"]:visible').count(), 0, 'no price');
     assert.ok(await page.getByRole('button', { name: /Price unavailable/ }).filter({ visible: true }).first().isDisabled(), 'booking cannot continue');
+    // Nothing to choose, save or go on with, unlike a good journey whose vehicle is simply not chosen yet (#1454).
+    const offered = page.locator('[data-vehicle-category], [data-choose-vehicle-first], [data-results-email-quote], [data-quote-save], [data-d3-sticky-send-quote], [data-saved-quote-offer]');
+    assert.equal(await offered.filter({ visible: true }).count(), 0, 'no vehicle, Save or offer for a journey we cannot price');
+    assert.equal(await page.getByRole('button', { name: /^(continue|book|pay|request)/i }).filter({ visible: true }).count(), 0, 'no way on to booking or payment');
+    assert.doesNotMatch(await page.locator('#quote').innerText(), /£\s?\d/, 'no price anywhere on the quote screen');
     assert.equal(new Set(asked).size, asked.length, 'each vehicle is asked for once: a refusal is not retried');
     const box = await shown.boundingBox();
     assert.ok(box.x >= 0 && box.x + box.width <= width, 'inside the screen');

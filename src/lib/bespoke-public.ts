@@ -4,6 +4,8 @@
  * When off, the pages return 404, are not in the sitemap and are not linked.
  * The Worker has its own switch (BESPOKE_QUOTES_ENABLED); both must be on.
  */
+import { MINIBUS_MAX_PASSENGERS } from "../../shared/passenger-limits";
+
 export const BESPOKE_PUBLIC_PAGES_ENABLED = process.env.NEXT_PUBLIC_BESPOKE_PUBLIC_PAGES === "1";
 
 /**
@@ -32,6 +34,6 @@ export const TURNSTILE_SITE_KEY = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY?.tr
 /** Must match BESPOKE_TURNSTILE_ACTION in the Worker. */
 export const BESPOKE_TURNSTILE_ACTION = "bespoke_quote_request";
 
-/** Public form ceiling for event groups: our largest vehicle is the 7-seater (subject to availability). */
-export const EVENT_REQUEST_MAX_PASSENGERS = 7;
+/** Public form ceiling for event groups: our largest vehicle is the 8-seater (subject to availability). */
+export const EVENT_REQUEST_MAX_PASSENGERS = MINIBUS_MAX_PASSENGERS;
 export const GROUP_VEHICLE_FROM_PASSENGERS = 5;

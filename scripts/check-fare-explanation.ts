@@ -244,7 +244,7 @@ async function main() {
       assert.match(m.body, rate, `${name}: ${m.body}`);
       assert.ok(m.body.length <= 1024);
       assert.ok(m.body.includes(`From: ${casey.address}\nTo: ${BFS}\n`), "both addresses in full");
-      assert.match(m.body, new RegExp(` · Collection ${time}\\n2 passengers · 2 suitcases · Saloon`));
+      assert.match(m.body, new RegExp(` · Collection ${time}\\n2 passengers · 2 suitcases · Saloon \\(Sedan\\)`));
       assert.equal(m.body.match(/guarantee/gi)?.length, 1);
       assert.match(m.body, /✓ Pre-booked driver – contact details normally 24 hours before pickup/);
       assert.match(m.body, /✓ Fixed fare – no extra charge for traffic/);

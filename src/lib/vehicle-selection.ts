@@ -5,7 +5,7 @@
  * Automatic starting vehicle (guidance, not a restriction):
  * - Standard Saloon: 1–4 passengers AND 0–2 suitcases
  * - Estate Car: 1–4 passengers AND 3–4 suitcases
- * - 7 Seater Minibus: 5–7 passengers OR 5+ large bags
+ * - 8-Seater Minibus: 5–8 passengers OR 5+ large bags
  *   (offered online only when Offer 7 Seater Minibus Online is ON)
  *
  * Every enabled category stays visible. A category that cannot take the
@@ -65,7 +65,7 @@ export const VEHICLE_NOT_SUITABLE_CARD_MESSAGE =
 
 /**
  * Physical fit only. Saloon: 1–4 passengers; Business Class: 1–3. Both allow 0–2 large suitcases.
- * Estate: 1–4 passengers and up to 4 large suitcases. Minibus: up to 7 passengers.
+ * Estate: 1–4 passengers and up to 4 large suitcases. Minibus: up to 8 passengers.
  */
 export function vehicleFitsParty(
   vehicle: string,
@@ -176,7 +176,7 @@ export function resolvePublicVehicleChoice(input: {
     vehicle = EXECUTIVE_VEHICLE;
   } else if (/minibus/i.test(requested)) {
     if (!publicMinibusEnabled) {
-      return { ok: false, message: "7 Seater Minibus is not available to book online." };
+      return { ok: false, message: "8-Seater Minibus is not available to book online." };
     }
     vehicle = MINIBUS_VEHICLE;
   } else if (/estate/i.test(requested)) {

@@ -108,10 +108,11 @@ check("4. Minibus OFF => 5 large bags rejected server-side", () => {
   }
 });
 
-check("5. Minibus ON => passenger options 1–7", () => {
-  assert.equal(publicMaxPassengers(true), 7);
-  assert.deepEqual(publicPassengerOptions(true), [1, 2, 3, 4, 5, 6, 7]);
-  assert.equal(isValidPublicPassengerCount(7, true), true);
+check("5. Minibus ON => passenger options 1–8", () => {
+  assert.equal(publicMaxPassengers(true), 8);
+  assert.deepEqual(publicPassengerOptions(true), [1, 2, 3, 4, 5, 6, 7, 8]);
+  assert.equal(isValidPublicPassengerCount(8, true), true);
+  assert.equal(isValidPublicPassengerCount(9, true), false);
 });
 
 check("6. Minibus ON => luggage options 0–4 and 5+", () => {
@@ -122,8 +123,8 @@ check("6. Minibus ON => luggage options 0–4 and 5+", () => {
   assert.equal(isValidPublicSuitcaseCount(7, true), false);
 });
 
-check("7–9. 5/6/7 passengers => Minibus, and an unfit Saloon is rejected", () => {
-  for (const pax of [5, 6, 7]) {
+check("7–9. 5/6/7/8 passengers => Minibus, and an unfit Saloon is rejected", () => {
+  for (const pax of [5, 6, 7, 8]) {
     assert.equal(requiresMinibus(pax, 2), true);
     assert.equal(selectVehicleForParty(pax, 2), MINIBUS_VEHICLE);
     const result = calculateAuthoritativeWebsiteQuote(
@@ -150,9 +151,9 @@ check("7–9. 5/6/7 passengers => Minibus, and an unfit Saloon is rejected", () 
   if (!explicitSaloon.ok) assert.equal(explicitSaloon.reason, "vehicle_unavailable");
 });
 
-check("10. 8 passengers => rejected", () => {
+check("10. 9 passengers => rejected", () => {
   const result = calculateAuthoritativeWebsiteQuote(
-    quoteInput({ passengers: 8, suitcases: 2, pricing: onPricing }),
+    quoteInput({ passengers: 9, suitcases: 2, pricing: onPricing }),
   );
   assert.equal(result.ok, false);
   if (!result.ok) assert.equal(result.reason, "passenger_limit");
@@ -255,7 +256,7 @@ check("17. Missing/corrupt configuration => safe public maximum remains 4", () =
 
 check("18. Preview ON/OFF correctly changes the selectors", () => {
   assert.equal(publicPassengerCapacityCopy(false), "Private airport transfer for 1–4 passengers.");
-  assert.equal(publicPassengerCapacityCopy(true), "Private airport transfers for up to 7 passengers.");
+  assert.equal(publicPassengerCapacityCopy(true), "Private airport transfers for up to 8 passengers.");
   const selectors = read("src/components/PublicPartySelectors.tsx");
   assert.match(selectors, /publicPassengerOptions/);
   assert.match(selectors, /publicSuitcaseOptions/);
@@ -305,7 +306,7 @@ check("Real customer quote has no developer/test wording", () => {
   }
   assert.doesNotMatch(
     card,
-    /Private airport transfers for up to 7 passengers\. Saloon or Estate is chosen automatically/,
+    /Private airport transfers for up to 8 passengers\. Saloon or Estate is chosen automatically/,
   );
 });
 
@@ -381,7 +382,7 @@ check("Preview customer journey seed is isolated to preview hosts", () => {
   }
 });
 
-check("Eligible parties still show a choosable 7-seater on quote results", () => {
+check("Eligible parties still show a choosable 8-seater on quote results", () => {
   assert.equal(selectVehicleForParty(1, 0), SALOON_VEHICLE);
   assert.equal(selectVehicleForParty(2, 1), SALOON_VEHICLE);
   assert.equal(selectVehicleForParty(4, 2), SALOON_VEHICLE);
@@ -496,7 +497,7 @@ check("Eligible parties still show a choosable 7-seater on quote results", () =>
   assert.doesNotMatch(read("shared/universal-distance-pricing.ts"), /Math\.round\(\(estateGbp \* minibusMult\) \/ 5\) \* 5/);
 });
 
-check("Fresh preview shows the public 7-seater; previewMinibus=0 keeps it off", () => {
+check("Fresh preview shows the public 8-seater; previewMinibus=0 keeps it off", () => {
   const previousWindow = (globalThis as { window?: unknown }).window;
   const store = new Map<string, string>();
   (globalThis as { window?: unknown }).window = {

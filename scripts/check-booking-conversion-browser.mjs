@@ -1,4 +1,5 @@
 /** Static-export conversion checks. Every non-static request is intercepted; no live writes. */
+import { chooseVehicle } from './playwright-choose-vehicle.mjs';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import fs from 'node:fs/promises';
@@ -71,7 +72,7 @@ async function quote(url,width,total=68,enabled=true,collection=false,returnTrip
  const date=new Date(Date.now()+7*86400000).toISOString().slice(0,10);
  await page.locator('#date').fill(date);await page.locator('#time').fill('12:00');
  if(returnTrip) { await page.locator('#returnDate').fill(new Date(Date.now()+9*86400000).toISOString().slice(0,10));await page.locator('#returnTime').fill('12:00'); }
- await page.getByRole('button',{name:/Get My Fixed Price/}).last().click();
+ await page.getByRole('button',{name:/Get My Fixed Price/}).last().click(); await chooseVehicle(page);
  const mobile = width < 1200 && !classic;
  const card = page.locator(mobile ? '#quote-results-summary' : '[data-quote-result-card]');
  const price = card.locator(mobile ? '[data-d2-sticky-price] strong' : '[data-quote-result-price] [data-quote-fare-status="ready"]');
@@ -137,15 +138,16 @@ try {
   // Phones and tablets must match the baseline exactly. From 1200px the unified desktop
   // journey restyles the price panel on purpose, so only its behaviour is checked there.
   if(beforeDimensions && width<1200) {
-   // The chosen vehicle's card grows by the owner-approved private transfer line (C1, PR #1290, 21 Dec 2026):
-   // "Your own vehicle. Your party only." under the fare, and under 340px its price on its own row.
+   // The chosen vehicle's card may change height a little: the private-party line is removed (owner, 31 Dec 2026, #1448)
+   // and the luggage guide has its own label line (#1454). It is shorter again without its price, which had a row of its own
+   // on the narrowest phones: no vehicle card shows a price (owner, 1 Jan 2027, #1454).
    // Everything else about the fare, button and card must match the baseline exactly.
    const [fare,button,chosen]=q.dimensions,[fareBefore,buttonBefore,chosenBefore]=beforeDimensions;
    assert.deepEqual([fare,button],[fareBefore,buttonBefore],"existing fare and button sizes/styles must remain unchanged");
    assert.deepEqual({...chosen,height:0},{...chosenBefore,height:0},"the chosen vehicle card's width, type and colours must remain unchanged");
    const grew=chosen.height-chosenBefore.height;
-   console.log(`chosen vehicle card at ${width}px: +${Math.round(grew)}px (private transfer label and line)`);
-   assert.ok(grew>=0 && grew<=64,`the chosen vehicle card may grow only by the private transfer line (grew ${grew}px at ${width}px)`);
+   console.log(`chosen vehicle card at ${width}px: ${Math.round(grew)}px (luggage guide added, private-party line and price removed)`);
+   assert.ok(grew>=-70 && grew<=40,`the chosen vehicle card may change only by those lines (grew ${grew}px at ${width}px)`);
   }
   await card.screenshot({path:`${output}/${width}-quote.png`});
   await q.book.click();

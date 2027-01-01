@@ -21,6 +21,8 @@ export type VehicleProfileListItem = {
   profileKey: string;
   displayName: string;
   complete: boolean;
+  /** True only when a driver profile is actually saved (roster names without one are false/absent). */
+  saved?: boolean;
 };
 
 function vehicleKey(profileKey: string): string {
@@ -199,6 +201,7 @@ export async function listOwnerVehicleProfileOptions(
           saved.displayName?.trim() ||
           (item.profileKey === OWNER_VEHICLE_PROFILE_KEY ? "Owner" : item.displayName);
         item.complete = driverProfileComplete(saved);
+        item.saved = true;
       }
 
       // Owner account profile is the default journey driver — treat it as complete

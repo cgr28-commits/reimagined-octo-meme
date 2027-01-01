@@ -23,8 +23,8 @@ type Draft = PriceOfferChoices;
 const SWITCHES: { key: keyof Draft; label: string; help: string; modes: { mode: PriceOfferMode; label: string }[] }[] = [
   {
     key: "whatsapp",
-    label: "10% offer when a customer says it’s too expensive",
-    help: "They’re told straight away that the fare is being checked. Three minutes later, if the journey qualifies, they get one 10% offer that ends within 24 hours, or sooner when their quote does. While this is on it replaces your instant 5% offer, so nobody gets both.",
+    label: "10% offer with WhatsApp and phone quotes",
+    help: "If the journey qualifies, the quote itself shows the full price, the saving, the price to pay and when the offer ends. Olivia says the same on a call, and the offer starts when she sends the link. It lasts as long as you’ve set in the 10% website offer. While this is on it replaces your instant 5% offer, so nobody gets both.",
     modes: [
       { mode: "off", label: "Off" },
       { mode: "owner", label: "Owner only" },
@@ -147,7 +147,7 @@ export function OwnerPriceOffer({ ownerKey }: { ownerKey: string }) {
       <div>
         <p className="text-base font-bold text-white">10% price offer</p>
         <p className="text-xs text-white/65">
-          WhatsApp only. One offer per customer, on one-way Saloon and Estate journeys at your normal online price. The 10% comes off the vehicle fare, never tolls or airport charges.
+          WhatsApp and Olivia, your phone assistant. One offer per customer, on one-way Saloon and Estate journeys at your normal online price. The 10% comes off the vehicle fare, never tolls or airport charges.
         </p>
       </div>
 
@@ -190,7 +190,7 @@ export function OwnerPriceOffer({ ownerKey }: { ownerKey: string }) {
           <li>Your promo code exclusion dates, except New Year’s Eve and New Year’s Day, which are included</li>
           <li>Anyone who has already had an offer for that journey, here or on the website</li>
           <li>Belfast ⇄ Dublin journeys, which have their own switches and discount (Promo Codes → Belfast ⇄ Dublin offer)</li>
-          <li>Returns, 7 Seater, Business Class, events and prices you set yourself</li>
+          <li>Returns, 8-Seater Minibus, Business Class, events and prices you set yourself</li>
           <li>Smart Journey prices and anything already discounted</li>
           <li>Addresses without a house number, unless it’s an airport, a hotel or another named building with its road and postcode</li>
           <li>Fares the 10% would take below your minimum fare, except your own Belfast city centre prices</li>

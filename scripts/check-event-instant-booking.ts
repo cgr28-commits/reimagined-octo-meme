@@ -418,7 +418,7 @@ async function main() {
   {
     const q = await price({ ...to("11:00"), ...from("16:30") });
     assert.equal(q.enabled, true);
-    assert.equal(q.sevenSeater, null, "the 7-Seater says nothing until the owner blocks it");
+    assert.equal(q.sevenSeater, null, "the 8-Seater says nothing until the owner blocks it");
     assert.equal(q.quote.mode, "book", JSON.stringify(q));
     const { saloon, estate } = q.quote.fares;
     assert.deepEqual(saloon.legs.map((l: Json) => l.kind), ["to_event", "from_event"]);
@@ -587,17 +587,17 @@ async function main() {
   {
     block("minibus");
     const q = await price({ ...to("11:00"), ...from("16:30") });
-    assert.equal(q.sevenSeater, "7-Seater: No availability left for 26 December");
+    assert.equal(q.sevenSeater, "8-Seater: No availability left for 26 December");
     assert.equal(q.quote.mode, "book", "the Saloon and Estate are not affected");
     const group = { category: "event", customerName: "Alex Example", customerEmail: "group@example.com", customerPhone: "07700 900101", pickupAddress: HOME, destinationAddress: "Down Royal Racecourse, Maze, Lisburn BT27 5RW", time: "11:00", passengers: 6, eventTitle: "Races", eventVenue: "Down Royal Racecourse", serviceLegs: ["to_event"], termsAccepted: true, privacyAcknowledged: true, termsVersion: "2026-10", turnstileToken: "x" };
     const refused = await call("/bespoke-quotes/request", { ...group, date: DAY, eventDate: DAY });
     assert.equal(refused.status, 409, refused.text);
     assert.match(refused.json.error, /No availability left for 26 December/);
-    assert.equal((await call("/bespoke-quotes/request", { ...group, date: "2026-12-28", eventDate: "2026-12-28" })).status, 201, "other days still take 7-Seater requests");
+    assert.equal((await call("/bespoke-quotes/request", { ...group, date: "2026-12-28", eventDate: "2026-12-28" })).status, 201, "other days still take 8-Seater requests");
     fresh();
     block("owner");
     assert.equal((await price(to("11:00"))).quote.mode, "unavailable", "his own block closes the Saloon and Estate");
-    ok("9. blocking only the 7-Seater for 26 December shows it as full that day and changes nothing else");
+    ok("9. blocking only the 8-Seater for 26 December shows it as full that day and changes nothing else");
   }
 
   fresh();
@@ -613,8 +613,8 @@ async function main() {
   }
 
   {
-    const bc = [{ tripDate: DAY, vehicle: "Business Class", resource: "executive" }, { tripDate: DAY, vehicle: "7-Seater", resource: "minibus" }];
-    assert.deepEqual(withSingleDriverJobs(bc, DAY).map((j) => j.resource), ["owner", "minibus"], "Business Class is his time that day; the 7-Seater is another driver's");
+    const bc = [{ tripDate: DAY, vehicle: "Business Class", resource: "executive" }, { tripDate: DAY, vehicle: "8-Seater", resource: "minibus" }];
+    assert.deepEqual(withSingleDriverJobs(bc, DAY).map((j) => j.resource), ["owner", "minibus"], "Business Class is his time that day; the 8-Seater is another driver's");
     assert.deepEqual(withSingleDriverJobs(bc, "2026-12-27"), bc, "every other day is unchanged");
     assert.ok(isInstantEventJourney(HOME, "Down Royal Racecourse, Maze", DAY));
     assert.ok(!isInstantEventJourney(HOME, "Down Royal Racecourse, Maze", "2026-12-27") && !isInstantEventJourney(HOME, HOTEL, DAY));

@@ -8,6 +8,7 @@
  *   OLD_SITE=/path/out NEW_SITE=/path/out  test two real builds instead (used for the before/after evidence)
  *   EXPECT=before  the releases as they were, with a control visit;  EXPECT=first  the first release with this change
  */
+import { chooseVehicle } from './playwright-choose-vehicle.mjs';
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -138,7 +139,7 @@ async function getQuote(page) {
     const select = page.locator(`select#quote-section-${id}`);
     if (await select.isVisible().catch(() => false)) await select.selectOption(value);
   }
-  await page.getByRole("button", { name: /Get My Fixed Price/ }).last().click();
+  await page.getByRole("button", { name: /Get My Fixed Price/ }).last().click(); await chooseVehicle(page);
   await page.locator('[data-quote-fare-status="ready"]').first().waitFor({ state: "attached", timeout: 20000 });
   await page.waitForTimeout(800);
 }

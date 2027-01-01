@@ -160,13 +160,13 @@ console.log("\n=== Dublin Airport collections are met in Arrivals ===");
   // emails already say so (shared/airport-pickup-reminder.ts). Two website passages said otherwise and were
   // corrected in the same release, on Dot's decision. Every other airport keeps the agreed pickup point.
   const dublinSentence =
-    "At Dublin Airport, Saloon, Estate and 7 Seater passengers are met by their driver in Arrivals at Terminal 1 or Terminal 2.";
-  const otherAirportsSentence = "Saloon, Estate and 7 Seater pickups use the agreed airport pickup point.";
+    "At Dublin Airport, Saloon, Estate and 8-Seater passengers are met by their driver in Arrivals at Terminal 1 or Terminal 2.";
+  const otherAirportsSentence = "Saloon, Estate and 8-Seater pickups use the agreed airport pickup point.";
   assert.ok(routeTemplate.includes(dublinSentence), "the route pages' vehicles paragraph has the Dublin Airport sentence");
   assert.ok(routeTemplate.includes(otherAirportsSentence), "every other airport keeps its sentence");
   assert.match(
     routeTemplate,
-    /page\.airport\.code === "DUB"\s*\?\s*"At Dublin Airport, Saloon, Estate and 7 Seater passengers are met by their driver in Arrivals[^"]*"\s*:\s*"Saloon, Estate and 7 Seater pickups use the agreed airport pickup point\."/,
+    /page\.airport\.code === "DUB"\s*\?\s*"At Dublin Airport, Saloon, Estate and 8-Seater passengers are met by their driver in Arrivals[^"]*"\s*:\s*"Saloon, Estate and 8-Seater pickups use the agreed airport pickup point\."/,
     "the sentence is chosen by airport: Dublin in Arrivals, otherwise the agreed pickup point",
   );
   // Only the paid Meet & Greet (and Business Class) adds the name board: the standard sentence must not promise one.

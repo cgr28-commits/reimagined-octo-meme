@@ -137,7 +137,7 @@ export default function OwnerSavedQuoteOffer({ ownerKey }: { ownerKey: string })
       <ul className="list-disc space-y-1 pl-5 text-sm text-white/80">
         <li>The WhatsApp 10% offer lasts the same time. Both end sooner when the quote or online booking does.</li>
         <li>Only one-way Saloon and Estate prices that can be booked straight away.</li>
-        <li>Never on returns, Business Class, 7-seaters, events, Smart Journey or any other reduced price.</li>
+        <li>Never on returns, Business Class, 8-seaters, events, Smart Journey or any other reduced price.</li>
         <li>Belfast ⇄ Dublin journeys follow only their own switches and discount, below.</li>
         <li>Not on the dates your promo codes exclude, except New Year’s Eve and New Year’s Day, which are included at your holiday prices.</li>
         <li>Pickups less than 24 hours away: the offer lasts 30 minutes at most, whatever length you choose.</li>

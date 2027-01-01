@@ -1104,7 +1104,11 @@ async function main() {
       console.log(`OK  production routing = Stage 1 live test (enabled=${prod.EMAIL_CENTRE_ENABLED}): golf_ack, owner test address only; 4 gates verified`);
     }
   }
-  const changed = execSync("git diff --name-only origin/main...HEAD -- workers/addresses/src/worker-email.ts shared/booking-notifications.ts shared/bespoke-quote-emails.ts shared/business-email.ts workers/addresses/src/owner-inbox-handlers.ts workers/addresses/src/owner-inbox-store.ts || true", { encoding: "utf8" }).trim();
+  // Owner, 30 Dec 2026 (#1395): "7-seater" becomes "8-seater" in the existing emails. That exact swap and nothing else.
+  const at = (ref: string, file: string) => execSync(`git show ${ref}:${file}`, { encoding: "utf8", maxBuffer: 1e8 });
+  const onlySeatWording = (file: string) => at("$(git merge-base origin/main HEAD)", file).replace(/7-seater/g, "8-seater") === at("HEAD", file).replace(/7-seater/g, "8-seater");
+  const changed = execSync("git diff --name-only origin/main...HEAD -- workers/addresses/src/worker-email.ts shared/booking-notifications.ts shared/bespoke-quote-emails.ts shared/business-email.ts workers/addresses/src/owner-inbox-handlers.ts workers/addresses/src/owner-inbox-store.ts || true", { encoding: "utf8" }).trim()
+    .split("\n").filter((file) => file && !onlySeatWording(file)).join("\n");
   assert.equal(changed, "", `existing email senders, templates and the inbox are unchanged: ${changed}`);
 
   console.log("\nAll email foundation checks passed.");
