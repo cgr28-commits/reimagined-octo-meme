@@ -14,6 +14,7 @@
  * Used only once "paid_confirmation" is in EMAIL_CENTRE_LIVE_TYPES; until then the existing
  * confirmation is sent by the existing sender, unchanged.
  */
+import { EXPRESS_DROP_OFF_PASSED_ON_NOTE, hasPaidBelfastTerminalAccess } from "./express-drop-off";
 import { renderBrandedEmail, type BrandedEmailJourney, type RenderedBrandedEmail } from "./branded-email-template";
 import { buildCustomerConfirmationEmail, type PaidBookingReceipt } from "./booking-notifications";
 import { CANCELLATION_POLICY_PATH, CONFIRMATION_EMAIL_CANCELLATION_POLICY } from "./cancellation-policy";
@@ -152,6 +153,18 @@ export function confirmationParts(existingText: string, details: PaidBookingRece
     const kv = labelled(line);
     if (kv) payRows.push(kv);
     else notes.push(line);
+  }
+  // The Express access note is about the Belfast airports' own charge: shown only when this booking paid one.
+  const expressNoteAt = notes.indexOf(EXPRESS_DROP_OFF_PASSED_ON_NOTE);
+  if (
+    expressNoteAt >= 0 &&
+    !hasPaidBelfastTerminalAccess({
+      ...details,
+      fromAirport: details.isFromAirport,
+      expressDropOffAirport: details.expressDropOffAirport ?? details.airportCode,
+    })
+  ) {
+    notes.splice(expressNoteAt, 1);
   }
   // Customer invoices show every amount to two decimal places (£5 → £5.00, £0 → £0.00).
   for (const row of payRows) row[1] = row[1].replace(/£(\d+)(?![\d.])/g, "£$1.00");
