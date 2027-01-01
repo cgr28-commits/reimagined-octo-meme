@@ -75,7 +75,7 @@ const HOLD_PHRASE = 13;
 const HOLD_CLAUSE = 19;
 /** The four benefits under the card on phones, as they should read line by line in the site's own font. */
 const PHONE_CAPTIONS = [
-  ['Fixed price,', 'no meter'],
+  ['Fixed Price'],
   ['Flight', 'monitoring'],
   ['Up to 60 mins', 'free airport', 'waiting'],
   ['Free', 'cancellation', 'up to 24 hrs'],

@@ -30,7 +30,7 @@ export const HOMEPAGE_DESKTOP_HERO = {
  * Dublin Airport Terminal 2 and Belfast City side by side ("to the right beside Dublin airport").
  *
  * The home page, and the eleven airport and Belfast ⇄ Dublin pages with starting prices (owner, 31 Dec 2026), which
- * HeroSlideshow gives it to. The airports hub keeps HOMEPAGE_DESKTOP_HERO above until the owner says otherwise.
+ * HeroSlideshow gives it to. The airport hubs show it too (owner, 31 Dec 2026, #1436), so no page shows HOMEPAGE_DESKTOP_HERO above.
  *
  * Same shape, widths and width hint as the picture above, so it takes its place in the hero's <picture> unchanged.
  * Files: public/images/hero/optimized/{baseName}-{width}.{avif,webp,jpg}; master public/images/hero/{baseName}.jpg,

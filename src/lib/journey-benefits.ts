@@ -25,8 +25,9 @@ export type JourneyBenefitId =
   | "driver"
   | "tracking";
 
-export const JOURNEY_BENEFIT_TEXT: Record<JourneyBenefitId, { title: string; text: string }> = {
-  fixed: { title: "Fixed price, no meter", text: "The price you see is the price you pay." },
+/** `note`: a condition shown under the title even where only titles fit (the desktop list). */
+export const JOURNEY_BENEFIT_TEXT: Record<JourneyBenefitId, { title: string; text: string; note?: string }> = {
+  fixed: { title: "Fixed Price", text: "The price you see is the price you pay." },
   flight: { title: "Flight monitoring", text: "We track your flight and adjust to the actual landing time." },
   waiting: { title: "Up to 60 mins free airport waiting", text: "Up to 60 minutes' free waiting on airport pickups." },
   door: { title: "Door-to-door service", text: "From your own address to the place you need to be." },
@@ -36,7 +37,7 @@ export const JOURNEY_BENEFIT_TEXT: Record<JourneyBenefitId, { title: string; tex
   meeting: { title: "Agreed meeting point", text: "Your booking confirmation says where to meet your driver." },
   cancel: { title: "Free cancellation up to 24 hrs", text: "Full refund if you cancel at least 24 hours before pickup." },
   driver: { title: "Driver assigned in advance", text: "We email your driver and vehicle details before pickup." },
-  tracking: { title: "Optional driver tracking", text: "See your driver’s live location if they choose to share it." },
+  tracking: { title: "Driver tracking", text: "See your driver’s live location when they share it.", note: "When shared by your driver" },
 };
 
 type BenefitSet = {

@@ -154,6 +154,17 @@ home page and the eleven pages above show the photograph and benefits only (`src
 discount, and no request for one. `HeroStartingPrices` and the Worker's prices stay, unused, for a dashboard switch he may
 want later; do not put them back without his approval. No title, meta description, H1, URL, link or structured data changes.
 
+**Moving benefits above every quote tool (owner, 31 Dec 2026 and 1 Jan 2027, #1436):** "I want all my pages that have a quote
+tool, except concert and events to have the animations bar above the quote tool." `HeroSlideshow` gives every page it draws one
+(`src/components/HeroBenefits.tsx`, words in `src/lib/hero-benefits.ts`), except concerts and events, and a saved quote. Never
+add one there, or a second to a page. Over a page's own photograph it lies on that photograph; a page without one gets a navy
+bar and no new picture. `/airports/` and `/airport-transfers-northern-ireland/` show the home page's three-airport picture.
+- His wording: "Pre-booked for peace of mind" (was "Guaranteed collection"), "Driver tracking" (always with a visible line that
+  the driver shares it) and "Fixed Price". The last two are also the headings beside and under the quote tool.
+- The Google slide shows the live rating and count (`useGoogleReviewSummary`), never written in; with no rating there is no slide.
+- Presentation only: no title, meta description, H1, URL, canonical, link or structured data changes, and the slides' words
+  are not in the pages' own HTML. Everything else in the freeze stands.
+
 **Belfast ⇄ Dublin route pages (owner, 26 Dec 2026):** a limited exception for one release on the four Belfast ⇄ Dublin
 pages (`/transfers/belfast-to-dublin-airport/`, `/transfers/dublin-airport-to-belfast/`, `/transfers/belfast-to-dublin-city/`,
 `/transfers/dublin-to-belfast/`). Asked whether to lift the freeze for this one release and build the fixes as a draft pull

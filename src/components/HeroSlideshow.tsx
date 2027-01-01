@@ -11,11 +11,12 @@ import HeroBenefitsRow from "./HeroBenefitsRow";
 import { JourneyBenefitsProvider } from "./JourneyBenefits";
 import type { JourneyLink } from "@/lib/dublin-journey-links";
 import type { JourneyBenefitType } from "@/lib/journey-benefits";
+import { HERO_BENEFITS_FOR_TYPE, type HeroBenefitsFor } from "@/lib/hero-benefits";
 import { THREE_AIRPORTS_HERO } from "@/lib/homepage-desktop-hero";
 import { HOMEPAGE_FRAMED_PHOTO_PRELOAD } from "@/lib/homepage-hero-preload";
 import { withBasePath } from "@/lib/paths";
 import { HOMEPAGE_INTRO_KEEP } from "@/lib/keep-together";
-import HeroBenefits, { type HeroBenefitsFor } from "./HeroBenefits";
+import HeroBenefits from "./HeroBenefits";
 import HomepageHeroSideRails from "./HomepageHeroSideRails";
 import OptimizedHeroPicture from "./OptimizedHeroPicture";
 import PageLink from "./PageLink";
@@ -118,6 +119,8 @@ type Props = {
    * framed three-airport picture, with the prices over it, instead of a photograph of its own.
    */
   startingPrices?: { place: StartingFarePlace; homeFirst?: boolean };
+  /** The two airport hubs (owner, 31 Dec 2026): the home page's framed three-airport picture in place of their own. */
+  threeAirportsPhoto?: boolean;
   /** Page-specific quote card title (e.g. "Events & Concerts"). */
   quoteCardTitle?: string;
   /**
@@ -159,14 +162,10 @@ const HOMEPAGE_INTRO =
  * Tablet keeps the Belfast International photograph. Desktop uses a static navy
  * gradient; phones retain their existing navy background.
  */
-export default function HeroSlideshow({ heading, headingSubject, twoWay = false, intro, introFromAirport, introFromValue, journey, eventChoices, navId, restore, belowIntro, homepageQuickPicks = false, airportQuickPicks = false, heroBackground: ownBackground, heroBackgroundFrom: ownBackgroundFrom = 768, heroImageSrc, design3TownHero: ownTownHero = false, design3HeroImageUrl, morePhoto = false, photoFocus, showRotatingCards = false, desktopRoomy: ownRoomy = false, startingPrices, quoteCardTitle, benefits, journeyLinks }: Props = {}) {
+export default function HeroSlideshow({ heading, headingSubject, twoWay = false, intro, introFromAirport, introFromValue, journey, eventChoices, navId, restore, belowIntro, homepageQuickPicks = false, airportQuickPicks = false, heroBackground: ownBackground, heroBackgroundFrom: ownBackgroundFrom = 768, heroImageSrc, design3TownHero: ownTownHero = false, design3HeroImageUrl, morePhoto = false, photoFocus, showRotatingCards = false, desktopRoomy: ownRoomy = false, startingPrices, threeAirportsPhoto = false, quoteCardTitle, benefits, journeyLinks }: Props = {}) {
   // Pages with starting prices show the home page's framed picture in place of their own, on every device (owner,
   // 31 Dec 2026), in the home page's own way: its frame, its files and one picture per device.
-  const airportsPhoto = Boolean(startingPrices);
-  // The home page and the airports' own pages are about journeys both ways.
-  const heroBenefitsFor: HeroBenefitsFor = !startingPrices || startingPrices.homeFirst === undefined && startingPrices.place !== "DUBLIN_CITY" ? "any-airport"
-    : startingPrices.place === "DUBLIN_CITY" ? (startingPrices.homeFirst ? "from-city" : "to-city")
-      : startingPrices.homeFirst ? "from-airport" : "to-airport";
+  const airportsPhoto = Boolean(startingPrices) || threeAirportsPhoto;
   const design3TownHero = ownTownHero && !airportsPhoto;
   const desktopRoomy = ownRoomy || airportsPhoto;
   const heroBackground = airportsPhoto ? THREE_AIRPORTS_HERO : ownBackground;
@@ -174,6 +173,13 @@ export default function HeroSlideshow({ heading, headingSubject, twoWay = false,
   const introText = intro ?? HOMEPAGE_INTRO;
   const benefitType: JourneyBenefitType =
     benefits ?? (!journey?.airportCode ? "general" : journey.direction === "from-airport" ? "airport-collection" : "airport-departure");
+  // Moving benefits above every quote tool (owner, 31 Dec 2026), except concerts and events, and a saved quote, which
+  // opens on its price. Any new page built on this hero has them too; scripts/check-hero-benefits.ts lists them all.
+  const showHeroBenefits = !journey?.eventTransfer && !restore;
+  // The home page and the airports' own pages are about journeys both ways.
+  const heroBenefitsFor: HeroBenefitsFor = !startingPrices ? HERO_BENEFITS_FOR_TYPE[benefitType]
+    : startingPrices.place === "DUBLIN_CITY" ? (startingPrices.homeFirst ? "from-city" : "to-city")
+      : startingPrices.homeFirst === undefined ? "any-airport" : startingPrices.homeFirst ? "from-airport" : "to-airport";
   // Homepage only: split after the first sentence so phones can show the short version.
   const introSplit = intro ? null : /^([\s\S]+?[.!?])\s+([\s\S]+)$/.exec(introText);
   const introLead = introSplit ? introSplit[1] : introText;
@@ -251,8 +257,8 @@ export default function HeroSlideshow({ heading, headingSubject, twoWay = false,
           Desktop (lg+): heading, then benefits above a centred quote form. */}
       <div className="homepage-hero-layout desktop-shell relative mx-auto grid w-full min-w-0 max-w-7xl grid-cols-1 gap-1.5 px-4 py-1.5 sm:px-6 md:gap-12 md:px-6 md:py-16 lg:max-w-[1400px] lg:items-start lg:gap-14 lg:px-10 lg:py-14 xl:gap-16 xl:px-12 xl:py-16">
         {showRotatingCards ? <HomepageHeroSideRails /> : null}
-        {/* Benefits, and no prices, over the framed photograph (owner, 31 Dec 2026). */}
-        {homepageQuickPicks || startingPrices ? <HeroBenefits journey={heroBenefitsFor} /> : null}
+        {/* Benefits, and no prices: over the page's framed photograph, or in a bar of their own where it has none. */}
+        {showHeroBenefits ? <HeroBenefits journey={heroBenefitsFor} photo={homepageQuickPicks || airportsPhoto ? "airports" : design3TownHero || heroBackground ? "own" : "none"} /> : null}
         <div id="homepage-booking-intro" className="homepage-hero-copy order-1 min-w-0 text-center md:order-2 lg:order-1 lg:pt-2">
           <h1 {...(navId ? { "data-site-nav-heading": navId, tabIndex: -1 } : {})} className="font-sans text-balance text-[1.5625rem] font-semibold leading-[1.15] tracking-tight text-white md:text-[2.7rem] md:leading-[1.08] lg:text-[2.9rem] xl:text-[3.15rem] xl:leading-[1.06]">
             {heading ? (
