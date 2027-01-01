@@ -38,6 +38,8 @@ const stop = (name: string) => ({ placeId: `place-${name}`, address: PLACES[`pla
 
 const routes: string[] = [];
 let routerDown = false, lookups = 0;
+/** Extra km on any route that sets off from here: a one-way system. */
+let oneWay: { from: string; km: number } | null = null;
 const road = (request: Request) => {
   if (routerDown) return new Response(null, { status: 503 });
   const path = new URL(request.url).pathname.split("/driving/")[1]!;
@@ -48,6 +50,7 @@ const road = (request: Request) => {
     const [aLng, aLat] = pts[i - 1]!, [bLng, bLat] = pts[i]!;
     km += Math.hypot((aLat - bLat) * 111.2, (aLng - bLng) * 111.2 * Math.cos((aLat * Math.PI) / 180)) * 1.3;
   }
+  if (oneWay && path.startsWith(oneWay.from)) km += oneWay.km;
   return Response.json({ code: "Ok", routes: [{ distance: km * 1000, duration: km * 60 }] });
 };
 mockOutside({
@@ -182,6 +185,27 @@ async function main() {
     const extras = both.legs.reduce((sum: number, l: any) => sum + l.extraMilesFareGbp + l.stopChargeGbp, 0);
     assert.equal(both.amount, Math.round((normal.amount + extras) * 100) / 100);
   });
+  await check("return detour: measured against the direct road that way, so a longer road home isn't charged as a detour", async () => {
+    const body = { ...back, stops: { return: [stop("lisburn")] } };
+    const normal = (await quote(body)).body;
+    oneWay = { from: `${bfs.lng},${bfs.lat};`, km: 20 };
+    routes.length = 0;
+    const longer = (await quote(body)).body;
+    oneWay = null;
+    assert.ok(routes.includes(`${bfs.lng},${bfs.lat};-5.67,54.66`), "the direct way home is measured");
+    assert.equal(longer.directAmount, normal.directAmount, "the normal fare is unchanged");
+    assert.ok(Math.abs(longer.legs[1].extraMiles - normal.legs[1].extraMiles) <= 0.1, `${longer.legs[1].extraMiles} and ${normal.legs[1].extraMiles}`);
+    assert.ok(longer.legs[1].miles > normal.legs[1].miles + 12);
+    assert.equal(longer.legs[0].extraMilesFareGbp, 0);
+  });
+  await check("a route through the stop that is shorter than going direct never lowers the price", async () => {
+    oneWay = { from: `-5.67,54.66;${bfs.lng},${bfs.lat}`, km: 90 };
+    const { body } = await quote({ pickupAddress: "5 Sample Road, Bangor, BT20, UK", stops: { outbound: [stop("lisburn")] } });
+    oneWay = null;
+    assert.equal(body.ok, true, JSON.stringify(body));
+    assert.equal(body.legs[0].extraMiles, 0); assert.equal(body.legs[0].extraMilesFareGbp, 0);
+    assert.equal(body.amount, body.directAmount + 5);
+  });
   await check("a dearer time of day makes the extra miles dearer, never the £5", async () => {
     pricing((s) => { s.night = { ...s.night, enabled: true }; });
     const late = (await quote({ outboundTime: "02:00", stops: { outbound: [stop("newry")] } })).body;
@@ -230,6 +254,11 @@ async function main() {
     const need = "stops_need_owner_price";
     refused(await quote({ stops: { outbound: [{ address: airport("BHD").formattedAddress, placeId: airport("BHD").placeId }] } }), need);
     refused(await quote({ stops: { outbound: [stop("by-airport")] } }), need);
+    // Another name for it: the server's own address for the place decides.
+    PLACES["place-alias"] = { lat: 54.62, lng: -5.9, address: `${airport("BHD").name}, Example Road, Belfast, UK` };
+    const alias = await quote({ stops: { outbound: [{ address: "Example Road, Belfast", placeId: "place-alias" }] } });
+    refused(alias, need);
+    assert.match(alias.body.ownerNote, /airport/);
     refused(await quote({ dropoffAddress: PLACES["place-drogheda"]!.address, dropoffPlaceId: "place-drogheda", stops: { outbound: [stop("dublin")] } }), need);
     refused(await quote({ pickupAddress: bfs.formattedAddress, pickupPlaceId: bfs.placeId, dropoffAddress: dub.formattedAddress, dropoffPlaceId: dub.placeId, stops: { outbound: [stop("newry")] } }), need);
     const derry = await quote({ pickupAddress: PLACES["place-derry"]!.address, pickupPlaceId: "place-derry", stops: { outbound: [stop("portrush")] } });

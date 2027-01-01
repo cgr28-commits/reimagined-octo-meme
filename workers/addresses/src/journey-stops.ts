@@ -161,10 +161,11 @@ async function quoteWithStops(body: Record<string, unknown>, settings: JourneySt
   const ends = resolvePaymentAirportContextFromAddresses(pickupAddress, dropoffAddress);
   if (ends.ok && ends.context.isAirportToAirport) throw needsOwner("Airport to airport journeys have their own fares.");
   if (pricing.saloonFormula?.enabled !== true && postcodePricingIsEnabled(pricing.postcodePricingEnabled, pricing.postcodeRules) && pricing.postcodeRules?.some((rule) => rule.enabled && postcodeRuleApproved(rule))) throw needsOwner("Fixed postcode fares are on, and they don't go by mileage.");
-  for (const stop of all) {
-    if (matchServedAirportCode(stop.address)) throw needsOwner("A stop is at an airport, which has its own charges.");
-    if (isPublishedPickupPlace(pricing.eventVenuePickups, stop.address)) throw needsOwner("A stop is at an event venue with its own fare.");
-  }
+  const refuseSpecialPlace = (label: string) => {
+    if (matchServedAirportCode(label)) throw needsOwner("A stop is at an airport, which has its own charges.");
+    if (isPublishedPickupPlace(pricing.eventVenuePickups, label)) throw needsOwner("A stop is at an event venue with its own fare.");
+  };
+  for (const stop of all) refuseSpecialPlace(stop.address);
 
   const keys = { googlePlacesApiKey: env.GOOGLE_PLACES_API_KEY, getAddressApiKey: env.GETADDRESS_API_KEY };
   const direct = await resolveProtectedQuoteRoute({ pickupAddress, dropoffAddress, pickupPlaceId, dropoffPlaceId, ...keys });
@@ -181,6 +182,8 @@ async function quoteWithStops(body: Record<string, unknown>, settings: JourneySt
       if (found.reason === "provider_unavailable") throw noRoute();
       throw new Refused(422, ADDRESS_CONFIRMATION_REASON, ADDRESS_CONFIRMATION_MESSAGE);
     }
+    // Again with the server's own names for the place, so another name for it changes nothing.
+    found.labels.forEach(refuseSpecialPlace);
     if (SERVED_AIRPORTS.some((airport) => kmBetween(airport, found.point) < AIRPORT_RADIUS_KM)) throw needsOwner("A stop is at an airport, which has its own charges.");
     points.set(key, found.point);
   }
@@ -225,13 +228,20 @@ async function quoteWithStops(body: Record<string, unknown>, settings: JourneySt
   for (const leg of legs) {
     const field = leg.direction === "outbound" ? "outboundOneWayBeforeAccessGbp" : "returnOneWayBeforeAccessGbp";
     let metrics: { distanceKm: number; durationMinutes: number } = direct.metrics;
+    let directMetrics = metrics;
     let parts = priceStopLeg({ stops: 0, directFareGbp: 0, routedFareGbp: 0, chargeGbp: 0 });
     if (leg.stops.length) {
-      const road = await fetchOsrmRouteThrough(leg.route);
-      if (!isRoadRouteMetrics(road)) throw noRoute();
+      // The way back can be a different road, so its detour is measured against the direct route in that direction.
+      const [road, home] = await Promise.all([
+        fetchOsrmRouteThrough(leg.route),
+        leg.direction === "return" ? fetchOsrmRouteThrough([dropoff, pickup]) : null,
+      ]);
+      if (!isRoadRouteMetrics(road) || (leg.direction === "return" && !isRoadRouteMetrics(home))) throw noRoute();
+      if (home) directMetrics = { distanceKm: home.distanceKm, durationMinutes: home.durationMinutes };
+      const baseline = home ? await price(directMetrics) : base;
       metrics = { distanceKm: road.distanceKm, durationMinutes: road.durationMinutes + leg.stops.length * JOURNEY_STOP_INCLUDED_MINUTES };
       const routed = await price(metrics);
-      const before = base[field], after = routed[field];
+      const before = baseline[field], after = routed[field];
       if (before == null || after == null) throw needsOwner("The fare for one direction couldn't be worked out on its own.");
       parts = priceStopLeg({ stops: leg.stops.length, directFareGbp: before, routedFareGbp: after, chargeGbp: settings.chargeGbp });
       closed ||= (routed.payload.ownerAvailability as { blocked?: boolean } | undefined)?.blocked === true;
@@ -241,7 +251,7 @@ async function quoteWithStops(body: Record<string, unknown>, settings: JourneySt
       direction: leg.direction,
       via: journeyViaLine(leg.stops),
       miles: miles(metrics.distanceKm),
-      extraMiles: Math.max(0, Math.round((miles(metrics.distanceKm) - miles(direct.metrics.distanceKm)) * 10) / 10),
+      extraMiles: Math.max(0, Math.round((miles(metrics.distanceKm) - miles(directMetrics.distanceKm)) * 10) / 10),
       durationMinutes: Math.round(metrics.durationMinutes),
       ...parts,
     });

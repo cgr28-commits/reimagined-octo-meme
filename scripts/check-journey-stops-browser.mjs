@@ -7,7 +7,7 @@
  */
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
-import { chromium } from "playwright";
+import { chromium, webkit } from "playwright";
 import { SERVED_AIRPORTS } from "../shared/served-airports.ts";
 import { standardFareTestDate } from "./lib/standard-fare-date.ts";
 import { mockOutside } from "./lib/mock-outside.ts";
@@ -48,7 +48,8 @@ function invented() {
   };
 }
 await mkdir("test-results/journey-stops", { recursive: true });
-const browser = await chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {});
+const engine = process.env.PLAYWRIGHT_BROWSER === "webkit" ? "webkit" : "chromium";
+const browser = await (engine === "webkit" ? webkit : chromium).launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {});
 try {
   for (const width of [320, 390, 430, 820, 1440]) {
     const env = invented();
@@ -74,7 +75,7 @@ try {
     await page.addInitScript((key) => sessionStorage.setItem("matni-owner-key", key), KEY);
     await page.goto(`${base}/owner/add-a-stop/`, { waitUntil: "load", timeout: 120_000 });
     const sw = page.locator("[data-stops-switch]"), trial = page.locator("[data-stops-trial]");
-    await page.getByText("Choose Owner only and save to try a price.").waitFor({ timeout: 60_000 }).catch(async (error) => { await page.screenshot({ path: `test-results/journey-stops/${width}-failed.png` }); throw new Error(`${(await page.locator("main").innerText()).slice(0, 400)} | ${errors.join(" | ")} | asked ${asked.join()}`, { cause: error }); });
+    await page.getByText("Choose Owner only and save to try a price.").waitFor({ timeout: 60_000 }).catch(async (error) => { await page.screenshot({ path: `test-results/journey-stops/${engine}-${width}-failed.png` }); throw new Error(`${(await page.locator("main").innerText()).slice(0, 400)} | ${errors.join(" | ")} | asked ${asked.join()}`, { cause: error }); });
     assert.equal(await sw.getByRole("radio", { name: "Off" }).getAttribute("aria-checked"), "true");
     assert.equal(await sw.getByRole("radio", { name: "On", exact: true }).isDisabled(), true);
     assert.equal(await trial.count(), 0, "off: nothing to try");
@@ -90,7 +91,7 @@ try {
     assert.equal(await trial.locator("[data-journey-stop]").count(), 0, "no stop rows until one is added");
     await pick(trial.locator("#trial-pickup"), "Bangor", "Bangor");
     await pick(trial.locator("#trial-dropoff"), "Belfast International", /International/);
-    await page.screenshot({ path: `test-results/journey-stops/${width}-before.png`, fullPage: true });
+    await page.screenshot({ path: `test-results/journey-stops/${engine}-${width}-before.png`, fullPage: true });
     const add = trial.locator('[data-add-stop="outbound"]');
     assert.ok((await add.boundingBox()).height >= 44);
     await add.click();
@@ -118,7 +119,7 @@ try {
     assert.match(text, /can't be booked/);
     const pounds = [...text.matchAll(/£(\d+(?:\.\d\d)?)/g)].map((m) => Number(m[1]));
     assert.equal(Math.round(pounds[0] * 100), Math.round((pounds[1] + pounds[2] + pounds.at(-1)) * 100), "the parts add up to the price");
-    await page.screenshot({ path: `test-results/journey-stops/${width}-price.png`, fullPage: true });
+    await page.screenshot({ path: `test-results/journey-stops/${engine}-${width}-price.png`, fullPage: true });
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "no sideways scroll");
     const boxes = await trial.locator("input[role=combobox]").evaluateAll((nodes) => nodes.map((node) => { const s = getComputedStyle(node); return `${s.webkitTextFillColor} on ${s.backgroundColor}`; }));
     assert.equal(boxes.length, 5);
@@ -137,7 +138,7 @@ try {
     assert.equal(await add.count(), 0, "three at most");
     assert.deepEqual(errors, []);
     assert.equal(asked.filter((path) => path.includes("with-stops")).length, 1, "one price request");
-    console.log(`OK  ${width}px: off first, owner only, stops added and removed in order, return separate, price adds up`);
+    console.log(`OK  ${engine} ${width}px: off first, owner only, stops added and removed in order, return separate, price adds up`);
     await page.context().close();
   }
 } finally {
