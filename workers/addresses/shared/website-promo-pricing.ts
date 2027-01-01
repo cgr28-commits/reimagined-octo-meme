@@ -117,7 +117,8 @@ export type CustomerFareJourney = {
  * Airport charges by the date they came into force, so an invoice never restates an older booking at
  * today's charges. Newest last. When shared/airport-fixed-costs.ts changes, ADD a dated row here and
  * never edit an old one; scripts/check-no-surcharge-in-confirmation.ts fails until the last row matches.
- * 29 Aug 2026 is the first full day of the current charges.
+ * The current charges were committed on 28 Aug 2026 and confirmed in production by 31 Oct 2026, so invoices
+ * name them only for bookings agreed from 1 Nov 2026. The server works these charges out at checkout.
  */
 export const INVOICE_AIRPORT_CHARGES: ReadonlyArray<{
   from: string;
@@ -125,7 +126,7 @@ export const INVOICE_AIRPORT_CHARGES: ReadonlyArray<{
   LDY: { pickup: number; dropOff: number; toll: number };
 }> = [
   {
-    from: "2026-08-29T00:00:00Z",
+    from: "2026-11-01T00:00:00Z",
     DUB: { pickup: 5, dropOff: 0, toll: 4 },
     LDY: { pickup: 2.5, dropOff: 1, toll: 0 },
   },
@@ -141,7 +142,7 @@ function bookedAirportCharges(journey: CustomerFareJourney): Array<{ label: stri
   const code = String(journey.airportCode ?? "").trim().toUpperCase();
   const bookedAt = Date.parse(String(journey.termsAcceptedAt ?? ""));
   if (!journey.isAirportTrip || journey.isAirportToAirport || typeof journey.isFromAirport !== "boolean") return [];
-  if ((code !== "DUB" && code !== "LDY") || !Number.isFinite(bookedAt)) return [];
+  if ((code !== "DUB" && code !== "LDY") || !Number.isFinite(bookedAt) || bookedAt > Date.now() + 86_400_000) return [];
   const charges = [...INVOICE_AIRPORT_CHARGES].reverse().find((row) => Date.parse(row.from) <= bookedAt)?.[code];
   if (!charges) return [];
   const pickups = journey.returnJourney || journey.isFromAirport ? 1 : 0;
@@ -165,7 +166,7 @@ function bookedAirportCharges(journey: CustomerFareJourney): Array<{ label: stri
  *    charges (leg model). It is shown once, as a single "Meet & Greet" row.
  * Airport parking and tolls: when the booking did not store them (an explicit 0 counts as stored), the
  * charges in force when it was booked are itemised, but only if exactly one reading then gives the
- * amount paid to the penny under the usual whole-pound rounding, and none does without them.
+ * confirmed amount paid to the penny under the usual whole-pound rounding, and none does without them.
  * If no reading adds up (a real difference), the stored journey fare is left untouched.
  */
 function resolveCustomerRows(
@@ -249,7 +250,8 @@ function resolveCustomerRows(
       const charged = r2(final - reading.extras);
       return charged === transfer || charged === roundCustomerPayableGbp(transfer);
     });
-  const paid = amountPaidLabel?.trim() ? Number(amountPaidLabel.replace(/[^0-9.]/g, "")) : final;
+  // Needs the confirmed amount paid: a booking's own expected total is not proof of what was charged.
+  const paid = amountPaidLabel?.trim() ? Number(amountPaidLabel.replace(/[^0-9.]/g, "")) : undefined;
   if (fields.airportFixedCostsGbp === undefined && paid === final && exactWith(0).length === 0) {
     const charges = bookedAirportCharges(fields);
     const total = r2(charges.reduce((sum, c) => sum + c.gbp, 0));

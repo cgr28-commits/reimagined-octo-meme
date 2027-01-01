@@ -15,6 +15,7 @@
  *
  * Run: npx tsx scripts/check-paid-confirmation.ts
  */
+import { EXPRESS_DROP_OFF_PASSED_ON_NOTE } from "../shared/express-drop-off";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { EmailLedger } from "../workers/addresses/src/email-ledger-do";
@@ -171,12 +172,14 @@ const base: PaidBookingReceipt = {
   passengers: 2, suitcases: 2, vehicle: "Estate Car (1–4 passengers)", isAirportTrip: true, airportCode: "BFS",
   amountPaid: "£45.00", paymentReference: "T3TESTREF", checkoutReference: "matni-test-ref", customerReference: "MAT-9100",
 } as PaidBookingReceipt;
+const PAID_ACCESS = "one way, paid Belfast terminal access";
 const fixtures: Array<[string, PaidBookingReceipt, string | undefined]> = [
   ["one way, paid in full", base, MANAGE],
   ["return, flights, child seat, access, no manage link", { ...base, returnJourney: true, returnDate: "2027-01-22", returnTime: "18:30", returnFlightNumber: "EZY124", amountPaid: "£85.00", childSeats: 1, childSeatNotes: "rear-facing", journeyDuration: "35 mins" } as PaidBookingReceipt, undefined],
   ["deposit + cash", { ...base, amountPaid: "£15.00", paymentMethod: PAYMENT_METHOD_DEPOSIT_CASH, totalFare: 50.1, onlineAmountPaid: 15, cashBalanceDue: 35.1 } as PaidBookingReceipt, MANAGE],
   ["deposit + card balance", { ...base, amountPaid: "£20.00", paymentMethod: PAYMENT_METHOD_DEPOSIT_CARD_BALANCE, totalFare: 120, onlineAmountPaid: 20, cardBalanceDue: 100 } as PaidBookingReceipt, MANAGE],
   ["Dublin, address-to-airport, no customer reference", { ...base, customerReference: undefined, airportCode: "DUB", dropoffLabel: "Dublin Airport Terminal 1", tripLabel: "Belfast → Dublin Airport", amountPaid: "£241.00" } as PaidBookingReceipt, MANAGE],
+  [PAID_ACCESS, { ...base, airportAccessOption: "express", expressDropOffSelected: true, expressDropOffFee: 5, expressDropOffAirport: "BFS" } as PaidBookingReceipt, MANAGE],
 ];
 
 async function main() {
@@ -199,6 +202,8 @@ async function main() {
       if (kv && /^(Pickup|Drop-off)$/.test(kv[1])) { assert.ok(bt.includes(kv[2]), `${name}: ${line}`); continue; }
       if (kv && /date|time|Date|Time$/.test(kv[1])) { assert.ok(bt.includes(kv[2].replace(/ \(UK local time\)$/, "")), `${name}: ${line}`); continue; }
       if (kv && /^Flight number for (going|collection)$/.test(kv[1])) { assert.ok(bt.includes(`flight ${kv[2]}`), `${name}: ${line}`); continue; }
+      // Owner-approved 1 Jan 2027 (#1478): the Express note shows exactly when a Belfast terminal charge was paid.
+      if (line === EXPRESS_DROP_OFF_PASSED_ON_NOTE) { assert.equal(bt.includes(line), name === PAID_ACCESS, `${name}: Express note only with a paid Belfast charge`); continue; }
       assert.ok(bt.includes(line), `${name}: keeps "${line}"`);
     }
     assert.ok(bt.includes(CONFIRMATION_EMAIL_CANCELLATION_POLICY), `${name}: cancellation terms`);

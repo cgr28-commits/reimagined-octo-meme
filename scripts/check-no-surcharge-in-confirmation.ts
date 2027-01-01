@@ -17,8 +17,9 @@ const money = (v: string): number => {
 const NOT_ADDED = new Set(["Total saved", "Amount paid"]);
 
 function check(name: string, f: WebsitePromoPricingFields, expect: Record<string, string>) {
-  const rows = formatCustomerPromoPricingHtmlRows(f);
-  const text = formatCustomerPromoPricingLines(f);
+  const paidText = `£${(f.finalAmountPayableGbp ?? 0).toFixed(2)}`;
+  const rows = formatCustomerPromoPricingHtmlRows(f, paidText);
+  const text = formatCustomerPromoPricingLines(f, paidText);
   assert.deepEqual(text, rows.map((r) => `${r.label}: ${r.value}`), `${name}: text and HTML rows agree`);
   assert.ok(!/surcharge|evening|night|weekend/i.test(JSON.stringify(rows)), `${name}: surcharge shown`);
   assert.equal(rows.filter((r) => /meet/i.test(r.label)).length, (f.meetGreetFeeGbp ?? 0) > 0 ? 1 : 0, `${name}: Meet & Greet exactly once`);
@@ -117,10 +118,11 @@ import { readFileSync } from "node:fs";
   const dub: Fields = { isAirportTrip: true, airportCode: "DUB", isFromAirport: true, returnJourney: false, termsAcceptedAt: BOOKED };
   const ldy: Fields = { ...dub, airportCode: "LDY" };
   const PARK = "Dublin Airport pickup/parking";
-  const labels = (f: Fields, paid?: string) => formatCustomerPromoPricingHtmlRows(f, paid).map((r) => r.label);
+  const paidLabel = (f: Fields) => `£${(f.finalAmountPayableGbp ?? 0).toFixed(2)}`;
+  const labels = (f: Fields, paid = paidLabel(f)) => formatCustomerPromoPricingHtmlRows(f, paid).map((r) => r.label);
   const same = (name: string, f: Fields) => {
     const { termsAcceptedAt: _unused, ...without } = f;
-    assert.deepEqual(formatCustomerPromoPricingHtmlRows(f), formatCustomerPromoPricingHtmlRows(without), `${name}: output as before`);
+    assert.deepEqual(formatCustomerPromoPricingHtmlRows(f, paidLabel(f)), formatCustomerPromoPricingHtmlRows(without, paidLabel(f)), `${name}: output as before`);
     assert.ok(!labels(f).some((l) => /toll|parking|Derry/i.test(l)), `${name}: no invented charge`);
   };
 
@@ -150,7 +152,8 @@ import { readFileSync } from "node:fs";
   check("Derry drop-off", { ...ldy, isFromAirport: false, originalEligibleJourneyPriceGbp: 160.4, finalAmountPayableGbp: 161 } as Fields, { "Journey fare": "£160.00", "City of Derry Airport drop-off": "£1.00" });
 
   const short: Fields = { ...dub, originalEligibleJourneyPriceGbp: 240, finalAmountPayableGbp: 249 };
-  same("booked before the dated charges", { ...short, termsAcceptedAt: "2026-08-20T10:00:00.000Z" });
+  same("booked before the dated charges", { ...short, termsAcceptedAt: "2026-10-31T23:00:00.000Z" });
+  same("booking time in the future", { ...short, termsAcceptedAt: new Date(Date.now() + 5 * 86_400_000).toISOString() });
   same("booking time unreadable", { ...short, termsAcceptedAt: "not a date" });
   same("explicit zero stored", { ...short, airportFixedCostsGbp: 0 });
   same("tolls and parking already in the fare", { ...short, originalEligibleJourneyPriceGbp: 249 });
@@ -162,6 +165,8 @@ import { readFileSync } from "node:fs";
   same("Belfast airport", { ...short, airportCode: "BFS" });
   same("airport to airport", { ...short, isAirportToAirport: true });
   same("not an airport journey", { ...short, isAirportTrip: false });
+  assert.ok(labels(short).includes("M1 tolls"), "control: this booking is itemised");
+  assert.ok(!formatCustomerPromoPricingHtmlRows(short).some((r) => r.label === "M1 tolls"), "no confirmed amount paid: not itemised");
   assert.ok(!labels(short, "£289.00").includes("M1 tolls"), "amount paid differs from the original fare (later change): not itemised");
   assert.deepEqual(labels({ ...short, airportFixedCostsGbp: 9 }), ["Journey fare", "Airport / barrier charges", "Amount paid"], "stored total: kept, shown once");
 
@@ -175,7 +180,8 @@ import { readFileSync } from "node:fs";
       assert.match(body, /Journey fare[:\s]+£240\.00/);
       assert.match(body, /Dublin Airport pickup\/parking[:\s]+£5\.00/, "parking row");
       assert.match(body, /M1 tolls[:\s]+£4\.00/, "toll row");
-      assert.ok(!NOTE.test(body), "Dublin: no Belfast Express note");
+      // The frozen first-generation email keeps its wording; customers receive the branded one.
+      if (e !== original) assert.ok(!NOTE.test(body), "Dublin: no Belfast Express note");
     }
   }
   const deposit = buildPaidConfirmationBrandedEmail(rcpt({ ...mg, amountPaid: "£52.80", paymentMethod: PAYMENT_METHOD_DEPOSIT_CASH, totalFare: 264, onlineAmountPaid: 52.8, cashBalanceDue: 211.2 }));
@@ -217,6 +223,16 @@ import { readFileSync } from "node:fs";
   const bfs = { airportCode: "BFS", isFromAirport: false, expressDropOffAirport: "BFS", originalEligibleJourneyPriceGbp: 60, amountPaid: "£65.00", finalAmountPayableGbp: 65 };
   assert.match(buildPaidConfirmationBrandedEmail(rcpt({ ...bfs, airportAccessOption: "express", expressDropOffSelected: true, expressDropOffFee: 5, airportAccessChargeGbp: 5 })).text, NOTE, "Belfast paid access: note kept");
   assert.ok(!NOTE.test(buildPaidConfirmationBrandedEmail(rcpt({ ...bfs, airportAccessOption: "free", expressDropOffSelected: false, amountPaid: "£60.00", finalAmountPayableGbp: 60 })).text), "Belfast free area: no charge, no note");
+  // The note needs a positive recorded Belfast terminal charge, not a label or an option on its own.
+  const noteFor = (extra: Record<string, unknown>) => NOTE.test(buildPaidConfirmationBrandedEmail(rcpt({ ...bfs, ...extra })).text);
+  const express = { airportAccessOption: "express", expressDropOffSelected: true };
+  assert.equal(noteFor({ ...express, expressDropOffFee: 0 }), false, "waived charge");
+  assert.equal(noteFor(express), false, "option with no charge recorded");
+  assert.equal(noteFor({ ...express, outboundAirportAccessChargeGbp: 0, expressDropOffFee: 5 }), false, "leg charge recorded as zero");
+  const mgVisit = { leg: "outbound", service: "pick-up", airportCode: "BFS", option: "meet-greet", meetGreetFeeGbp: 15 };
+  assert.equal(noteFor({ isFromAirport: true, terminalAccessVisits: [{ ...mgVisit, expressFeeGbp: 5, chargeGbp: 20 }] }), true, "terminal charge beside Meet & Greet");
+  assert.equal(noteFor({ isFromAirport: true, terminalAccessVisits: [{ ...mgVisit, expressFeeGbp: 0, chargeGbp: 15 }] }), false, "Meet & Greet alone");
+  assert.equal(noteFor({ terminalAccessVisits: [{ leg: "outbound", service: "drop-off", airportCode: "DUB", option: "express", expressFeeGbp: 5, meetGreetFeeGbp: 0, chargeGbp: 5 }] }), false, "not a Belfast visit");
   // The confirmation page uses the same rows, with the booking's own journey and booking time.
   const page = readFileSync("src/app/booking-confirmed/BookingConfirmedClient.tsx", "utf8");
   for (const key of ["isAirportTrip", "isAirportToAirport", "airportCode", "isFromAirport", "returnJourney", "termsAcceptedAt"]) {

@@ -77,9 +77,10 @@ export default function BookingConfirmedClient() {
     // checks the same payment again instead of losing it.
 
     const pending = readPendingPaymentForReturn(search);
-    if (pending?.booking) {
-      setCustomerEmail(pending.booking.customerEmail?.trim() || undefined);
-      setCustomerPhone(pending.booking.mobileNumber?.trim() || undefined);
+    // `confirmedTotal` is the booking total the server confirmed. Without it, or when it differs from the
+    // booking saved in this browser, no airport parking or toll row is worked out.
+    const bookingLines = (confirmedTotal?: string): string[] => {
+      if (!pending?.booking) return [];
       const promoFields = parseWebsitePromoPricingFields(
         pending.booking as unknown as Record<string, unknown>,
       );
@@ -92,7 +93,7 @@ export default function BookingConfirmedClient() {
         isFromAirport: pending.booking.isFromAirport,
         returnJourney: pending.booking.returnJourney,
         termsAcceptedAt: pending.booking.termsAcceptedAt,
-      })
+      }, confirmedTotal)
         .filter((line) => !line.startsWith("Amount paid:"))
         // A Smart Journey booking shows the fare the customer chose, with the normal fare beside it.
         .map((line) =>
@@ -128,7 +129,12 @@ export default function BookingConfirmedClient() {
         returnAirportAccessChargeGbp: pending.booking.returnAirportAccessChargeGbp,
         requestSummaryFormat: true,
       });
-      setPromoLines(accessLines.length > 0 ? [...accessLines, ...lines] : lines);
+      return accessLines.length > 0 ? [...accessLines, ...lines] : lines;
+    };
+    if (pending?.booking) {
+      setCustomerEmail(pending.booking.customerEmail?.trim() || undefined);
+      setCustomerPhone(pending.booking.mobileNumber?.trim() || undefined);
+      setPromoLines(bookingLines());
     }
 
     let cancelled = false;
@@ -151,6 +157,16 @@ export default function BookingConfirmedClient() {
 
       setSummary(result.summary);
       setAmountPaid(result.amountPaid);
+      if (pending?.booking && result.status === "confirmed") {
+        const method = result.result?.paymentMethod;
+        const deposit = method === "DEPOSIT_CARD_BALANCE" || isDepositCashPaymentMethod(method);
+        const totalFare = result.result?.totalFare;
+        setPromoLines(
+          bookingLines(
+            deposit ? (typeof totalFare === "number" ? formatGbpAmountExact(totalFare) : undefined) : result.amountPaid,
+          ),
+        );
+      }
       if (typeof result.result?.meetGreetFeeGbp === "number") {
         const fee = result.result.meetGreetFeeGbp;
         setPromoLines((lines) => [

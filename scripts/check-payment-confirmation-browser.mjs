@@ -17,7 +17,11 @@ const fareCases=[
  {name:'dublin-meet-greet',booking:{...dublin,meetGreetFeeGbp:15,finalAmountPayableGbp:264,airportAccessOption:'meet-greet'},result:{amountPaid:'£264.00',meetGreetFeeGbp:15},rows:['Journey fare: £240.00','Meet & Greet: £15.00','Dublin Airport pickup/parking: £5.00','M1 tolls: £4.00'],total:264},
  {name:'dublin-return',booking:{...dublin,returnJourney:true,originalEligibleJourneyPriceGbp:480,returnJourneySavingGbp:24,totalPromotionalSavingGbp:24,finalAmountPayableGbp:469},result:{amountPaid:'£469.00'},rows:['Journey fare: £480.00','Return Booking Discount: −£24.00','Dublin Airport pickup/parking: £5.00','M1 tolls: £8.00'],total:469},
  {name:'dublin-card-deposit',booking:dublin,result:{amountPaid:'£49.80',paymentMethod:'DEPOSIT_CARD_BALANCE',totalFare:249,onlineAmountPaid:49.8},rows:['Journey fare: £240.00','Dublin Airport pickup/parking: £5.00','M1 tolls: £4.00'],total:249,text:[/Deposit paid today: £49\.80/,/Balance by card: £199\.20/],not:/Amount paid: £249/},
- {name:'dublin-before-dated-charges',booking:{...dublin,termsAcceptedAt:'2026-08-20T10:00:00.000Z'},result:{amountPaid:'£249.00'},rows:['Journey fare: £240.40'],not:/M1 tolls|pickup\/parking/},
+ {name:'dublin-before-dated-charges',booking:{...dublin,termsAcceptedAt:'2026-10-20T10:00:00.000Z'},result:{amountPaid:'£249.00'},rows:['Journey fare: £240.40'],not:/M1 tolls|pickup\/parking/},
+ {name:'dublin-cash-deposit',booking:dublin,result:{amountPaid:'£49.80',paymentMethod:'DEPOSIT_CASH',totalFare:249,onlineAmountPaid:49.8,cashBalanceDue:199.2},rows:['Journey fare: £240.00','M1 tolls: £4.00'],total:249,text:[/£199\.20/],not:/Amount paid: £249/},
+ // The saved booking is not proof of payment: a different confirmed amount, or a deposit with no total, names nothing.
+ {name:'confirmed-amount-differs',booking:dublin,result:{amountPaid:'£229.00'},rows:['Journey fare: £240.40'],text:[/Amount paid: £229\.00/],not:/M1 tolls|pickup\/parking/},
+ {name:'deposit-without-total',booking:dublin,result:{amountPaid:'£49.80',paymentMethod:'DEPOSIT_CARD_BALANCE'},rows:['Journey fare: £240.40'],not:/M1 tolls|pickup\/parking/},
  {name:'belfast-to-dublin-airport',booking:{...dublin,isAirportToAirport:true,isFromAirport:false,pickupAirportCode:'BFS',dropoffAirportCode:'DUB'},result:{amountPaid:'£249.00'},rows:['Journey fare: £240.40'],not:/M1 tolls|pickup\/parking/},
 ];
 const browser=await ({chromium,webkit}[engine]).launch();
@@ -86,6 +90,13 @@ try {
    if(test.not)assert.doesNotMatch(text,test.not,test.name);
    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),`${test.name}: no sideways scroll`);
    await page.screenshot({path:`${output}/${width}-payment-confirmation-${test.name}.png`,fullPage:true});
+  }
+  // Narrow phone with enlarged text: the longest list still fits and nothing is cut off.
+  if(width===390) {
+   await page.setViewportSize({width:320,height:900});
+   await page.evaluate(()=>{document.documentElement.style.fontSize='200%';});
+   assert.ok(await page.evaluate(()=>[...document.querySelectorAll('main li')].every(li=>li.scrollWidth<=li.clientWidth+1&&li.getBoundingClientRect().right<=innerWidth+1)),'320px with 200% text: rows fit');
+   await page.screenshot({path:`${output}/320-large-text-confirmation.png`,fullPage:true});
   }
   console.log(`PASS ${width}px: airport parking and toll rows add up; deposits and bookings without evidence are not overstated`);
   console.log(`PASS ${width}px: direct visit/loading/pending/error cannot show success; verified paid/deposit show MAT number, payment reference and correct balances; no overflow`);

@@ -22,8 +22,8 @@ const PROTECTED: Array<[string, string]> = [
   // which only keeps the old wording of the on-screen request summary. No tracking, conversion, pricing or payment code.
   // Smart Journey Stage 2c: the confirmation page names a chosen Smart Journey fare (no change otherwise).
   // Owner-approved 1 Jan 2027 (invoice parking and toll rows; draft, go-live needs Colin's separate approval): passes the
-  // booking's own journey and booking time to the invoice row formatter. No tracking, conversion, pricing or payment code.
-  ["src/app/booking-confirmed/BookingConfirmedClient.tsx", "18f0c2b05e88666c3b23df059dac95523c2b6aefdd3e2dd4719b0f422a8a8959"],
+  // booking's own journey, booking time and server-confirmed total to the invoice row formatter. No tracking, conversion, pricing or payment code.
+  ["src/app/booking-confirmed/BookingConfirmedClient.tsx", "b3135ff49e2a26d396d9ec75a63622940e4060e5dfd19e262d2fa96cec7f08c2"],
   ["shared/google-ads-offline-feed.ts", "aea9c5c5c7aff480248f7bb205008fb68c0ab60864c104c417618f873e9c84cf"],
   ["shared/google-ads-click-conversions.ts", "7e430e808f86cbbba8514160749eb9c63a26a3a447f7f540ea800155f2ba3fc1"],
   ["workers/addresses/src/paid-booking-ads-conversion.ts", "c782679765678b99b592d459d4b49309a346553088968c01e563600c23f46e7d"],
@@ -202,7 +202,7 @@ const PROTECTED: Array<[string, string]> = [
   // Owner-approved 1 Jan 2027 (invoice parking and toll rows; draft, go-live needs Colin's separate approval): customer
   // invoice rows name the Dublin / Derry airport charges in force when the customer booked, only when they explain the
   // amount paid to the penny. Display only: no fare, payment, stored booking or Ads change.
-  ["shared/website-promo-pricing.ts", "90b44909018b41b4fa2c873495b1d403d39c62ece48dae9c71fe26624533f7e3"],
+  ["shared/website-promo-pricing.ts", "89d438cf3e7efdfef7411b1f75078fb9bdea9c55c3a5ae8aa36717171bb7bc78"],
   // Owner-approved 14 Dec 2026 (Smart Journey Stage 2c, staging only until activated): QuoteCard shows an
   // optional Smart Journey fare beside the normal quote (off unless the server allows offers); finalisation
   // confirms the shared reservation once per payment; Stripe sessions can be given a 30-minute life when

@@ -917,6 +917,23 @@ export function formatAirportAccessOptionOwnerLines(input: StoredAccessLineInput
 }
 
 /**
+ * True only when the booking records a positive terminal (Express) access charge at a Belfast airport.
+ * A chosen option with no charge recorded, a waived (£0) charge, Meet & Greet alone and the free area do
+ * not count, and neither does any Dublin or Derry visit.
+ */
+export function hasPaidBelfastTerminalAccess(input: StoredAccessLineInput): boolean {
+  const belfast = (code?: string | null) => normaliseExpressDropOffAirport(code) != null;
+  if (input.terminalAccessVisits) {
+    return input.terminalAccessVisits.some((visit) => belfast(visit.airportCode) && Number(visit.expressFeeGbp) > 0);
+  }
+  return storedAccessRows(input).some((row) => {
+    if (row.option !== "express" || !belfast(row.airportCode)) return false;
+    const charged = row.leg === "return" ? input.returnAirportAccessChargeGbp : input.outboundAirportAccessChargeGbp;
+    return Number(charged ?? input.expressDropOffFee) > 0;
+  });
+}
+
+/**
  * Owner/admin alert line — intentionally loud for phone scanning.
  * Example: "AIRPORT ACCESS: EXPRESS — £5 PAID"
  * Example: "AIRPORT ACCESS: FREE DROP-OFF AREA"
