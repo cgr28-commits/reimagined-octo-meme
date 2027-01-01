@@ -244,6 +244,8 @@ export type PricedQuickQuoteResult =
       whatsappReply: string;
       vehicleChoice: QuickQuoteVehicleChoice;
       expressFields: ReturnType<typeof toExpressDropOffPersistedFields>;
+      /** Only when asked for: what the promotional offer has to check, from this very price. */
+      offerPricing?: OfferPricing;
     }
   | { ok: false; status: number; error: string; reason?: string };
 
@@ -281,12 +283,17 @@ export async function createPricedQuickQuote(
     createdByOwner: boolean;
     /** Owner's own request: its credentials are forwarded so owner-only vehicles price as in the owner tools. */
     request?: Request;
+    /** An offer may go with this quotation (#1458): its facts come from this one price, so nothing is looked up twice. */
+    withOfferPricing?: boolean;
   },
 ): Promise<PricedQuickQuoteResult> {
-  const priced = await priceQuickQuoteBody(body, env, meta);
+  const facts: OfferPricingFacts = {};
+  const priced = await priceQuickQuoteBody(body, env, { ...meta, ...(meta.withOfferPricing ? { forOffer: facts } : {}) });
   if (!priced.ok) return priced;
   const { journey, vehicleTypeLabel, pricingSource, discounted, expressFields, composed, ttlSeconds, emptyRunSnapshot,
-    terminalAccessAlwaysIncluded, terminalAccessFeesGbp, fareParts } = priced.pricing;
+    terminalAccessAlwaysIncluded, terminalAccessFeesGbp } = priced.pricing;
+  // Kept with the quotation only while the fare explanation is on, exactly as without an offer.
+  const fareParts = meta.withOfferPricing && !fareExplanationInUse(await readFareExplanationSettings(env.TRACKING_STORE)) ? null : priced.pricing.fareParts;
 
   const record = await createQuickQuoteRecord(env.TRACKING_STORE, {
     // A special price is re-checked against the live diary before it is shown again or charged.
@@ -340,6 +347,7 @@ export async function createPricedQuickQuote(
     whatsappReply,
     vehicleChoice: journey.vehicleChoice,
     expressFields,
+    ...(meta.withOfferPricing ? { offerPricing: await offerPricingOf(facts, priced.pricing, env) } : {}),
   };
 }
 
@@ -590,8 +598,12 @@ type OfferPricingFacts = {
 export async function priceQuickQuoteForOffer(body: Record<string, unknown>, env: Parameters<typeof priceQuickQuoteBody>[1]) {
   const facts: OfferPricingFacts = {};
   const priced = await priceQuickQuoteBody(body, env, { createdByOwner: false, forOffer: facts });
-  if (!priced.ok) return null;
-  const { discounted, emptyRunSnapshot, fareParts } = priced.pricing;
+  return priced.ok ? offerPricingOf(facts, priced.pricing, env) : null;
+}
+
+export type OfferPricing = Awaited<ReturnType<typeof offerPricingOf>>;
+async function offerPricingOf(facts: OfferPricingFacts, pricing: QuickQuotePricing, env: Parameters<typeof priceQuickQuoteBody>[1]) {
+  const { discounted, emptyRunSnapshot, fareParts } = pricing;
   return {
     calculatedFareGbp: discounted.calculatedFare,
     specialPrice: emptyRunSnapshot != null,

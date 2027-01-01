@@ -118,7 +118,11 @@ const PROTECTED: Array<[string, string]> = [
   // Owner, 31 Dec 2026 (#1454, #1448; draft, merging needs his separate approval): the customer chooses the vehicle, so
   // nothing is preselected and booking, saving and the offer wait for a choice; the private-party line is removed. No
   // fare, tracking, attribution, conversion, payment or golf change; scripts/check-vehicle-choice-browser.mjs asserts it.
-  ["src/components/QuoteCard.tsx", "fe519b4aecfc722b692a642a7ee2e66cf1c362f2aebd130a321a99b3c2dfdc1b"],
+  // #1454, second part (owner, 1 Jan 2027: "I don’t think the site should show a price unless the customer selects a vehicle";
+  // draft, merging needs his separate approval): no price on the vehicle cards, the offer and fare comparison move into the
+  // desktop price panel, and the starting price shows only for the chosen request-only vehicle. Where figures are shown, not
+  // what they are: no fare, tracking, attribution, conversion, payment or golf change; check-vehicle-choice-browser.mjs.
+  ["src/components/QuoteCard.tsx", "318215d230fc78986b0a526f114874633e934e8fb77884271e244c8152955e76"],
   // Email migration stage 3 (owner order, 8 Dec 2026: branded paid confirmations): one routing hook
   // around the existing customer confirmation send, plus two imports. No tracking, pricing,
   // payment or Ads code changed; scripts/check-paid-confirmation.ts asserts the hook.

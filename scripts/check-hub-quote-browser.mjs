@@ -92,7 +92,7 @@ try {
         await page.locator('#date').fill(date);
         await page.locator('#time').fill('12:00');
         await page.getByRole('button',{name:/Get My Fixed Price/}).last().click(); await chooseVehicle(page);
-        const fare=page.locator('[data-vehicle-category][aria-pressed="true"]:visible').getByText(/^£[\d,]+(?:\.\d{2})?$/).first();
+        const fare=page.locator('[data-d2-sticky-price]:visible, [data-quote-result-price]:visible').getByText(/^£[\d,]+(?:\.\d{2})?$/).first();
         const confirmed=page.locator('[data-quote-fare-status="ready"]');
         await confirmed.waitFor({state:'attached'});
         const customerPrice=(await confirmed.textContent()).trim();

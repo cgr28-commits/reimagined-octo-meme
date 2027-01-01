@@ -89,8 +89,13 @@ for (const file of files) readFileSync(file, "utf8").split("\n").forEach((line, 
 assert.deepEqual(old, [], "no 7-seater wording left");
 console.log("OK  no 7-seater wording left");
 
-// The bracketed part of a name stays on one line, except beside a four-figure price, where it would run into it.
+// Owner, 1 Jan 2027 (#1454): no vehicle card shows a price, before or after a choice. A starting price belongs to the chosen
+// request-only vehicle and is shown only beside its request button, compared with the ordinary Saloon fare.
 const card = readFileSync("src/components/QuoteVehicleCategories.tsx", "utf8");
-assert.match(card, /data-vehicle-name-bracket[\s\S]{0,260}desktopPrices\[option\.vehicle\] \?\? ""\)\.replace\(\/\\D\/g, ""\)\.length > 3[\s\S]{0,80}"whitespace-nowrap"/, "bracket may wrap beside a four-figure price");
-assert.match(readFileSync("src/components/QuoteCard.tsx", "utf8"), /quoteVehicle === SALOON_VEHICLE \? saloonLabel \+ claimedOfferSavingGbp\(\) : saloonLabel/, "starting prices compare with the ordinary Saloon fare, not a claimed offer price");
-console.log("OK  a bracketed name gives way to a four-figure price; a claimed offer does not change which starting prices show");
+assert.match(card, /data-vehicle-name-bracket className="whitespace-nowrap"/, "the bracketed part of a name stays on one line");
+assert.doesNotMatch(card, /£|desktopPrices|desktopRequestPrices|data-vehicle-desktop-price|From \{/, "no price on a vehicle card");
+const quoteScreen = readFileSync("src/components/QuoteCard.tsx", "utf8");
+assert.match(quoteScreen, /function chosenRequestStartingPrice[\s\S]{0,300}if \(!vehicleChosen \|\| !isVehiclePersonalQuote \|\| appliedPersonalQuote \|\| !publicPricingLoaded/, "only once that vehicle is chosen");
+assert.match(quoteScreen, /Math\.max\(saloonByDistance, returnJourney \? 0 : knownSaloonFareGbp\(\) \?\? 0\)/, "compared with the ordinary Saloon fare, not a claimed offer price");
+assert.match(quoteScreen, /Not chosen yet \(indicative price for \$\{/, "the owner's report never says a price was shown");
+console.log("OK  no price on any vehicle card; a starting price only for the chosen request-only vehicle");

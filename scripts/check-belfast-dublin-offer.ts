@@ -28,7 +28,7 @@ import { readPromotionalOfferSettings, savePromotionalOfferSettings } from "../w
 import { WhatsAppReplyRunner } from "../workers/addresses/src/whatsapp-reply-runner";
 import { isolatedShortNoticeCoordinator } from "./fixtures/payment-coordinator";
 import {
-  alex, BFS, casey, channelEnv, CITY_HALL, conversationOf, customerSays, DUB, DUBLIN_CITY, firstQuotation, installOutsideStandIns, morgan, outbox, OWNER_PHONE, quoteRecordFor, robin, taylor, type ChannelEnv,
+  alex, BFS, casey, channelEnv, CITY_HALL, conversationOf, customerSays, DUB, DUBLIN_CITY, firstQuotation as quotedNow, installOutsideStandIns, morgan, outbox, OWNER_PHONE, quoteRecordFor, robin, taylor, type ChannelEnv,
 } from "./lib/fare-explanation-harness";
 import { d1 } from "./lib/offer-harness";
 import { standardFareTestDate } from "./lib/standard-fare-date";
@@ -158,6 +158,14 @@ const pay = (env: Env, id: string, t: Trip, who: { name: string; email: string; 
 });
 
 const draftOf = (t: Trip) => ({ pickupAddress: t.from, dropoffAddress: t.to, airportCode: t.airport === undefined ? ("DUB" as const) : t.airport, fromAirport: Boolean(t.fromAirport), outboundDate: t.date ?? DAY, outboundTime: t.time ?? "12:00", ...(t.returnDate ? { returnJourney: true, returnDate: t.returnDate, returnTime: "12:00" } : {}) });
+/** Quoted while his WhatsApp switches were still off, so the offer comes after "too expensive". With the quotation itself: check-quotation-offer.ts. */
+async function firstQuotation(env: Env, phone: string, draft: Parameters<typeof quotedNow>[2]) {
+  const keys = [PRICE_OFFER_SETTINGS_KEY, BELFAST_DUBLIN_OFFER_SETTINGS_KEY], saved = await Promise.all(keys.map((key) => env.TRACKING_STORE.get(key)));
+  for (const [i, key] of keys.entries()) if (saved[i]) await env.TRACKING_STORE.put(key, JSON.stringify({ ...JSON.parse(saved[i]!), whatsapp: "off" }));
+  const sent = await quotedNow(env, phone, draft);
+  for (const [i, key] of keys.entries()) if (saved[i]) await env.TRACKING_STORE.put(key, saved[i]!);
+  return sent;
+}
 /** Quoted on WhatsApp, "too expensive", then four minutes: the replies, what the timer sent, and the first quotation. */
 async function object(env: Env, t: Trip, phone = robin.whatsappId) {
   const [quotation] = await firstQuotation(env, phone, draftOf(t) as never);

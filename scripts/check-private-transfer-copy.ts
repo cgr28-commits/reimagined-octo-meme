@@ -39,9 +39,9 @@ assert.doesNotMatch(quoteCard, /"Your fixed transfer price"/);
 const showcase = readFileSync("src/components/QuoteResultShowcase.tsx", "utf8");
 assert.ok(showcase.indexOf("{formattedPrice}") > 0 && showcase.indexOf("data-event-fare-share") > showcase.indexOf("{formattedPrice}"));
 
-// Phones, tablets and desktop vehicle list: the chosen vehicle carries the label; the others keep "fixed price".
+// No price, and so no price label, on any vehicle card (owner, 1 Jan 2027, #1454).
 const categories = readFileSync("src/components/QuoteVehicleCategories.tsx", "utf8");
-assert.match(categories, /isSelected \? PRIVATE_TRANSFER_PRICE_LABEL : "fixed price"/);
+assert.doesNotMatch(categories, /£|desktopPrices|PRICE_LABEL|"fixed price"|From \{/);
 // Removed from the whole quote screen, with its space (owner, 31 Dec 2026, #1448).
 const styles = readFileSync("src/app/private-transfer-quote.css", "utf8");
 for (const source of [quoteCard, showcase, categories, styles, readFileSync("src/lib/private-transfer-copy.ts", "utf8")]) {

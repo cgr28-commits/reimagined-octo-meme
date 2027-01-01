@@ -177,7 +177,9 @@ try {
       assert.equal(seen.basis, 'New Year’s Day tariff · 0–30 min waiting');
       assert.ok(seen.notes.includes('NI tariff illustration only, not a cross-border fare.'));
       if (width >= 1200 && scale === 1) assert.ok(await quote.page.getByRole('button', { name: /Continue to booking/i }).filter({ visible: true }).count(), 'the booking button is still there');
-      if ((width === 390 || width >= 768) && scale === 1) assert.ok(seen.sideBySide, 'side by side from an ordinary phone up, as designed');
+      // Desktop (#1454): in the price panel, which is narrower than a phone, so the two amounts are one above the other.
+      if ((width === 390 || (width >= 768 && width < 1200)) && scale === 1) assert.ok(seen.sideBySide, 'side by side from an ordinary phone up, as designed');
+      if (width >= 1200) assert.ok(await quote.page.evaluate(() => Boolean(document.querySelector('[data-quote-result-card] [data-fare-comparison]'))), 'in the price panel, not under a vehicle card');
       await quote.done();
     });
   }

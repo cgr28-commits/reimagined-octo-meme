@@ -260,6 +260,8 @@ export function voiceQuoteSay(input: {
   shortNotice: boolean;
   /** Festive-date fare explanation (shared/fare-explanation.ts), said before the booking question. Omitted: as before. */
   explanation?: string;
+  /** The owner's offer (#1458): `amount` stays the full price. lasts: "24 hours", from when the link is sent. */
+  offer?: { percent: number; totalGbp: number; lasts: string };
 }): string {
   const { draft } = input;
   const trip = draft.returnJourney ? "for the return journey" : "one way";
@@ -270,7 +272,9 @@ export function voiceQuoteSay(input: {
         ? "Airport pickups include up to 60 minutes' waiting, and address pickups 10 minutes."
         : "That includes 10 minutes' free waiting at pickup.";
   const parts = [
-    `The fixed price is ${spokenGbp(input.amount)} ${trip}, and that's everything included.`,
+    input.offer
+      ? `The fixed price is normally ${spokenGbp(input.amount)} ${trip}. We have ${input.offer.percent} percent off the vehicle fare at the moment, so you'd pay ${spokenGbp(input.offer.totalGbp)}, and that's everything included.`
+      : `The fixed price is ${spokenGbp(input.amount)} ${trip}, and that's everything included.`,
     voiceVehicleSentence(input.vehicle, draft.suitcases ?? 0),
     waiting,
     ...(input.explanation ? [input.explanation] : []),
@@ -278,7 +282,9 @@ export function voiceQuoteSay(input: {
   // Owner decision (15 Nov 2026): the phone never turns a journey away or says "too soon".
   // The customer books on the link; the website and the dashboard settings decide the rest,
   // and the booking is confirmed when the confirmation email arrives.
-  if (input.requestOnly) {
+  if (input.offer) {
+    parts.push(`The offer lasts for up to ${input.offer.lasts} once I send your booking link, and it's a quotation until you pay. Shall I send the link by WhatsApp or email?`);
+  } else if (input.requestOnly) {
     parts.push(
       "You book it on the secure link, and your booking is confirmed once you receive our confirmation email. Shall I send the link by WhatsApp or email?",
     );

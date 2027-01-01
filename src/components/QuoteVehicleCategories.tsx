@@ -1,6 +1,5 @@
 "use client";
 
-import { PRIVATE_TRANSFER_PRICE_LABEL } from "@/lib/private-transfer-copy";
 import { DRIVER_UPDATES_CONFIDENCE_LINE } from "@/components/DriverUpdatesBenefits";
 import type { ReactNode } from "react";
 import { LockKeyhole, ShieldCheck, Star, MessageCircle, PlaneLanding, PlaneTakeoff, UserCheck, Route, Clock, Wifi } from "lucide-react";
@@ -42,6 +41,9 @@ const LUGGAGE_GUIDE_NOTE =
  */
 const SALOON_LUGGAGE_CAPACITY = <>2 standard 23kg suitcases + <span className="whitespace-nowrap">3 small bags</span></>;
 const ESTATE_LUGGAGE_CAPACITY = <>4 large suitcases + <span className="whitespace-nowrap">3 small bags</span></>;
+
+/** Owner, 1 Jan 2027. */
+const BUSINESS_CLASS_LUGGAGE_CAPACITY = <>2 large suitcases + <span className="whitespace-nowrap">3 small bags</span></>;
 
 /** Card wording (owner, 13 Nov 2026). Booking records and emails keep EXECUTIVE_CUSTOMER_CAPACITY. */
 const BUSINESS_CLASS_CARD_CAPACITY = `Up to ${BUSINESS_CLASS_MAX_PASSENGERS} passengers`;
@@ -91,7 +93,7 @@ const CATEGORIES = [
     vehicle: EXECUTIVE_VEHICLE,
     title: EXECUTIVE_CUSTOMER_NAME,
     capacity: BUSINESS_CLASS_CARD_CAPACITY,
-    luggage: "2 suitcases",
+    luggage: BUSINESS_CLASS_LUGGAGE_CAPACITY,
     luggageIcon: "suitcase" as const,
     detail: EXECUTIVE_CUSTOMER_DESCRIPTION,
     detailIcon: "crown" as const,
@@ -118,6 +120,11 @@ function VehicleLineIcon({ name }: { name: "suitcase" | "crown" | null }) {
   return null;
 }
 
+/**
+ * No price is ever shown on these cards, before or after a choice (owner, 1 Jan 2027, #1454: "I don’t think the site
+ * should show a price unless the customer selects a vehicle. Once selected the price appears on the right hand side").
+ * The chosen vehicle's fare is in the price panel on desktop and in the bottom bar on phones and tablets.
+ */
 export default function QuoteVehicleCategories({
   passengers,
   suitcases,
@@ -128,8 +135,6 @@ export default function QuoteVehicleCategories({
   hideUnsuitable = false,
   requestQuoteVehicles = [],
   heading,
-  desktopPrices = {},
-  desktopRequestPrices = {},
   desktopTopNotice,
   selectedFooter,
   selectedOffer,
@@ -151,18 +156,11 @@ export default function QuoteVehicleCategories({
   /** Homepage quote results list only vehicles that fit this party. */
   hideUnsuitable?: boolean;
   requestQuoteVehicles?: readonly string[];
-  /**
-   * Desktop (1200px+) only: the fare already calculated for each vehicle (e.g. "£48"),
-   * or a short status. Display only — never priced here. Hidden below 1200px.
-   */
   /** Visible list heading (mobile Design 2 uses "Choose your vehicle"). */
   heading?: string;
-  desktopPrices?: Partial<Record<string, string>>;
-  /** Starting price for a request-only vehicle (e.g. "£75"), at every size. See shared/request-starting-prices.ts. */
-  desktopRequestPrices?: Partial<Record<string, string>>;
   /** A notice above "Book with confidence" (e.g. big-event demand). */
   desktopTopNotice?: ReactNode;
-  /** Shown straight under the chosen vehicle (its price) — phones' date-specific booking message. */
+  /** Shown straight under the chosen vehicle — phones' date-specific booking message. */
   selectedFooter?: ReactNode;
   /** The optional 10% saved-quote offer (#1407), next to the selected vehicle: above its card, or straight under it. */
   selectedOffer?: ReactNode;
@@ -201,7 +199,6 @@ export default function QuoteVehicleCategories({
   );
   if (options.length === 0) return null;
   if (minibusFirst) options.sort((a, b) => Number(b.id === "minibus") - Number(a.id === "minibus"));
-  const fittingOptions = options.filter((option) => suitable.some((vehicle) => vehicle === option.vehicle));
   const benefitsBelow = benefitsUnderSelected;
   // Book with confidence (owner, 14 Nov 2026): reassurance with the vehicle choice.
   const confidenceBox = (
@@ -319,15 +316,8 @@ export default function QuoteVehicleCategories({
                   <span data-vehicle-option-copy className="min-w-0">
                     <span data-vehicle-name className="block text-[0.95rem] font-bold leading-tight text-navy tracking-[-0.02em]">
                       {option.title.replace(/ \(.*$/, "")}{" "}
-                      {/* The bracketed part stays together, except beside a four-figure price, where it would run into it. */}
-                      <span
-                        data-vehicle-name-bracket
-                        className={
-                          fits && !requestQuoteVehicles.includes(option.vehicle) && (desktopPrices[option.vehicle] ?? "").replace(/\D/g, "").length > 3
-                            ? undefined
-                            : "whitespace-nowrap"
-                        }
-                      >
+                      {/* The bracketed part stays together. */}
+                      <span data-vehicle-name-bracket className="whitespace-nowrap">
                         {option.title.replace(/^.*? (?=\()/, "")}
                       </span>
                     </span>
@@ -370,23 +360,12 @@ export default function QuoteVehicleCategories({
                   </span>
                   {fits && requestQuoteVehicles.includes(option.vehicle) ? (
                     <span className="hidden" data-vehicle-desktop-request>
-                      {desktopRequestPrices[option.vehicle] ? (
-                        <span data-vehicle-desktop-from>
-                          From {desktopRequestPrices[option.vehicle]}
-                          <small>Subject to availability</small>
-                        </span>
-                      ) : option.vehicle === MINIBUS_VEHICLE ? (
+                      {option.vehicle === MINIBUS_VEHICLE ? (
                         <span data-vehicle-desktop-from>
                           <small>Subject to availability</small>
                         </span>
                       ) : null}
                       <span data-vehicle-desktop-request-action>Request a quote</span>
-                    </span>
-                  ) : fits && desktopPrices[option.vehicle] ? (
-                    <span className="hidden" data-vehicle-desktop-price>
-                      <span data-vehicle-price-amount>{desktopPrices[option.vehicle]}</span>
-                      {/* C1: the chosen vehicle carries the private transfer label; the others keep the short one. */}
-                      <small data-vehicle-price-label>{isSelected ? PRIVATE_TRANSFER_PRICE_LABEL : "fixed price"}</small>
                     </span>
                   ) : null}
                   {fits ? (
@@ -434,11 +413,6 @@ export default function QuoteVehicleCategories({
           );
         })}
       </div>
-      {fittingOptions.some((option) => requestQuoteVehicles.includes(option.vehicle) && desktopRequestPrices[option.vehicle]) ? (
-        <p data-vehicle-from-note style={{ order: 99 }} className="px-1 text-[0.8rem] font-medium leading-snug text-navy">
-          “From” prices are starting prices, not the fare for this journey. We confirm your fare and availability before you pay.
-        </p>
-      ) : null}
       <p data-vehicle-luggage-note style={{ order: 99 }} className="px-1 text-[0.8rem] font-medium leading-snug text-navy">
         {LUGGAGE_GUIDE_NOTE}
       </p>

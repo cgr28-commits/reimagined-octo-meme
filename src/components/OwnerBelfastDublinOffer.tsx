@@ -25,7 +25,7 @@ type Draft = BelfastDublinOfferChoices;
 const EXAMPLE = { totalGbp: 250, vehicleGbp: 230 };
 const CHANNELS: { key: "website" | "whatsapp"; label: string; help: string; modes: { mode: "off" | "owner" | "on"; label: string }[] }[] = [
   { key: "website", label: "On the website", help: "Beside the price: the customer asks for their quote and gets your discount, by email for now.", modes: [{ mode: "off", label: "Off" }, { mode: "on", label: "On" }] },
-  { key: "whatsapp", label: "On WhatsApp", help: "Only when a customer says it’s too expensive. They’re told the fare is being checked, and the offer follows three minutes later.", modes: [{ mode: "off", label: "Off" }, { mode: "owner", label: "Owner only" }, { mode: "on", label: "On" }] },
+  { key: "whatsapp", label: "On WhatsApp and the phone", help: "In the quote itself, straight away. Olivia says it on a call too, and her offer starts when she sends the link.", modes: [{ mode: "off", label: "Off" }, { mode: "owner", label: "Owner only" }, { mode: "on", label: "On" }] },
 ];
 const PERCENTS = Array.from({ length: BELFAST_DUBLIN_OFFER_MAX_PERCENT }, (_, i) => i + 1);
 
@@ -202,7 +202,7 @@ export function OwnerBelfastDublinOffer({ ownerKey }: { ownerKey: string }) {
       <ul className="list-disc space-y-1 pl-5 text-sm text-white/80">
         <li>Covers greater Belfast (your service area) or a Belfast airport, to or from Dublin city or Dublin Airport.</li>
         <li>One-way Saloon and Estate only, one offer per journey, for 24 hours at most. Never on top of another discount, and never under your minimum fares.</li>
-        <li>While WhatsApp is off here, a Belfast ⇄ Dublin customer who says it’s too expensive gets no discount. Your instant 5% offer is never used on this route.</li>
+        <li>While WhatsApp and the phone are off here, Belfast ⇄ Dublin customers there get no discount, even if they say it’s too expensive. Your instant 5% offer is never used on this route.</li>
         <li>How long an offer lasts and its smallest fare come from the 10% website offer above, even while that is off.</li>
         <li>If the address can’t be confirmed, there is no offer and your normal price stays.</li>
         <li>Your 5% return discount and your prices don’t change.</li>

@@ -99,7 +99,10 @@ try {
       try {
         await page.goto(`${base}/quote/#t=${token}`, { waitUntil: 'domcontentloaded' });
         await page.getByRole('button', { name: 'Decline all', exact: true }).click();
-        await page.locator('[data-vehicle-category][aria-pressed="true"] [data-vehicle-desktop-price]').filter({ visible: true }).first().waitFor();
+        // The chosen vehicle, then its fare: in the bottom bar below 1200px and in the price panel from 1200px (#1454). The
+        // base build may still have it on the card as well.
+        await page.locator('[data-vehicle-category][aria-pressed="true"]').filter({ visible: true }).first().waitFor();
+        await page.locator(width >= 1200 ? '[data-quote-result-price] [data-quote-fare-status="ready"]' : '[data-d2-sticky-state="price"] [data-d2-sticky-price]').filter({ visible: true }).first().waitFor();
         await page.waitForTimeout(800);
         const r = await page.evaluate(() => {
           const visible = (el) => el && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden' && getComputedStyle(el).display !== 'none';
@@ -147,6 +150,8 @@ try {
             overflow: document.documentElement.scrollWidth > window.innerWidth,
             label: label?.textContent.trim() ?? null,
             otherLabels: [...new Set(others)],
+            cardMoney: [...document.querySelectorAll('[data-vehicle-category]')].filter(visible).flatMap((el) => el.innerText.match(/£\s?[\d.,]+/g) ?? []),
+            total: (desktop ? pick('[data-quote-result-price]') : pick('[data-d2-sticky-price]'))?.innerText.replace(/\s+/g, ' ') ?? '',
             note: visible(note) ? note.textContent.trim() : null,
             noteLines: visible(note) ? Math.round(noteBox.height / lh) : 0,
             noteAfterPrice: visible(note) && ref ? noteBox.top >= ref.getBoundingClientRect().bottom - 1 : null,
@@ -171,8 +176,8 @@ try {
         if (expectNote) {
           assert.equal(r.note, null, `${name2}: the private-party line is gone (#1448)`);
           assert.equal(r.privateParty, false, `${name2}: no "Your own vehicle. Your party only." anywhere`);
-          assert.equal(r.label, 'Fixed private transfer price', `${name2}: label`);
-          for (const other of r.otherLabels) assert.equal(other, 'fixed price', `${name2}: other vehicles keep their label`);
+          assert.deepEqual([r.label, r.otherLabels, r.cardMoney], [null, [], []], `${name2}: no price or price label on any vehicle card (#1454)`);
+          assert.match(r.total, /£\d/, `${name2}: the chosen vehicle's fare is shown once it is chosen`);
         }
         // The baseline run only records layout for comparison: since #1290 is on main, the base build may already have the new wording.
         if (sc.share && expectNote) for (const s of r.shares) assert.equal(s, sc.share, `${name2}: event share`);

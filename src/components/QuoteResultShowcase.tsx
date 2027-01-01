@@ -53,6 +53,12 @@ type QuoteResultShowcaseProps = {
   /** The customer has not chosen a vehicle yet: the journey only, with no vehicle, price or total (#1454). */
   awaitingVehicle?: boolean;
   requestQuote?: { heading: string; description: string };
+  /** The chosen request-only vehicle's starting price (e.g. "£75"). Not the fare for the journey (#1395, #1454). */
+  startingPrice?: string | null;
+  /** Desktop (1200px+) only: the optional 10% offer, with the total (#1407, #1454). */
+  savedQuoteOffer?: ReactNode;
+  /** Desktop (1200px+) only: fixed fare beside a metered fare, below the main action (#1405). */
+  fareComparison?: ReactNode;
   /** Desktop (1200px+) only: the journey summary at the top of the price panel. */
   desktopJourney?: ReactNode;
   /** Desktop (1200px+) only: between the total and the main action (price breakdown). */
@@ -170,6 +176,9 @@ const QuoteResultShowcase = forwardRef<HTMLDivElement, QuoteResultShowcaseProps>
       priceUnavailableMessage,
       onRetryPrice,
       requestQuote,
+      startingPrice = null,
+      savedQuoteOffer = null,
+      fareComparison = null,
       desktopJourney = null,
       desktopBreakdown = null,
       desktopActions = null,
@@ -205,7 +214,7 @@ const QuoteResultShowcase = forwardRef<HTMLDivElement, QuoteResultShowcaseProps>
         : SALOON_IMAGE;
   const capacityLine = isMinibus ? MINIBUS_CUSTOMER_DESCRIPTION : isExecutive ? EXECUTIVE_CUSTOMER_CAPACITY : "1–4 passengers";
   const detailLine = isMinibus ? MINIBUS_CUSTOMER_DESCRIPTION : isExecutive
-    ? `${EXECUTIVE_CUSTOMER_CAPACITY} · 2 suitcases`
+    ? <>{EXECUTIVE_CUSTOMER_CAPACITY} · 2 large suitcases + <span className="whitespace-nowrap">3 small bags</span></>
     : isEstate
       ? <>Up to 4 passengers · 4 large suitcases + <span className="whitespace-nowrap">3 small bags</span></>
       : <>Up to 4 passengers · 2 standard 23kg suitcases + <span className="whitespace-nowrap">3 small bags</span></>;
@@ -229,7 +238,7 @@ const QuoteResultShowcase = forwardRef<HTMLDivElement, QuoteResultShowcaseProps>
         <div className="mt-1 min-w-0 text-center">
           <div data-quote-awaiting-copy className="mt-3">
             <p className="text-base font-bold leading-snug">{priceUnavailable ? "Price unavailable" : "Choose your vehicle"}</p>
-            <p className="mt-1 text-sm font-medium leading-snug">
+            <p data-quote-fare-status={priceUnavailable ? "unavailable" : undefined} className="mt-1 text-sm font-medium leading-snug">
               {priceUnavailable ? priceUnavailableMessage ?? AUTHORITATIVE_QUOTE_UNAVAILABLE_MESSAGE : "Your total appears here once you choose."}
             </p>
             {priceUnavailable && onRetryPrice && !priceUnavailableMessage ? (
@@ -319,6 +328,11 @@ const QuoteResultShowcase = forwardRef<HTMLDivElement, QuoteResultShowcaseProps>
               <div className="mt-0.5 flex min-h-8 items-center justify-center" data-quote-fare-status="on-request">
                 <span className="font-sans text-[clamp(1.85rem,1rem+3.4vw,2.35rem)] font-extrabold leading-none tracking-[-0.04em] text-navy tabular-nums">TBC</span>
               </div>
+              {startingPrice ? (
+                <p data-quote-starting-price className="mt-1 text-sm font-semibold leading-snug">
+                  From {startingPrice}. A starting price, not the fare for this journey. Subject to availability.
+                </p>
+              ) : null}
             </div>
           ) : (
           <>
@@ -405,9 +419,11 @@ const QuoteResultShowcase = forwardRef<HTMLDivElement, QuoteResultShowcaseProps>
           </div>
         </div>
         {desktopBreakdown}
+        {savedQuoteOffer}
         {bookingMessage}
         {smartJourneyOffer ? <div className="mt-3" data-quote-result-smart-journey>{smartJourneyOffer}</div> : null}
         <div className="mt-3" data-quote-result-main-action>{bookButton}</div>
+        {fareComparison}
         {desktopActions}
         <div data-quote-footer-grid>
           <div data-quote-layout-reference aria-hidden="true" inert>

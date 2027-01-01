@@ -3976,7 +3976,8 @@ function QuoteCard({
       observer.disconnect();
       card.style.removeProperty("--rc-h");
     };
-  }, [presentation, quoteStep, quoteResultsReady]);
+    // Choosing a vehicle, or one on request, puts a different panel on the page: measure that one.
+  }, [presentation, quoteStep, quoteResultsReady, vehicleChosen, isVehiclePersonalQuote]);
 
   /** Customer-facing stages: 1 journey details, 2 your quote, 3 complete your booking. */
   const quoteProgressStep = quoteStep >= 2 ? 3 : quoteResultsReady ? 2 : 1;
@@ -4877,7 +4878,7 @@ function QuoteCard({
       passengers: effectivePassengers as number,
       suitcases: suitcases as number,
       // Kept for people who leave without choosing, but never reported to the owner as their choice (#1454).
-      vehicle: vehicleChosen ? quoteVehicle : `Not chosen yet (price shown is for ${vehicleShortLabel(quoteVehicle)})`,
+      vehicle: vehicleChosen ? quoteVehicle : `Not chosen yet (indicative price for ${vehicleShortLabel(quoteVehicle)})`,
       estimatedPrice: formatQuote(pricedFare?.totalGbp ?? liveQuote.amount),
       journeyDistance: journeyDistanceLabel || undefined,
       journeyDuration: journeyDurationLabel || undefined,
@@ -7834,6 +7835,9 @@ function QuoteCard({
   }
 
   const addressRefusalMessage = addressRefusal?.route === `${pickupAddress.trim()}→${dropoffAddress.trim()}` ? addressRefusal.message : undefined;
+  /** No vehicle would change this answer (an address we can't price), so the customer is not asked to choose one. */
+  const addressRefused = authoritativeQuoteFailed && addressRefusalMessage != null && !isVehiclePersonalQuote;
+  const refusedBeforeChoice = !vehicleChosen && addressRefused;
   const quoteUnavailableMessage = addressRefusalMessage ?? AUTHORITATIVE_QUOTE_UNAVAILABLE_MESSAGE;
 
   function renderAuthoritativeQuoteRetry() {
@@ -7851,6 +7855,9 @@ function QuoteCard({
   }
 
   function renderQuotePriceSummaryBody() {
+    if (!vehicleChosen && quoteStep === 1 && !pricingConfirmationRequired && !isManualQuoteJourney && !authoritativeQuoteFailed) {
+      return <p className="text-sm leading-relaxed text-white/70">Your price appears here once you choose a vehicle.</p>;
+    }
     return (
       <>
         {pricingConfirmationRequired ? (
@@ -9178,7 +9185,7 @@ function QuoteCard({
 
   function renderStep1BookButton(options?: { instantTransferLabel?: boolean }) {
     const instantTransferLabel = options?.instantTransferLabel === true;
-    if (!vehicleChosen && quoteResultsReady) {
+    if (!vehicleChosen && quoteResultsReady && !refusedBeforeChoice) {
       // Not "Continue" or "Book" until a vehicle is chosen: this only takes the customer to the list.
       return (
         <button type="button" data-choose-vehicle-first onClick={askForVehicleChoice} disabled={submitted} className="btn-primary w-full">
@@ -9893,7 +9900,7 @@ function QuoteCard({
       <>
       <div className="hidden" data-results-secondary-actions>
         <div data-results-secondary-row>
-          {saveAvailable && vehicleChosen ? (
+          {saveAvailable && vehicleChosen && !addressRefused ? (
             <button
               type="button"
               data-results-email-quote
@@ -9990,83 +9997,22 @@ function QuoteCard({
     );
   }
 
-  /**
-   * Desktop (1200px+) vehicle list: the fare beside each vehicle. Display only.
-   * - Selected vehicle: exactly the amount in the price panel.
-   * - Other vehicles: the Worker fare already fetched for them (the existing parallel
-   *   request), run through the same fare breakdown as the price panel. No extra requests.
-   * Safety check: the selected vehicle is re-derived the same way; if that does not match
-   * the panel to the penny, other vehicles show no price (the customer selects to see it).
-   * Request-only vehicles never get a price here.
-   */
-  function desktopVehiclePriceLabels(): Partial<Record<string, string>> {
-    const airportAccessFreeForAllVehicles =
-      !(airportAccessQuote.airportAccessChargeGbp > 0) &&
-      !((airportAccessQuote.outboundAirportAccessChargeGbp ?? 0) > 0) &&
-      !((airportAccessQuote.returnAirportAccessChargeGbp ?? 0) > 0);
-    if (presentation !== "homepage" || quoteStep !== 1 || passengers == null || suitcases == null) return {};
-    const labels: Partial<Record<string, string>> = {};
-    const requestOnly = (vehicleType: string) => vehicleNeedsPersonalQuote(vehicleType);
-    if (
-      requestOnly(quoteVehicle) ||
-      isEnquiryOnly ||
-      paymentAmount == null ||
-      !Number.isFinite(paymentAmount) ||
-      !mayPaintNumericFare ||
-      vehicleFareUpdating ||
-      authoritativeQuoteFailed
-    ) {
-      return labels;
-    }
-    labels[quoteVehicle] = formatQuote(paymentAmount - claimedOfferSavingGbp());
-    if (
-      !openWebsiteFareBreakdown ||
-      testChargeAmount != null ||
-      bookingMeetGreetCharge !== 0 ||
-      // Business Class includes Meet & Greet, which changes the airport access charge.
-      // Its price sits beside the others only while that charge is nil (owner, 15 Nov 2026).
-      (isExecutiveVehicle(quoteVehicle) && !airportAccessFreeForAllVehicles) ||
-      transferPaymentAmount == null
-    ) {
-      return labels;
-    }
-    const requestedPassengers: number = effectivePassengers ?? passengers;
-    const suitcaseCount: number = suitcases;
-    const transferTotal: number = transferPaymentAmount;
-    const keyFor = (vehicleType: string) =>
-      quoteFareRequestKey({
-        pickup: pickupAddress.trim(),
-        dropoff: dropoffAddress.trim(),
-        passengers: requestedPassengers,
-        suitcases: suitcaseCount,
-        vehicle: vehicleType,
-        outboundDate: tripDate.trim(),
-        outboundTime: tripTime.trim(),
-        returnJourney,
-        returnDate,
-        returnTime,
-      });
-    const totalFor = (vehicleType: string): number | null => {
-      const parts = authoritativeFareCacheRef.current.get(keyFor(vehicleType));
-      if (!parts || parts.vehicleType !== vehicleType) return null;
-      return desktopWebsiteTotalFromParts(vehicleType, parts);
-    };
-    const selectedCheck = totalFor(quoteVehicle);
-    if (selectedCheck == null || Math.abs(selectedCheck - transferTotal) >= 0.005) {
-      return labels;
-    }
-    const paxNow = effectivePartyPassengers(passengers, passengerLimit) ?? (passengers >= 1 ? passengers : null);
-    if (paxNow == null) return labels;
-    for (const vehicleType of suitableVehicleTypesForParty(paxNow, suitcases, {
-      publicMinibusEnabled,
-      publicExecutiveEnabled,
-    })) {
-      if (vehicleType === quoteVehicle || requestOnly(vehicleType)) continue;
-      if (isExecutiveVehicle(vehicleType) && !airportAccessFreeForAllVehicles) continue;
-      const total = totalFor(vehicleType);
-      if (total != null) labels[vehicleType] = formatQuote(total);
-    }
-    return labels;
+  /** The Saloon fare already fetched for this exact journey, or null. No extra request. */
+  function knownSaloonFareGbp(): number | null {
+    if (passengers == null || suitcases == null) return null;
+    const parts = authoritativeFareCacheRef.current.get(quoteFareRequestKey({
+      pickup: pickupAddress.trim(),
+      dropoff: dropoffAddress.trim(),
+      passengers: effectivePassengers ?? passengers,
+      suitcases,
+      vehicle: SALOON_VEHICLE,
+      outboundDate: tripDate.trim(),
+      outboundTime: tripTime.trim(),
+      returnJourney,
+      returnDate,
+      returnTime,
+    }));
+    return parts && parts.vehicleType === SALOON_VEHICLE ? desktopWebsiteTotalFromParts(SALOON_VEHICLE, parts) : null;
   }
 
   /** Same website fare composition the selected vehicle's price uses, from journey/fixed/surcharge parts. */
@@ -10175,20 +10121,18 @@ function QuoteCard({
     ) : null;
   }
 
-  /** "From" prices for the request-only vehicles. Never the fare for this journey, and never charged. */
-  function requestStartingPriceLabels(): Partial<Record<string, string>> {
+  /**
+   * "From" price of the chosen request-only vehicle, beside its request button and nowhere else. Never the fare for this
+   * journey, and never charged. Hidden when it is not above the ordinary Saloon fare, so not on longer trips.
+   */
+  function chosenRequestStartingPrice(): string | null {
     const miles = quoteRouteMiles ?? (routeMetrics ? routeMetrics.distanceKm * 0.621371 : null);
-    if (!publicPricingLoaded || miles == null || isEnquiryOnly) return {};
+    if (!vehicleChosen || !isVehiclePersonalQuote || appliedPersonalQuote || !publicPricingLoaded || miles == null || isEnquiryOnly) return null;
     const saloonByDistance = calculateUniversalJourneyFareGbp(miles, SALOON_VEHICLE, ownerPricingEngineOptions(publicPricing)).saloonGbp;
-    // The Saloon price on screen can be higher than its distance fare (surcharges, airport minimums). A claimed
-    // offer lowers the price on screen, so it is added back: the comparison is with the ordinary Saloon fare.
-    const saloonLabel = returnJourney ? 0 : Number(String(desktopVehiclePriceLabels()[SALOON_VEHICLE] ?? "").replace(/[^\d.]/g, "")) || 0;
-    const saloonShown = saloonLabel > 0 && quoteVehicle === SALOON_VEHICLE ? saloonLabel + claimedOfferSavingGbp() : saloonLabel;
-    const prices = requestStartingPrices(publicPricing, Math.max(saloonByDistance, saloonShown));
-    return {
-      ...(prices.executive == null ? {} : { [EXECUTIVE_VEHICLE]: `£${prices.executive}` }),
-      ...(prices.minibus == null ? {} : { [MINIBUS_VEHICLE]: `£${prices.minibus}` }),
-    };
+    // The Saloon fare can be higher than its distance fare (surcharges, airport minimums).
+    const prices = requestStartingPrices(publicPricing, Math.max(saloonByDistance, returnJourney ? 0 : knownSaloonFareGbp() ?? 0));
+    const from = isExecutiveVehicle(quoteVehicle) ? prices.executive : quoteVehicle === MINIBUS_VEHICLE ? prices.minibus : null;
+    return from == null ? null : `£${from}`;
   }
 
   function renderQuoteVehicleChoice() {
@@ -10218,9 +10162,6 @@ function QuoteCard({
         requestQuoteVehicles={enabledVehicleTypesForQuote({ publicMinibusEnabled, publicExecutiveEnabled }).filter((v) => vehicleNeedsPersonalQuote(v))}
         hideUnsuitable={presentation === "homepage"}
         heading="Choose your vehicle"
-        desktopPrices={desktopVehiclePriceLabels()}
-        // Starting prices on the request-only vehicles (owner, 30 Dec 2026, #1395; replaces 14 Nov 2026).
-        desktopRequestPrices={requestStartingPriceLabels()}
         desktopTopNotice={<>{desktopWide ? renderPositioningBlock() : null}<EventDemandNotice addresses={[pickupAddress, dropoffAddress]} dropoff={dropoffAddress} dates={[tripDate, returnJourney ? returnDate : undefined]} tripDate={tripDate} tripTime={tripTime} fareGbp={pricedFare?.totalGbp ?? null} /></>}
         // Phones and tablets (below 1200px, homepage): the holiday notice directly under the selected
         // vehicle card and its price. Only the selected card renders it, so it shows once. Desktop keeps
@@ -10248,14 +10189,14 @@ function QuoteCard({
         }) : []}
         benefitsAfter={benefitsUnderSelected ? renderSeasonalBookingMessage({ hideFreeCancellation: true }) : null}
         // The optional 10% offer (#1407, #1435). Phones and tablets: on top of the chosen vehicle, above its picture, because
-        // below it the bottom bar covers it. Desktop: straight under its price. Nothing at all when there is none.
-        selectedOffer={renderSavedQuoteOffer()}
-        selectedOfferFirst={!desktopWide}
+        // below it the bottom bar covers it. Desktop: in the price panel with the total (#1454). Nothing when there is none.
+        selectedOffer={desktopWide ? null : renderSavedQuoteOffer()}
+        selectedOfferFirst
         selectedFooter={
           design2Home && liveQuote && !isVehiclePersonalQuote && !appliedPersonalQuote && testChargeAmount === null &&
           !authoritativeQuoteFailed && holidayPricingNotices({ outboundDate: tripDate, returnJourney, returnDate }).length ? (
             <FestivePricingNotice tone="light" outboundDate={tripDate} returnJourney={returnJourney} returnDate={returnDate} />
-          ) : renderFareComparison()
+          ) : desktopWide ? null : renderFareComparison()
         }
       />
       </>
@@ -10302,6 +10243,7 @@ function QuoteCard({
           priceLabel={effectiveAirportCode ? "YOUR FIXED AIRPORT TRANSFER PRICE" : "Fixed price"}
           formattedPrice=""
           layoutBusinessClassInclusions={layoutBusinessClassInclusions}
+          startingPrice={chosenRequestStartingPrice()}
           requestQuote={{
             heading: `${vehicleShortLabel(quoteVehicle)} — Request a Quote`,
             description: businessClass
@@ -10421,6 +10363,9 @@ function QuoteCard({
         // Desktop (1200px+): the Smart Journey fare straight above Continue in the price panel. Below 1200px it is at
         // the top of the results instead (renderQuoteVehicleChoice).
         smartJourneyOffer={desktopWide ? renderSmartJourneyQuoteOffer() : null}
+        // Desktop (1200px+): the offer with the total, and the fare comparison below the button so it never pushes it down.
+        savedQuoteOffer={desktopWide ? renderSavedQuoteOffer() : null}
+        fareComparison={desktopWide ? renderFareComparison() : null}
       />
       {businessClassUpgrade}
       </>
@@ -10452,7 +10397,7 @@ function QuoteCard({
   /** Empty Run: show the saving already applied, or a cheaper time the same day. */
   function renderEmptyRunNotice() {
     const parts = currentServerFareParts;
-    if (currentPositioningBlock() || !parts || authoritativeQuoteFailed) return null;
+    if (!vehicleChosen || currentPositioningBlock() || !parts || authoritativeQuoteFailed) return null;
     const gbp = (n: number) => `£${n % 1 ? n.toFixed(2) : n.toFixed(0)}`;
     if (parts.emptyRunSavingGbp && parts.emptyRunNormalAmountGbp) {
       return (
@@ -10617,10 +10562,10 @@ function QuoteCard({
   function desktopEnquiryJourney() {
     return [
       `Journey: ${pickupAddress.trim()} → ${dropoffAddress.trim()}`,
-      `Vehicle: ${vehicleShortLabel(quoteVehicle)}`,
+      `Vehicle: ${vehicleChosen ? vehicleShortLabel(quoteVehicle) : "Not chosen yet"}`,
       `Party: ${effectivePassengers ?? "Not selected"} passengers · ${suitcases ?? "Not selected"} suitcases`,
       `Journey type: ${returnJourney ? "Return (5% journey-fare discount where applicable)" : "One way"}`,
-      `Quoted fare: ${isVehiclePersonalQuote ? "On request" : authoritativeFareReady && pricedFare ? formatQuote(pricedFare.totalGbp) : "Awaiting confirmed quote"}`,
+      `Quoted fare: ${!vehicleChosen ? "Shown once a vehicle is chosen" : isVehiclePersonalQuote ? "On request" : authoritativeFareReady && pricedFare ? formatQuote(pricedFare.totalGbp) : "Awaiting confirmed quote"}`,
       tripDate || tripTime ? `Pickup date/time: ${tripDate || "Not set"} ${tripTime || "Not set"}` : "Pickup date/time: added at booking stage; not yet booked.",
       ...(returnJourney ? [`Return date/time: ${returnDate || "Not set"} ${returnTime || "Not set"}`] : []),
     ].join("\n");
@@ -10761,6 +10706,8 @@ function QuoteCard({
     !isTownGuidePickup && !authoritativeQuoteFailed && testChargeAmount == null
     ? eventFareShareLabel(vehicleStepTotal, { eventTransfer: isEventTrip, passengers: effectivePassengers })
     : null;
+
+  const requestStartingPrice = quoteStep === 1 && quoteResultsReady ? chosenRequestStartingPrice() : null;
 
   if (bookingSent) {
     const quoteConversionValue =
@@ -11560,8 +11507,9 @@ function QuoteCard({
                         {addressRefusalMessage}
                       </p>
                     ) : null}
-                    {renderQuoteVehicleChoice()}
-                    {promoConfig?.enabled && openWebsiteFareBreakdown && !appliedPersonalQuote && !promoUnavailableReason() && !promoBlackoutNotice() ? (
+                    {/* An address we can't price: the reason above, and no vehicles to choose from. */}
+                    {addressRefused ? null : renderQuoteVehicleChoice()}
+                    {vehicleChosen && promoConfig?.enabled && openWebsiteFareBreakdown && !appliedPersonalQuote && !promoUnavailableReason() && !promoBlackoutNotice() ? (
                       <PromoQuoteBanner config={promoConfig} className="mt-3" />
                     ) : null}
                     {renderDesktopMeetGreetUpgrades()}
@@ -11594,7 +11542,7 @@ function QuoteCard({
                           >
                             {!vehicleChosen ? (
                               <div data-d2-sticky-summary>
-                                <span data-d2-sticky-choose>{vehicleChoiceLapsed ? "Choose again to see your total" : "Choose a vehicle to see your total"}</span>
+                                <span data-d2-sticky-choose>{authoritativeQuoteFailed ? "Price unavailable" : vehicleChoiceLapsed ? "Choose again to see your total" : "Choose a vehicle to see your total"}</span>
                               </div>
                             ) : (
                             <div data-d2-sticky-summary>
@@ -11636,10 +11584,13 @@ function QuoteCard({
                               <div
                                 data-d3-sticky-save-quote
                                 data-unavailable={stickySaveQuoteUsable ? undefined : "true"}
-                                aria-hidden={stickySaveQuoteUsable ? undefined : true}
+                                aria-hidden={stickySaveQuoteUsable || requestStartingPrice ? undefined : true}
                                 style={stickySaveQuoteUsable ? undefined : { visibility: "hidden" }}
                               >
-                                <p data-d3-sticky-save-quote-note>Save now, book later</p>
+                                {/* On request: its starting price takes this line's place, so the bar stays one height. */}
+                                {requestStartingPrice
+                                  ? <p data-d3-sticky-save-quote-note data-d2-sticky-from style={{ visibility: "visible" }}>Prices from {requestStartingPrice}</p>
+                                  : <p data-d3-sticky-save-quote-note>Save now, book later</p>}
                                 <button
                                   type="button"
                                   data-d3-sticky-send-quote
@@ -12141,7 +12092,7 @@ function QuoteCard({
               aria-hidden="true"
             />
             {renderQuoteVehicleChoice()}
-            {promoConfig?.enabled && openWebsiteFareBreakdown && !appliedPersonalQuote && !promoUnavailableReason() && !promoBlackoutNotice() ? (
+            {vehicleChosen && promoConfig?.enabled && openWebsiteFareBreakdown && !appliedPersonalQuote && !promoUnavailableReason() && !promoBlackoutNotice() ? (
               <PromoQuoteBanner config={promoConfig} className="mt-3" />
             ) : null}
             {renderBookingErrorHelp("results")}
