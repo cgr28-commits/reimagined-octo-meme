@@ -104,6 +104,7 @@ async function syncTrackingAssignmentFromBooking(
 
   const nowIso = job.assignedAt || new Date().toISOString();
   for (const tracking of jobs) {
+    delete tracking.ownerAllocation; // No longer the owner's own work (#1411).
     if (status === "unassigned") {
       delete tracking.assignedDriverName;
       delete tracking.assignmentStatus;

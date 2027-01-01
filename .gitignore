@@ -68,6 +68,7 @@ workers/addresses/wrangler.bespoke-preview.generated.toml
 
 # Screenshots from the owner panel browser check
 /test-results/owner-panels/
+/test-results/owner-assign-to-me/
 
 # Screenshots from the white home page browser check
 /test-results/homepage-white-canvas/

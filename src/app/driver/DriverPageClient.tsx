@@ -33,6 +33,7 @@ import OwnerFinancialSummaryPanel from "@/components/OwnerFinancialSummaryPanel"
 import OwnerDriverPaymentsPanel from "@/components/OwnerDriverPaymentsPanel";
 import OwnerTapScanPanel from "@/components/OwnerTapScanPanel";
 import DriverPayPanel from "@/components/DriverPayPanel";
+import OwnerAssignToMePanel from "@/components/OwnerAssignToMePanel";
 import { resolveWorkerBaseUrl } from "@/lib/worker-api";
 import OwnerMobileApp, { BottomNav, type OwnerMobileTab } from "@/components/owner-mobile/OwnerMobileApp";
 import ownerMobileStyles from "@/components/owner-mobile/OwnerMobile.module.css";
@@ -4008,6 +4009,9 @@ export default function DriverPageClient({
                 ownerKey={savedKey}
                 onOpenAvailability={() => setOwnerToolTab("availability")}
               />
+
+              {/* Owner Dashboard only, never the Driver App (#1411). */}
+              {isOwnerPortal && !isDemoOwnerSession ? <OwnerAssignToMePanel ownerKey={savedKey} /> : null}
 
               <OwnerPaidBookingsPanel
                 ownerKey={savedKey}

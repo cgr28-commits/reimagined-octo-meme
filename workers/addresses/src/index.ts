@@ -1,3 +1,4 @@
+import { handleOwnerSelfAssignRequest, isOwnerSelfAssignPath } from "./owner-self-assign-handlers";
 import { ADDRESS_CONFIRMATION_REASON, addressHasIrishPostcode, AUTOMATIC_LINK_EXCEPTION_ENDS, OUTSIDE_SERVICE_AREA_MESSAGE, OUTSIDE_SERVICE_AREA_REASON, QUOTE_LINK_CONFIRMATION_MESSAGE } from "../shared/ireland-service-area";
 import { serviceAreaEvidence } from "./service-area-evidence";
 import { normalizeQuoteAcquisitionSource, quoteAcquisitionSourceLabel } from "../shared/quote-acquisition-source";
@@ -6848,6 +6849,10 @@ export default {
 
     if (isEnsureTrackingPath(url.pathname) && request.method === "POST") {
       return handleEnsureTrackingRequest(request, env, origin);
+    }
+
+    if (isOwnerSelfAssignPath(url.pathname)) {
+      return handleOwnerSelfAssignRequest(request, env as never, origin);
     }
 
     if (isOwnerProfilePath(url.pathname) && request.method === "GET") {

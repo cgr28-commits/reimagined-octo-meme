@@ -171,6 +171,11 @@ export type TrackingJobRecord = {
   /** Snapshot of who the obligation belongs to. Independent of later profile edits. */
   driverPayDriverProfileKey?: string;
   driverPayDriverName?: string;
+  /**
+   * The owner took this journey himself ("Assign to me", #1411): his full fare, for his own records.
+   * Never driver pay and never owed to anyone (shared/owner-self-assign.ts).
+   */
+  ownerAllocation?: import("./owner-self-assign").OwnerAllocation;
   /** Count of GPS points retained for audit (owner only in API responses) */
   driverLocationPointCount?: number;
   driverLocationRecordedFrom?: string;
