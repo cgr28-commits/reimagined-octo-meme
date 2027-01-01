@@ -41,6 +41,24 @@ const IE_MOBILE = /(?<![\d+])(?:\+?353[\s-]?\(?0?\)?8[3-9]|08[3-9])[\s-]?\d{3}[\
 const EMAIL = /[A-Za-z0-9][A-Za-z0-9._%+-]{0,63}@[A-Za-z0-9][A-Za-z0-9.-]{0,80}\.[A-Za-z]{2,10}(?![A-Za-z0-9])/g;
 const NAME_FIELD =
   /(?:customerName|customer_name|passengerName|leadName|contactName|fullName|customerFullName|bookerName|guestName|callerName|profileName)["']?\s*[:=]\s*["'`]([^"'`$\n{}]{2,60})["'`]/g;
+// A real person named as the source of a test or a fix: "Sam's chat", "Sam's WhatsApp messages",
+// "Sam (26 Nov) wrote", "caller ending" plus digits. Names that are plainly not a customer are let through.
+const SOURCE_PERSON =
+  /(?<![A-Za-z])([A-Z][a-z]{2,15})['’]s\s+(?:(?:WhatsApp|phone|voice|email|late-night|first|last|own)\s+)?(?:chat|chats|call|calls|message|messages|booking|bookings|enquiry|enquiries|email|emails|quote|quotes|journey|journeys|review|complaint|request)\b/g;
+const PERSON_SAID =
+  /(?<![A-Za-z])([A-Z][a-z]{2,15})\s+\((?:[A-Z][a-z]{2}\s+)?\d{1,2}(?:st|nd|rd|th)?\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*(?:\s+\d{4})?(?:,?\s+\d{1,2}[:.]\d{2})?\)\s*(?:wrote|said|asked|messaged|replied|called|rang|typed|sent)\b/g;
+const PARTIAL_NUMBER = /\b(?:caller|number|mobile|phone|customer|line)\s+ending\s+(?:in\s+)?\d{3,4}\b/gi;
+const NOT_A_CUSTOMER = new Set(
+  (
+    "owner colin colin's claude olivia google meta facebook instagram whatsapp fonio stripe sumup resend titan vercel " +
+    "cloudflare github chatgpt cursor codex copilot customer customers driver drivers caller callers today tomorrow " +
+    "yesterday tonight session team partner business company website everyone someone anyone nobody person user " +
+    "monday tuesday wednesday thursday friday saturday sunday january february march april june july august september " +
+    "october november december belfast dublin derry ireland lisburn newry bangor antrim omagh airport station " +
+    "this that last next each every first one other the our your their his her its new old real live test ops " +
+    "translink ryanair easyjet aer lingus jet2 citylink ulsterbus"
+  ).split(" "),
+);
 const BOOKING_REF = /(?<![A-Za-z0-9])MAT-(\d{4})(?![\d-])/g;
 const PAYMENT_REF = /(?<![A-Za-z0-9])(?:TAA[A-Z0-9]{8,9}|(?:pi|cus|ch|pm|seti)_[A-Za-z0-9]{20,})(?![A-Za-z0-9])/g;
 
@@ -126,6 +144,20 @@ export function scanLine(line, allow) {
     add("name", name, 'Use a made-up customer from scripts/fixtures/fictional-customers.ts, for example "Alex Example".');
   }
 
+  const namedSource = (regex) => {
+    for (const match of line.matchAll(regex)) {
+      const name = match[1];
+      if (NOT_A_CUSTOMER.has(name.toLowerCase()) || FICTIONAL.test(name)) continue;
+      if ([...allow.names].some((listed) => listed.split(" ")[0] === name.toLowerCase())) continue;
+      add("named source", match[0], "Describe it without the person: \"a customer's chat\", \"a late-night call\". Rebuild the case with a made-up customer.");
+    }
+  };
+  namedSource(SOURCE_PERSON);
+  namedSource(PERSON_SAID);
+  for (const match of line.matchAll(PARTIAL_NUMBER)) {
+    add("partial phone number", match[0], "Leave out any part of a real phone number.");
+  }
+
   for (const match of line.matchAll(BOOKING_REF)) {
     if (match[1].startsWith("0") || allow.references.has(match[0].toLowerCase())) continue;
     add("booking reference", match[0], "Use a made-up reference from MAT-0000 to MAT-0999.");
@@ -195,6 +227,20 @@ function git(args) {
   return execFileSync("git", args, { encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
 }
 
+function gitOptional(args) {
+  try {
+    return git(args).trim();
+  } catch {
+    return "";
+  }
+}
+
+/** Findings of `a` that `b` also has (same file, rule, value), keeping `a`'s line numbers. */
+export function keepCommon(a, b) {
+  const seen = new Set(b.map((finding) => `${finding.file}\u0000${finding.rule}\u0000${finding.value}`));
+  return a.filter((finding) => seen.has(`${finding.file}\u0000${finding.rule}\u0000${finding.value}`));
+}
+
 function main(argv) {
   const allow = loadAllowlist();
   let findings = [];
@@ -202,6 +248,14 @@ function main(argv) {
   if (argv.includes("--staged")) {
     scope = "the staged changes";
     findings = scanDiff(git(["diff", "--cached", "--unified=0", "--no-color", "--no-ext-diff"]), allow);
+    // A merge commit: only lines new to BOTH parents are new. What either side brings in was checked
+    // when it was committed there, so merging main into an older branch does not re-report main.
+    const mergeHead = gitOptional(["rev-parse", "--verify", "--quiet", "MERGE_HEAD"]);
+    if (mergeHead) {
+      const fromOther = scanDiff(git(["diff", "--cached", "--unified=0", "--no-color", "--no-ext-diff", mergeHead]), allow);
+      findings = keepCommon(findings, fromOther);
+      scope = "the staged merge";
+    }
   } else if (argv.includes("--range")) {
     const base = argv[argv.indexOf("--range") + 1] ?? "origin/main";
     try {
@@ -212,6 +266,16 @@ function main(argv) {
     }
     scope = `what this branch adds to ${base}`;
     findings = scanDiff(git(["diff", "--unified=0", "--no-color", "--no-ext-diff", `${base}...HEAD`]), allow);
+    // --not-on <ref>: of those, report only what <ref> does not already contain (a push that brings an
+    // older branch up to date with main carries main's own lines, which were checked on main).
+    if (argv.includes("--not-on")) {
+      const ref = argv[argv.indexOf("--not-on") + 1];
+      if (ref && gitOptional(["rev-parse", "--verify", "--quiet", ref])) {
+        const notOnRef = scanDiff(git(["diff", "--unified=0", "--no-color", "--no-ext-diff", `${ref}...HEAD`]), allow);
+        findings = keepCommon(findings, notOnRef);
+        scope += ` and not already on ${ref}`;
+      }
+    }
   } else if (argv.includes("--text")) {
     const file = argv[argv.indexOf("--text") + 1];
     scope = file;
@@ -223,7 +287,7 @@ function main(argv) {
       if (!SKIP_FILE.test(file)) findings.push(...scanText(readFileSync(file, "utf8"), file, allow));
     }
   } else {
-    console.error("Usage: customer-data-guard.mjs --staged | --range <base> | --text <file> | --files <file...>");
+    console.error("Usage: customer-data-guard.mjs --staged | --range <base> [--not-on <ref>] | --text <file> | --files <file...>");
     return 2;
   }
 

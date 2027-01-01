@@ -50,7 +50,13 @@ jobs:
           else
             BASE="$BEFORE"
           fi
-          node scripts/customer-data-guard.mjs --range "$BASE"
+          # On a branch other than main, lines main already has were checked on main: report only what
+          # is new to main too (bringing an older branch up to date no longer re-reports main's lines).
+          if [ "${GITHUB_REF}" = "refs/heads/main" ]; then
+            node scripts/customer-data-guard.mjs --range "$BASE"
+          else
+            node scripts/customer-data-guard.mjs --range "$BASE" --not-on origin/main
+          fi
 
   text:
     if: github.event_name != 'push'
