@@ -167,6 +167,7 @@ function BookQuoteInner() {
         if (loaded.offer) {
           // What they typed on the quote screen a moment ago, in this tab only.
           const typed = recallOfferContact(loaded.id);
+          if (typed.name) setCustomerName((now) => now || typed.name!);
           if (typed.email) setCustomerEmail((now) => now || typed.email!);
           if (typed.mobile) setMobileNumber((now) => now || typed.mobile!);
         }
@@ -950,7 +951,7 @@ function BookQuoteInner() {
             <ShortNoticePaymentFollowUp windowHours={shortNoticeConfirmationWindowHours} />
           ) : (
             <p className="text-xs leading-relaxed text-white/70">
-              Your transfer is reserved for your selected pickup time.
+              Your booking is confirmed once you pay.
             </p>
           )}
           {cardBalanceOffer?.eligible ? (

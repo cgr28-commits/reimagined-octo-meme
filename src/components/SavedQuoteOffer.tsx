@@ -32,9 +32,11 @@ export function OfferDeadline({ label }: { label: string }) {
   return <>Offer valid until {weekday} <span data-sqo-kept>{date.join(" ")},</span> <span data-sqo-kept>{time}</span> <span data-sqo-kept>(UK time)</span></>;
 }
 
-export function SavedQuoteOfferPanel({ offer, claimed, onOpen }: {
+export function SavedQuoteOfferPanel({ offer, claimed, atBooking = false, onOpen }: {
   offer: WebsiteQuoteOffer | null;
   claimed: ClaimedQuoteOffer | null;
+  /** On the booking details page, where claiming it goes straight on to book at that price. */
+  atBooking?: boolean;
   onOpen: () => void;
 }) {
   if (claimed) {
@@ -55,17 +57,20 @@ export function SavedQuoteOfferPanel({ offer, claimed, onOpen }: {
   }
   if (!offer) return null;
   return (
-    <section data-saved-quote-offer="open" aria-label="Optional offer">
+    <section data-saved-quote-offer="open" data-sqo-at={atBooking ? "booking" : undefined} aria-label="Optional offer">
       <p data-sqo="prices"><strong>{formatOfferPence(offer.totalPence)}</strong> <span>instead of {formatOfferPence(offer.originalPence)}</span></p>
-      <button type="button" data-sqo-open aria-haspopup="dialog" onClick={onOpen}>Save {offer.percent}% — send me my quote</button>
+      <button type="button" data-sqo-open aria-haspopup="dialog" onClick={onOpen}>{atBooking ? `Save ${offer.percent}% and book at ${formatOfferPence(offer.totalPence)}` : `Save ${offer.percent}% — send me my quote`}</button>
       <p data-sqo="small">{promotionalOfferScope(offer)} Optional, and lasts up to {promotionalOfferDurationLabel(offer.minutes)}.</p>
     </section>
   );
 }
 
-export function SavedQuoteOfferDialog({ offer, settings, buildPayload, onClose, onClaimed }: {
+export function SavedQuoteOfferDialog({ offer, settings, atBooking = false, typed, buildPayload, onClose, onClaimed }: {
   offer: WebsiteQuoteOffer;
   settings: SaveQuoteSettings;
+  atBooking?: boolean;
+  /** What they have already typed on the booking details page. */
+  typed?: { email: string; mobile: string };
   buildPayload: () => BuildSaveQuotePayloadResult;
   onClose: () => void;
   onClaimed: (claimed: ClaimedQuoteOffer, contact: { email?: string; mobile?: string }) => void;
@@ -74,7 +79,7 @@ export function SavedQuoteOfferDialog({ offer, settings, buildPayload, onClose, 
   const both = settings.emailEnabled && settings.whatsappEnabled && offer.whatsapp;
   // By WhatsApp only once it has approved a message for this offer.
   const [channel, setChannel] = useState<"email" | "whatsapp">(settings.emailEnabled ? "email" : "whatsapp");
-  const [contact, setContact] = useState({ email: "", whatsapp: "" });
+  const [contact, setContact] = useState({ email: typed?.email ?? "", whatsapp: typed?.mobile ?? "" });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -108,10 +113,10 @@ export function SavedQuoteOfferDialog({ offer, settings, buildPayload, onClose, 
 
   const email = channel === "email";
   return (
-    <QuoteActionDialog title={`Save ${offer.percent}%: send me my quote`} onClose={() => { if (!busy) onClose(); }} closeDisabled={busy}>
+    <QuoteActionDialog title={atBooking ? `Save ${offer.percent}% on this booking` : `Save ${offer.percent}%: send me my quote`} onClose={() => { if (!busy) onClose(); }} closeDisabled={busy}>
       <form className="space-y-4 text-sm text-white" data-saved-quote-offer-dialog onSubmit={(event) => { event.preventDefault(); void send(); }}>
         <p>
-          We’ll send this quote once, at <strong>{formatOfferPence(offer.totalPence)}</strong> instead of {formatOfferPence(offer.originalPence)}. The offer lasts up to {promotionalOfferDurationLabel(offer.minutes)}.
+          We’ll send this quote once, at <strong>{formatOfferPence(offer.totalPence)}</strong> instead of {formatOfferPence(offer.originalPence)}. {atBooking ? "You’ll then go straight on to book at that price. " : ""}The offer lasts up to {promotionalOfferDurationLabel(offer.minutes)}.
         </p>
         {both ? (
           <div role="radiogroup" aria-label="How should we send it?" className="flex flex-wrap gap-2">
@@ -142,7 +147,7 @@ export function SavedQuoteOfferDialog({ offer, settings, buildPayload, onClose, 
           />
           <p className="text-xs text-white/70">Please book with the same {email ? "email address" : "number"}.</p>
         </div>
-        <button type="submit" disabled={busy} data-offer-send className="btn-primary w-full">{busy ? "Sending…" : `Send my quote with ${offer.percent}% off`}</button>
+        <button type="submit" disabled={busy} data-offer-send className="btn-primary w-full">{busy ? "Sending…" : atBooking ? `Send it and continue at ${formatOfferPence(offer.totalPence)}` : `Send my quote with ${offer.percent}% off`}</button>
         {error ? <p role="alert" data-sqo-error>{error}</p> : null}
         <p className="text-xs text-white/70">We only use this to send your quote. No marketing and no follow-up messages. Nothing is booked yet.</p>
       </form>
@@ -152,12 +157,12 @@ export function SavedQuoteOfferDialog({ offer, settings, buildPayload, onClose, 
 
 /** Carries what they just typed to the booking page in this browser tab only, never in the address. */
 const contactKey = (quoteId: string) => `mat-offer-contact:${quoteId}`;
-export function rememberOfferContact(quoteId: string, contact: { email?: string; mobile?: string }): void {
+export function rememberOfferContact(quoteId: string, contact: { name?: string; email?: string; mobile?: string }): void {
   try { sessionStorage.setItem(contactKey(quoteId), JSON.stringify(contact)); } catch { /* they type it again */ }
 }
-export function recallOfferContact(quoteId: string): { email?: string; mobile?: string } {
+export function recallOfferContact(quoteId: string): { name?: string; email?: string; mobile?: string } {
   try {
     const raw = JSON.parse(sessionStorage.getItem(contactKey(quoteId)) ?? "{}") as Record<string, unknown>;
-    return { ...(typeof raw.email === "string" ? { email: raw.email } : {}), ...(typeof raw.mobile === "string" ? { mobile: raw.mobile } : {}) };
+    return { ...(typeof raw.name === "string" ? { name: raw.name } : {}), ...(typeof raw.email === "string" ? { email: raw.email } : {}), ...(typeof raw.mobile === "string" ? { mobile: raw.mobile } : {}) };
   } catch { return {}; }
 }

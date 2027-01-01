@@ -362,7 +362,11 @@ check("Quote / owner / payment wiring keeps fare visible and delays SumUp", () =
   const bookQuote = read("src/app/book-quote/BookQuoteCustomerClient.tsx");
 
   assert.match(card, /Book Now — /);
-  assert.match(card, /Your transfer is reserved for your selected pickup time/);
+  // Nothing is held until the customer goes to payment, so neither booking page says it is (owner, 1 Jan 2027).
+  for (const page of [card, bookQuote]) {
+    assert.match(page, /Your booking is confirmed once you pay\./);
+    assert.doesNotMatch(page, /Your transfer is reserved for your selected pickup time/);
+  }
   assert.match(card, /classifyPickupLeadWindow/);
   assert.match(index, /shouldForceShortNotice/);
   assert.match(index, /createShortNoticeRequest/);

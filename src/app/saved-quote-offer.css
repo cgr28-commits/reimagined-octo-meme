@@ -37,3 +37,7 @@ html [data-offer-summary] p [data-sqo-kept] { color: inherit !important; -webkit
   html:root:root:root:root:root:root:root:root:root:root:root:root[data-mobile-d3] [data-d2-sticky][data-sqo-sticky] > #quote-book-now-button,
   html:root:root:root:root:root:root:root:root:root:root:root:root[data-mobile-d3] [data-d2-sticky][data-sqo-sticky] > [data-d3-sticky-save-quote] > button[data-d3-sticky-send-quote] { max-width: 48vw !important; flex-shrink: 1 !important; }
 }
+/* On the booking details page the desktop panel is narrow, so the button fills its own line under the prices. */
+@media (min-width: 1200px) {
+  html [data-saved-quote-offer][data-sqo-at="booking"] button[data-sqo-open] { flex: 1 0 100%; margin: .35rem 0 0; padding-inline: .75rem; }
+}
