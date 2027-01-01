@@ -239,7 +239,7 @@ const contrastOf = (locator) =>
 
 try {
   // 1. On the quote screen, before Book and before any details; chosen there, carried to payment unchanged.
-  for (const width of process.env.TEST_WIDTH ? [Number(process.env.TEST_WIDTH)] : [320, 390, 1280]) {
+  for (const width of process.env.TEST_WIDTH ? [Number(process.env.TEST_WIDTH)] : [320, 390, 820, 1280]) {
     const { context, page, seen } = await start({ width });
     const panel = quoteOffer(page);
     await panel.waitFor();
@@ -305,11 +305,11 @@ try {
 
   // 1a. With airport services: both buttons show the full amount to pay (owner decision, 23 Dec 2026), the same amount as
   // the Pay button, and one line says what is added. The fares above the buttons stay fare against fare.
-  for (const [width, pick, total] of [[390, "book", 61], [1280, "book", 61], [390, "continue-original", 75], [1280, "continue-original", 75]]) {
+  for (const [width, pick, total] of [[390, "book", 61], [820, "book", 61], [1280, "book", 61], [390, "continue-original", 75], [1280, "continue-original", 75]]) {
     const { context, page } = await start({ width, servicesGbp: 5 });
     const panel = quoteOffer(page);
     await panel.waitFor();
-    assert.match(await panel.locator("[data-smart-journey-book]").innerText(), /Book Smart Journey fare · £61$/);
+    assert.match((await panel.locator("[data-smart-journey-book]").innerText()).trim(), /Book Smart Journey fare · £61$/);
     assert.match(await panel.locator("[data-smart-journey-continue-original]").innerText(), /Continue at the original fare \(£75\)/);
     assert.equal((await panel.locator("[data-smart-journey-quote-total]").innerText()).trim(), "Total to pay £61, including £5 airport services.");
     assert.match(await panel.locator("[data-smart-journey-quote-prices]").innerText(), /£56\s*instead of £70/);
@@ -337,6 +337,19 @@ try {
     await page.waitForURL(/book-isolated-ten-percent/);
     await context.close();
     console.log(`PASS ${engine} ${width}px: a claimed 10% price replaces the Smart Journey fare, and Continue goes to that price`);
+  }
+
+  // 1a3. The page's total is less than the fare the offer was worked out from (the quote has moved on): no Smart Journey
+  // button at all, rather than one that may not match checkout. The normal fare is unaffected.
+  for (const width of [390, 1280]) {
+    const { context, page, seen } = await start({ width, offer: OFFER({ normalFareGbp: 80, savingGbp: 24 }) });
+    await until(() => seen.offerRequests.length > 0, "the page asked for an offer");
+    await page.waitForTimeout(1000);
+    assert.equal(await page.locator("[data-smart-journey-quote-offer]:visible").count(), 0, "an offer that doesn't fit the total is not shown");
+    await goOn(page, mainContinue(page));
+    assert.equal(await payAmount(page), 70, "the normal fare");
+    await context.close();
+    console.log(`PASS ${engine} ${width}px: an offer that doesn't fit the quote's total is not shown; the normal £70 is booked`);
   }
 
   // 1b. Back on the quote screen after choosing the Smart Journey fare: its total shows that fare, and the normal Book
