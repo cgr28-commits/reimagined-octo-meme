@@ -11,7 +11,7 @@
 import { useId, useRef, useState } from "react";
 import QuoteActionDialog from "@/components/QuoteActionDialog";
 import type { BuildSaveQuotePayloadResult } from "@/lib/save-quote-payload";
-import { saveQuote, type SaveQuoteResult } from "@/lib/saved-quote-api";
+import { saveQuote, SaveQuoteRefused, type SaveQuoteResult } from "@/lib/saved-quote-api";
 import type { SaveQuoteSettings } from "../../shared/save-quote-settings";
 import type { SavedQuotePromotionalOfferPublic } from "../../shared/saved-quote";
 import { formatOfferPence, promotionalOfferDurationLabel, promotionalOfferScope, type WebsiteQuoteOffer } from "../../shared/promotional-offer";
@@ -25,6 +25,9 @@ export type ClaimedQuoteOffer = {
   sentTo: string;
 };
 
+/** An offer that was given, or may have been, without this page getting hold of it. */
+export type UnsettledOffer = { kind: "sent" | "uncertain"; totalPence: number; fullPence: number };
+
 /** "Offer valid until Wednesday 30 December, 10:30am (UK time)": the date, the time and "(UK time)" each stay whole. */
 export function OfferDeadline({ label }: { label: string }) {
   const [day = "", time = ""] = label.split(/, (?=\d{1,2}:)/);
@@ -32,9 +35,11 @@ export function OfferDeadline({ label }: { label: string }) {
   return <>Offer valid until {weekday} <span data-sqo-kept>{date.join(" ")},</span> <span data-sqo-kept>{time}</span> <span data-sqo-kept>(UK time)</span></>;
 }
 
-export function SavedQuoteOfferPanel({ offer, claimed, atBooking = false, onOpen }: {
+export function SavedQuoteOfferPanel({ offer, claimed, unsettled = null, atBooking = false, onOpen }: {
   offer: WebsiteQuoteOffer | null;
   claimed: ClaimedQuoteOffer | null;
+  /** Asked for, but this page never got the answer, or it was sent before. */
+  unsettled?: UnsettledOffer | null;
   /** On the booking details page, where claiming it goes straight on to book at that price. */
   atBooking?: boolean;
   onOpen: () => void;
@@ -55,6 +60,15 @@ export function SavedQuoteOfferPanel({ offer, claimed, atBooking = false, onOpen
       </section>
     );
   }
+  if (unsettled) {
+    return (
+      <section data-saved-quote-offer="unsettled" data-sqo-at={atBooking ? "booking" : undefined} aria-label="Your offer" role="status">
+        <p data-sqo="title">{unsettled.kind === "sent" ? "Your offer was already sent" : "Your offer may have been sent"}</p>
+        <p data-sqo="text">Please check your messages. The link there books this journey at {formatOfferPence(unsettled.totalPence)}.</p>
+        {unsettled.kind === "uncertain" && offer ? <button type="button" data-sqo-open aria-haspopup="dialog" onClick={onOpen}>Ask for it again</button> : null}
+      </section>
+    );
+  }
   if (!offer) return null;
   return (
     <section data-saved-quote-offer="open" data-sqo-at={atBooking ? "booking" : undefined} aria-label="Optional offer">
@@ -65,7 +79,7 @@ export function SavedQuoteOfferPanel({ offer, claimed, atBooking = false, onOpen
   );
 }
 
-export function SavedQuoteOfferDialog({ offer, settings, atBooking = false, typed, buildPayload, onBusyChange, onClose, onClaimed }: {
+export function SavedQuoteOfferDialog({ offer, settings, atBooking = false, typed, buildPayload, onBusyChange, onUnsettled, onClose, onClaimed }: {
   offer: WebsiteQuoteOffer;
   settings: SaveQuoteSettings;
   atBooking?: boolean;
@@ -74,6 +88,8 @@ export function SavedQuoteOfferDialog({ offer, settings, atBooking = false, type
   buildPayload: () => BuildSaveQuotePayloadResult;
   /** True from the moment it is asked for until the server answers. */
   onBusyChange: (busy: boolean) => void;
+  /** The offer exists, or may: the full price is then only paid if they say so. */
+  onUnsettled: (kind: UnsettledOffer["kind"]) => void;
   onClose: () => void;
   onClaimed: (claimed: ClaimedQuoteOffer, contact: { email?: string; mobile?: string }) => void;
 }) {
@@ -95,14 +111,23 @@ export function SavedQuoteOfferDialog({ offer, settings, atBooking = false, type
     onBusyChange(true);
     setBusy(true);
     setError("");
+    let unanswered = false;
     try {
-      const saved: SaveQuoteResult = await saveQuote({
-        ...built.payload,
+      const payload = built.payload;
+      const ask = (): Promise<SaveQuoteResult> => saveQuote({
+        ...payload,
         channel: channel === "email" ? "email" : "whatsapp_send",
         customerEmail: channel === "email" ? to : "",
         ...(channel === "whatsapp" ? { mobile: to } : {}),
         claimOffer: true,
         offerTotalPence: offer.totalPence,
+      });
+      // No answer: it may or may not have got there. Asking once more settles it, because the server gives a journey one
+      // offer only: either this one goes through, or it says the first did.
+      const saved = await ask().catch((err) => {
+        if (err instanceof SaveQuoteRefused) throw err;
+        unanswered = true;
+        return ask();
       });
       if (!saved.offer) throw new Error("We couldn’t add the offer. Your fixed price is unchanged and you can still book it.");
       onBusyChange(false);
@@ -111,8 +136,13 @@ export function SavedQuoteOfferDialog({ offer, settings, atBooking = false, type
         channel === "email" ? { email: to } : { mobile: to },
       );
     } catch (err) {
-      const slow = err instanceof Error && /Timeout|Abort/.test(err.name);
-      setError(slow ? "That took too long, so we don’t know whether it was sent. Please check your messages before trying again." : err instanceof Error ? err.message : "Something went wrong. Please try again.");
+      const alreadySent = err instanceof SaveQuoteRefused && err.code === "offer_used" && /for this journey/.test(err.message);
+      const unknown = !alreadySent && (unanswered || !(err instanceof SaveQuoteRefused));
+      if (alreadySent || unknown) onUnsettled(alreadySent ? "sent" : "uncertain");
+      setError(
+        alreadySent && unanswered ? "Your offer has been sent. Please open that message to book at the lower price."
+        : unknown ? "We lost the connection, so we don’t know whether your offer was sent. Please check your messages before trying again."
+        : err instanceof Error ? err.message : "Something went wrong. Please try again.");
       sending.current = false;
       onBusyChange(false);
       setBusy(false);
@@ -163,26 +193,17 @@ export function SavedQuoteOfferDialog({ offer, settings, atBooking = false, type
   );
 }
 
-/**
- * What they typed on the page where they claimed the offer, for that quotation's booking page. In this browser tab only,
- * never in the address or a log, and dropped when the offer ends. Terms are always agreed again, at the new price.
- */
-export type OfferContact = { name?: string; email?: string; mobile?: string; heardAbout?: string; marketingOptIn?: boolean; noReviewRequest?: boolean };
-const CONTACT_PREFIX = "mat-offer-contact:";
-export function rememberOfferContact(quoteId: string, contact: OfferContact, until: string): void {
-  try {
-    for (const key of Object.keys(sessionStorage)) if (key.startsWith(CONTACT_PREFIX)) sessionStorage.removeItem(key);
-    sessionStorage.setItem(CONTACT_PREFIX + quoteId, JSON.stringify({ ...contact, until }));
-  } catch { /* they type it again */ }
-}
-export function forgetOfferContact(quoteId: string): void {
-  try { sessionStorage.removeItem(CONTACT_PREFIX + quoteId); } catch { /* nothing was kept */ }
-}
-export function recallOfferContact(quoteId: string): OfferContact {
-  try {
-    const raw = JSON.parse(sessionStorage.getItem(CONTACT_PREFIX + quoteId) ?? "{}") as Record<string, unknown>;
-    if (!(Date.parse(String(raw.until)) > Date.now())) { forgetOfferContact(quoteId); return {}; }
-    const text = (key: string) => (typeof raw[key] === "string" ? (raw[key] as string) : undefined);
-    return { name: text("name"), email: text("email"), mobile: text("mobile"), heardAbout: text("heardAbout"), marketingOptIn: raw.marketingOptIn === true, noReviewRequest: raw.noReviewRequest === true };
-  } catch { return {}; }
+/** Before the full price is paid for a journey whose offer was sent, or may have been: their choice, in plain words. */
+export function UnsettledOfferDialog({ unsettled, onClose, onFullPrice }: { unsettled: UnsettledOffer; onClose: () => void; onFullPrice: () => void }) {
+  return (
+    <QuoteActionDialog title="Before you pay the full price" onClose={onClose}>
+      <div className="space-y-4 text-sm text-white" data-unsettled-offer-dialog>
+        <p>
+          {unsettled.kind === "sent" ? "Your offer for this journey has already been sent." : "Your offer for this journey may already have been sent."} The link in that message books it at <strong>{formatOfferPence(unsettled.totalPence)}</strong> instead of {formatOfferPence(unsettled.fullPence)}.
+        </p>
+        <button type="button" className="btn-primary w-full" onClick={onClose}>I’ll check my messages</button>
+        <button type="button" data-pay-full-price className="min-h-12 w-full rounded-xl border-2 border-white/25 px-3 text-base font-semibold text-white" onClick={onFullPrice}>Book at {formatOfferPence(unsettled.fullPence)} instead</button>
+      </div>
+    </QuoteActionDialog>
+  );
 }

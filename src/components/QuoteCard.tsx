@@ -296,7 +296,8 @@ import {
 } from "@/components/QuoteFareTrust";
 import { WebsiteFareComparisonPanel } from "@/components/WebsiteFareComparison";
 import type { WebsiteQuoteOffer } from "../../shared/promotional-offer";
-import { rememberOfferContact, SavedQuoteOfferDialog, SavedQuoteOfferPanel, type ClaimedQuoteOffer } from "@/components/SavedQuoteOffer";
+import { SavedQuoteOfferDialog, SavedQuoteOfferPanel, UnsettledOfferDialog, type ClaimedQuoteOffer, type UnsettledOffer } from "@/components/SavedQuoteOffer";
+import { offerContactFrom, rememberOfferContact } from "@/lib/offer-contact";
 import { websiteFareComparisonFor } from "../../shared/website-fare-comparison";
 import ShortNoticeRequestReceived from "@/components/ShortNoticeRequestReceived";
 import { customerFacingFareBreakdown } from "../../shared/website-fare-breakdown";
@@ -3569,6 +3570,10 @@ function QuoteCard({
   const [offerDialogOpen, setOfferDialogOpen] = useState(false);
   /** The offer now being sent for, until the server answers. Nothing is paid at the full price meanwhile. */
   const offerBeingClaimedRef = useRef<WebsiteQuoteOffer | null>(null);
+  /** Sent, or perhaps sent, without this page getting it: the full price is then paid only if the customer says so. */
+  const [unsettledOffer, setUnsettledOffer] = useState<(UnsettledOffer & { journeyKey: string }) | null>(null);
+  const [unsettledOfferOpen, setUnsettledOfferOpen] = useState(false);
+  const fullPriceChosenRef = useRef(false);
   const [claimedOffer, setClaimedOffer] = useState<(ClaimedQuoteOffer & { journeyKey: string }) | null>(null);
   const [, setClaimedOfferClock] = useState(0);
   const claimedOfferUntil = claimedOffer?.offer.expiresAt ?? null;
@@ -5693,6 +5698,10 @@ function QuoteCard({
     if (offerBeingClaimedRef.current) return true;
     const claimed = currentClaimedOffer();
     if (claimed) continueWithClaimedOffer(claimed);
+    else if (currentUnsettledOffer() && !fullPriceChosenRef.current) {
+      setUnsettledOfferOpen(true);
+      return true;
+    }
     return Boolean(claimed);
   }
 
@@ -6371,6 +6380,7 @@ function QuoteCard({
     setSaveQuotePrompt("");
     setOfferDialogOpen(false);
     setClaimedOffer(null);
+    setUnsettledOffer(null);
     setJourneyIntent(
       resolveLandingJourneyIntent({
         initialJourneyIntent,
@@ -9714,6 +9724,8 @@ function QuoteCard({
   }
   const claimedOfferSavingGbp = () => (currentClaimedOffer()?.offer.savingPence ?? 0) / 100;
 
+  const currentUnsettledOffer = () => (unsettledOffer?.journeyKey === offerJourneyKey() ? unsettledOffer : null);
+
   /** The offer that can be claimed for the price on screen, or null. Never again for a journey already claimed here. */
   function openQuoteOffer() {
     const offer = currentServerFareParts?.savedQuoteOffer;
@@ -9732,7 +9744,8 @@ function QuoteCard({
   function renderSavedQuoteOffer() {
     const claimed = currentClaimedOffer();
     const offer = claimed ? null : openQuoteOffer();
-    return claimed || offer ? <SavedQuoteOfferPanel offer={offer} claimed={claimed} atBooking={quoteStep !== 1} onOpen={() => setOfferDialogOpen(true)} /> : null;
+    const unsettled = claimed ? null : currentUnsettledOffer();
+    return claimed || offer || unsettled ? <SavedQuoteOfferPanel offer={offer} claimed={claimed} unsettled={unsettled} atBooking={quoteStep !== 1} onOpen={() => setOfferDialogOpen(true)} /> : null;
   }
 
   /** On with the claimed price: the booking page for that same quotation, with nothing to type again. */
@@ -9744,6 +9757,20 @@ function QuoteCard({
   function renderSavedQuoteOfferDialog() {
     // While it is being sent the box stays as it was, whatever else on the page refreshes: the answer is never lost.
     const offer = offerDialogOpen ? offerBeingClaimedRef.current ?? openQuoteOffer() : null;
+    const unsettled = unsettledOfferOpen ? currentUnsettledOffer() : null;
+    if (unsettled) {
+      return (
+        <UnsettledOfferDialog
+          unsettled={unsettled}
+          onClose={() => setUnsettledOfferOpen(false)}
+          onFullPrice={() => {
+            fullPriceChosenRef.current = true;
+            setUnsettledOfferOpen(false);
+            void handlePayNow();
+          }}
+        />
+      );
+    }
     return offer ? (
       <SavedQuoteOfferDialog
         offer={offer}
@@ -9752,6 +9779,10 @@ function QuoteCard({
         typed={quoteStep !== 1 ? { email: customerEmail.trim(), mobile: customerMobile.trim() } : undefined}
         buildPayload={() => buildSaveQuotePayload()}
         onBusyChange={(busy) => { offerBeingClaimedRef.current = busy ? offer : null; }}
+        onUnsettled={(kind) => {
+          fullPriceChosenRef.current = false;
+          setUnsettledOffer({ kind, totalPence: offer.totalPence, fullPence: offer.originalPence, journeyKey: offerJourneyKey() });
+        }}
         onClose={() => setOfferDialogOpen(false)}
         onClaimed={(claimed, contact) => {
           // From the booking details page: everything already typed there goes with them.
@@ -9759,7 +9790,7 @@ function QuoteCard({
             name: customerName.trim(), email: customerEmail.trim(), mobile: customerMobile.trim(), heardAbout,
             marketingOptIn, noReviewRequest: reviewNoticeFields().reviewNotice === "no_thanks",
           };
-          rememberOfferContact(claimed.offer.quickQuoteId, { ...typed, ...contact }, claimed.offer.expiresAt);
+          rememberOfferContact(claimed.offer.quickQuoteId, offerContactFrom(typed, contact), claimed.offer.expiresAt);
           setClaimedOffer({ ...claimed, journeyKey: offerJourneyKey() });
           setOfferDialogOpen(false);
           if (quoteStep !== 1) continueWithClaimedOffer(claimed);

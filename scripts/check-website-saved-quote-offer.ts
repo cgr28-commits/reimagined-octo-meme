@@ -6,6 +6,7 @@
  * Runs the Worker's own quote, saved-quote, quotation link and payment routes from the first price to
  * the paid booking, with fictional customers. Nothing is sent, charged or looked up outside.
  */
+import { forgetAllOfferContacts, offerContactFrom, recallOfferContact, rememberOfferContact } from "../src/lib/offer-contact";
 import { saveBookingSettings } from "../workers/addresses/src/booking-settings-store";
 import { parseLondonLocalDateTime } from "../shared/uk-time";
 import { readdirSync, readFileSync } from "node:fs";
@@ -892,6 +893,30 @@ async function main() {
     const missing = await call(await offerEnv(null, { migrated: false }), "GET", "/owner/saved-quote-offer", undefined, { "X-Owner-Key": OWNER_KEY });
     assert.equal(missing.status, 503);
     assert.match(missing.body.error, /isn't set up/);
+  });
+
+  await check("what they typed stays in the tab, for that quotation only, and goes when the offer ends or the booking is paid", () => {
+    const kept = new Map<string, string>();
+    const store = { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => { kept.set(k, v); store[k] = v; }, removeItem: (k: string) => { kept.delete(k); delete store[k]; } } as Record<string, unknown>;
+    for (const name of ["getItem", "setItem", "removeItem"]) Object.defineProperty(store, name, { enumerable: false });
+    Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: store });
+    try {
+      const soon = new Date(Date.now() + 3600000).toISOString();
+      const his = mail(alex);
+      const typed = { name: alex.name, email: his, mobile: alex.mobile, marketingOptIn: true };
+      rememberOfferContact("one", offerContactFrom(typed, { email: his.toUpperCase() }), soon);
+      assert.equal(recallOfferContact("one").marketingOptIn, true);
+      assert.deepEqual(recallOfferContact("two"), {}, "another quotation gets nothing");
+      rememberOfferContact("three", offerContactFrom(typed, { email: mail(casey) }), soon);
+      assert.equal(kept.size, 1, "only the newest quotation's");
+      assert.deepEqual([recallOfferContact("three").marketingShown, recallOfferContact("three").marketingOptIn], [true, false], "consent never moves to another address");
+      forgetAllOfferContacts();
+      assert.equal(kept.size, 0);
+      rememberOfferContact("four", typed, new Date(Date.now() - 1000).toISOString());
+      assert.equal(recallOfferContact("four").name, undefined, "ended");
+      assert.equal(kept.size, 0);
+    } finally { delete (globalThis as Record<string, unknown>).sessionStorage; }
+    assert.match(readFileSync("src/lib/finalize-paid-booking.ts", "utf8"), /markPaymentConfirmed\([^;]*;\s*forgetAllOfferContacts\(\);/);
   });
 
   await check("housekeeping keeps anything a payment could still need", async () => {

@@ -34,7 +34,8 @@ import {
   rescheduleQuickQuote,
   type QuickQuotePublicSummary,
 } from "@/lib/quick-quote-api";
-import { forgetOfferContact, OfferDeadline, recallOfferContact, type OfferContact } from "@/components/SavedQuoteOffer";
+import { OfferDeadline } from "@/components/SavedQuoteOffer";
+import { forgetOfferContact, recallOfferContact, type OfferContact } from "@/lib/offer-contact";
 import { formatOfferPence } from "../../../shared/promotional-offer";
 import { TERMS_LAST_UPDATED } from "@/lib/terms";
 import { CANCELLATION_POLICY_VERSION } from "../../../shared/refund-ops";
@@ -411,6 +412,8 @@ function BookQuoteInner() {
       cancellationPolicyVersion: CANCELLATION_POLICY_VERSION,
       ...(broughtAlong.heardAbout ? { heardAbout: broughtAlong.heardAbout } : {}),
       ...buildMarketingOptInFields(marketingOptIn),
+      // Ticked on the page before: it stands even if the line can't be shown here. What is on screen here comes after it.
+      ...(broughtAlong.noReviewRequest ? { reviewNotice: "no_thanks" as const } : {}),
     };
   }, [
     quote,
@@ -430,6 +433,7 @@ function BookQuoteInner() {
     returnDate,
     returnTime,
     broughtAlong.heardAbout,
+    broughtAlong.noReviewRequest,
     marketingOptIn,
   ]);
 
@@ -853,7 +857,7 @@ function BookQuoteInner() {
         <div className="min-w-0">
           <input
             value={mobileNumber}
-            onChange={(e) => setMobileNumber(e.target.value)}
+            onChange={(e) => { setMobileNumber(e.target.value); setMarketingOptIn(false); }}
             placeholder="WhatsApp / mobile number"
             autoComplete="tel"
             inputMode="tel"
@@ -864,7 +868,7 @@ function BookQuoteInner() {
           <input
             type="email"
             value={customerEmail}
-            onChange={(e) => setCustomerEmail(e.target.value)}
+            onChange={(e) => { setCustomerEmail(e.target.value); setMarketingOptIn(false); }}
             placeholder="Email for confirmation"
             autoComplete="email"
             className={fieldClass}
@@ -953,8 +957,8 @@ function BookQuoteInner() {
           error={!termsAccepted && error.includes("Terms") ? error : undefined}
         />
         )}
-        {/* Shown only to someone who ticked it a moment ago, so they can see it and change it. */}
-        {broughtAlong.marketingOptIn && !isTooSoonPickup ? <MarketingOptIn checked={marketingOptIn} onCheckedChange={setMarketingOptIn} /> : null}
+        {/* Shown only to someone who ticked it a moment ago. It was agreed for that contact, so changing it asks again. */}
+        {broughtAlong.marketingShown && !isTooSoonPickup ? <MarketingOptIn checked={marketingOptIn} onCheckedChange={setMarketingOptIn} /> : null}
         {isTooSoonPickup ? null : <ReviewRequestNotice startAsNoThanks={broughtAlong.noReviewRequest} />}
       </div>
 

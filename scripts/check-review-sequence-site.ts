@@ -315,10 +315,14 @@ async function main() {
     // The two quotation booking pages: the line under the Terms tick, recorded before payment starts.
     for (const rel of ["src/app/book-quote/BookQuoteCustomerClient.tsx", "src/app/personal-quote/PersonalQuoteCustomerClient.tsx"]) {
       const page = read(rel);
-      assert.equal(page.split("<ReviewRequestNotice />").length - 1, 1, rel);
+      assert.equal(page.match(/<ReviewRequestNotice\b[^>]*\/>/g)?.length, 1, rel);
       assert.equal(page.split("noteReviewNotice(customerEmail, mobileNumber)").length - 1, 1, rel);
       assert.ok(page.indexOf("noteReviewNotice(") < page.indexOf("createPaymentCheckout({"), `${rel}: noted before payment starts`);
     }
+    // "No thanks" ticked on the booking details page is still ticked on the 10% offer's booking page (1 Jan 2027).
+    assert.match(read("src/app/book-quote/BookQuoteCustomerClient.tsx"), /<ReviewRequestNotice startAsNoThanks=\{broughtAlong\.noReviewRequest\} \/>/);
+    assert.match(quoteCard, /noReviewRequest: reviewNoticeFields\(\)\.reviewNotice === "no_thanks"/);
+    assert.match(read("src/app/book-quote/BookQuoteCustomerClient.tsx"), /broughtAlong\.noReviewRequest \? \{ reviewNotice: "no_thanks" as const \}/);
     // The choice also travels INSIDE the booking each form sends, so the server records a "No thanks"
     // even if the page's own background save fails (owner, 19 Dec 2026).
     assert.match(read("src/components/QuoteCard.tsx"), /\.\.\.buildMarketingOptInFields\(marketingOptIn\),\s*\.\.\.reviewNoticeFields\(\),/);
@@ -335,7 +339,7 @@ async function main() {
     assert.match(read("workers/addresses/src/review-request-handlers.ts"), /REVIEW_OPTED_OUT_NOTE = "Not sent:/);
     // Every page with the Terms tick box has the line too.
     for (const rel of ["src/components/QuoteCard.tsx", "src/components/TourBookingForm.tsx", "src/app/book-quote/BookQuoteCustomerClient.tsx", "src/app/personal-quote/PersonalQuoteCustomerClient.tsx"]) {
-      assert.ok(read(rel).includes("<ReviewRequestNotice />") && read(rel).includes("<BookingTermsConsent"), rel);
+      assert.ok(/<ReviewRequestNotice\b[^>]*\/>/.test(read(rel)) && read(rel).includes("<BookingTermsConsent"), rel);
     }
   });
 

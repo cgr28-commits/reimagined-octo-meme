@@ -65,7 +65,7 @@ function faultsIn(selector) {
   return faults;
 }
 
-async function start(browser, env, { width, height = width < 768 ? 844 : width < 1200 ? 1180 : 900, scale = 1, url = '/', date = nextDate(), from = HOME, to = 'BFS', locale = 'en-GB', place: where = { lat: 54.66, lng: -5.67, countryCode: 'GB', postalCode: 'BT20 3AA' } }) {
+async function start(browser, env, { width, height = width < 768 ? 844 : width < 1200 ? 1180 : 900, scale = 1, url = '/', date = nextDate(), from = HOME, to = 'BFS', locale = 'en-GB', reviewLine = false, place: where = { lat: 54.66, lng: -5.67, countryCode: 'GB', postalCode: 'BT20 3AA' } }) {
   const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: width < 768 ? 2 : 1, isMobile: width < 768, hasTouch: width < 1200, reducedMotion: 'reduce', locale, timezoneId: 'Europe/London', serviceWorkers: 'block' });
   await skipCookieConsent(context);
   const errors = [], posts = [], lookups = [];
@@ -80,6 +80,7 @@ async function start(browser, env, { width, height = width < 768 ? 844 : width <
       const place = { placeId: 'test-home', address: from, formattedAddress: from, ...where };
       return json(target.searchParams.has('id') ? place : { suggestions: [{ id: 'test-home', label: from, mainText: from, secondaryText: '' }] });
     }
+    if (reviewLine && target.pathname === '/review/config' && reviewLine.on) return json({ notice: true, text: 'After your journey we may ask for a Google review.', optOutLabel: 'No thanks' });
     if (target.hostname === 'checkout.sumup.com') return route.fulfill({ status: 200, contentType: 'text/html', body: '<title>Card page</title><p>Stand-in card page</p>' });
     if (/^\/(quote\/|saved-quotes|quick-quotes|payments$|pricing\/public|booking-settings|promo\/config)/.test(target.pathname)) {
       const response = await worker.fetch(new Request(`https://internal.invalid${target.pathname}${target.search}`, {
@@ -137,7 +138,7 @@ async function start(browser, env, { width, height = width < 768 ? 844 : width <
   await page.getByRole('button', { name: /Get My Fixed Price/ }).last().click(); await chooseVehicle(page);
   await page.locator('[data-quote-fare-status="ready"]').waitFor({ state: 'attached' });
   await page.waitForTimeout(900);
-  return { page, context, posts, lookups, settled, cutOff, done: async () => { assert.deepEqual(errors, [], 'no page errors'); await context.close(); } };
+  return { page, context, answer, posts, lookups, settled, cutOff, done: async () => { assert.deepEqual(errors, [], 'no page errors'); await context.close(); } };
 }
 const box = '[data-saved-quote-offer]';
 const shot = async (page, name, selector = box) => {
@@ -338,21 +339,143 @@ try {
       await done();
     });
 
-    await check(`${width}px: details page, the connection drops: it says so, nothing is paid, and the full price still books`, async () => {
-      const { page, context, posts, done } = await details(await offerEnv());
+    const full = async (page) => Number((await payButton(page).textContent()).match(/£([\d.,]*\d)/)[1].replace(/,/g, ''));
+    const paid = async (page) => { for (let i = 0; i < 60 && !checkouts.length; i += 1) await page.waitForTimeout(100); return checkouts.map((c) => c.amount); };
+    const offersSent = () => emails.filter((e) => /10% off/.test(e.subject)).length;
+    const ask = async (page) => { await page.locator('[data-sqo-open]:visible').click(); await page.locator('[data-offer-send]').click(); };
+    /** What happens to each request for the offer, in turn: lost on the way there, done but the answer lost, or as usual. */
+    const connection = async ({ context, answer }, fates) => {
+      await context.route('**/saved-quotes', async (route) => {
+        const fate = route.request().method() === 'POST' ? fates.shift() : undefined;
+        if (fate === 'never arrived') return route.abort();
+        if (fate === 'answer lost') return answer({ request: () => route.request(), fulfill: () => route.abort() });
+        return route.fallback();
+      });
+    };
+
+    await check(`${width}px: details page, the offer is sent but the answer is lost: the full price is never taken by surprise`, async () => {
+      const started = await details(await offerEnv());
+      const { page, posts, done } = started;
       await fill(page);
-      const full = (await payButton(page).textContent()).match(/£[\d.,]*\d/)[0];
-      await context.route('**/saved-quotes', (route) => (route.request().method() === 'POST' ? route.abort() : route.fallback()));
-      await page.locator('[data-sqo-open]:visible').click();
-      await page.locator('[data-offer-send]').click();
-      await page.locator('[data-saved-quote-offer-dialog] [role="alert"]').waitFor();
+      const price = await full(page);
+      await connection(started, ['answer lost']);
+      await ask(page);
+      const says = page.locator('[data-saved-quote-offer-dialog] [role="alert"]');
+      await says.waitFor();
+      assert.match(await says.textContent(), /Your offer has been sent/);
+      assert.deepEqual(await page.evaluate(faultsIn, '[data-saved-quote-offer-dialog]'), []);
+      assert.equal(offersSent(), 1, 'asked twice, sent once');
+      await page.getByRole('button', { name: 'Close' }).click();
+      assert.match(await page.locator('[data-saved-quote-offer="unsettled"]:visible').textContent(), /already sent/);
+      assert.deepEqual(await page.evaluate(faultsIn, box), []);
+      await shot(page, `details-lost-1-${width}`);
+      await payButton(page).click();
+      const choice = page.locator('[data-unsettled-offer-dialog]');
+      await choice.waitFor();
+      assert.deepEqual(await page.evaluate(faultsIn, '[data-unsettled-offer-dialog]'), []);
+      await page.screenshot({ path: `${SHOTS}/${engine}-details-lost-2-${width}.png` });
+      await page.getByRole('button', { name: /check my messages/ }).click();
+      await page.waitForTimeout(700);
+      assert.equal(toPayments(posts), 0, 'pressing Pay asked first');
+      // They want the full price after all: said in so many words, and taken once.
+      await payButton(page).click();
+      await page.locator('[data-pay-full-price]').click();
+      assert.deepEqual(await paid(page), [price]);
+      await done();
+      // And the link in the message books at the offer price.
+      checkouts.length = emails.length = 0;
+      const again = await details(await offerEnv());
+      await fill(again.page);
+      await connection(again, ['answer lost']);
+      await ask(again.page);
+      await again.page.locator('[data-saved-quote-offer-dialog] [role="alert"]').waitFor();
+      const link = new URL(emails.find((e) => /10% off/.test(e.subject)).html.match(/href="([^"]*book-quote[^"]*)"/)[1].replace(/&amp;/g, '&'));
+      await again.settled();
+      await again.page.goto(`${base}${link.pathname}${link.search}`);
+      await again.page.locator('[data-offer-summary]').waitFor();
+      await again.settled();
+      await again.done();
+    });
+
+    await check(`${width}px: details page, lost on the way there: asked once more by itself, one message, and on to book`, async () => {
+      const started = await details(await offerEnv());
+      await fill(started.page);
+      await connection(started, ['never arrived']);
+      await ask(started.page);
+      await started.page.waitForURL(/\/book-quote\/\?id=/);
+      await started.page.locator('[data-offer-summary]').waitFor();
+      assert.deepEqual([offersSent(), toPayments(started.posts)], [1, 0]);
+      await started.done();
+    });
+
+    await check(`${width}px: details page, no connection at all: it says it doesn't know, and asks before taking the full price`, async () => {
+      const started = await details(await offerEnv());
+      const { page, posts, done } = started;
+      await fill(page);
+      const price = await full(page);
+      await connection(started, ['never arrived', 'never arrived']);
+      await ask(page);
+      const says = page.locator('[data-saved-quote-offer-dialog] [role="alert"]');
+      await says.waitFor();
+      assert.match(await says.textContent(), /don’t know whether your offer was sent/);
       assert.deepEqual([claims(posts), toPayments(posts), emails.length], [0, 0, 0]);
       await page.getByRole('button', { name: 'Close' }).click();
       await payButton(page).click();
-      for (let i = 0; i < 60 && !checkouts.length; i += 1) await page.waitForTimeout(100);
-      assert.equal(checkouts.length, 1);
-      assert.equal(checkouts[0].amount, Number(full.slice(1).replace(/,/g, '')), 'the full price on the button');
+      await page.locator('[data-unsettled-offer-dialog]').waitFor();
+      assert.equal(toPayments(posts), 0);
+      await page.locator('[data-pay-full-price]').click();
+      assert.deepEqual(await paid(page), [price]);
       await done();
+    });
+
+    await check(`${width}px: details page, the offers tick belongs to the contact who gave it`, async () => {
+      for (const other of [false, true]) {
+        const { page, posts, done } = await details(await offerEnv());
+        await fill(page);
+        const tick = () => page.getByRole('checkbox', { name: /occasional offers/ });
+        await tick().check({ force: true });
+        await page.locator('[data-sqo-open]:visible').click();
+        if (other) await page.locator('[data-saved-quote-offer-dialog] input').fill(casey.email);
+        await page.locator('[data-offer-send]').click();
+        await page.waitForURL(/\/book-quote\/\?id=/);
+        await page.locator('[data-offer-summary]').waitFor();
+        assert.equal(await tick().isChecked(), !other, other ? 'another address is asked afresh' : 'the same address keeps it');
+        if (!other) {
+          await page.locator('input[autocomplete="tel"]').fill(casey.mobile);
+          assert.equal(await tick().isChecked(), false, 'a changed number is asked afresh');
+        }
+        await tickTerms(page);
+        await page.getByRole('button', { name: /Confirm Booking & Pay/ }).click();
+        await page.waitForURL(/checkout\.sumup\.com/);
+        assert.equal(posts.find((p) => p.path === '/payments').body.booking.marketingOptIn, undefined);
+        emails.length = checkouts.length = 0;
+        await done();
+        if (!other) clock.shift += 25 * 3600000;
+      }
+    });
+
+    // The line is built into the live website only (check-review-sequence-site.ts), so this one runs against such a build.
+    if (process.env.NEXT_PUBLIC_REVIEW_NOTICE !== '1') say(`NOT RUN ${engine} ${width}px: "No thanks" carried over: needs a build with NEXT_PUBLIC_REVIEW_NOTICE=1`);
+    else await check(`${width}px: details page, "No thanks" to review requests is kept, even if the line can't be shown again`, async () => {
+      for (const shownAgain of [true, false]) {
+        const reviewLine = { on: true };
+        const { page, posts, done } = await details(await offerEnv(), { reviewLine });
+        await fill(page);
+        await page.locator('[data-review-request-notice] input:visible').first().check({ force: true });
+        reviewLine.on = shownAgain;
+        await ask(page);
+        await page.waitForURL(/\/book-quote\/\?id=/);
+        await page.locator('[data-offer-summary]').waitFor();
+        await page.waitForTimeout(500);
+        assert.equal(await page.locator('[data-review-request-notice] input').count(), shownAgain ? 1 : 0);
+        if (shownAgain) assert.ok(await page.locator('[data-review-request-notice] input').isChecked());
+        await tickTerms(page);
+        await page.getByRole('button', { name: /Confirm Booking & Pay/ }).click();
+        await page.waitForURL(/checkout\.sumup\.com/);
+        assert.equal(posts.find((p) => p.path === '/payments').body.booking.reviewNotice, 'no_thanks');
+        emails.length = checkouts.length = 0;
+        await done();
+      }
     });
 
     await check(`${width}px: details page, everything chosen there goes with them, on a phone set to the United States`, async () => {
