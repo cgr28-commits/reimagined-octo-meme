@@ -140,7 +140,13 @@ export async function handleVoiceProvisionalBooking(request: Request, env: Env):
   const origin = (env.SITE_ORIGIN?.trim() || "https://www.myairporttaxini.co.uk").replace(/\/+$/, "");
   // Told an offer price (#1458): its own link is made by Send Booking Link, so the full-price one is not given out here.
   // Until then the hold is at the full price, and both are said. Once claimed, and still good, it is at the offer's.
-  const claimed = memo.claimed && (await claimedOfferNow(env, memo).catch(() => null)) ? memo.claimed : null;
+  let claimed = memo.claimed ?? null;
+  try {
+    if (!(await claimedOfferNow(env, memo))) claimed = null;
+  } catch {
+    // Which price stands can't be told, so none is held.
+    return reply({ ok: false, say: "I can't save that booking just now. Can I take your details so the team can call you back?" }, 503);
+  }
   const price = claimed?.amountLabel ?? quote.quotedAmountLabel;
   const offerSay = memo.offer && !claimed ? ` Your offer price of ${spokenAmountLabel(memo)} starts once I've sent your booking link.` : "";
   const linkFields = (link: string, smsText: string) => (memo.offer ? {} : { bookingLink: link, smsText });

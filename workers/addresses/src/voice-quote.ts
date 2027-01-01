@@ -32,7 +32,7 @@ import { linkOutcome, sendQuoteLinkWhatsApp, tripWhen, type WhatsAppTemplateEnv 
 import { markVoiceLinkSent } from "./voice-followup";
 import { checkVoiceRecipient, cleanVoiceField, voiceWhatsAppMobile } from "./voice-recipient";
 import { voiceBookingToolsEnabled, VOICE_BOOKING_TOOLS_DISABLED_SAY } from "../shared/voice-live-gates";
-import { trySendEmail, type WorkerEmailEnv } from "./worker-email";
+import { sendEmail, trySendResendOnlyCustomerEmail, type WorkerEmailEnv } from "./worker-email";
 import { spokenAmountLabel, voiceLinkFor, VOICE_MEMO_TTL_SECONDS, voiceMemoKey, type VoiceLink, type VoiceQuoteMemo } from "./voice-offer";
 import { atOfferPrice, checkPriceOffer, whatsAppOfferPermission } from "./price-offer";
 import { anyOffer, offerDb } from "./promotional-offer";
@@ -334,6 +334,10 @@ const AFTER_LINK_RECEIPT = {
   stayOnLineAsk: VOICE_STAY_ON_LINE_ASK,
 };
 
+/** Resend answered and said no, or was never asked. No answer, or a fault at their end, is not a no: it may have arrived. */
+const certainlyNotEmailed = (error = "") =>
+  /^Resend is not configured/.test(error) || (/^Resend request failed: /.test(error) && !/^Resend request failed: (?:HTTP 5|internal_server_error|application_error)/.test(error));
+
 async function emailBookingLink(
   env: Env,
   input: { email: string; name: string; memo: VoiceQuoteMemo; link: VoiceLink },
@@ -364,7 +368,7 @@ async function emailBookingLink(
   ].join("\n");
   const htmlBody = `<p>Hi ${first},</p><p>Your fixed price for <strong>${input.memo.journeyLabel}</strong>${whenPart} is <strong>${link.amountLabel}</strong>${held}.</p>${offerLines.map((line) => `<p>${line}</p>`).join("")}<p><a href="${bookingUrl}">${input.memo.whenLabel ? "Check your details and complete booking" : "Choose your date and time and complete booking"}</a></p><p>My Airport Taxi NI</p>`;
   try {
-    const sent = await trySendEmail(env, {
+    const email = {
       to: input.email,
       toName: input.name || undefined,
       subject,
@@ -372,8 +376,14 @@ async function emailBookingLink(
       htmlBody,
       requireHtml: true,
       customerDelivery: true,
-    });
-    return sent.sent ? { ok: true } : { ok: false, error: sent.error ?? "email_failed", uncertain: sent.uncertain };
+    };
+    if (link.offer) {
+      // Resend alone, whose answer can be trusted: an offer has to know whether its link went.
+      const sent = await trySendResendOnlyCustomerEmail(env, email);
+      return sent.sent ? { ok: true } : { ok: false, error: sent.error ?? "email_failed", uncertain: !certainlyNotEmailed(sent.error) };
+    }
+    await sendEmail(env, email);
+    return { ok: true };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : "email_failed" };
   }
