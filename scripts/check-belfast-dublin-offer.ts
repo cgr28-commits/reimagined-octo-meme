@@ -33,7 +33,7 @@ import {
 import { d1 } from "./lib/offer-harness";
 import { standardFareTestDate } from "./lib/standard-fare-date";
 
-const RealDate = Date, MINUTE = 60_000;
+const RealDate = Date, MINUTE = 60_000, DAY_MS = 24 * 60 * MINUTE;
 let offset = 0;
 const clock = () => RealDate.now() + offset;
 class TestDate extends RealDate {
@@ -119,7 +119,7 @@ async function envWith(route: BelfastDublinOfferChoices | undefined, channels: {
   for (const file of ["0005_promo_codes", "0010_promotional_offers"]) env.sqlite.exec(readFileSync(`workers/addresses/migrations/driver-db/${file}.sql`, "utf8"));
   env.DRIVER_DB = d1(env.sqlite);
   await savePromoSettings(env.DRIVER_DB, { ...DEFAULT_PROMO_SETTINGS, blackoutDates: [{ from: `${YEAR}-12-14`, to: `${YEAR + 1}-01-05`, label: "Christmas" }], journeyBefore: null }, new Date());
-  await savePromotionalOfferSettings(env.DRIVER_DB, { website: channels.website ?? "on", minutes: 30, minimumVehicleFareGbp: 0 }, new Date());
+  await savePromotionalOfferSettings(env.DRIVER_DB, { website: channels.website ?? "on", minutes: 24 * 60, minimumVehicleFareGbp: 0 }, new Date());
   await env.TRACKING_STORE.put(PRICE_OFFER_SETTINGS_KEY, JSON.stringify({ whatsapp: channels.whatsapp ?? "on", quickReminder: "off" }));
   if (route) await saveBelfastDublinOfferSettings(env.TRACKING_STORE, route);
   env.timers = runners(() => env);
@@ -296,7 +296,9 @@ async function main() {
     assert.deepEqual([forced.status, forced.body.code], [409, "offer_unavailable"]);
     assert.equal(await shown(on, { ...SOUTH, returnDate: LATER }), undefined, "a return keeps its own 5%");
     assert.equal(await shown(on, { ...SOUTH, vehicle: "Executive" }), undefined);
-    assert.equal(await shown(on, { from: CITY_HALL, to: DUB }), undefined, "no house number: the shared rule for every offer (#1398)");
+    // The shared address rule: a public building by name, with its postcode (owner, 31 Dec 2026), but not a street with no number.
+    assert.equal((await shown(on, { from: CITY_HALL, to: DUB }))!.percent, 4);
+    assert.equal(await shown(on, { from: "Donegall Square North, Belfast BT1 5GS", to: DUB }), undefined);
     // New Year's Eve and New Year's Day are in (owner, 30 Dec, 16:53); his other dates are not.
     for (const [date, time, included] of [[`${YEAR}-12-30`, "23:59", false], [`${YEAR}-12-31`, "00:00", true], [`${YEAR}-12-31`, "23:59", true], [`${YEAR + 1}-01-01`, "00:00", true], [`${YEAR + 1}-01-01`, "23:59", true], [`${YEAR + 1}-01-02`, "00:00", false], [`${YEAR}-12-25`, "12:00", false]] as const) {
       for (const t of [SOUTH, NORTH]) assert.equal((await shown(on, { ...t, date, time }))?.percent, included ? 4 : undefined, `${date} ${time}`);
@@ -331,14 +333,14 @@ async function main() {
     assert.equal(pence(pages.at(-1)!.amount), o.totalPence);
   });
 
-  await check("the deadline: 30 minutes, enforced at payment, and the full price still stands after it", async () => {
-    for (const [wait, status] of [[29 * MINUTE + 50_000, 200], [30 * MINUTE + 1_000, 410]] as const) {
+  await check("the deadline: 24 hours, enforced at payment, and the full price still stands after it", async () => {
+    for (const [wait, status] of [[DAY_MS - 10_000, 200], [DAY_MS + 1_000, 410]] as const) {
       const env = await envWith(ON(10));
       const got = await claim(env, SOUTH, (await shown(env, SOUTH))!.totalPence);
       assert.equal(got.status, 200, JSON.stringify(got.body));
       const left = Date.parse(got.body.offer.expiresAt) - Date.now();
-      assert.ok(left > 29 * MINUTE && left <= 30 * MINUTE);
-      offset += wait - (30 * MINUTE - left);
+      assert.ok(left > DAY_MS - MINUTE && left <= DAY_MS);
+      offset += wait - (DAY_MS - left);
       assert.equal((await pay(env, new URL(got.body.offer.bookingUrl).searchParams.get("id")!, SOUTH, alex)).status, status, `${wait}`);
       if (status === 410) assert.equal((await pay(env, new URL(got.body.heldPrice.bookingUrl).searchParams.get("id")!, SOUTH, alex)).status, 200);
     }

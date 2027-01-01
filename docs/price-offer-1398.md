@@ -33,10 +33,24 @@ Without the table, `SAVED_QUOTE_OFFER_HASH_SECRET` (the offer's own key, shared 
 - **New Year's Eve and New Year's Day are included**, at the normal holiday price. The owner's other promo code exclusion dates
   stay excluded.
 - Greater Belfast and Dublin only by its own switch and percentage (docs/belfast-dublin-offer-1419.md). Never when an end can't be placed.
-- 10% of the vehicle fare only, part-pennies dropped. Never below the owner's minimum fares, or his own floor for offers.
-- 30 minutes at most, sooner when the quotation or online booking ends. Under five minutes left: no offer.
+- 10% of the vehicle fare only, part-pennies dropped. Never below the owner's minimum fares (except on his own Belfast city centre prices, which stand in their place), or his own floor for offers.
+- 24 hours at most (owner, 31 Dec 2026; 30 minutes before), as set for the website offer. 30 minutes at most when the pickup is less than 24 hours away. Sooner when the quotation or online booking ends. Under five minutes left: no offer.
 - It must be booked with the WhatsApp number it was sent to, for the date and time quoted.
-- A question, a change, "no thanks", STOP, a team reply or a started payment stops it. "Ok thanks" and reactions do not.
+- A changed journey, "no thanks", STOP, a team reply or a started payment stops it.
+- **A promised check is always answered (#1455).** "Ok thanks", reactions, "?", "any update?" and confirming the same date or
+  time never stop it, put it back or bring it forward. A chase before it is due is told once that it is still being checked.
+- **A refusal or another detail wins over anything else in the message.** "Too expensive, no thanks" is a refusal. A date, time or
+  number that is not exactly the quoted one ("same day, half ten") ends the check, understood or not, until they confirm the
+  quoted journey or object again.
+- **WhatsApp refuses the answer:** still owed, tried twice more a minute apart, then given on their next message. Never resent
+  after an unclear result.
+- **Another question** ("is wifi included?") is answered first. The promised answer waits for five quiet minutes, or goes as
+  soon as they chase it.
+- **No discount after all:** they are told so once. The full price is named only while it can still be booked.
+- **More than ten minutes late** without being chased: no offer, and they are told so. If they are chasing it, it is checked there and then.
+- **Every WhatsApp offer switched off** in the three minutes: nothing is sent unasked. If they chase, they are told there is no reduction.
+- The full-price reminder never goes while a check is unanswered, nor after the answer.
+- If the timer can't reach the chat it tries again, five times in all. After that their next message, or the quote reminder, answers it.
 
 ## Switches (WhatsApp Message Centre → 10% price offer)
 
@@ -53,7 +67,7 @@ Without the table, `SAVED_QUOTE_OFFER_HASH_SECRET` (the offer's own key, shared 
   have one offer for each journey.
 - **What counts as one journey:** both exact addresses and the date, never the time, vehicle or passengers. An address is an
   airport, an Eircode, a named hotel, or a house or flat number with a postcode or a position. Neighbours are told apart.
-- **An address without its house number gets no offer** on either channel. The full price stays open.
+- **An address without its house number gets no offer** on either channel, unless it is an airport, a hotel, a public building (such as City Hall) with its full postcode, or another named building with its road and full postcode. The full price stays open.
 - **One address, one offer a day:** two people in one house, or two guests of one hotel, going to the same place on the same
   day share one offer, even at different times.
 - **A flat number left out** can't be noticed when the house number is there, so it reads as another address.

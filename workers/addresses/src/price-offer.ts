@@ -13,7 +13,6 @@ import { ownerSwitchCovers } from "../shared/fare-explanation-settings";
 import { promoExcludedRanges } from "../shared/promo-code";
 import { PRICE_OFFER_OFF, PRICE_OFFER_SETTINGS_KEY, parsePriceOfferSettings, type PriceOfferSettings } from "../shared/price-offer-settings";
 import {
-  PROMOTIONAL_OFFER_MAX_MINUTES,
   promotionalOfferExpiresAt,
   promotionalOfferFor,
   type PromotionalOfferAmounts,
@@ -182,7 +181,7 @@ export async function checkPriceOffer(env: OfferEnv, record: QuickQuoteRecord, q
         routeKm: fresh.routeKm,
         totalGbp: record.quotedAmount,
         vehicleFareGbp: (pence(calculated) - pence(fresh.fixedChargesGbp)) / 100,
-        fareFloorGbp: offerFareFloorGbp(fresh.ownerPricing, vehicleType, [j.airportCode, matchServedAirportCode(j.pickupAddress), matchServedAirportCode(j.dropoffAddress)]),
+        fareFloorGbp: offerFareFloorGbp(fresh.ownerPricing, vehicleType, [j.airportCode, matchServedAirportCode(j.pickupAddress), matchServedAirportCode(j.dropoffAddress)], { airportCode: j.airportCode, fromAirport, ends: fresh.ends }),
       },
       settings,
       await whatsAppOfferPermission(env, phone),
@@ -190,7 +189,7 @@ export async function checkPriceOffer(env: OfferEnv, record: QuickQuoteRecord, q
     if (!offer.ok) return no(offer.reason);
 
     const expiresAt = promotionalOfferExpiresAt({
-      now, minutes: PROMOTIONAL_OFFER_MAX_MINUTES, fullPriceUntil: record.expiresAt,
+      now, minutes: settings.minutes, fullPriceUntil: record.expiresAt,
       pickupDate: j.outboundDate, pickupTime: j.outboundTime, noticeHours: fresh.noticeHours,
     });
     if (!expiresAt) return no("no_time_left");

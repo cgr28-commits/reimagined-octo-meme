@@ -6,6 +6,3 @@
  * Quote screens only: no SEO content, pricing, booking or tracking changes.
  */
 export const PRIVATE_TRANSFER_PRICE_LABEL = "Fixed private transfer price";
-
-/** One short line directly below the fare. */
-export const PRIVATE_TRANSFER_NOTE = "Your own vehicle. Your party only.";

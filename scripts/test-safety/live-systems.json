@@ -23,7 +23,8 @@
     "places.googleapis.com",
     "maps.googleapis.com",
     "api.fonio.ai",
-    "app.fonio.ai"
+    "app.fonio.ai",
+    "www.ecb.europa.eu"
   ],
   "liveReadOnly": {
     "_": "Only for `run-checks.mjs --live` (started by hand). GET, plus the listed POSTs, which only work out an answer.",

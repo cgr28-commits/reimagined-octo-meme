@@ -1,3 +1,4 @@
+import { knownToTheServer } from "./lib/known-address";
 import assert from "node:assert/strict";
 import { defaultOwnerPricingSettings, validateOwnerPricingInput, toPublicOwnerPricingConfig, diffOwnerPricingSettings, publicVehicleRequiresPersonalQuote } from "../shared/owner-pricing-config";
 import { saveOwnerPricingSettings, getOwnerPricingSettings } from "../workers/addresses/src/owner-pricing-store";
@@ -15,6 +16,7 @@ async function main(){
  for(const v of [SALOON_VEHICLE,EXECUTIVE_VEHICLE,MINIBUS_VEHICLE]) assert.ok(choices.includes(v));
  assert.ok(!suitableVehicleTypesForParty(2,3,{publicMinibusEnabled:true}).includes(EXECUTIVE_VEHICLE));
  assert.ok(!suitableVehicleTypesForParty(5,1,{publicMinibusEnabled:true}).includes(EXECUTIVE_VEHICLE));
+ await knownToTheServer("Belfast City Hall, Belfast BT1 5GS"); // A route from the browser is only priced once the server knows both addresses (#1451).
  for(const businessRequest of [false,true]) for(const minibusRequest of [false,true]){
   clock+=11000;
   const settings={...defaults,executive:{...defaults.executive,requestQuote:businessRequest},minibus:{...defaults.minibus,publicEnabled:true,requestQuote:minibusRequest}};

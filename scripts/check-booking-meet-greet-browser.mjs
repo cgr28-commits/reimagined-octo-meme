@@ -1,3 +1,4 @@
+import { chooseVehicle } from './playwright-choose-vehicle.mjs';
 import { setQuoteCount } from "./playwright-quote-count.mjs";
 /** Static-export conversion checks. Every non-static request is intercepted; no live writes. */
 import assert from 'node:assert/strict';
@@ -86,7 +87,7 @@ async function quote(url,width,total=68,enabled=true,collection=true,fee=18.25,a
  await setQuoteCount(page, 'suitcases', 1);
  const date=new Date(Date.now()+7*86400000).toISOString().slice(0,10);
  await page.locator('#date').fill(date);await page.locator('#time').fill('12:00');
- await page.getByRole('button',{name:/Get My Fixed Price/}).last().click();
+ await page.getByRole('button',{name:/Get My Fixed Price/}).last().click(); await chooseVehicle(page);
  await page.getByRole('button',{name:/BOOK THIS TRANSFER|Continue (?:with|to booking)/i}).waitFor();
  await page.locator('[data-vehicle-category][aria-pressed="true"]:visible').first().waitFor();
  await page.evaluate(()=>document.fonts.ready);

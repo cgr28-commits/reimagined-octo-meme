@@ -1,4 +1,5 @@
 /** Static-export conversion checks. Every non-static request is intercepted; no live writes. */
+import { chooseVehicle } from './playwright-choose-vehicle.mjs';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import fs from 'node:fs/promises';
@@ -71,7 +72,7 @@ async function quote(url,width,total=68,enabled=true,collection=false,returnTrip
  const date=new Date(Date.now()+7*86400000).toISOString().slice(0,10);
  await page.locator('#date').fill(date);await page.locator('#time').fill('12:00');
  if(returnTrip) { await page.locator('#returnDate').fill(new Date(Date.now()+9*86400000).toISOString().slice(0,10));await page.locator('#returnTime').fill('12:00'); }
- await page.getByRole('button',{name:/Get My Fixed Price/}).last().click();
+ await page.getByRole('button',{name:/Get My Fixed Price/}).last().click(); await chooseVehicle(page);
  const mobile = width < 1200 && !classic;
  const card = page.locator(mobile ? '#quote-results-summary' : '[data-quote-result-card]');
  const price = card.locator(mobile ? '[data-d2-sticky-price] strong' : '[data-quote-result-price] [data-quote-fare-status="ready"]');

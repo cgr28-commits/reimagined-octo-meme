@@ -569,6 +569,8 @@ export async function handleOwnerUpdateA2aQuoteJourney(
         pickupAddress: pickupLabel,
         dropoffAddress: dropoffLabel,
         googlePlacesApiKey: env.GOOGLE_PLACES_API_KEY,
+        // A request the owner prices by hand, not an automatic quote (#1451).
+        allowOutsideIreland: true,
       });
       if (metrics) {
         journeyDistance = formatJourneyDistance(metrics.distanceKm);

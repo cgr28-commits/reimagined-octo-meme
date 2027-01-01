@@ -6,12 +6,14 @@
  * Runs the Worker's own quote, saved-quote, quotation link and payment routes from the first price to
  * the paid booking, with fictional customers. Nothing is sent, charged or looked up outside.
  */
+import { saveBookingSettings } from "../workers/addresses/src/booking-settings-store";
+import { parseLondonLocalDateTime } from "../shared/uk-time";
 import { readdirSync, readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import assert from "node:assert/strict";
 import {
-  isBelfastDublinOfferRoute, parsePromotionalOfferSettings, parseWebsiteQuoteOffer, promotionalOfferAmounts, 
-  promotionalOfferExpiresAt, promotionalOfferFor, promotionalOfferScope, promotionalOfferUntilLabel, type PromotionalOfferFacts, type WebsiteQuoteOffer,
+  isBelfastDublinOfferRoute, parsePromotionalOfferSettings, parseWebsiteQuoteOffer, promotionalOfferAmounts, promotionalOfferDurationLabel,
+  promotionalOfferEnd, promotionalOfferExpiresAt, promotionalOfferMinutesFor, promotionalOfferFor, promotionalOfferScope, promotionalOfferUntilLabel, type PromotionalOfferFacts, type WebsiteQuoteOffer,
   bookedPromotionalOffer,
 } from "../shared/promotional-offer";
 import { defaultOwnerPricingSettings } from "../shared/owner-pricing-config";
@@ -30,8 +32,11 @@ import { getOwnerPricingSettings, saveOwnerPricingSettings } from "../workers/ad
 import { getQuickQuote } from "../workers/addresses/src/quick-quote-store";
 import { resumeLink } from "../workers/addresses/src/unfinished-payment";
 import { alex, casey, CITY_HALL, DUB, DUBLIN_CITY, morgan, robin, taylor } from "./lib/fare-explanation-harness";
-import { CHRISTMAS, whatsAppOffer, cardAnswers, checkouts, clock, emailAnswers, emails, installOfferStandIns, offerEnv, ON, OWNER_KEY, paidIds, whatsAppAnswers, whatsApps, type OfferEnv } from "./lib/offer-harness";
+import { CHRISTMAS, whatsAppOffer, cardAnswers, checkouts, clock, closedIds, emailAnswers, emails, installOfferStandIns, offerEnv, ON, OWNER_KEY, paidIds, whatsAppAnswers, whatsApps, type OfferEnv } from "./lib/offer-harness";
 import { standardFareTestDate } from "./lib/standard-fare-date";
+import { placeDisplayText, quickSelectToPlace } from "../src/lib/selected-place";
+import { standardWebsitePayable } from "../workers/addresses/src/website-fare-comparison";
+import { saveBelfastDublinOfferSettings } from "../workers/addresses/src/belfast-dublin-offer";
 
 installOfferStandIns();
 const realLog = console.log;
@@ -44,7 +49,8 @@ let baseShift = 0;
 /** `carriesOn`: the same customer, moments after the check before. */
 async function check(name: string, run: () => Promise<void> | void, carriesOn = false) {
   // An hour apart, so the Worker's own hourly limits on saved quotes never decide a test.
-  if (!carriesOn) baseShift += 3_600_000;
+  // Always forwards, past the latest time any check reached: anything the Worker remembers is dated, and never from the future.
+  if (!carriesOn) baseShift = Math.max(baseShift, clock.shift) + 3_600_000;
   clock.shift = baseShift;
   emailAnswers.length = whatsAppAnswers.length = cardAnswers.length = 0;
   await run();
@@ -155,11 +161,24 @@ async function main() {
     for (const [a, b] of [[{ label: taylor.address }, dub], [{ label: "A hotel", lat: 54.17, lng: -6.34 }, dub], [bfs, { label: taylor.address }], [bfs, { label: casey.address }], [bfs, { label: CITY_HALL }]] as const) assert.equal(isBelfastDublinOfferRoute(a, b), false, JSON.stringify(a));
   });
 
-  await check("the deadline: 30 minutes at most, sooner when the quotation or booking window ends, shown with its real date and time", () => {
+  await check("the deadline: 24 hours at most, sooner when the quotation or booking window ends, shown with its real date and time", () => {
     const now = new Date("2026-12-30T10:00:20Z");
     const at = (more: object) => promotionalOfferExpiresAt({ now, minutes: 30, fullPriceUntil: "2027-01-06T10:00:00Z", pickupDate: "2027-01-10", pickupTime: "12:00", noticeHours: 24, ...more });
     assert.equal(at({}), "2026-12-30T10:30:20.000Z");
-    assert.equal(at({ minutes: 500 }), "2026-12-30T10:30:20.000Z", "never longer than 30 minutes");
+    assert.equal(at({ minutes: 1440 }), "2026-12-31T10:00:20.000Z", "24 hours");
+    assert.equal(at({ minutes: 5000 }), "2026-12-31T10:00:20.000Z", "never longer than 24 hours");
+    assert.equal(at({ minutes: 1440, pickupDate: "2027-01-01", pickupTime: "06:00" }), "2026-12-31T06:00:00.000Z", "a close pickup ends it sooner");
+    // Owner, 31 Dec 2026: "Yes unless the journey is within 24hrs".
+    const soon = { minutes: 1440, noticeHours: 2 };
+    assert.equal(at({ ...soon, pickupDate: "2026-12-31", pickupTime: "10:00" }), "2026-12-30T10:30:20.000Z", "20 seconds under 24 hours away: 30 minutes");
+    assert.equal(at({ ...soon, pickupDate: "2026-12-31", pickupTime: "10:01" }), "2026-12-31T08:01:00.000Z", "over 24 hours away: his length, until online booking closes");
+    assert.equal(at({ ...soon, pickupDate: "2026-12-30", pickupTime: "20:00" }), "2026-12-30T10:30:20.000Z", "tonight");
+    assert.equal(at({ ...soon, pickupDate: "2026-12-30", pickupTime: "12:15" }), "2026-12-30T10:15:00.000Z", "and still sooner when booking closes first");
+    assert.equal(at({ ...soon, minutes: 10, pickupDate: "2026-12-30", pickupTime: "20:00" }), "2026-12-30T10:10:20.000Z", "a shorter length of his stays shorter");
+    assert.equal(promotionalOfferMinutesFor({ now, minutes: 1440, pickupDate: "2027-03-29", pickupTime: "09:00" }), 1440);
+    assert.equal(promotionalOfferMinutesFor({ now: new Date("2027-03-27T12:00:00Z"), minutes: 1440, pickupDate: "2027-03-28", pickupTime: "12:30" }), 30, "UK time, when the clocks change: 23 and a half hours");
+    assert.equal(promotionalOfferMinutesFor({ now, minutes: 1440, pickupDate: "", pickupTime: "" }), 30, "a time that can't be read is never the longest");
+    assert.deepEqual([30, 60, 90, 120, 1440].map(promotionalOfferDurationLabel), ["30 minutes", "1 hour", "90 minutes", "2 hours", "24 hours"]);
     assert.equal(at({ fullPriceUntil: "2026-12-30T10:12:00Z" }), "2026-12-30T10:12:00.000Z");
     assert.equal(at({ pickupDate: "2026-12-31", pickupTime: "10:10" }), "2026-12-30T10:10:00.000Z", "online booking closes 24 hours before pickup");
     assert.equal(at({ pickupDate: "2026-12-31", pickupTime: "10:04" }), null, "under five minutes is no offer");
@@ -169,7 +188,7 @@ async function main() {
   });
 
   await check("off by default: the quote reply is exactly today's, before and after the database step", async () => {
-    for (const raw of [null, {}, { website: "yes", minutes: 30, minimumVehicleFareGbp: 100 }, { website: "on", minutes: 31, minimumVehicleFareGbp: 100 }, { website: "on" }]) assert.equal(parsePromotionalOfferSettings(raw).website, "off");
+    for (const raw of [null, {}, { website: "yes", minutes: 30, minimumVehicleFareGbp: 100 }, { website: "on", minutes: 1441, minimumVehicleFareGbp: 100 }, { website: "on" }]) assert.equal(parsePromotionalOfferSettings(raw).website, "off");
     const t = trip();
     const steady = (r: { body: Record<string, any> }) => { const { quoteReceipt: _r, diagnostics: _d, ...rest } = r.body; return JSON.stringify(rest); };
     const usual = steady(await quote(await offerEnv(null), t, { includeSavedQuoteOffer: undefined }));
@@ -239,7 +258,7 @@ async function main() {
     assert.equal(got.body.offerMessage, "sent");
     assert.deepEqual([o.originalPence, o.savingPence, o.totalPence], [got.preview.originalPence, got.preview.savingPence, got.preview.totalPence]);
     const left = Date.parse(o.expiresAt) - Date.now();
-    assert.ok(left > 29 * MINUTE && left <= 30 * MINUTE);
+    assert.ok(left > 1439 * MINUTE && left <= 1440 * MINUTE);
     link = idOf(o.bookingUrl);
     fullLink = idOf(got.body.heldPrice.bookingUrl);
     assert.notEqual(link, fullLink);
@@ -389,10 +408,11 @@ async function main() {
     assert.equal(rows(unsure)[0]!.delivery, "uncertain");
   });
 
-  await check("the end: 29 minutes 59 seconds still pays, 30 minutes does not, and the full price is one tap away", async () => {
+  await check("the end: a second before 24 hours still pays, 24 hours does not, and the full price is one tap away", async () => {
     const e = await offerEnv(), t = trip();
     const got = await claim(e, t, { email: mail(alex) });
     const id = idOf(got.body.offer.bookingUrl), ends = Date.parse(got.body.offer.expiresAt);
+    assert.ok(Math.abs(ends - Date.now() - 1440 * MINUTE) < MINUTE, "24 hours from when it was sent");
     const saved = JSON.parse(e.TRACKING_STORE.data.get(`saved-quote:token:${got.body.token}`)!);
     checkouts.length = 0;
     clock.shift += ends - Date.now() + 1;
@@ -433,6 +453,42 @@ async function main() {
     assert.deepEqual(outcomes, ["claimed", "journey_used", "journey_used", "journey_used"]);
     const holds = await Promise.all(["a", "b", "c"].map((key) => holdPromotionalOffer(db, { id: "claim-0", key, now })));
     assert.deepEqual(holds, [true, false, false]);
+  });
+
+  await check("back hours later: the first payment page has closed unpaid, so the offer goes on one new page, once, at the same price", async () => {
+    const sameDay = days, e = await offerEnv(), t = trip();
+    days = sameDay; // the checks after this keep their own dates
+    const got = await claim(e, t, { email: mail(alex) });
+    const id = idOf(got.body.offer.bookingUrl), who = person(alex);
+    checkouts.length = 0;
+    paidIds.clear(); // page numbers start again
+    assert.equal((await pay(e, id, t, who)).status, 200);
+    const first = checkouts[0]!.id;
+    // Still open: the same page, and nobody else's payment can take the offer.
+    clock.shift += 20 * MINUTE;
+    assert.equal((await pay(e, id, t, who)).body.checkoutId, first);
+    assert.equal(checkouts.length, 1);
+    closedIds.add(first);
+    clock.shift += 5 * 60 * MINUTE;
+    assert.equal((await pay(e, id, t, person(casey))).body.code, "offer_contact", "still only for the customer it was sent to");
+    const both = await Promise.all([pay(e, id, t, who), pay(e, id, t, who)]);
+    assert.deepEqual(both.map((r) => r.status).sort(), [200, 409], JSON.stringify(both.map((r) => r.body)));
+    assert.equal(checkouts.length, 2, "one new page, however many taps");
+    const second = checkouts[1]!;
+    assert.notEqual(second.id, first);
+    assert.equal(second.amount, checkouts[0]!.amount);
+    assert.equal(rows(e)[0]!.checkout_key, second.id);
+    assert.equal((await pay(e, id, t, who)).body.checkoutId, second.id, "and the link now opens the new page");
+    assert.equal(checkouts.length, 2);
+    // That one closes too: it moves again. After the deadline it does not.
+    closedIds.add(second.id);
+    assert.equal((await pay(e, id, t, who)).status, 200);
+    assert.equal(checkouts.length, 3);
+    closedIds.add(checkouts[2]!.id);
+    clock.shift += 24 * 60 * MINUTE;
+    assert.equal((await pay(e, id, t, who)).status, 410);
+    assert.equal(checkouts.length, 3);
+    closedIds.clear();
   });
 
   await check("a card page that could not be made frees the offer; the customer tries again", async () => {
@@ -495,7 +551,7 @@ async function main() {
     }
   });
 
-  await check("the city centre prices, Belfast City (#1426) and Belfast International (#1432): off and on, day and night, unchanged by the offer and never taken under a minimum", async () => {
+  await check("the city centre prices, Belfast City (#1426) and Belfast International (#1432): off and on, day and night, unchanged by the offer, which is always given on them; with them off, never under a minimum", async () => {
     const centre = "10 Example Street, Belfast BT1 5GS", seen: string[] = [];
     const airports = {
       BHD: { name: "George Best Belfast City Airport (BHD), Belfast, UK", access: 4, price: 29, night: 38, minimums: [0, 37] },
@@ -519,10 +575,13 @@ async function main() {
         const o = with_.body.savedQuoteOffer as WebsiteQuoteOffer | undefined;
         assert.deepEqual([with_.body.amount, with_.body.journeyFareGbp, with_.body.nightWeekendSurchargeGbp], [without.body.amount, without.body.journeyFareGbp, without.body.nightWeekendSurchargeGbp], why);
         if (o) {
-          assert.ok(o.vehicleFarePence - o.savingPence >= Math.max(30, minimum) * 100, `${why}: never under the minimum`);
+          if (!priceOn) assert.ok(o.vehicleFarePence - o.savingPence >= Math.max(30, minimum) * 100, `${why}: never under the minimum`);
           assert.equal(o.savingPence, Math.floor(o.vehicleFarePence / 10), why);
           assert.equal(o.originalPence - o.vehicleFarePence, a.access * 100, `${why}: the airport charge is not reduced`);
         }
+        // Owner, 31 Dec 2026: the offer is allowed on his own city centre prices, whatever his minimum fares are.
+        if (priceOn) assert.ok(o, `${why}: offered on his city centre price`);
+        if (priceOn && time === "12:00") assert.equal(o!.totalPence, code === "BFS" ? 5180 : 2650, why);
         const saved = o ? await claim(on, t, { email: mail(alex) }) : await save(on, t, { email: mail(alex) });
         assert.equal(saved.status, 200, `${why} ${JSON.stringify(saved.body)} ${JSON.stringify(o)}`);
         const full = Math.round(saved.body.heldPrice.amount);
@@ -543,10 +602,107 @@ async function main() {
         if (!back) seen.push(`${why}: £${saved.body.heldPrice.amount}${o ? ` → ${pounds(o.totalPence)}` : ", no offer"}`);
       }
     }
-    assert.ok(seen.some((line) => line.startsWith("BHD on 05:00 minimum 0") && line.includes("→")), "offered where the minimum allows it");
-    assert.ok(seen.some((line) => line.startsWith("BFS on 12:00 minimum 45") && line.includes("→")));
-    assert.ok(seen.every((line) => !line.startsWith("BHD") || !line.includes("minimum 37") || line.includes("no offer")), seen.join("; "));
+    assert.ok(seen.some((line) => / off .*minimum (?:37|50).*no offer/.test(line)), "with the price off, his minimum still refuses it");
     realLog(`    ${seen.join("\n    ")}`);
+  });
+
+  await check("only his city centre prices are let under a minimum: found by position, for that airport, direction and vehicle, and only while switched on", () => {
+    const hall = { lat: 54.5964, lng: -5.9301 }, queens = { lat: 54.5844, lng: -5.9342 }, airport = { lat: 54.6575, lng: -6.2158 };
+    const base = defaultOwnerPricingSettings(), saloon = "Standard Saloon (1–4 passengers)", estate = "Estate Car (1–4 passengers)";
+    const pricing = { ...base, bfsMinimumSaloonFareGbp: 49, bhdMinimumSaloonFareGbp: 37, estate: { ...base.estate, upliftGbp: 9 }, bfsCityCentreFare: { enabled: true, saloonFareGbp: 57, nightExtraGbp: 0 }, cityCentreFare: { enabled: false, saloonFareGbp: 29, nightExtraGbp: 9 } };
+    const floor = (more: { vehicle?: string; code?: string; from?: boolean; pickup?: typeof hall | null; dropoff?: typeof hall | null } = {}) =>
+      offerFareFloorGbp(pricing, more.vehicle ?? saloon, [more.code ?? "BFS"], { airportCode: more.code ?? "BFS", fromAirport: more.from ?? false, ends: { pickup: more.pickup === undefined ? hall : more.pickup, dropoff: more.dropoff === undefined ? airport : more.dropoff } });
+    assert.deepEqual([floor(), floor({ vehicle: estate }), floor({ from: true, pickup: airport, dropoff: hall })], [0, 0, 0]);
+    assert.equal(floor({ pickup: queens }), 49, "outside the centre");
+    assert.equal(floor({ pickup: null }), 49, "not placed by the server");
+    assert.equal(floor({ from: true }), 49, "the centre at the wrong end");
+    assert.equal(floor({ code: "BHD" }), 37, "that airport's price is off");
+    assert.equal(offerFareFloorGbp(pricing, saloon, ["BFS"]), 49, "no positions given");
+  });
+
+  await check("his city centre prices, the edges: an Estate to the penny, his own floor for offers, a price switched off or moved before the claim, and two airports", async () => {
+    const centre = "10 Example Street, Belfast BT1 5GS", estate = "Estate Car (1–4 passengers)";
+    const names = { BHD: "George Best Belfast City Airport (BHD), Belfast, UK", BFS: "Belfast International Airport (BFS), Crumlin, UK" };
+    const prices = async (e: OfferEnv, on = true) => {
+      const owner = await getOwnerPricingSettings(e.TRACKING_STORE);
+      await saveOwnerPricingSettings(e.TRACKING_STORE, {
+        ...owner, terminalAccess: { bfsGbp: 5, bhdGbp: 4, alwaysIncluded: true }, estate: { ...owner.estate, upliftGbp: 9 }, bfsMinimumSaloonFareGbp: 49, bhdMinimumSaloonFareGbp: 37,
+        bfsCityCentreFare: { enabled: on, saloonFareGbp: 57, nightExtraGbp: 0 }, cityCentreFare: { enabled: on, saloonFareGbp: 29, nightExtraGbp: 9 },
+      });
+      clock.shift += 60_000; // past the Worker's short memory of the prices
+      return e;
+    };
+    const to = (code: "BHD" | "BFS", back = false, more: Partial<Trip> = {}) => trip(back ? { from: names[code], to: centre, airport: code, fromAirport: true, ...more } : { from: centre, to: names[code], airport: code, ...more });
+
+    for (const [code, full, lower] of [["BFS", 6600, 5990], ["BHD", 3800, 3460]] as const) for (const back of [false, true]) {
+      const e = await prices(await offerEnv()), t = to(code, back, { vehicle: estate }), why = `Estate ${code} ${back ? "from" : "to"}`;
+      const got = await claim(e, t, { email: mail(alex) });
+      assert.equal(got.status, 200, `${why} ${JSON.stringify(got.body)}`);
+      assert.deepEqual([got.preview.originalPence, got.preview.totalPence], [full, lower], why);
+      checkouts.length = 0;
+      assert.equal((await pay(e, idOf(got.body.offer.bookingUrl), t, person(alex), {}, { vehicle: estate, airportCode: code, isFromAirport: back })).status, 200, why);
+      assert.equal(Math.round(checkouts[0]!.amount * 100), lower, why);
+    }
+
+    // The floor he sets for offers, in the dashboard, still decides which fares can have one: £57 is £52 of vehicle fare.
+    assert.ok(await offered(await prices(await offerEnv({ minimumVehicleFareGbp: 52 })), to("BFS")));
+    assert.equal(await offered(await prices(await offerEnv({ minimumVehicleFareGbp: 53 })), to("BFS")), undefined);
+
+    // Shown, then his price is switched off, or the pickup is somewhere else, before it is claimed: nothing is issued.
+    for (const change of ["switched off", "moved"] as const) {
+      const e = await prices(await offerEnv()), t = to("BFS"), shown = (await offered(e, t))!;
+      assert.equal(shown.totalPence, 5180);
+      if (change === "switched off") await prices(e, false);
+      const got = await save(e, change === "moved" ? { ...t, from: morgan.address } : t, { email: mail(alex) }, { claimOffer: true, offerTotalPence: shown.totalPence });
+      assert.ok(got.status >= 400, `${change} ${JSON.stringify(got.body)}`);
+      assert.equal(rows(e).length, 0, change);
+    }
+
+    // Between his two Belfast airports is not a city centre trip: his minimums still hold there.
+    const both = await prices(await offerEnv()), between = await offered(both, trip({ from: names.BFS, to: names.BHD, airport: "BFS", fromAirport: true }));
+    if (between) assert.ok(between.vehicleFarePence - between.savingPence >= 4900);
+
+    // The owner's own example: City Hall, with no door number, all the way to payment, and one offer for it that day.
+    const e = await prices(await offerEnv()), hall = to("BFS", false, { from: "City Hall, Belfast BT1 5GS, UK" });
+    const got = await claim(e, hall, { email: mail(alex) });
+    assert.deepEqual([got.status, got.preview.originalPence, got.preview.totalPence], [200, 5700, 5180]);
+    checkouts.length = 0;
+    assert.equal((await pay(e, idOf(got.body.offer.bookingUrl), hall, person(alex), {}, { airportCode: "BFS" })).status, 200);
+    assert.equal(checkouts[0]!.amount, 51.8);
+    const again = await claim(e, { ...hall, from: CITY_HALL }, { email: mail(casey) });
+    assert.deepEqual([again.status, again.body.code], [409, "offer_used"], "written another way, it is the same place");
+    // A made-up building at the same postcode earns nothing either, and the full price can still be booked.
+    const invented = { ...hall, from: "Made Up House, Donegall Square N, Belfast BT1 5GS" }, refused = await claim(e, invented, { email: mail(robin) });
+    assert.deepEqual([refused.status, refused.body.code, rows(e).length], [409, "offer_used", 1]);
+    const plain = await save(e, invented, { email: mail(robin) });
+    assert.deepEqual([plain.status, plain.body.heldPrice.amount], [200, 57]);
+    // A street, a town or a postcode on its own is still nobody's address.
+    for (const from of ["Castle Street, Belfast BT1 1HE", "Donegall Square North, Belfast BT1 5GS", "Belfast City Centre, Belfast BT1 5GS", "Belfast BT1 5GS", "BT1 5GS", "City Hall, Belfast"]) {
+      assert.equal(await offered(await prices(await offerEnv()), to("BFS", false, { from })), undefined, from);
+    }
+  });
+
+  await check("public buildings: known by name with their postcode, and never a street, an estate or an area named after one", () => {
+    const end = (label: string) => promotionalOfferEnd({ label });
+    for (const label of ["City Hall, Belfast BT1 5GS, UK", "Belfast City Hall, Donegall Square N, Belfast BT1 5GS", "Belfast City Hall BT1 5GS", "Queen's University Belfast, University Road, Belfast BT7 1NN", "Belfast Castle, Antrim Road, Belfast BT15 5GR", "Grand Central Station, Belfast BT12 5AA", "Grand Opera House, Great Victoria Street, Belfast BT2 7HR", "Example Shopping Centre, Lisburn BT28 1AA"]) {
+      assert.match(end(label)?.written ?? "", /^bt[0-9a-z]+#named$/, label);
+    }
+    for (const label of ["Castle Street, Belfast BT1 1HE", "Castle Meadows, Lisburn BT28 1AA", "Station Road, Bangor BT20 4AA", "University Avenue, Belfast BT7 1GX", "Theatre Lane, Newry BT34 1AA", "Museum Gardens, Belfast BT9 5AB", "Belfast City Centre, Belfast BT1 5GS", "Rose Cottage, near the Castle, Comber BT23 5AA", "Newcastle, Co. Down BT33 0AA", "Belfast BT1 5GS", "City Hall, Belfast"]) {
+      assert.equal(end(label), null, label);
+    }
+    // "Hotels etc don't have door numbers": a building's name stands for its number when its road and postcode are there.
+    for (const label of ["Culloden Estate and Spa, Bangor Rd, Holywood BT18 0EX, UK", "Slieve Donard, Downs Rd, Newcastle BT33 0AH, UK", "Example Restaurant, High St, Holywood BT18 9AA", "Rose Cottage, Main Street, Comber BT23 5AA"]) assert.match(end(label)?.written ?? "", /^bt[0-9a-z]+#named$/, label);
+    for (const label of ["Lough Erne Resort, Belleek Rd, Enniskillen BT93 7ED", "Example Inn, Bushmills BT57 8XX"]) assert.match(end(label)?.written ?? "", /#named$/, label);
+    // Words are no proof of a building, so another spelling, road or name at the postcode, real or made up, is the same address.
+    for (const alias of ["The Slieve Donard, Downs Road, Newcastle, County Down, BT33 0AH", "SLIEVE DONARD RESORT & SPA, Downs Rd., Newcastle, bt330ah", "Made Up House, Downs Rd, Newcastle BT33 0AH", "Made Up House, Other Street, Newcastle BT33 0AH"]) {
+      assert.equal(end(alias)?.written, end("Slieve Donard, Downs Rd, Newcastle BT33 0AH")!.written, alias);
+    }
+    const at = { lat: 54.2107, lng: -5.8847 };
+    assert.equal(promotionalOfferEnd({ label: "Made Up House, Downs Rd, Newcastle BT33 0AZ", ...at })!.placed, promotionalOfferEnd({ label: "Slieve Donard, Downs Rd, Newcastle BT33 0AH", ...at })!.placed, "nor does another postcode at the same position");
+    for (const label of ["Main Street, Church Road, Lisburn BT28 1AA", "Castle Meadows, Station Road, Lisburn BT28 1AA", "Titanic Quarter, Queens Road, Belfast BT3 9DT", "Belfast, Great Victoria Street, BT2 7AP", "Near the Spar, Main Street, Comber BT23 5AA", "Example Business Park, Airport Road, Belfast BT3 9XX", "Slieve Donard, Newcastle BT33 0AH", "Slieve Donard, Downs Rd, Newcastle", "Donegall Square N, Belfast BT1 5GS"]) assert.equal(end(label), null, label);
+    // A door number, where there is one, still says which address it is; so does a flat above a station.
+    assert.equal(end("1 Station House, Station, Bangor BT20 4AA")!.written, "bt204aa#1");
+    assert.deepEqual(end("City Hall, Belfast BT1 5GS, UK"), end("Belfast City Hall, Donegall Square N, Belfast BT1 5GS"));
   });
 
   await check("a browser can't write an offer onto a booking: the full-price link stays full price, with no offer noted", async () => {
@@ -730,7 +886,7 @@ async function main() {
     assert.equal((await call(e, "GET", "/owner/saved-quote-offer")).status, 401);
     const read = await call(e, "GET", "/owner/saved-quote-offer", undefined, { "X-Owner-Key": OWNER_KEY });
     assert.deepEqual([read.body.settings.website, read.body.settings.minutes, read.body.settings.minimumVehicleFareGbp], ["off", 30, 0]);
-    for (const settings of [{ ...ON, minutes: 31 }, { ...ON, minutes: 4 }, { ...ON, minimumVehicleFareGbp: -1 }, { website: "on" }, null]) {
+    for (const settings of [{ ...ON, minutes: 1441 }, { ...ON, minutes: 4 }, { ...ON, minimumVehicleFareGbp: -1 }, { website: "on" }, null]) {
       assert.equal((await call(e, "POST", "/owner/saved-quote-offer", { settings }, { "X-Owner-Key": OWNER_KEY })).status, 400);
     }
     const missing = await call(await offerEnv(null, { migrated: false }), "GET", "/owner/saved-quote-offer", undefined, { "X-Owner-Key": OWNER_KEY });
@@ -749,6 +905,159 @@ async function main() {
     await claimPromotionalOffer(db, { id: "e", source: "website", channel: "email", journeyKey: "e", contactHash: "hash-e", placeKey: null, pickupDate: "2099-01-01", amounts, expiresAt: old.toISOString() }, old);
     await runPromotionalOfferRetention(db, new Date());
     assert.deepEqual(rows(e).map((r) => [r.id, r.contact_hash]).sort(), [["b", "hash-b"], ["c", ""], ["e", "hash-e"]]);
+  });
+
+  await check("between two airports (#1438): whatever is shown can be claimed and paid at that exact price, however the airport is written", async () => {
+    const label = (code: "BFS" | "BHD" | "DUB" | "LDY") => placeDisplayText(quickSelectToPlace(code));
+    const airports = { BFS: label("BFS"), BHD: label("BHD"), DUB: label("DUB"), LDY: label("LDY"), "BFS by name": "Belfast International Airport", "BHD by name": "George Best Belfast City Airport" };
+    type Name = keyof typeof airports;
+    const runs: [Name, Name][] = [["DUB", "BFS by name"], ["DUB", "BFS"], ["BFS", "DUB"], ["BFS by name", "DUB"], ["DUB", "BHD"], ["DUB", "BHD by name"], ["BHD", "DUB"], ["LDY", "DUB"], ["DUB", "LDY"], ["BFS", "BHD"]];
+    for (const alwaysIncluded of [false, true]) {
+      const e = await offerEnv();
+      await saveBelfastDublinOfferSettings(e.TRACKING_STORE, { website: "on", whatsapp: "off", percent: 10 }, new Date());
+      const pricing = await getOwnerPricingSettings(e.TRACKING_STORE);
+      await saveOwnerPricingSettings(e.TRACKING_STORE, { ...pricing, terminalAccess: { ...pricing.terminalAccess, bfsGbp: 5, bhdGbp: 4, alwaysIncluded } });
+      clock.shift += 60_000; // past the Worker's short memory of the prices
+      for (const [n, [from, to]] of runs.entries()) {
+        const why = `${from} to ${to}, access ${alwaysIncluded ? "included" : "not included"}`;
+        const code = from.slice(0, 3), t = trip({ from: airports[from], to: airports[to], airport: code, fromAirport: true });
+        const who = { ...person(alex), email: `traveller${n}@example.com` };
+        const shown = await quote(e, t);
+        const o = shown.body.savedQuoteOffer as WebsiteQuoteOffer;
+        assert.ok(o, why);
+        const access = alwaysIncluded ? [from, to].reduce((sum, end) => sum + (end.startsWith("BFS") ? 5 : end.startsWith("BHD") ? 4 : 0), 0) : 0;
+        assert.equal(o.originalPence, Math.round((shown.body.amount + access) * 100), `${why}: the price with the access charge at both ends`);
+        assert.equal(o.savingPence, Math.floor(o.vehicleFarePence / 10));
+        assert.equal(o.originalPence - o.vehicleFarePence, Math.round(((shown.body.airportFixedCostsGbp ?? 0) + access) * 100), `${why}: no charge is discounted`);
+        const got = await save(e, t, { email: who.email }, { claimOffer: true, offerTotalPence: o.totalPence });
+        assert.equal(got.status, 200, `${why}: ${JSON.stringify(got.body)}`);
+        assert.deepEqual([got.body.offer.originalPence, got.body.offer.savingPence, got.body.offer.totalPence], [o.originalPence, o.savingPence, o.totalPence], why);
+        assert.equal(Math.round(got.body.heldPrice.amount * 100), o.originalPence, `${why}: the full price beside it`);
+        const trueEnd = Date.parse(got.body.offer.expiresAt) - Date.now();
+        assert.ok(trueEnd > 1439 * MINUTE && trueEnd <= 1440 * MINUTE, why);
+        const at = { airportCode: code, isFromAirport: true, flightNumber: "EI123" };
+        for (const [url, pence] of [[got.body.offer.bookingUrl, o.totalPence], [got.body.heldPrice.bookingUrl, o.originalPence]] as const) {
+          checkouts.length = 0;
+          const paid = await pay(e, idOf(url), t, who, {}, at);
+          assert.equal(paid.status, 200, `${why}: ${JSON.stringify(paid.body)}`);
+          assert.equal(Math.round(checkouts[0]!.amount * 100), pence, `${why}: charged exactly what was shown`);
+        }
+        // The ordinary saved quote for the same journey, opened again from its own link.
+        const again = await call(e, "POST", "/saved-quotes/requote", { token: got.body.token });
+        assert.equal(again.status, 200, why);
+        assert.equal(Math.round(again.body.amount * 100), o.originalPence, why);
+        clock.shift += 3_600_000;
+      }
+    }
+  });
+
+  await check("between two airports, the other rules still hold: its own switch, minimum fares, returns, and a stale price", async () => {
+    const dub = placeDisplayText(quickSelectToPlace("DUB")), bfs = placeDisplayText(quickSelectToPlace("BFS")), bhd = placeDisplayText(quickSelectToPlace("BHD"));
+    const e = await offerEnv(), t = trip({ from: dub, to: bfs, airport: "DUB", fromAirport: true });
+    assert.equal(await offered(e, t), undefined, "Belfast and Dublin switch off");
+    assert.equal((await save(e, t, { email: mail(alex) }, { claimOffer: true, offerTotalPence: 1 })).body.code, "offer_unavailable");
+    await saveBelfastDublinOfferSettings(e.TRACKING_STORE, { website: "on", whatsapp: "off", percent: 5 }, new Date());
+    const five = (await offered(e, t))!;
+    assert.equal(five.savingPence, Math.floor(five.vehicleFarePence / 20), "the route's own percentage");
+    assert.equal((await save(e, t, { email: mail(alex) }, { claimOffer: true, offerTotalPence: five.totalPence - 1 })).body.code, "offer_price_changed");
+    const back = { ...t, returnDate: standardFareTestDate(230, "12:00") };
+    assert.equal(await offered(e, back), undefined, "a return");
+    assert.equal((await save(e, back, { email: mail(alex) }, { claimOffer: true, offerTotalPence: five.totalPence })).status, 409);
+    const floor = await offerEnv({ minimumVehicleFareGbp: 500 }), short = trip({ from: bfs, to: bhd, airport: "BFS", fromAirport: true });
+    assert.equal(await offered(floor, short), undefined, "the owner's floor");
+    assert.equal((await save(floor, short, { email: mail(alex) }, { claimOffer: true, offerTotalPence: 1 })).body.code, "offer_unavailable");
+    assert.equal(rows(e).length + rows(floor).length, 0, "nothing was claimed");
+  });
+
+  await check("ordinary saved quotes between two airports: a return matches the quote page, and a price still held is never changed", async () => {
+    const dub = placeDisplayText(quickSelectToPlace("DUB")), bfs = placeDisplayText(quickSelectToPlace("BFS")), bhd = placeDisplayText(quickSelectToPlace("BHD"));
+    for (const alwaysIncluded of [false, true]) {
+      const e = await offerEnv(), pricing = await getOwnerPricingSettings(e.TRACKING_STORE);
+      const fees = (bfsGbp: number) => saveOwnerPricingSettings(e.TRACKING_STORE, { ...pricing, terminalAccess: { ...pricing.terminalAccess, bfsGbp, bhdGbp: 4, alwaysIncluded } });
+      await fees(5);
+      clock.shift += 60_000;
+      for (const [from, to, airport] of [[dub, bfs, "DUB"], [bfs, dub, "BFS"], [bfs, bhd, "BFS"]] as const) {
+        const why = `${airport} pickup, return, access ${alwaysIncluded ? "included" : "not included"}`;
+        const t = trip({ from, to, airport, fromAirport: true, returnDate: standardFareTestDate(240, "12:00") });
+        const shown = (await quote(e, t)).body;
+        assert.equal("savedQuoteOffer" in shown, false, `${why}: never the 10% offer`);
+        // What the quote page adds up: both journeys, less his return discount, with the charge at every Belfast visit.
+        const { breakdown } = standardWebsitePayable({
+          pricing: await getOwnerPricingSettings(e.TRACKING_STORE), quote: shown as never,
+          journey: { pickupAddress: from, dropoffAddress: to, outboundDate: t.date, outboundTime: "12:00", returnJourney: true, returnDate: t.returnDate, returnTime: "12:00", passengers: 2, suitcases: 2 },
+          airports: { airportCode: null, fromAirport: true, isAirportToAirport: true, pickupAirportCode: airport, dropoffAirportCode: to === bfs ? "BFS" : to === bhd ? "BHD" : "DUB" },
+        });
+        const total = Math.round(breakdown.finalAmountPayableGbp * 100);
+        const got = await save(e, t, { email: `return${airport}${to === bhd ? "city" : ""}@example.com` });
+        assert.equal(got.status, 200, `${why}: ${JSON.stringify(got.body)}`);
+        assert.equal(Math.round(got.body.amount * 100), total, `${why}: the saved price`);
+        assert.ok(got.body.heldPrice, `${why}: a fixed price`);
+        assert.equal(Math.round(got.body.heldPrice.amount * 100), total, `${why}: the held price`);
+
+        // His charge goes up afterwards. The held link keeps the price it was given, to the penny, until it ends.
+        await fees(25);
+        clock.shift += 120_000;
+        const id = idOf(got.body.heldPrice.bookingUrl), returning = { airportCode: airport, isFromAirport: true, returnJourney: true, returnDate: t.returnDate, returnTime: "12:00", flightNumber: "EI123", returnFlightNumber: "EI124" };
+        for (let visit = 1; visit <= 2; visit += 1) {
+          const opened = await call(e, "GET", `/saved-quotes/by-token?t=${got.body.token}`);
+          assert.equal(Math.round(opened.body.quote.heldPrice.amount * 100), total, `${why}: reopened, visit ${visit}`);
+        }
+        const page = await call(e, "GET", `/quick-quotes/by-id?id=${id}`);
+        assert.equal(page.status, 200, why);
+        const ends = (await getQuickQuote(e.TRACKING_STORE, id))!.expiresAt;
+        assert.equal(ends, got.body.heldPrice.heldUntil, `${why}: opening it never moves the end`);
+        checkouts.length = 0;
+        const paid = await pay(e, id, t, person(alex), {}, returning);
+        assert.equal(paid.status, 200, `${why}: ${JSON.stringify(paid.body)}`);
+        assert.equal(Math.round(checkouts[0]!.amount * 100), total, `${why}: charged the held price`);
+        const was = clock.shift;
+        clock.shift += Date.parse(ends!) - Date.now() + 1000;
+        assert.equal((await pay(e, id, t, person(alex), {}, returning)).status, 410, `${why}: over is over`);
+        clock.shift = was;
+        await fees(5);
+        clock.shift += 3_600_000;
+      }
+    }
+  });
+
+  await check("an airport pickup outside the area is still refused, and is never offered what a claim would refuse", async () => {
+    const e = await offerEnv();
+    await saveBelfastDublinOfferSettings(e.TRACKING_STORE, { website: "on", whatsapp: "off", percent: 10 }, new Date());
+    const outside = trip({ from: DUB, to: DUBLIN_CITY, fromAirport: true });
+    const reply = await quote(e, outside);
+    assert.equal(reply.body.ok, false);
+    assert.equal("savedQuoteOffer" in reply.body, false);
+    const refused = await save(e, outside, { email: mail(alex) }, { claimOffer: true, offerTotalPence: 1 });
+    assert.equal(refused.status, 422);
+    assert.equal(refused.body.reason, "unsupported");
+    // The browser's position alone puts this one in the area: it keeps its price, with no offer that couldn't be claimed.
+    const vague = trip({ from: DUB, to: "Example Lodge Hotel, 5 Example Road", fromAirport: true });
+    const priced = await quote(e, vague, { dropoffLat: 54.1751, dropoffLng: -6.3402 });
+    assert.equal(priced.body.ok, true, JSON.stringify(priced.body));
+    assert.equal("savedQuoteOffer" in priced.body, false);
+    assert.notEqual((await save(e, vague, { email: mail(alex) }, { claimOffer: true, offerTotalPence: 1 })).status, 200);
+    assert.equal(rows(e).length, 0);
+  });
+
+  await check("24 hours, unless the pickup is less than 24 hours away: then 30 minutes, on the quote screen, in the claim and on the link", async () => {
+    // As on the live site: he takes online bookings up to 2 hours before pickup.
+    const e = await offerEnv();
+    await saveBookingSettings(e.TRACKING_STORE, { minimumBookingNoticeHours: 2 });
+    const far = trip(), near = trip();
+    const pickup = (t: Trip) => parseLondonLocalDateTime(t.date, "12:00")!.getTime();
+    const later = await claim(e, far, { email: mail(alex) });
+    assert.equal(later.preview.minutes, 1440);
+    assert.ok(Date.parse(later.body.offer.expiresAt) - Date.now() > 1439 * MINUTE);
+    assert.ok(pickup(near) - 20 * 60 * MINUTE > Date.now(), "the test's clock only goes forward");
+    clock.shift += pickup(near) - 20 * 60 * MINUTE - Date.now();
+    const soonEnv = await offerEnv();
+    await saveBookingSettings(soonEnv.TRACKING_STORE, { minimumBookingNoticeHours: 2 });
+    const soon = await claim(soonEnv, near, { email: mail(casey) });
+    assert.equal(soon.status, 200, JSON.stringify(soon.body));
+    assert.equal(soon.preview.minutes, 30, "the quote screen says 30 minutes");
+    const left = Date.parse(soon.body.offer.expiresAt) - Date.now();
+    assert.ok(left > 29 * MINUTE && left <= 30 * MINUTE, String(left / MINUTE));
+    assert.equal((await getQuickQuote(soonEnv.TRACKING_STORE, idOf(soon.body.offer.bookingUrl)))!.expiresAt, soon.body.offer.expiresAt);
   });
 
   realLog(`\nWebsite saved-quote offer: all ${groups} groups passed.`);

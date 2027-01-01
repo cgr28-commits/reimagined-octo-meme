@@ -10,6 +10,7 @@
  *
  *   PLAYWRIGHT_BROWSER=chromium|webkit  SJ_SHOTS=<dir>  npx tsx scripts/check-smart-journey-offer-browser.mjs
  */
+import { chooseVehicle } from './playwright-choose-vehicle.mjs';
 import assert from "node:assert/strict";
 import http from "node:http";
 import fs from "node:fs/promises";
@@ -145,7 +146,7 @@ async function start({ width = 390, offer = OFFER(), offerAfterPayment, payment 
   await page.locator("#date").fill(DATE);
   await page.locator("#time").fill("11:00");
   const quoteClickedAt = Date.now();
-  await page.getByRole("button", { name: /Get My Fixed Price/ }).last().click();
+  await page.getByRole("button", { name: /Get My Fixed Price/ }).last().click(); await chooseVehicle(page);
   await mainContinue(page).waitFor();
   seen.quoteShownMs = Date.now() - quoteClickedAt;
   return { context, page, seen };

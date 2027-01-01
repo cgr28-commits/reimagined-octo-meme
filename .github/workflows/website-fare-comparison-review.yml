@@ -9,15 +9,19 @@ on:
       - 'shared/fare-explanation.ts'
       - 'shared/fare-explanation-settings.ts'
       - 'shared/ni-taxi-meter.ts'
+      - 'shared/irish-taxi-meter.ts'
+      - 'shared/fare-comparison-card.ts'
       - 'shared/quote-clarity.ts'
       - 'workers/addresses/src/website-fare-comparison.ts'
       - 'workers/addresses/src/fare-explanation.ts'
+      - 'workers/addresses/src/ecb-rate.ts'
       - 'workers/addresses/src/quote-handlers.ts'
       - 'src/components/WebsiteFareComparison.tsx'
       - 'src/components/QuoteCard.tsx'
       - 'src/components/QuoteVehicleCategories.tsx'
       - 'src/app/website-fare-comparison.css'
       - 'scripts/check-website-fare-comparison.ts'
+      - 'scripts/check-irish-meter-comparison.ts'
       - 'scripts/check-website-fare-comparison-browser.mjs'
       - 'scripts/lib/fare-explanation-harness.ts'
       - '.github/workflows/website-fare-comparison-review.yml'
@@ -46,6 +50,7 @@ jobs:
       - run: npm ci && npm ci --prefix workers/addresses
       - run: node scripts/sync-worker-shared.mjs
       - run: node --import tsx scripts/check-website-fare-comparison.ts
+      - run: node --import tsx scripts/check-irish-meter-comparison.ts
       - name: Build static export
         run: |
           for attempt in 1 2 3; do

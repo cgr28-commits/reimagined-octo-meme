@@ -61,6 +61,8 @@ export type QuoteReceiptClaims = {
   /** Passenger route only. Already shown on the quote. Not positioning miles. */
   distanceKm: number;
   durationMinutes: number;
+  /** This server had placed both of these addresses on the island of Ireland (#1451). Prices signed before that have none. */
+  serviceAreaChecked?: true;
   /** Present only when the signed fare is an Empty Run special price. */
   emptyRun?: EmptyRunPriceSnapshot;
 };
@@ -70,6 +72,7 @@ export type QuoteReceiptJourney = Omit<
   | "preserveBfsMinimumPence"
   | "exp"
   | "emptyRun"
+  | "serviceAreaChecked"
   | "journeyFareGbp"
   | "airportFixedCostsGbp"
   | "nightWeekendSurchargeGbp"
@@ -178,6 +181,7 @@ function canonicalClaims(claims: QuoteReceiptClaims): string {
   const record: Record<string, string | number | boolean | EmptyRunPriceSnapshot> = {};
   for (const key of CLAIM_KEYS) record[key] = key === "preserveBfsMinimumPence" ? Boolean(claims[key]) : claims[key]!;
   // Optional and last, so a receipt for a standard price is byte-for-byte what it always was.
+  if (claims.serviceAreaChecked) record.serviceAreaChecked = true;
   if (claims.emptyRun) record.emptyRun = claims.emptyRun;
   return JSON.stringify(record);
 }
@@ -213,6 +217,7 @@ function readClaims(parsed: unknown): QuoteReceiptClaims | null {
   if (raw.emptyRun !== undefined && !emptyRun) return null;
   return {
     ...(emptyRun ? { emptyRun } : {}),
+    ...(raw.serviceAreaChecked === true ? { serviceAreaChecked: true as const } : {}),
     exp,
     pricingVersion,
     preserveBfsMinimumPence: raw.preserveBfsMinimumPence === true,

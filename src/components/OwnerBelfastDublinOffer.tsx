@@ -201,9 +201,9 @@ export function OwnerBelfastDublinOffer({ ownerKey }: { ownerKey: string }) {
 
       <ul className="list-disc space-y-1 pl-5 text-sm text-white/80">
         <li>Covers greater Belfast (your service area) or a Belfast airport, to or from Dublin city or Dublin Airport.</li>
-        <li>One-way Saloon and Estate only, one offer per journey, for 30 minutes at most. Never on top of another discount, and never under your minimum fares.</li>
+        <li>One-way Saloon and Estate only, one offer per journey, for 24 hours at most. Never on top of another discount, and never under your minimum fares.</li>
         <li>While WhatsApp is off here, a Belfast ⇄ Dublin customer who says it’s too expensive gets no discount. Your instant 5% offer is never used on this route.</li>
-        <li>How long a website offer lasts and its smallest fare come from the 10% website offer above, even while that is off.</li>
+        <li>How long an offer lasts and its smallest fare come from the 10% website offer above, even while that is off.</li>
         <li>If the address can’t be confirmed, there is no offer and your normal price stays.</li>
         <li>Your 5% return discount and your prices don’t change.</li>
       </ul>

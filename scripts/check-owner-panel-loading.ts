@@ -475,7 +475,7 @@ function panels() {
 async function main() {
   await reading();
 
-  const fareOff: FareExplanationChoices = { whatsapp: "off", email: "off", phone: "off", website: "off", whenAbove: "omit", dublin: "omit" };
+  const fareOff: FareExplanationChoices = { whatsapp: "off", email: "off", phone: "off", website: "off", whenAbove: "omit", dublin: "omit", irish: "off" };
   await panel({
     name: "Fare explanation",
     route: "fare-explanation",
@@ -484,7 +484,7 @@ async function main() {
     wanted: { ...fareOff, whatsapp: "owner", dublin: "show" },
     other: { ...fareOff, email: "on" },
     // Nothing, the wrong shape, one switch missing, one switch with a value it can't have.
-    unusable: [{}, { settings: null }, { settings: "off" }, { settings: { whatsapp: "on", email: "on", phone: "on", website: "on", whenAbove: "omit" } }, { settings: { whatsapp: "on", email: "on", phone: "on", whenAbove: "omit", dublin: "omit" } }, { settings: { ...fareOff, whatsapp: ["on"] } }, { settings: { ...fareOff, dublin: "sometimes" } }],
+    unusable: [{}, { settings: null }, { settings: "off" }, { settings: { whatsapp: "on", email: "on", phone: "on", website: "on", whenAbove: "omit" } }, { settings: { whatsapp: "on", email: "on", phone: "on", whenAbove: "omit", dublin: "omit" } }, { settings: { ...fareOff, whatsapp: ["on"] } }, { settings: { ...fareOff, dublin: "sometimes" } }, { settings: { ...fareOff, irish: undefined } }, { settings: { ...fareOff, irish: "on" } }],
     same: sameFareExplanationChoices,
     fetch: fetchFareExplanation,
     save: saveFareExplanation,
@@ -493,7 +493,7 @@ async function main() {
   // Every one of the six choices counts when two sets are compared: a change to any single one is a
   // change to save, to confirm and to notice when it was made elsewhere.
   assert.ok(sameFareExplanationChoices(fareOff, { ...fareOff }));
-  const oneChange: Partial<FareExplanationChoices>[] = [{ whatsapp: "owner" }, { whatsapp: "on" }, { email: "on" }, { phone: "on" }, { website: "on" }, { whenAbove: "show" }, { dublin: "show" }, { dublin: "off" }];
+  const oneChange: Partial<FareExplanationChoices>[] = [{ whatsapp: "owner" }, { whatsapp: "on" }, { email: "on" }, { phone: "on" }, { website: "on" }, { whenAbove: "show" }, { dublin: "show" }, { dublin: "off" }, { irish: "omit" }, { irish: "show" }];
   for (const change of oneChange) assert.ok(!sameFareExplanationChoices(fareOff, { ...fareOff, ...change }), JSON.stringify(change));
 
   const offerOff: PriceOfferChoices = { whatsapp: "off", quickReminder: "off" };

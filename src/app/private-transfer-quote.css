@@ -9,20 +9,6 @@
   text-align: right;
   line-height: 1.15;
 }
-/* Phones and tablets: one line inside the chosen vehicle's card, under its price. Desktop shows it under the fare
-   in the journey panel instead. */
-[data-vehicle-private-note] {
-  display: block;
-  margin-top: 0.5rem;
-  text-align: right;
-  font-size: 0.84rem;
-  font-weight: 700;
-  line-height: 1.2;
-  color: #071c38;
-}
-@media (min-width: 1200px) {
-  [data-vehicle-private-note] { display: none !important; }
-}
 @media (max-width: 1199.98px) {
   /* Two short lines ("Fixed private" / "transfer price") keep the price column as narrow as possible. */
   [data-vehicle-desktop-price] > [data-vehicle-price-label] { max-width: 5.75rem; }
@@ -48,3 +34,14 @@
   min-width: 100%;
   text-wrap: balance;
 }
+/* #1454: the customer chooses the vehicle. Until they do, the bar and the desktop panel say so and show no price. */
+[data-d2-sticky] [data-d2-sticky-choose] {
+  display: block;
+  font-size: 0.92rem;
+  font-weight: 700;
+  line-height: 1.25;
+  color: #071c38;
+  text-wrap: balance;
+}
+/* On its own line, so the guide reads "2 standard 23kg suitcases + 3 small bags" without awkward breaks on phones. */
+[data-vehicle-luggage-guide] { display: block; font-weight: 700; }

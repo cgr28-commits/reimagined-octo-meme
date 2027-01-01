@@ -7,10 +7,12 @@
  * shared offers table (the real migration, in SQLite), the website's own quote and saved-quote routes and the
  * payment endpoint. Stand-ins: storage, the clock, WhatsApp, email, maps and SumUp. Nothing is sent, charged or looked up outside.
  */
+import { saveBookingSettings } from "../workers/addresses/src/booking-settings-store";
+import { parseLondonLocalDateTime } from "../shared/uk-time";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-import { PRICE_OFFER_ACKNOWLEDGEMENT, QUICK_REMINDER_QUESTION, buildPriceOfferText, leavesPriceOfferStanding, whatsAppPriceOfferNote } from "../shared/price-offer";
+import { PRICE_OFFER_ACKNOWLEDGEMENT, PRICE_OFFER_STILL_CHECKING, QUICK_REMINDER_QUESTION, buildPriceOfferText, leavesPriceOfferStanding, priceCheckMessage, whatsAppPriceOfferNote } from "../shared/price-offer";
 import { DEFAULT_PROMO_SETTINGS } from "../shared/promo-code";
 import { OFFER_FIXED_TIME_MESSAGE, OFFER_IN_USE_MESSAGE, promotionalOfferUntilLabel, type WebsiteQuoteOffer } from "../shared/promotional-offer";
 import { PRICE_OFFER_OFF, PRICE_OFFER_SETTINGS_KEY, parsePriceOfferSettings, type PriceOfferSettings } from "../shared/price-offer-settings";
@@ -24,11 +26,13 @@ import { getOwnerPricingSettings, saveOwnerPricingSettings } from "../workers/ad
 import worker from "../workers/addresses/src/index";
 import { WhatsAppReplyRunner } from "../workers/addresses/src/whatsapp-reply-runner";
 import { getWhatsAppFollowUp } from "../workers/addresses/src/whatsapp-follow-up";
-import { processWhatsAppFollowUps } from "../workers/addresses/src/whatsapp-handlers";
+import { claudeLedClient } from "../workers/addresses/src/whatsapp-claude-led";
+import { processWhatsAppFollowUps, processWhatsAppWebhook, sendWhatsAppFollowUpNow } from "../workers/addresses/src/whatsapp-handlers";
 import {
   BFS, casey, channelEnv, conversationOf, customerSays, DUB, firstQuotation, installOutsideStandIns, OWNER_PHONE, outbox, quoteRecordFor,
-  robin, taylor, whatsAppAnswers, type ChannelEnv,
+  robin, taylor, whatsAppAnswers, whatsAppRequests, type ChannelEnv,
 } from "./lib/fare-explanation-harness";
+import { quoteFormSessionKey } from "../workers/addresses/src/whatsapp-quote-form-endpoint";
 import { isolatedShortNoticeCoordinator } from "./fixtures/payment-coordinator";
 import { d1 } from "./lib/offer-harness";
 import { standardFareTestDate } from "./lib/standard-fare-date";
@@ -149,6 +153,8 @@ async function offerEnv(settings: Partial<PriceOfferSettings> = { whatsapp: "on"
   for (const file of ["0005_promo_codes", "0010_promotional_offers"]) env.sqlite.exec(readFileSync(`workers/addresses/migrations/driver-db/${file}.sql`, "utf8"));
   env.DRIVER_DB = d1(env.sqlite);
   await savePromoSettings(env.DRIVER_DB, { ...DEFAULT_PROMO_SETTINGS, blackoutDates: CHRISTMASES, journeyBefore: null }, new Date());
+  // The owner has saved 24 hours. The website offer is off, and WhatsApp still follows its length.
+  await savePromotionalOfferSettings(env.DRIVER_DB, { website: "off", minutes: 24 * 60, minimumVehicleFareGbp: 0 }, new Date());
   Object.assign(env, { PROMO_HASH_SECRET: "test-only-pepper", SAVED_QUOTE_OFFER_HASH_SECRET: "test-only-offer-key-0123456789abcdef", QUOTE_RECEIPT_SECRET: "test-only-quote-receipt-secret", RESEND_API_KEY: "test-email", BOOKING_TO_EMAIL: "owner@example.invalid", BOOKING_FROM_EMAIL: "bookings@example.invalid", SHORT_NOTICE_DECISION_COORDINATOR: isolatedShortNoticeCoordinator() });
   if (Object.keys(settings).length) await env.TRACKING_STORE.put(PRICE_OFFER_SETTINGS_KEY, JSON.stringify(settings));
   env.objects = runners(() => env);
@@ -224,7 +230,7 @@ const rows = (env: OfferEnv) => env.sqlite.prepare("SELECT * FROM promotional_of
 let mailTags = 0;
 /** The website's own offer (#1407), through its real quote and saved-quote routes. */
 async function onWebsite(env: OfferEnv, from: string, email: string, date = DAY, time = "09:30", to = BFS) {
-  await savePromotionalOfferSettings(env.DRIVER_DB, { website: "on", minutes: 30, minimumVehicleFareGbp: 0 }, new Date());
+  await savePromotionalOfferSettings(env.DRIVER_DB, { website: "on", minutes: 24 * 60, minimumVehicleFareGbp: 0 }, new Date());
   const call = async (path: string, body: unknown) => {
     const response = await worker.fetch(new Request(`https://worker.invalid${path}`, { method: "POST", headers: { Origin: "https://www.myairporttaxini.co.uk", "Content-Type": "application/json", "CF-Connecting-IP": `192.0.2.${1 + Math.floor(Math.random() * 250)}` }, body: JSON.stringify(body) }), env as never, { waitUntil() {}, passThroughOnException() {} } as never);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -290,10 +296,11 @@ async function main() {
     assert.ok(access > 0);
     assert.equal(amounts[1], Math.floor(pence(original.calculatedAmount!) / 10));
     assert.match(message!.body, /Airport charges and tolls stay the same\. Please book with this mobile number\.$/);
-    // The deadline in the words is the stored one: 30 minutes from issue.
+    // The deadline in the words is the stored one: 24 hours, or when the full-price quotation ends if that is sooner, as here.
     assert.ok(message!.body.includes(`*Offer valid until ${promotionalOfferUntilLabel(offered.expiresAt!).replace(/ /g, "\u00A0")}* (UK\u00A0time)`));
     const life = Date.parse(offered.expiresAt!) - Date.parse(offered.createdAt);
-    assert.equal(life, 30 * MINUTE);
+    assert.equal(offered.expiresAt, original.expiresAt);
+    assert.ok(life > 23 * 60 * MINUTE && life < 24 * 60 * MINUTE, String(life / MINUTE));
     // The full-price quotation is exactly as it was.
     assert.deepEqual(await env.TRACKING_STORE.get(`quick-quote:id:${original.id}`, "json"), original);
     assert.doesNotMatch(outbox.map((m) => m.body).slice(-3).join("\n"), OLD_OFFER);
@@ -344,6 +351,332 @@ async function main() {
       await says(env, taylor.whatsappId, text);
       assert.deepEqual(await pass(env, 3 * MINUTE), [], text);
     }
+  });
+
+  // --- #1455: a promised check is always answered ---
+  const chaseAt = async (text: string, after: number) => {
+    const env = await offerEnv();
+    await quoteAndObject(env);
+    await pass(env, after);
+    return { env, reply: await says(env, taylor.whatsappId, text) };
+  };
+
+  await check("#1455: chasing the check, or confirming the same date, never cancels it: told it is still being checked, then the one offer on time", async () => {
+    const same = new Date(`${DAY}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "long", timeZone: "UTC" });
+    for (const text of ["?", "??", "any update?", "Any news on the price?", "you said you were checking", "hello?", "well?", "still waiting", "ok any update", same, `yes ${same}`, "the date is the same", "yes the date hasn't changed", "09:30"]) {
+      const { env, reply } = await chaseAt(text, 60_000);
+      assert.deepEqual(reply.map((m) => m.body), [PRICE_OFFER_STILL_CHECKING], text);
+      assert.deepEqual(await pass(env, MINUTE), [], `${text}: a chase never brings the time forward`);
+      const sent = await pass(env, MINUTE);
+      assert.deepEqual([sent.length, NEW_OFFER.test(sent[0]?.body ?? "")], [1, true], `${text}: and never puts it back`);
+      assert.deepEqual(await pass(env, 60 * MINUTE), [], text);
+      assert.equal(rows(env).length, 1);
+    }
+  });
+
+  await check("#1455: the reported chat: '?' just before it is due, then the date confirmed: one offer, no full-price reminder", async () => {
+    const env = await offerEnv({ whatsapp: "on", quickReminder: "on" });
+    await quoteAndObject(env);
+    await pass(env, 3 * MINUTE - 2_000);
+    assert.equal((await says(env, taylor.whatsappId, "?"))[0]!.body, PRICE_OFFER_STILL_CHECKING);
+    assert.deepEqual(await says(env, taylor.whatsappId, "?"), [], "told once; the answer is what comes next");
+    assert.deepEqual(await says(env, taylor.whatsappId, "yes same date"), []);
+    const sent = await pass(env, 2_000);
+    assert.deepEqual([sent.length, NEW_OFFER.test(sent[0]!.body)], [1, true]);
+    assert.equal(await getWhatsAppFollowUp(env.TRACKING_STORE, taylor.whatsappId), null);
+  });
+
+  await check("#1455: the timer never fired: the next chase is answered by the check itself, and the timer later adds nothing", async () => {
+    const env = await offerEnv();
+    await quoteAndObject(env);
+    offset += 4 * MINUTE; // due, and nothing has run
+    const answer = await says(env, taylor.whatsappId, "?");
+    assert.deepEqual([answer.length, NEW_OFFER.test(answer[0]!.body)], [1, true]);
+    assert.deepEqual(await pass(env, MINUTE), []);
+    assert.equal(rows(env).length, 1);
+    // Half an hour late, the customer is still answered: they are asking now.
+    const late = await offerEnv();
+    await quoteAndObject(late);
+    offset += 30 * MINUTE;
+    assert.match((await says(late, taylor.whatsappId, "any update?"))[0]!.body, NEW_OFFER);
+  });
+
+  await check("#1455: the timer very late: no offer, and the customer is told so once", async () => {
+    const env = await offerEnv();
+    await quoteAndObject(env);
+    const sent = await pass(env, 14 * MINUTE);
+    assert.equal(sent.length, 1);
+    assert.match(sent[0]!.body, /^Sorry for the delay\. I can't reduce the fare for this journey\. Your fixed fare of \*£/);
+    assert.deepEqual([sent[0]!.button, rows(env).length], ["Book now", 0]);
+    assert.deepEqual(await pass(env, 60 * MINUTE), []);
+    assert.equal(await getWhatsAppFollowUp(env.TRACKING_STORE, taylor.whatsappId), null, "no reminder repeats that price");
+  });
+
+  await check("#1455: another question first: not interrupted, then the promised answer after five quiet minutes, or as soon as they chase", async () => {
+    const quiet = await offerEnv();
+    await quoteAndObject(quiet);
+    offset += 20_000;
+    await says(quiet, taylor.whatsappId, "is wifi included?");
+    assert.deepEqual(await pass(quiet, 3 * MINUTE), []);
+    assert.deepEqual(await pass(quiet, MINUTE), []);
+    const sent = await pass(quiet, 2 * MINUTE);
+    assert.deepEqual([sent.length, NEW_OFFER.test(sent[0]!.body)], [1, true]);
+    const chased = await offerEnv();
+    await quoteAndObject(chased);
+    offset += 20_000;
+    await says(chased, taylor.whatsappId, "is wifi included?");
+    await pass(chased, 3 * MINUTE);
+    const answer = await says(chased, taylor.whatsappId, "any update on the price?");
+    assert.deepEqual([answer.length, NEW_OFFER.test(answer[0]!.body)], [1, true]);
+    assert.deepEqual(await pass(chased, 30 * MINUTE), [], "one offer");
+    assert.equal(rows(chased).length, 1);
+    // A question, then a chase before it is due: they are waiting again, so it goes on time.
+    const both = await offerEnv();
+    await quoteAndObject(both);
+    offset += 20_000;
+    await says(both, taylor.whatsappId, "is wifi included?");
+    offset += 20_000;
+    await says(both, taylor.whatsappId, "?");
+    assert.match((await pass(both, 3 * MINUTE))[0]!.body, NEW_OFFER);
+  });
+
+  await check("#1455: the full-price reminder never goes while the check is unanswered, nor after a plain no", async () => {
+    const env = await offerEnv({ whatsapp: "on", quickReminder: "on" });
+    await quoteAndObject(env);
+    offset += 20_000;
+    await says(env, taylor.whatsappId, "is wifi included?");
+    const record = (await getWhatsAppFollowUp(env.TRACKING_STORE, taylor.whatsappId))!;
+    await pass(env, 3 * MINUTE);
+    assert.deepEqual(await sendWhatsAppFollowUpNow(env as never, record, { picture: false, now: new Date(clock() + 3 * MINUTE) }), { sent: false, reason: "price_check_unanswered" });
+    const no = await offerEnv({ whatsapp: "on", quickReminder: "on" });
+    const { original } = await quoteAndObject(no);
+    await saveQuickQuote(no.TRACKING_STORE, { ...original, calculatedAmount: original.calculatedAmount! + 1, quotedAmount: original.quotedAmount + 1 });
+    assert.match((await pass(no, 3 * MINUTE))[0]!.body, /I can't reduce the fare/);
+    assert.equal(await getWhatsAppFollowUp(no.TRACKING_STORE, taylor.whatsappId), null);
+  });
+
+  await check("#1455: every offer switched off (when they chase), or the quotation ended, during the wait: a plain no, once, and never a price that no longer stands", async () => {
+    const off = await offerEnv();
+    await quoteAndObject(off);
+    await savePriceOfferSettings(off.TRACKING_STORE, { whatsapp: "off", quickReminder: "off" });
+    assert.deepEqual(await pass(off, 3 * MINUTE), [], "every offer off: nothing is sent unasked (#1398)");
+    const sent = await says(off, taylor.whatsappId, "any update?");
+    assert.equal(sent.length, 1);
+    assert.match(sent[0]!.body, /^Thanks for waiting\. I've checked, and I can't reduce the fare for this journey\. Your fixed fare/);
+    const ended = await offerEnv();
+    const { original } = await quoteAndObject(ended);
+    await saveQuickQuote(ended.TRACKING_STORE, { ...original, expiresAt: new Date(clock() + MINUTE).toISOString() });
+    const over = await pass(ended, 3 * MINUTE);
+    assert.equal(over.length, 1);
+    assert.match(over[0]!.body, /^Thanks for waiting\. I've checked, and I can't reduce the fare for this journey\. /);
+    assert.doesNotMatch(over[0]!.body, /£|still available/);
+    assert.equal(over[0]!.url, undefined);
+  });
+
+  await check("#1455: declined, STOP, owner in the chat, payment started or a changed journey: nothing follows, even after a chase", async () => {
+    const silent = async (name: string, change: (env: OfferEnv, original: QuickQuoteRecord) => Promise<unknown>) => {
+      const env = await offerEnv();
+      const { original } = await quoteAndObject(env);
+      offset += 20_000;
+      await change(env, original);
+      const sent = [...(await pass(env, 3 * MINUTE)), ...(await pass(env, 20 * MINUTE))];
+      assert.deepEqual(sent.filter((m) => /% off|can't reduce/.test(m.body)), [], name);
+      assert.equal(rows(env).length, 0, name);
+    };
+    await silent("no thanks", (env) => says(env, taylor.whatsappId, "no thanks"));
+    await silent("no thanks, then ?", async (env) => { await says(env, taylor.whatsappId, "no thanks"); await says(env, taylor.whatsappId, "?"); });
+    await silent("stop", (env) => says(env, taylor.whatsappId, "STOP"));
+    await silent("booked elsewhere", (env) => says(env, taylor.whatsappId, "I've booked elsewhere"));
+    await silent("asks for a person", (env) => says(env, taylor.whatsappId, "can I speak to a person"));
+    await silent("owner paused", (env) => env.TRACKING_STORE.put(`whatsapp:paused:${taylor.whatsappId}`, "owner"));
+    await silent("paying", (env, original) => pay(env, original));
+    for (const text of ["too expensive, no thanks", "too expensive, already booked elsewhere", "too dear, stop", "yes but half ten", "same date, five of us", "same day at 1000", "yes 3 bags", "too expensive, make it 11"]) {
+      await silent(text, (env) => says(env, taylor.whatsappId, text));
+      await silent(`${text}, then ?`, async (env) => { await says(env, taylor.whatsappId, text); offset += 4 * MINUTE; await says(env, taylor.whatsappId, "?"); });
+    }
+    await silent("another date", (env) => says(env, taylor.whatsappId, new Date(`${NEXT_DAY}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "long", timeZone: "UTC" })));
+  });
+
+  await check("#1455: WhatsApp refused the offer: the next chase gets it; no clear answer: never a second", async () => {
+    const refused = await offerEnv();
+    await quoteAndObject(refused);
+    whatsAppAnswers.push(400, 400);
+    assert.deepEqual(await pass(refused, 3 * MINUTE), []);
+    offset += MINUTE;
+    const answer = await says(refused, taylor.whatsappId, "?");
+    assert.deepEqual([answer.length, NEW_OFFER.test(answer[0]!.body), rows(refused).length], [1, true, 1]);
+    const unclear = await offerEnv();
+    await quoteAndObject(unclear);
+    whatsAppAnswers.push("network");
+    await pass(unclear, 3 * MINUTE);
+    whatsAppAnswers.length = 0;
+    assert.equal((await says(unclear, taylor.whatsappId, "?")).filter((m) => NEW_OFFER.test(m.body)).length, 0);
+    assert.equal(rows(unclear).length, 1);
+  });
+
+  await check("#1455: the plain no is refused: still owed, tried again twice at most, or given when they chase; unclear: never again", async () => {
+    const no = async () => {
+      const env = await offerEnv({ whatsapp: "on", quickReminder: "off" });
+      const { original } = await quoteAndObject(env);
+      await saveQuickQuote(env.TRACKING_STORE, { ...original, calculatedAmount: original.calculatedAmount! + 1, quotedAmount: original.quotedAmount + 1 });
+      return env;
+    };
+    const plainNo = (list: { body: string }[]) => list.filter((m) => /I can't reduce the fare/.test(m.body)).length;
+    const again = await no();
+    whatsAppAnswers.push(400, 400);
+    assert.deepEqual(await pass(again, 3 * MINUTE), []);
+    assert.ok((await conversationOf(again, taylor.whatsappId)).priceCheckOwed);
+    assert.ok(await getWhatsAppFollowUp(again.TRACKING_STORE, taylor.whatsappId), "the reminder is not used up by an answer that never arrived");
+    assert.equal(plainNo(await pass(again, MINUTE)), 1);
+    assert.deepEqual(await pass(again, 60 * MINUTE), []);
+    assert.equal(await getWhatsAppFollowUp(again.TRACKING_STORE, taylor.whatsappId), null);
+    const always = await no();
+    const before = whatsAppRequests.length;
+    whatsAppAnswers.push(...Array(20).fill(400));
+    for (let i = 0; i < 12; i += 1) await pass(always, 3 * MINUTE);
+    whatsAppAnswers.length = 0;
+    assert.equal(whatsAppRequests.length - before, 6, "three tries, each in its two forms");
+    assert.equal(plainNo(await says(always, taylor.whatsappId, "?")), 1, "and the chase still gets it");
+    assert.deepEqual(await pass(always, 60 * MINUTE), []);
+    const unclear = await no();
+    whatsAppAnswers.push("network");
+    const sentBefore = outbox.length;
+    for (let i = 0; i < 5; i += 1) await pass(unclear, 3 * MINUTE);
+    whatsAppAnswers.length = 0;
+    assert.equal(outbox.length, sentBefore);
+    assert.equal(plainNo(await says(unclear, taylor.whatsappId, "?")), 0);
+  });
+
+  await check("#1455: a first objection that is also a refusal or a change promises no check, and a plain one later still can", async () => {
+    for (const text of ["too expensive, no thanks", "too expensive, already booked elsewhere", "too expensive, make it 11"]) {
+      const env = await offerEnv();
+      await firstQuotation(env, taylor.whatsappId, NEWRY);
+      offset += 5_000;
+      const reply = await says(env, taylor.whatsappId, text);
+      assert.equal(reply.length, 1, text);
+      assert.doesNotMatch(reply[0]!.body, /flexibility|checking|% off/, text);
+      assert.deepEqual((await pass(env, 20 * MINUTE)).filter((m) => /% off|can't reduce/.test(m.body)), [], text);
+    }
+    const env = await offerEnv();
+    await firstQuotation(env, taylor.whatsappId, NEWRY);
+    await says(env, taylor.whatsappId, "too expensive, no thanks");
+    offset += MINUTE;
+    assert.equal((await says(env, taylor.whatsappId, TOO_DEAR))[0]!.body, PRICE_OFFER_ACKNOWLEDGEMENT);
+  });
+
+  await check("#1455: two chases at once when it is due, with the timer: one offer", async () => {
+    const env = await offerEnv();
+    await quoteAndObject(env);
+    offset += 3 * MINUTE;
+    const before = outbox.length;
+    await Promise.all([says(env, taylor.whatsappId, "?"), says(env, taylor.whatsappId, "any update?"), env.objects.runDue()]);
+    await env.objects.runDue();
+    assert.equal(outbox.slice(before).filter((m) => NEW_OFFER.test(m.body)).length, 1);
+    assert.equal(rows(env).length, 1);
+  });
+
+  await check("#1455: the handover to the customer's chat fails: tried again, and still one offer", async () => {
+    const env = await offerEnv();
+    await quoteAndObject(env);
+    const real = env.WHATSAPP_REPLY_RUNNER;
+    let failures = 2;
+    env.WHATSAPP_REPLY_RUNNER = { idFromName: (n: string) => n, get: (n: string) => (n === taylor.whatsappId && failures > 0 ? { fetch: async () => { failures -= 1; return new Response("busy", { status: 503 }); } } : real.get(n as never)) } as never;
+    const sent = [...(await pass(env, 3 * MINUTE)), ...(await pass(env, MINUTE)), ...(await pass(env, MINUTE))];
+    env.WHATSAPP_REPLY_RUNNER = real;
+    assert.equal(sent.filter((m) => NEW_OFFER.test(m.body)).length, 1);
+    const expected = errors.filter((e) => e.includes("price_offer_not_queued"));
+    assert.equal(expected.length, 2);
+    for (const e of expected) errors.splice(errors.indexOf(e), 1);
+  });
+
+  await check("#1455: with the live assistant: it is not asked about a chase, and re-confirming the same journey does not undo the quotation", async () => {
+    const env = Object.assign(await offerEnv(), { WHATSAPP_CLAUDE_LED: "all", ANTHROPIC_API_KEY: "test-key" });
+    const real = claudeLedClient.turn;
+    let asked = 0;
+    const answers: unknown[] = [];
+    claudeLedClient.turn = (async () => { asked += 1; return answers.shift() ?? null; }) as typeof real;
+    try {
+      const [quotation] = await firstQuotation(env, taylor.whatsappId, NEWRY);
+      answers.push({ action: "too_expensive", reply: "", updates: {} });
+      assert.equal((await says(env, taylor.whatsappId, "It’s very expensive"))[0]!.body, PRICE_OFFER_ACKNOWLEDGEMENT);
+      offset += 20_000;
+      asked = 0;
+      assert.equal((await says(env, taylor.whatsappId, "?"))[0]!.body, PRICE_OFFER_STILL_CHECKING);
+      assert.equal(asked, 0);
+      // Words the rules do not know: the assistant answers, and even if it "confirms" the same journey the quotation stands.
+      answers.push({ action: "ready_to_confirm", reply: "Thanks, that's all noted.", updates: { date: DAY, time: "09:30" } });
+      const [said] = await says(env, taylor.whatsappId, "aye that's the day we're travelling alright");
+      assert.equal(said!.body, "Thanks, that's all noted.");
+      const now = await conversationOf(env, taylor.whatsappId);
+      assert.deepEqual([now.stage, now.lastQuoteUrl, now.priceOffer?.state], ["quoted", quotation!.url, "checking"]);
+      const sent = [...(await pass(env, 3 * MINUTE)), ...(await pass(env, 5 * MINUTE))];
+      assert.deepEqual([sent.length, NEW_OFFER.test(sent[0]!.body)], [1, true]);
+    } finally {
+      claudeLedClient.turn = real;
+    }
+  });
+
+  await check("#1455: a check promised before this release is honoured, chased or not", async () => {
+    for (const chase of [false, true]) {
+      const env = await offerEnv();
+      await quoteAndObject(env);
+      const convo = await conversationOf(env, taylor.whatsappId);
+      const { objectionAt: _o, ...old } = convo.priceOffer as { objectionAt?: string; state: "checking"; quoteId: string };
+      await env.TRACKING_STORE.put(`whatsapp:convo:${taylor.whatsappId}`, JSON.stringify({ ...convo, priceOffer: old }));
+      offset += 30_000;
+      if (chase) assert.equal((await says(env, taylor.whatsappId, "?"))[0]!.body, PRICE_OFFER_STILL_CHECKING);
+      assert.match((await pass(env, 3 * MINUTE))[0]!.body, NEW_OFFER);
+    }
+  });
+
+  await check("#1455: a promise from before this release whose timer was lost: the chase is still answered", async () => {
+    const env = await offerEnv();
+    await quoteAndObject(env);
+    const convo = await conversationOf(env, taylor.whatsappId);
+    await env.TRACKING_STORE.put(`whatsapp:convo:${taylor.whatsappId}`, JSON.stringify({ ...convo, priceOffer: { state: "checking", quoteId: convo.priceOffer!.quoteId } }));
+    offset += 5 * MINUTE;
+    assert.match((await says(env, taylor.whatsappId, "?"))[0]!.body, NEW_OFFER);
+  });
+
+  await check("#1455: quoted from the WhatsApp form, Saloon and Estate: chased, then the one offer; a return is never promised a check", async () => {
+    const submit = async (env: OfferEnv, extra: object) => {
+      await env.TRACKING_STORE.put(quoteFormSessionKey("test-form"), JSON.stringify({ phone: taylor.whatsappId, draft: { passengers: 2, suitcases: 2, returnJourney: false, ...NEWRY, ...extra }, submitted: true, createdAt: new Date().toISOString() }));
+      const before = outbox.length;
+      await processWhatsAppWebhook({ object: "whatsapp_business_account", entry: [{ changes: [{ field: "messages", value: { messages: [{ id: `wamid.form${clock()}`, from: taylor.whatsappId, timestamp: String(Math.floor(clock() / 1000)), type: "interactive", interactive: { type: "nfm_reply", nfm_reply: { response_json: JSON.stringify({ flow_token: "test-form" }) } } }] } }] }] }, env as never);
+      const [quotation] = outbox.slice(before);
+      offset += 5_000;
+      return { vehicle: (await quoteRecordFor(env, quotation!.url!)).journey.vehicleType, reply: await says(env, taylor.whatsappId, "It’s very expensive") };
+    };
+    const vehicles: unknown[] = [];
+    for (const extra of [{}, { suitcases: 4 }]) {
+      const env = await offerEnv();
+      const { vehicle, reply } = await submit(env, extra);
+      vehicles.push(vehicle);
+      assert.equal(reply[0]!.body, PRICE_OFFER_ACKNOWLEDGEMENT);
+      await pass(env, 170_000);
+      assert.equal((await says(env, taylor.whatsappId, "?"))[0]!.body, PRICE_OFFER_STILL_CHECKING);
+      const sent = await pass(env, 10_000);
+      assert.deepEqual([sent.length, NEW_OFFER.test(sent[0]!.body)], [1, true]);
+    }
+    assert.notEqual(vehicles[0], vehicles[1], String(vehicles));
+    const back = await offerEnv();
+    assert.notEqual((await submit(back, { returnJourney: true, returnDate: NEXT_DAY, returnTime: "12:00" })).reply[0]!.body, PRICE_OFFER_ACKNOWLEDGEMENT);
+    assert.doesNotMatch((await says(back, taylor.whatsappId, "?"))[0]?.body ?? "", /still checking|% off/);
+  });
+
+  await check("#1455: what counts as a chase, the same journey, or something else", () => {
+    const draft = { outboundDate: DAY, outboundTime: "09:30", passengers: 2, suitcases: 2, returnJourney: false, pickupAddress: taylor.address, dropoffAddress: BFS };
+    const kind = (text: string) => priceCheckMessage(text, draft, new Date());
+    for (const t of ["?", "hello??", "are you still there?", "any joy with the discount?", "did you check?", "how long will it take?"]) assert.equal(kind(t), "chase", t);
+    for (const t of ["no change", "same date and time", "yes that's correct", "2 passengers"]) assert.equal(kind(t), "unchanged", t);
+    for (const t of ["ok", "👍", "still too dear"]) assert.equal(kind(t), "standing", t);
+    for (const t of ["no thanks", "stop", "I've booked elsewhere", "leave it", "too expensive, no thanks", "too expensive, already booked elsewhere", "too dear, leave it", "ok stop", "too expensive. STOP", "too expensive, I don't need it"]) assert.equal(kind(t), "declined", t);
+    for (const t of ["is wifi included?", "too dear, can I speak to a person", "will it take 45 minutes?", "is wifi included for 2 people?", "any update on my booking?", "[Voice note]", "how long will it take to get to the airport?", "do you check bags?"]) assert.equal(kind(t), "other", t);
+    // Any other detail, in words the rules read or not, is never taken for a confirmation.
+    const [, , day] = DAY.split("-").map(Number), other = day! > 20 ? day! - 9 : day! + 5;
+    for (const t of ["4 passengers", "10:30", "can we go at 10 instead", "too expensive for 4 people", `yes the ${other}th`, `yes same day ${other}`, "yes 9.45", "same, half ten", "same day at 1000", "same time quarter past nine", "same date, five of us", "yes 3", "yes 4 of us same date", "same date 3 bags", "yes, three suitcases", "same but 20 minutes later", "yes but the day after", "yes 9:30pm", "same time, make it an estate", "yes same time tomorrow", "too expensive, make it 11"]) assert.equal(kind(t), "change", t);
+    for (const t of ["yes 9:30am, 2 people, 2 bags", "same date 9.30"]) assert.equal(kind(t), "unchanged", t);
+    for (const t of ["£45 is too dear", "too expensive, make it a bit cheaper"]) assert.equal(kind(t), "standing", t);
   });
 
   await check("a chat that moved on still has its one offer for a later objection", async () => {
@@ -507,9 +840,9 @@ async function main() {
     assert.equal(await promotionalOfferContactHash("whatsapp", `+${taylor.whatsappId}`, secret), await promotionalOfferContactHash("whatsapp", taylor.mobile, secret));
   });
 
-  await check("the owner's city centre ↔ Belfast City price (#1426), off or on: the same price on both channels and at payment, minimums kept", async () => {
-    // Off, or on in the daytime: the fare is at his minimum already, so neither channel offers anything. £29 stays £29.
-    for (const [on, time, minimum, full] of [[false, "09:30", 0, 33], [true, "09:30", 0, 29], [true, "09:30", 29, 29], [false, "02:30", 0, 36], [true, "02:30", 34, 38]] as const) {
+  await check("the owner's city centre ↔ Belfast City price (#1426), off or on: the same price on both channels and at payment, offered on his price and held to his minimums without it", async () => {
+    // Off: the fare is at his minimum already, so neither channel offers anything.
+    for (const [on, time, minimum, full] of [[false, "09:30", 0, 33], [false, "02:30", 0, 36]] as const) {
       const env = await cityEnv(on, minimum), name = `${on} ${time} ${minimum}`;
       const { reply, original } = await quoteAndObject(env, taylor.whatsappId, toBhd(time));
       assert.equal(original.quotedAmount, full, name);
@@ -521,7 +854,18 @@ async function main() {
       assert.equal([...checkouts.values()].at(-1)!.amount, full, name);
     }
 
-    // On, at night: £38 is £34 of fare and £4 of airport charge. Only the fare is reduced, and it stays above his £30.
+    // On (owner, 31 Dec 2026): offered whatever his minimum fares are. The £4 airport charge inside the price is not reduced.
+    for (const [time, minimum, full, lower] of [["09:30", 0, 29, 26.5], ["09:30", 37, 29, 26.5], ["02:30", 37, 38, 34.6]] as const) {
+      const app = await cityEnv(true, minimum), web = await cityEnv(true, minimum), name = `on ${time} ${minimum}`;
+      const sent = await sentOffer(app, taylor.whatsappId, toBhd(time));
+      assert.deepEqual([sent.original.quotedAmount, sent.offered.quotedAmount], [full, lower], name);
+      assert.equal((await onWebsite(web, CENTRE, casey.email, DAY, time, BHD)).status, 200, name);
+      assert.equal(rows(web)[0]!.total_pence, pence(lower), name);
+      assert.equal((await pay(app, sent.offered)).status, 200, name);
+      assert.equal([...checkouts.values()].at(-1)!.amount, lower, name);
+    }
+
+    // On, at night: £38 is £34 of fare and £4 of airport charge. Only the fare is reduced.
     const night = await cityEnv(true);
     const { original, offered } = await sentOffer(night, taylor.whatsappId, toBhd("02:30"));
     assert.deepEqual([original.quotedAmount, offered.quotedAmount], [38, 34.6]);
@@ -529,7 +873,7 @@ async function main() {
     assert.equal(rows(night).length, 1);
     // He switches his price off afterwards: a price already sent is the price that is paid.
     await setCityPrice(night, false);
-    offset += 29 * MINUTE;
+    offset += 23 * 60 * MINUTE;
     assert.equal((await pay(night, offered)).status, 200);
     assert.equal([...checkouts.values()].at(-1)!.amount, 34.6);
 
@@ -543,7 +887,9 @@ async function main() {
     assert.equal(rows(web).length, 1);
 
     // Past its deadline: refused, and the full price is still there.
+    // The length is the owner's one setting, for WhatsApp as for the website.
     const late = await cityEnv(true);
+    await savePromotionalOfferSettings(late.DRIVER_DB, { website: "on", minutes: 30, minimumVehicleFareGbp: 0 }, new Date(clock()));
     const expired = await sentOffer(late, taylor.whatsappId, toBhd("02:30"));
     offset += 30 * MINUTE;
     assert.notEqual((await pay(late, expired.offered)).status, 200);
@@ -560,7 +906,7 @@ async function main() {
       assert.equal(rows(env).length, 0);
     }
 
-    // Both New Year dates, on: only the vehicle fare is reduced, and never below his minimum.
+    // Both New Year dates, on: only the vehicle fare is reduced.
     for (const date of [`${YEAR}-12-31`, `${YEAR + 1}-01-01`]) {
       const env = await cityEnv(true);
       const eve = await sentOffer(env, taylor.whatsappId, toBhd("02:30", date));
@@ -591,11 +937,22 @@ async function main() {
     assert.equal([...checkouts.values()].at(-1)!.amount, offered.quotedAmount);
     console.log(`    £57 with a £45 minimum: £${offered.quotedAmount.toFixed(2)} on both channels`);
 
-    const held = await bfsEnv(50); // 10% off would go below £50
-    const { reply } = await quoteAndObject(held, taylor.whatsappId, toBfs(CENTRE));
-    assert.doesNotMatch(reply[0]!.body, /% off|flexibility/);
-    assert.deepEqual(await pass(held, 4 * MINUTE), []);
-    await assert.rejects(onWebsite(held, CENTRE, casey.email), /the website shows its offer/);
+    // Owner, 31 Dec 2026: allowed on this price even where 10% off goes below his ordinary minimum, alike on both.
+    const under = await bfsEnv(50), underWeb = await bfsEnv(50);
+    const low = await sentOffer(under, taylor.whatsappId, toBfs(CENTRE));
+    assert.equal(low.offered.quotedAmount, 51.8);
+    assert.equal((await onWebsite(underWeb, CENTRE, casey.email)).status, 200);
+    assert.deepEqual(money(under), money(underWeb));
+    assert.equal((await pay(under, low.offered)).status, 200);
+    assert.equal([...checkouts.values()].at(-1)!.amount, 51.8);
+
+    // A building with a name and no number, and one offer for it whichever channel is first.
+    const hall = "Belfast City Hall, Donegall Square N, Belfast BT1 5GS", named = await bfsEnv(49);
+    const byApp = await sentOffer(named, taylor.whatsappId, toBfs(hall));
+    assert.equal(byApp.offered.quotedAmount, 51.8);
+    assert.equal((await pay(named, byApp.offered)).status, 200);
+    assert.equal((await onWebsite(named, "City Hall, Belfast BT1 5GS", casey.email)).body.code, "offer_used");
+    assert.equal(rows(named).length, 1);
   });
 
   await check("no table, no key or no answer from it: no offer, no promise, and never the 5% one", async () => {
@@ -721,7 +1078,7 @@ async function main() {
     whatsAppAnswers.length = 0;
   });
 
-  await check("payment: the server charges the offer to the penny until 30:00, then refuses it, and the full price still works", async () => {
+  await check("payment: the server charges the offer to the penny until it ends, then refuses it, and the full price still works", async () => {
     const env = await offerEnv();
     const { offered, original } = await sentOffer(env);
     const left = Date.parse(offered.expiresAt!) - clock();
@@ -730,9 +1087,27 @@ async function main() {
     assert.equal(inTime.status, 200, JSON.stringify(inTime.body));
     assert.equal(checkouts.get(String(inTime.body.checkoutId))!.amount, offered.quotedAmount);
 
+    // Nothing saved, or nothing that can be read: 30 minutes, never the longest by accident.
+    for (const json of [null, "not json", '{"website":"on"}']) {
+      const unset = await offerEnv();
+      unset.sqlite.exec("DELETE FROM promotional_offer_settings");
+      if (json) unset.sqlite.prepare("INSERT INTO promotional_offer_settings (id, json, updated_at) VALUES (1, ?, '2026-12-31')").run(json);
+      const { offered: short } = await sentOffer(unset);
+      assert.equal(Date.parse(short.expiresAt!) - Date.parse(short.createdAt), 30 * MINUTE, String(json));
+    }
+
+    // At 24 hours the full-price quotation ends with it: refused, and the page offers a new quote instead of a dead link.
+    const day = await offerEnv();
+    const whole = await sentOffer(day);
+    offset += Date.parse(whole.offered.expiresAt!) - clock();
+    const over = await pay(day, whole.offered);
+    assert.deepEqual([over.status, over.body.offerEnded, over.body.fullPrice], [410, true, undefined], JSON.stringify(over.body));
+
+    // Shorter, when the owner chooses it, and the full price outlives it.
     const late = await offerEnv();
+    await savePromotionalOfferSettings(late.DRIVER_DB, { website: "on", minutes: 30, minimumVehicleFareGbp: 0 }, new Date());
     const second = await sentOffer(late);
-    offset += Date.parse(second.offered.expiresAt!) - clock(); // 30:00 exactly
+    offset += Date.parse(second.offered.expiresAt!) - clock(); // the end exactly
     const count = checkouts.size;
     const after = await pay(late, second.offered);
     assert.equal(after.status, 410, JSON.stringify(after.body));
@@ -843,6 +1218,17 @@ async function main() {
     assert.deepEqual([shown.settings.whatsapp, shown.settings.quickReminder, shown.serverReady, shown.audit.length], ["owner", "on", true, 1]);
     const noKey = await worker.fetch(new Request("https://worker.invalid/owner/whatsapp-centre/price-offer"), { ...env, OWNER_ACCESS_KEY: "test-owner" } as never, {} as never);
     assert.equal(noKey.status, 401);
+  });
+
+  await check("24 hours is saved, but a pickup less than 24 hours away gets 30 minutes", async () => {
+    const pickup = parseLondonLocalDateTime(NEXT_DAY, "09:30")!.getTime();
+    assert.ok(pickup - 20 * 3_600_000 > Date.now(), "the test's clock only goes forward");
+    offset += pickup - 20 * 3_600_000 - Date.now();
+    const env = await offerEnv();
+    await saveBookingSettings(env.TRACKING_STORE, { minimumBookingNoticeHours: 2 });
+    const { offered } = await sentOffer(env, taylor.whatsappId, toBfs(taylor.address, NEXT_DAY));
+    const life = Date.parse(offered.expiresAt!) - Date.parse(offered.createdAt);
+    assert.ok(life > 29 * MINUTE && life <= 30 * MINUTE + 5_000, String(life / MINUTE));
   });
 
   await check("one offers table: no record of offers is kept anywhere else", () => {

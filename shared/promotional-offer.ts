@@ -16,9 +16,14 @@ import { parseLondonLocalDateTime } from "./uk-time";
 
 /** Owner, 30 Dec 2026: 10% is the most any promotional offer may take off one journey. */
 export const PROMOTIONAL_OFFER_PERCENT = 10;
-/** Owner, 30 Dec 2026: an offer lasts 30 minutes at most, or less when the quotation ends sooner. */
-export const PROMOTIONAL_OFFER_MAX_MINUTES = 30;
+/** Owner, 31 Dec 2026: an offer lasts 24 hours at most (30 minutes before that), or less when the quotation ends sooner. */
+export const PROMOTIONAL_OFFER_MAX_MINUTES = 24 * 60;
 export const PROMOTIONAL_OFFER_MIN_MINUTES = 5;
+/** Used until the owner saves a length, or when what he saved cannot be read: never the longest by accident. */
+export const PROMOTIONAL_OFFER_DEFAULT_MINUTES = 30;
+/** Owner, 31 Dec 2026: 24 hours "unless the journey is within 24hrs". A pickup nearer than this keeps 30 minutes at most. */
+export const PROMOTIONAL_OFFER_SOON_HOURS = 24;
+export const PROMOTIONAL_OFFER_SOON_MINUTES = 30;
 
 export type PromotionalOfferSettings = {
   /** The website offer. Off until the owner turns it on. */
@@ -31,7 +36,7 @@ export type PromotionalOfferSettings = {
 
 export const PROMOTIONAL_OFFER_OFF: PromotionalOfferSettings = {
   website: "off",
-  minutes: PROMOTIONAL_OFFER_MAX_MINUTES,
+  minutes: PROMOTIONAL_OFFER_DEFAULT_MINUTES,
   minimumVehicleFareGbp: 0,
   updatedAt: null,
 };
@@ -129,6 +134,25 @@ const UK_POSTCODE = /\b[A-Z]{1,2}\d[A-Z\d]?\s?\d[A-Z]{2}\b/gi;
 const EIRCODE = /\b[AC-FHKNPRTV-Y]\d[0-9W]\s?[0-9AC-FHKNPRTV-Y]{4}\b/gi;
 /** Somewhere to stay or visit that is one address by name. A house on "Example Hospital Road" is not. */
 const NAMED_PLACE = /\b(?:hotel|hostel|guest\s?house|b&b|bed (?:and|&) breakfast|hospital)\b(?!\s+(?:road|rd|street|st|lane|ln|avenue|ave|park|pk|close|cl|drive|dr|hill|way|terrace|gardens|court|mews)\b)/i;
+/**
+ * A public building known by name (owner, 31 Dec 2026: yes to the offer for "places like City Hall"). Only when the address
+ * starts with the building itself, so "Castle Street", "Station Road" and "Belfast city centre" are not, and only with
+ * its full postcode. A street or a town without a house number still gets no offer.
+ */
+const PUBLIC_PLACE = /^[^,\d]*\b(?:city hall|town hall|guildhall|courthouse|castle|cathedral|university|station|museum|theatre|opera house|arena|stadium|(?:shopping|conference|convention|exhibition|leisure|visitor) centre|(?:cruise|ferry) terminal|zoo|resort|inn)(?:\s+(?:belfast|dublin|lisburn|newry|derry|londonderry|armagh|bangor))?\s*(?:,|$)/i;
+const ROAD_END = /\b(?:road|rd|street|st|lane|ln|avenue|ave|drive|dr|way|terrace|row|square|sq|quay|quays|place|pl|crescent|cres|walk|parade|embankment|brae|hill|green|highway|close|cl|court|ct|gardens|grove|rise|mews|park|pk)\.?(?:\s+(?:north|south|east|west|n|s|e|w))?$/i;
+/** Not one building, though it comes first: an estate, an area, a town, or a direction to somewhere. */
+const NOT_A_BUILDING = /\b(?:meadows?|heights|view|village|estate|cottages|quarter|(?:city|town|village) centre)$|^(?:belfast|dublin|lisburn|newry|derry|londonderry|armagh|bangor|newtownabbey|holywood|antrim|ballymena|coleraine|omagh|enniskillen)$|^(?:near|beside|behind|opposite|outside|corner of|junction of)\b/i;
+/**
+ * A building with a name in place of a number (owner, 31 Dec 2026: "Hotels etc don't have door numbers they advertise"):
+ * its name first, then the road it is on, then its full postcode, as the address search writes them. The name only shows
+ * that there is one: words are no proof, so every named building at a postcode counts as the same address, and another
+ * name, real or made up, never earns a second offer there.
+ */
+function isNamedBuilding(label: string): boolean {
+  const [name = "", ...rest] = label.replace(UK_POSTCODE, " ").split(",").map((part) => part.trim()).filter(Boolean);
+  return Boolean(name) && !/\d/.test(name) && !ROAD_END.test(name) && !NOT_A_BUILDING.test(name) && rest.some((part) => ROAD_END.test(part));
+}
 /** The flat and house numbers in an address, however they are ordered. "" when it has none. */
 function doorOf(label: string): string {
   let rest = label.replace(UK_POSTCODE, " ").replace(EIRCODE, " ").replace(/\bdublin\s+\d{1,2}w?\b/gi, " ");
@@ -140,7 +164,7 @@ function doorOf(label: string): string {
 
 /**
  * Which address an end is, for "one offer for a journey", on either channel. An airport is its code. Otherwise it
- * takes a postcode or a position together with the door (or the name of a hotel): a postcode or 100 metres alone is a whole
+ * takes a postcode or a position together with the door (or the name of a hotel, or of another building, with its postcode): a postcode or 100 metres alone is a whole
  * street of different customers. An Eircode is one address by itself. Null: not precise enough to tell, so no
  * offer is made and the full price stays open. `written` and `placed` are two ways to know the same address again.
  */
@@ -150,7 +174,8 @@ export function promotionalOfferEnd(end: End): { written: string; placed: string
   const plain = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, "");
   const position = typeof end.lat === "number" && typeof end.lng === "number" ? `${end.lat.toFixed(3)},${end.lng.toFixed(3)}` : null;
   const postcode = end.label.match(UK_POSTCODE)?.[0], eircode = postcode ? undefined : end.label.match(EIRCODE)?.[0];
-  const door = NAMED_PLACE.test(end.label) ? "named" : doorOf(end.label);
+  const number = NAMED_PLACE.test(end.label) ? "named" : doorOf(end.label);
+  const door = number || (postcode && (PUBLIC_PLACE.test(end.label.replace(UK_POSTCODE, " ").trim()) || isNamedBuilding(end.label)) ? "named" : "");
   const placed = position && door ? `${position}#${door}` : null;
   if (eircode) return { written: plain(eircode), placed };
   if (!door || !(postcode || position)) return null;
@@ -261,8 +286,16 @@ export function promotionalOfferFor(
   return { ok: true, amounts };
 }
 
+/** How long an offer made now may last for this pickup: the owner's length, or 30 minutes at most when it is less than 24 hours away. */
+export function promotionalOfferMinutesFor(input: { now: Date; minutes: number; pickupDate: string; pickupTime: string }): number {
+  const minutes = Math.min(PROMOTIONAL_OFFER_MAX_MINUTES, input.minutes);
+  const pickup = parseLondonLocalDateTime(input.pickupDate, input.pickupTime);
+  const later = pickup && pickup.getTime() - input.now.getTime() >= PROMOTIONAL_OFFER_SOON_HOURS * 3_600_000;
+  return later ? minutes : Math.min(PROMOTIONAL_OFFER_SOON_MINUTES, minutes);
+}
+
 /**
- * When the offer ends: the owner's minutes from now, or sooner when the full-price quotation ends
+ * When the offer ends: the owner's minutes from now (30 at most for a pickup less than 24 hours away), or sooner when the full-price quotation ends
  * or online booking closes for this pickup. Null when too little time is left to be fair to anyone.
  */
 export function promotionalOfferExpiresAt(input: {
@@ -277,7 +310,7 @@ export function promotionalOfferExpiresAt(input: {
   const pickup = parseLondonLocalDateTime(input.pickupDate, input.pickupTime);
   const fullPriceUntil = Date.parse(input.fullPriceUntil);
   if (!pickup || !Number.isFinite(fullPriceUntil)) return null;
-  const minutes = Math.min(PROMOTIONAL_OFFER_MAX_MINUTES, input.minutes);
+  const minutes = promotionalOfferMinutesFor(input);
   const end = Math.min(
     input.now.getTime() + minutes * 60_000,
     fullPriceUntil,
@@ -297,6 +330,12 @@ export function promotionalOfferUntilLabel(iso: string, now: Date = new Date()):
   const year = part(at, { year: "numeric" }, "year");
   const day = `${part(at, { weekday: "long" }, "weekday")} ${part(at, { day: "numeric" }, "day")} ${part(at, { month: "long" }, "month")}`;
   return `${day}${year === part(now, { year: "numeric" }, "year") ? "" : ` ${year}`}, ${hour % 12 || 12}:${minute}${hour < 12 ? "am" : "pm"}`;
+}
+
+/** "30 minutes", "1 hour", "24 hours": how long an offer lasts, for customers and the owner alike. */
+export function promotionalOfferDurationLabel(minutes: number): string {
+  const [count, unit] = minutes >= 60 && minutes % 60 === 0 ? [minutes / 60, "hour"] : [minutes, "minute"];
+  return `${count} ${unit}${count === 1 ? "" : "s"}`;
 }
 
 /** "£103", "£93.60" */

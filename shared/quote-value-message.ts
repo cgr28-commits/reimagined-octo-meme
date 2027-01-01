@@ -553,9 +553,9 @@ export function quoteValueSpokenComparison(message: QuoteValueMessage): string {
 /**
  * The shortest spoken form, for a call whose price has just been said: the meter figure for this
  * journey's own date and time, then the reassurance in one sentence. Across the border the figure is
- * said to be an example before it, and not an actual fare after it.
+ * said to be an example before it, and not an actual fare after it. `alsoSaid` follows the figure (#1427).
  */
-export function quoteValueSpokenBrief(message: QuoteValueMessage): string {
+export function quoteValueSpokenBrief(message: QuoteValueMessage, alsoSaid = ""): string {
   const details = message.reassurance.includes(DRIVER_DETAILS_SHORT_NOTICE)
     ? "we send your driver's contact details as soon as they are assigned"
     : "we normally send your driver's contact details 24 hours before";
@@ -576,6 +576,7 @@ export function quoteValueSpokenBrief(message: QuoteValueMessage): string {
   return asSpeech(
     [
       figure,
+      alsoSaid,
       quoteValueSpokenOutOfArea(message),
       `Once your booking is confirmed your collection is guaranteed, day or night, ${details}, and your fare stays fixed whatever the traffic.`,
     ].filter(Boolean).join(" "),

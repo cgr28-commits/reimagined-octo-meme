@@ -5,6 +5,7 @@
  * Everything is answered here; made-up customer, no payment.
  *   PLAYWRIGHT_BROWSER=chromium|webkit  npx tsx scripts/check-payment-availability-browser.mjs   (needs GITHUB_PAGES=true npm run build)
  */
+import { chooseVehicle } from './playwright-choose-vehicle.mjs';
 import assert from "node:assert/strict";
 import http from "node:http";
 import fs from "node:fs/promises";
@@ -136,7 +137,7 @@ try {
     await setQuoteCount(page, "passengers", 2);
     await setQuoteCount(page, "suitcases", 1);
     for (const [id, value] of [["date", DATE], ["time", "11:00"], ["returnDate", BACK], ["returnTime", "15:30"]]) await page.locator("#" + id).fill(value);
-    await page.getByRole("button", { name: /Get My Fixed Price/ }).last().click();
+    await page.getByRole("button", { name: /Get My Fixed Price/ }).last().click(); await chooseVehicle(page);
     await page.locator("button:visible").filter({ hasText: /Continue to (?:booking|travel) details|BOOK THIS TRANSFER/i }).first().click();
     await page.locator("#name").fill(customer.name);
     await page.locator("#mobile").fill(customer.mobile);

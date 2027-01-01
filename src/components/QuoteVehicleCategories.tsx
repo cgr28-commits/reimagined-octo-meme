@@ -1,6 +1,6 @@
 "use client";
 
-import { PRIVATE_TRANSFER_NOTE, PRIVATE_TRANSFER_PRICE_LABEL } from "@/lib/private-transfer-copy";
+import { PRIVATE_TRANSFER_PRICE_LABEL } from "@/lib/private-transfer-copy";
 import { DRIVER_UPDATES_CONFIDENCE_LINE } from "@/components/DriverUpdatesBenefits";
 import type { ReactNode } from "react";
 import { LockKeyhole, ShieldCheck, Star, MessageCircle, PlaneLanding, PlaneTakeoff, UserCheck, Route, Clock, Wifi } from "lucide-react";
@@ -30,11 +30,17 @@ import { BUSINESS_CLASS_MAX_PASSENGERS } from "../../shared/passenger-limits";
 import { VehicleQuoteArt, type VehicleArtId } from "@/components/vehicle-quote-art";
 import { QuoteCrownIcon, QuoteLuggageIcon } from "@/components/quote-vehicle-line-icons";
 
+/** Asked for wherever a customer tries to go on without choosing. */
+export const CHOOSE_VEHICLE_MESSAGE = "Please choose your vehicle to continue.";
+const VEHICLE_CHOICE_LAPSED_MESSAGE = "Your earlier vehicle no longer suits this journey. Please choose again.";
+const LUGGAGE_GUIDE_NOTE =
+  "Luggage is a guide, not a guarantee. What fits depends on the size and shape of your bags. Contact us before booking if yours are oversized or unusual.";
+
 /**
- * Card wording only. Saloon and Business Class still fit 2 suitcases
- * (23kg) plus 2 small hand-luggage bags; that capacity is not changed here.
+ * Card wording only, as a guide (owner, 31 Dec 2026, #1454). The quote form counts suitcases, not small bags, so the
+ * fit rules stay as they were: Saloon and Business Class take 2 suitcases, Estate 4.
  */
-const SALOON_LUGGAGE_CAPACITY = <>2 standard 23kg suitcases + <span className="whitespace-nowrap">2 small bags</span></>;
+const SALOON_LUGGAGE_CAPACITY = <>2 standard 23kg suitcases + <span className="whitespace-nowrap">3 small bags</span></>;
 const ESTATE_LUGGAGE_CAPACITY = <>4 large suitcases + <span className="whitespace-nowrap">2 small bags</span></>;
 
 /** Card wording (owner, 13 Nov 2026). Booking records and emails keep EXECUTIVE_CUSTOMER_CAPACITY. */
@@ -96,10 +102,10 @@ const CATEGORIES = [
     id: "minibus" as const,
     vehicle: MINIBUS_VEHICLE,
     title: MINIBUS_CUSTOMER_NAME,
-    capacity: null,
-    luggage: null,
-    luggageIcon: null,
-    detail: MINIBUS_CUSTOMER_DESCRIPTION,
+    capacity: MINIBUS_CUSTOMER_DESCRIPTION,
+    luggage: "We’ll confirm space for your bags",
+    luggageIcon: "suitcase" as const,
+    detail: null,
     detailIcon: null,
     image: MINIBUS_IMAGE,
     art: "minibus" as VehicleArtId,
@@ -127,10 +133,12 @@ export default function QuoteVehicleCategories({
   desktopTopNotice,
   selectedFooter,
   selectedOffer,
+  selectedOfferFirst = false,
   confidenceInclusions = [],
   confidenceWaiting = [],
   benefitsUnderSelected = false,
-  benefitsAnchorVehicle = null,
+  choiceLapsed = false,
+  minibusFirst = false,
   benefitsAfter,
 }: {
   passengers: number | null;
@@ -156,19 +164,22 @@ export default function QuoteVehicleCategories({
   desktopTopNotice?: ReactNode;
   /** Shown straight under the chosen vehicle (its price) — phones' date-specific booking message. */
   selectedFooter?: ReactNode;
-  /** The optional 10% saved-quote offer (#1407), after the notes above. */
+  /** The optional 10% saved-quote offer (#1407), next to the selected vehicle: above its card, or straight under it. */
   selectedOffer?: ReactNode;
+  selectedOfferFirst?: boolean;
   /** Journey inclusions for "Book with confidence" (terminal access, tolls, parking). */
   confidenceInclusions?: readonly ConfidenceInclusionLine[];
   /** Complimentary waiting for this journey's pick-ups (phones), shown first in Book with confidence. */
   confidenceWaiting?: readonly ConfidenceInclusionLine[];
   /**
-   * Phones (Design 3, owner 19 Dec 2026): Book with confidence and expected demand sit straight
-   * under the vehicle the system picked for the party. Falls back to the top of the list.
+   * Book with confidence and expected demand sit under the whole list, so every vehicle can be seen and compared
+   * before choosing and nothing moves when one is chosen (#1454).
    */
   benefitsUnderSelected?: boolean;
-  /** The vehicle the system picked from passengers and bags; the benefits sit under it. */
-  benefitsAnchorVehicle?: string | null;
+  /** The vehicle chosen earlier no longer suits the journey: ask for a new choice. */
+  choiceLapsed?: boolean;
+  /** The 8-Seater pages list it first. Never chosen for the customer. */
+  minibusFirst?: boolean;
   /** Rendered after Book with confidence in the under-selected block (e.g. expected demand). */
   benefitsAfter?: ReactNode;
 }) {
@@ -189,14 +200,9 @@ export default function QuoteVehicleCategories({
     (option) => !hideUnsuitable || suitable.some((vehicle) => vehicle === option.vehicle),
   );
   if (options.length === 0) return null;
-  // The benefits sit under the vehicle the system picked for this party (passengers and bags), not
-  // whichever card was tapped, so the list doesn't jump when the customer changes vehicle.
+  if (minibusFirst) options.sort((a, b) => Number(b.id === "minibus") - Number(a.id === "minibus"));
   const fittingOptions = options.filter((option) => suitable.some((vehicle) => vehicle === option.vehicle));
-  const anchorVehicle =
-    fittingOptions.find((option) => option.vehicle === benefitsAnchorVehicle)?.vehicle ??
-    fittingOptions[0]?.vehicle ??
-    null;
-  const benefitsBelow = benefitsUnderSelected && anchorVehicle != null;
+  const benefitsBelow = benefitsUnderSelected;
   // Book with confidence (owner, 14 Nov 2026): reassurance with the vehicle choice.
   const confidenceBox = (
     <div data-vehicle-confidence>
@@ -252,13 +258,18 @@ export default function QuoteVehicleCategories({
     <div className="scroll-mt-20 space-y-1.5" data-quote-vehicle-categories>
       {desktopTopNotice ? <div data-vehicle-top-notice>{desktopTopNotice}</div> : null}
       {benefitsBelow ? null : confidenceBox}
-      {benefitsUnderSelected && !benefitsBelow ? benefitsAfter : null}
       <p
-        className="form-label mb-0 scroll-mt-20"
+        id="quote-vehicle-choice"
+        className="form-label mb-0 scroll-mt-44 md:scroll-mt-28"
         data-quote-vehicle-options-heading
       >
         {heading ?? "Vehicle options"}
       </p>
+      {choiceLapsed ? (
+        <p role="alert" data-vehicle-choice-lapsed className="rounded-xl border border-amber-500/60 bg-amber-50 px-3 py-2 text-sm font-semibold leading-snug text-navy">
+          {VEHICLE_CHOICE_LAPSED_MESSAGE}
+        </p>
+      ) : null}
       <div
         className="grid grid-cols-1 gap-1.5"
         role="list"
@@ -280,6 +291,7 @@ export default function QuoteVehicleCategories({
               data-vehicle-not-needed={notNeeded ? "true" : undefined}
               data-vehicle-request-row={fits && requestQuoteVehicles.includes(option.vehicle) ? "true" : undefined}
             >
+              {isSelected && selectedOfferFirst ? selectedOffer : null}
               <button
                 type="button"
                 data-vehicle-category={option.id}
@@ -334,7 +346,7 @@ export default function QuoteVehicleCategories({
                       <span className="mt-0.5 flex items-start gap-1 text-[0.78rem] font-semibold leading-tight text-navy">
                         <VehicleLineIcon name={option.luggageIcon} />
                         <span>
-                          {option.luggage}
+                          <span data-vehicle-luggage-guide>Luggage guide</span> {option.luggage}
                         </span>
                       </span>
                     ) : null}
@@ -413,21 +425,10 @@ export default function QuoteVehicleCategories({
                     {VEHICLE_NOT_SUITABLE_CARD_MESSAGE}
                   </span>
                 )}
-                {/* C1 (owner, 21 Dec 2026): phones and tablets only, on the chosen vehicle with an instant price.
-                    Desktop shows the same line under the fare in the journey panel. */}
-                {isSelected && desktopPrices[option.vehicle] && !requestQuoteVehicles.includes(option.vehicle) ? (
-                  <span data-vehicle-private-note>{PRIVATE_TRANSFER_NOTE}</span>
-                ) : null}
               </button>
+              {isSelected && !selectedOfferFirst ? selectedOffer : null}
               {isSelected && selectedFooter ? (
                 <div data-vehicle-selected-footer>{selectedFooter}</div>
-              ) : null}
-              {isSelected ? selectedOffer : null}
-              {benefitsBelow && option.vehicle === anchorVehicle ? (
-                <div data-vehicle-selected-benefits>
-                  {confidenceBox}
-                  {benefitsAfter}
-                </div>
               ) : null}
             </div>
           );
@@ -437,6 +438,15 @@ export default function QuoteVehicleCategories({
         <p data-vehicle-from-note style={{ order: 99 }} className="px-1 text-[0.8rem] font-medium leading-snug text-navy">
           “From” prices are starting prices, not the fare for this journey. We confirm your fare and availability before you pay.
         </p>
+      ) : null}
+      <p data-vehicle-luggage-note style={{ order: 99 }} className="px-1 text-[0.8rem] font-medium leading-snug text-navy">
+        {LUGGAGE_GUIDE_NOTE}
+      </p>
+      {benefitsBelow ? (
+        <div data-vehicle-selected-benefits style={{ order: 100 }}>
+          {confidenceBox}
+          {benefitsAfter}
+        </div>
       ) : null}
     </div>
   );

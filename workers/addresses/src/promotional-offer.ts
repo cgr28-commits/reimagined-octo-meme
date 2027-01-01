@@ -22,6 +22,7 @@ import {
   OFFER_UNAVAILABLE_MESSAGE,
   promotionalOfferEnd,
   promotionalOfferExpiresAt,
+  promotionalOfferMinutesFor,
   promotionalOfferFor,
   readPromotionalOfferChoices,
   type BookingPromotionalOffer,
@@ -29,7 +30,9 @@ import {
   type PromotionalOfferSettings,
   type WebsiteQuoteOffer,
 } from "../shared/promotional-offer";
+import { destinationEligibleForStandardAirportPickup } from "../shared/airport-pickup-service-area";
 import { applyBfsMinimumFare } from "../shared/bfs-minimum-fare";
+import { resolveCityCentreSaloonFareGbp } from "../shared/city-centre-fare";
 import type { OwnerPricingSettings } from "../shared/owner-pricing-config";
 import { canonicalPromoEmail } from "../shared/promo-code";
 import { buildQuickQuoteCustomerUrl, formatQuickQuoteAmount, generateQuickQuoteId, quickQuoteStandsAt, type QuickQuoteRecord } from "../shared/quick-quote";
@@ -58,8 +61,20 @@ import { quoteOfferWhatsAppReady, whatsAppRecipient, type WhatsAppTemplateEnv } 
 
 type OfferEnv = PromoEnv & { SAVED_QUOTE_OFFER_HASH_SECRET?: string; TRACKING_STORE?: KVNamespace; SITE_ORIGIN?: string };
 
-/** The highest of the owner's minimum vehicle fares for this vehicle and these airports. An Estate's includes its uplift. */
-export function offerFareFloorGbp(pricing: OwnerPricingSettings, vehicleType: string, airportCodes: readonly (string | null | undefined)[]): number {
+/**
+ * The highest of the owner's minimum vehicle fares for this vehicle and these airports. An Estate's includes its uplift.
+ *
+ * None for a journey at his own Belfast city centre price (owner, 31 Dec 2026: "I want to allow them to get the 10% off").
+ * That price already stands in place of the minimums, so they would refuse the offer on it every time. It is found
+ * exactly as the calculator finds it, by where the server placed the two ends, never by typed words.
+ */
+export function offerFareFloorGbp(
+  pricing: OwnerPricingSettings,
+  vehicleType: string,
+  airportCodes: readonly (string | null | undefined)[],
+  trip?: { airportCode?: string | null; fromAirport?: boolean; ends: { pickup: { lat: number; lng: number } | null; dropoff: { lat: number; lng: number } | null } },
+): number {
+  if (trip && resolveCityCentreSaloonFareGbp({ settings: pricing, vehicle: vehicleType, airportCode: trip.airportCode, fromAirport: trip.fromAirport, ...trip.ends }) !== null) return 0;
   const saloon = pricing.saloonFormula?.enabled ? pricing.saloonFormula.minimumFareGbp : pricing.saloon.minimumFareGbp;
   const general = saloon + (/estate/i.test(vehicleType) ? pricing.estate.upliftGbp : 0);
   return Math.max(general, applyBfsMinimumFare(0, vehicleType, airportCodes, pricing));
@@ -106,6 +121,10 @@ export async function websiteQuoteOffer(
     const { quote, journey, airports, pricing, ends } = facts;
     // The cheap reasons first: most quotes then cost no read at all.
     if (journey.returnJourney) return null;
+    // The claim places an airport pickup's destination by its written address alone, never by the browser's position
+    // (#1438). When the words don't show it is in the area, a claim would be refused, so the offer isn't shown.
+    if (!airports.isAirportToAirport && airports.fromAirport &&
+      !destinationEligibleForStandardAirportPickup({ airportCode: airports.airportCode, addressText: journey.dropoffAddress })) return null;
     const settings = await readPromotionalOfferSettings(db);
     const permission = await websitePermission(env, settings);
     if (!anyOffer(permission)) return null;
@@ -123,7 +142,7 @@ export async function websiteQuoteOffer(
         routeKm: quoteRouteKm(quote),
         totalGbp: breakdown.finalAmountPayableGbp,
         vehicleFareGbp: offerVehicleFareGbp(breakdown.finalAmountPayableGbp, [quote.airportFixedCostsGbp, access.airportAccessChargeGbp, quote.dublinTollsGbp]),
-        fareFloorGbp: offerFareFloorGbp(pricing, quote.vehicleType, [airports.airportCode, airports.pickupAirportCode, airports.dropoffAirportCode]),
+        fareFloorGbp: offerFareFloorGbp(pricing, quote.vehicleType, [airports.airportCode, airports.pickupAirportCode, airports.dropoffAirportCode], { airportCode: airports.airportCode, fromAirport: airports.fromAirport, ends }),
       },
       settings,
       permission,
@@ -135,7 +154,9 @@ export async function websiteQuoteOffer(
       now, minutes: settings.minutes, fullPriceUntil: new Date(now.getTime() + 86_400_000).toISOString(),
       pickupDate: journey.outboundDate, pickupTime: journey.outboundTime, noticeHours: facts.noticeHours,
     })) return null;
-    return { ...offer.amounts, minutes: settings.minutes, whatsapp: await quoteOfferWhatsAppReady(env as WhatsAppTemplateEnv) };
+    // The length said on the quote screen is the one this journey would really get.
+    const minutes = promotionalOfferMinutesFor({ now, minutes: settings.minutes, pickupDate: journey.outboundDate, pickupTime: journey.outboundTime });
+    return { ...offer.amounts, minutes, whatsapp: await quoteOfferWhatsAppReady(env as WhatsAppTemplateEnv) };
   } catch (error) {
     // Before migration 0010, or while the database can't be read, there is no offer.
     console.warn("[promotional-offer] not shown", error instanceof Error ? error.message : error);
@@ -167,7 +188,7 @@ export async function promotionalOfferContactHash(channel: "email" | "whatsapp",
 /**
  * The offer's own key, for both channels: with it the contacts and journeys in the table can't be worked back to a
  * person. Used for nothing else, and never swapped for the promo code or quote receipt key: a missing or short key
- * means no offer. Keep it for good. If it ever has to change, switch the offers off, wait 30 minutes for open ones
+ * means no offer. Keep it for good. If it ever has to change, switch the offers off, wait 24 hours for open ones
  * to end, change it, then switch them on: offers sent before are no longer recognised, so a journey or customer
  * from before could be offered once more. Bookings already paid keep their own note of the offer.
  */
@@ -250,7 +271,7 @@ export async function issueWebsiteOffer(
         routeKm: input.routeKm,
         totalGbp: input.totalGbp,
         vehicleFareGbp: input.vehicleFareGbp,
-        fareFloorGbp: offerFareFloorGbp(input.pricing, String(full.journey.vehicleType ?? ""), [full.journey.airportCode, matchServedAirportCode(full.journey.pickupAddress), matchServedAirportCode(full.journey.dropoffAddress)]),
+        fareFloorGbp: offerFareFloorGbp(input.pricing, String(full.journey.vehicleType ?? ""), [full.journey.airportCode, matchServedAirportCode(full.journey.pickupAddress), matchServedAirportCode(full.journey.dropoffAddress)], { airportCode: full.journey.airportCode, fromAirport, ends: input.ends }),
       },
       settings,
       permission,
@@ -396,6 +417,15 @@ export async function holdOfferForPayment(env: OfferEnv, record: QuickQuoteRecor
 export async function keepOfferForPayment(hold: OfferCheckout, toKey: string): Promise<boolean> {
   return attachPromotionalOffer(hold.db, { id: hold.id, key: hold.key, toKey }).catch(() => false);
 }
+/**
+ * Their payment page closed unpaid (each is open for about half an hour) while the offer still has time: it can go on
+ * a new page. Only that exact page's claim is freed, so one already on a newer page, or used, is left alone.
+ */
+export async function freeOfferFromClosedPage(env: OfferEnv, record: QuickQuoteRecord, closedCheckoutId: string): Promise<void> {
+  const db = promoDb(env);
+  if (!db) throw new Error("no database");
+  if (record.promotionalOffer) await releasePromotionalOffer(db, { id: record.promotionalOffer.claimId, key: closedCheckoutId });
+}
 export async function letOfferGo(hold: OfferCheckout | null): Promise<void> {
   if (hold) await releasePromotionalOffer(hold.db, hold).catch(() => undefined);
 }
@@ -467,7 +497,7 @@ export async function handleOwnerPromotionalOffer(request: Request, env: OfferEn
     if (request.method === "POST") {
       const body = (await request.json().catch(() => null)) as { settings?: unknown } | null;
       const choices = readPromotionalOfferChoices(body?.settings);
-      if (!choices) return Response.json({ error: "Choose on or off, 5 to 30 minutes, and a minimum fare from £0 to £1,000" }, { status: 400, headers });
+      if (!choices) return Response.json({ error: "Choose on or off, 5 minutes to 24 hours, and a minimum fare from £0 to £1,000" }, { status: 400, headers });
       return Response.json({ ok: true, settings: await savePromotionalOfferSettings(db, choices, now) }, { headers });
     }
     if (request.method !== "GET") return Response.json({ error: "Method not allowed" }, { status: 405, headers });

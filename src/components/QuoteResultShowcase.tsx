@@ -28,8 +28,6 @@ type QuoteResultShowcaseProps = {
   desktopPriceLabel?: string;
   formattedPrice: string;
   fareShare?: string | null;
-  /** Instant prices only: one short private transfer line directly below the fare (C1). */
-  privateTransferNote?: string | null;
   hasAirportCollection?: boolean;
   bookButton: ReactNode;
   /** Compact Business Class inclusions, directly under the book button. */
@@ -49,7 +47,11 @@ type QuoteResultShowcaseProps = {
   trustBadge?: ReactNode;
   /** Worker quote failed. Do not show a fallback fare in the price slot. */
   priceUnavailable?: boolean;
+  /** Why, when trying again would not help. Replaces the usual message and its button. */
+  priceUnavailableMessage?: string;
   onRetryPrice?: () => void;
+  /** The customer has not chosen a vehicle yet: the journey only, with no vehicle, price or total (#1454). */
+  awaitingVehicle?: boolean;
   requestQuote?: { heading: string; description: string };
   /** Desktop (1200px+) only: the journey summary at the top of the price panel. */
   desktopJourney?: ReactNode;
@@ -153,7 +155,7 @@ const QuoteResultShowcase = forwardRef<HTMLDivElement, QuoteResultShowcaseProps>
       desktopPriceLabel,
       formattedPrice,
       fareShare,
-      privateTransferNote = null,
+      awaitingVehicle = false,
       hasAirportCollection = false,
       bookButton,
       businessClassInclusions = null,
@@ -165,6 +167,7 @@ const QuoteResultShowcase = forwardRef<HTMLDivElement, QuoteResultShowcaseProps>
       onDepositSelect,
       trustBadge = null,
       priceUnavailable = false,
+      priceUnavailableMessage,
       onRetryPrice,
       requestQuote,
       desktopJourney = null,
@@ -205,13 +208,42 @@ const QuoteResultShowcase = forwardRef<HTMLDivElement, QuoteResultShowcaseProps>
     ? `${EXECUTIVE_CUSTOMER_CAPACITY} · 2 suitcases`
     : isEstate
       ? <>Up to 4 passengers · 4 large suitcases + <span className="whitespace-nowrap">2 small bags</span></>
-      : <>Up to 4 passengers · 2 standard 23kg suitcases + <span className="whitespace-nowrap">2 small bags</span></>;
+      : <>Up to 4 passengers · 2 standard 23kg suitcases + <span className="whitespace-nowrap">3 small bags</span></>;
   const passengerLabel = passengers === 1 ? "1 passenger" : `${passengers} passengers`;
   const suitcaseLabel = isFivePlusLuggage(suitcases)
     ? "5+ suitcases"
     : suitcases === 1
       ? "1 suitcase"
       : `${formatPublicSuitcaseChoice(suitcases)} suitcases`;
+
+  if (awaitingVehicle) {
+    return (
+      <div
+        ref={ref}
+        data-quote-result-card
+        data-quote-awaiting-vehicle
+        className="quote-result-card overflow-hidden rounded-2xl border border-navy/10 bg-white px-3 py-2 text-navy shadow-[0_8px_22px_rgba(2,10,24,0.16)] sm:px-3.5 sm:py-2.5"
+        style={{ overflowAnchor: "none" }}
+      >
+        {desktopJourney}
+        <div className="mt-1 min-w-0 text-center">
+          <div data-quote-awaiting-copy className="mt-3">
+            <p className="text-base font-bold leading-snug">{priceUnavailable ? "Price unavailable" : "Choose your vehicle"}</p>
+            <p className="mt-1 text-sm font-medium leading-snug">
+              {priceUnavailable ? priceUnavailableMessage ?? AUTHORITATIVE_QUOTE_UNAVAILABLE_MESSAGE : "Your total appears here once you choose."}
+            </p>
+            {priceUnavailable && onRetryPrice && !priceUnavailableMessage ? (
+              <button type="button" onClick={onRetryPrice} data-quote-price-retry className="mt-2 inline-flex min-h-11 items-center justify-center rounded-xl border border-current px-4 py-2 text-sm font-semibold">
+                Try again
+              </button>
+            ) : null}
+          </div>
+          <div className="mt-3" data-quote-result-main-action>{bookButton}</div>
+          {desktopActions}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -276,7 +308,6 @@ const QuoteResultShowcase = forwardRef<HTMLDivElement, QuoteResultShowcaseProps>
               <QuoteReassurance hasAirportCollection={hasAirportCollection} />
               <p className="text-[0.72rem] font-bold uppercase tracking-[0.16em]">{priceLabel}</p>
               <p className="mt-0.5 min-h-[2.35rem]" />
-              {privateTransferNote ? <p className="mt-0.5 text-[0.84rem] font-semibold leading-tight">{privateTransferNote}</p> : null}
             </div>
           </div>
           <div data-quote-changing-info key={vehicleType}>
@@ -305,9 +336,9 @@ const QuoteResultShowcase = forwardRef<HTMLDivElement, QuoteResultShowcaseProps>
           {priceUnavailable ? (
             <div className="mt-1" data-quote-fare-status="unavailable">
               <p className="text-sm font-semibold leading-snug text-navy">
-                {AUTHORITATIVE_QUOTE_UNAVAILABLE_MESSAGE}
+                {priceUnavailableMessage ?? AUTHORITATIVE_QUOTE_UNAVAILABLE_MESSAGE}
               </p>
-              {onRetryPrice ? (
+              {onRetryPrice && !priceUnavailableMessage ? (
                 <button
                   type="button"
                   onClick={onRetryPrice}
@@ -342,11 +373,6 @@ const QuoteResultShowcase = forwardRef<HTMLDivElement, QuoteResultShowcaseProps>
           </>
           )}
         </div>
-        {privateTransferNote && !requestQuote && !priceUnavailable ? (
-          <p data-private-transfer-note className="mt-1 text-[0.84rem] font-semibold leading-tight text-navy">
-            {privateTransferNote}
-          </p>
-        ) : null}
         {fareShare ? <p data-event-fare-share className="mt-1 text-sm font-semibold">{fareShare}</p> : null}
         {depositNote ? (
           <button

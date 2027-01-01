@@ -152,6 +152,7 @@ try {
             noteAfterPrice: visible(note) && ref ? noteBox.top >= ref.getBoundingClientRect().bottom - 1 : null,
             priceFont: ref ? parseFloat(getComputedStyle(ref.querySelector('span') || ref).fontSize) : null,
             noteFont: visible(note) ? parseFloat(getComputedStyle(note).fontSize) : null,
+            privateParty: /Your own vehicle|Your party only/i.test(document.body.innerText),
             squeezed,
             spare,
             nameOverPrice,
@@ -168,10 +169,8 @@ try {
         if (expectNote) assert.deepEqual(r.squeezed.filter((t) => !(baseline[name2]?.squeezed ?? []).includes(t)), [], `${name2}: a vehicle card's passenger line wraps that didn't before`);
         if (expectNote) assert.deepEqual(r.nameOverPrice, [], `${name2}: a vehicle name runs into the price beside it`);
         if (expectNote) {
-          assert.equal(r.note, 'Your own vehicle. Your party only.', `${name2}: note`);
-          assert.equal(r.noteLines, 1, `${name2}: note on one line`);
-          assert.equal(r.noteAfterPrice, true, `${name2}: note below the fare`);
-          assert.ok(r.priceFont > r.noteFont * 1.5, `${name2}: total stays the main price`);
+          assert.equal(r.note, null, `${name2}: the private-party line is gone (#1448)`);
+          assert.equal(r.privateParty, false, `${name2}: no "Your own vehicle. Your party only." anywhere`);
           assert.equal(r.label, 'Fixed private transfer price', `${name2}: label`);
           for (const other of r.otherLabels) assert.equal(other, 'fixed price', `${name2}: other vehicles keep their label`);
         }

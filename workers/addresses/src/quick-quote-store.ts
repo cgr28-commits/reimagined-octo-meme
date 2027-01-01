@@ -73,7 +73,13 @@ export async function createQuickQuoteRecord(
 export async function markQuickQuoteCheckout(
   store: KVNamespace,
   id: string,
-  checkout: { checkoutId: string; checkoutReference: string; paymentUrl?: string },
+  checkout: {
+    checkoutId: string;
+    checkoutReference: string;
+    paymentUrl?: string;
+    /** The quotation's own earlier page, known to have closed unpaid: this one takes its place. */
+    replacesClosedCheckoutId?: string;
+  },
 ): Promise<QuickQuoteRecord | null> {
   const existing = await getQuickQuote(store, id);
   if (!existing) return null;
@@ -91,7 +97,7 @@ export async function markQuickQuoteCheckout(
   if (existing.status === "paid") {
     return existing;
   }
-  if (existing.checkoutId && existing.checkoutId !== checkout.checkoutId) {
+  if (existing.checkoutId && existing.checkoutId !== checkout.checkoutId && existing.checkoutId !== checkout.replacesClosedCheckoutId) {
     // Keep original unpaid checkout — caller should reuse it.
     return existing;
   }

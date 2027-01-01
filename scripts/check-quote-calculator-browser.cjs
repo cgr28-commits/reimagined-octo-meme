@@ -1,5 +1,6 @@
 // Run: node --import tsx scripts/check-quote-calculator-browser.cjs
 // Requires Playwright; optionally set PLAYWRIGHT_EXECUTABLE_PATH for an installed Chromium.
+const chooseVehicle = async (...args) => (await import('./playwright-choose-vehicle.mjs')).chooseVehicle(...args);
 const {chromium}=require('playwright');
 const fs=require('fs'),assert=require('assert/strict'),{spawn}=require('child_process');
 const root=require('path').resolve(__dirname,'..');
@@ -45,7 +46,7 @@ let b;const apiRequests=[],errors=[],results=[];let instantAll=false,stale=false
   await p.locator('#quote-section-passengers').waitFor();
   await p.waitForTimeout(150);
   await p.evaluate(returning=>window.dispatchEvent(new CustomEvent('quote-prefill-draft',{detail:{passengers:1,suitcases:1,returnJourney:returning,tripDate:'2026-10-22',tripTime:'12:00',returnDate:'2026-10-29',returnTime:'12:00'}})),returning);
-  await p.getByRole('button',{name:'Get My Fixed Price',exact:false}).click();
+  await p.getByRole('button',{name:'Get My Fixed Price',exact:false}).click(); await chooseVehicle(p);
   await p.locator('[data-quote-fare-status=ready]').waitFor();
  }
  for(const width of [375,390,430,1280]){

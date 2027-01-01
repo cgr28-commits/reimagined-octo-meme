@@ -1,3 +1,5 @@
+import { ADDRESS_CONFIRMATION_REASON, addressHasIrishPostcode, AUTOMATIC_LINK_EXCEPTION_ENDS, OUTSIDE_SERVICE_AREA_MESSAGE, OUTSIDE_SERVICE_AREA_REASON, QUOTE_LINK_CONFIRMATION_MESSAGE } from "../shared/ireland-service-area";
+import { serviceAreaEvidence } from "./service-area-evidence";
 import { normalizeQuoteAcquisitionSource, quoteAcquisitionSourceLabel } from "../shared/quote-acquisition-source";
 import { handleOwnerPictureCards } from "./whatsapp-picture-card-settings";
 import { handleOwnerFareExplanation } from "./fare-explanation";
@@ -198,6 +200,7 @@ import {
 import {
   buildCheckoutReference,
   createSumUpHostedCheckout,
+  earlierPaymentPage,
   getSumUpCheckout,
   isSumUpCheckoutPaid,
 } from "../shared/sumup-checkout";
@@ -676,6 +679,7 @@ import {
   bookingOfferFields,
   checkOfferForPayment,
   endedOfferReply,
+  freeOfferFromClosedPage,
   handleOwnerPromotionalOffer,
   holdOfferForPayment,
   isOwnerPromotionalOfferPath,
@@ -683,7 +687,7 @@ import {
   letOfferGo,
   type OfferCheckout,
 } from "./promotional-offer";
-import { OFFER_ENDED_MESSAGE, OFFER_IN_USE_MESSAGE } from "../shared/promotional-offer";
+import { OFFER_CHECK_FAILED_MESSAGE, OFFER_ENDED_MESSAGE, OFFER_IN_USE_MESSAGE } from "../shared/promotional-offer";
 import {
   PROMO_NOT_WITH_RETURN_DISCOUNT_MESSAGE,
   normalizePromoCode,
@@ -2523,6 +2527,7 @@ async function preparePaymentRequest(
   /** A quotation carrying a 10% offer (#1407): held just before a payment page or request is made. */
   let offerQuote: QuickQuoteRecord | null = null;
   let offerHold: OfferCheckout | null = null;
+  let closedOfferCheckoutId: string | undefined;
   /** Set once the code is checked and held for this checkout (see reservePromoForCheckout). */
   let promoReservation: { code: string; key: string } | null = null;
   let promoTerms: PromoTerms | null = null;
@@ -2904,6 +2909,24 @@ async function preparePaymentRequest(
     // Prefer locked journey from KV for fare; customer contact comes from booking.
     const j = record.journey;
 
+    // A link priced automatically before #1451 is paid online only when the server knows both ends are on the island.
+    // One exception, because the customer already has the price: a full Irish postcode in the address. It is not proof
+    // of where the journey goes. It covers only links made before AUTOMATIC_LINK_EXCEPTION_ENDS, never a new one.
+    // Stored positions came from a browser, so they can only count against it. Otherwise
+    // the customer is asked to contact us. No lookup is made and nothing is cancelled. A price the owner set himself
+    // is his decision and stays payable.
+    if (record.pricingSource === "website-pricing-engine" && !record.serviceAreaChecked) {
+      const route = j.diaryRoute;
+      const sentBefore1451 = Date.parse(record.createdAt) < Date.parse(AUTOMATIC_LINK_EXCEPTION_ENDS);
+      const ends = [[j.pickupAddress, route?.pickupLat, route?.pickupLng], [j.dropoffAddress, route?.dropoffLat, route?.dropoffLng]] as const;
+      const known = ends.map(([address, lat, lng]) => {
+        const evidence = serviceAreaEvidence({ address, claimed: typeof lat === "number" && typeof lng === "number" ? { lat, lng } : null });
+        return evidence === "unknown" && sentBefore1451 && addressHasIrishPostcode(address) ? "island" : evidence;
+      });
+      if (known.includes("outside")) return json({ error: OUTSIDE_SERVICE_AREA_MESSAGE, code: OUTSIDE_SERVICE_AREA_REASON }, 409, origin);
+      if (known.includes("unknown")) return json({ error: QUOTE_LINK_CONFIRMATION_MESSAGE, code: ADDRESS_CONFIRMATION_REASON }, 409, origin);
+    }
+
     // Quick Quotes are owner-approved and stored in KV. Use the stored base fare for
     // both website-priced and manual quotes — do not re-run the website engine here
     // (route-less recalculation can return no_fare for valid long-distance links).
@@ -3014,8 +3037,30 @@ async function preparePaymentRequest(
     );
     if (quickQuoteBlocked) return quickQuoteBlocked;
 
+    // A 10% offer lasts longer than a payment page. Only when the card provider is certain that its page closed unpaid does
+    // the offer go on a new one. Any doubt stops here: nothing is released, and no second page is made. Every step can be
+    // repeated: a try that fails part way leaves the closed page on the quotation, so the next one finds it again.
+    if (offerQuote && record.checkoutId && record.paymentUrl) {
+      try {
+        const page = await earlierPaymentPage(apiKey, record.checkoutId);
+        if (page === "paid") return json({ error: "This booking is already paid." }, 409, origin);
+        if (page === "unclear") return json({ error: OFFER_CHECK_FAILED_MESSAGE, code: "offer_check_failed" }, 503, origin);
+        // Open, and only just read: the same page, with no second look that could fail and end in another one.
+        if (page === "open") return json({ ok: true, paymentUrl: record.paymentUrl, checkoutId: record.checkoutId, checkoutReference: record.checkoutReference }, 200, origin);
+        if (page === "closed_unpaid") {
+          // The time first, and only what that very page held; then the offer, only if that very page still has it.
+          if (record.checkoutReference) await releaseExpiredCheckout(env as never, { reference: record.checkoutReference, checkoutId: record.checkoutId });
+          await freeOfferFromClosedPage(env, record, record.checkoutId);
+          closedOfferCheckoutId = record.checkoutId;
+        }
+      } catch (error) {
+        console.error("[promotional-offer] earlier payment page not checked", error instanceof Error ? error.message : "");
+        return json({ error: OFFER_CHECK_FAILED_MESSAGE, code: "offer_check_failed" }, 503, origin);
+      }
+    }
+
     // Reuse unpaid checkout when present and amount still matches.
-    if (record.checkoutId && record.paymentUrl) {
+    if (record.checkoutId && record.paymentUrl && !offerQuote) {
       try {
         const existingCheckout = await getSumUpCheckout(apiKey, record.checkoutId);
         if (isSumUpCheckoutPaid(existingCheckout)) {
@@ -3078,6 +3123,7 @@ async function preparePaymentRequest(
         // Saved before the 5% return discount was retired? Re-price with the rate it was quoted at.
         pricing: savedQuotePricingFor(await loadOwnerPricingOrDefault(env), sq),
         env,
+        airportToAirport: true,
       });
       if (!priced.ok) {
         return json({ error: priced.message }, 422, origin);
@@ -3304,6 +3350,26 @@ async function preparePaymentRequest(
         isAnyCityCentreFareOn(receiptPricing))
         ? await resolvePaymentRoute()
         : null;
+    // The receipt holds the price, not where the journey goes, so both ends are checked here too (#1451). When no
+    // position was looked up, or the lookup failed, the server's own signed check stands. A price signed before that
+    // check existed (they last 3 hours) needs what the server already knows.
+    if (receiptClaims && !receiptCoordinates?.ok && (!receiptClaims.serviceAreaChecked || receiptCoordinates?.reason === "outside_service_area" || receiptCoordinates?.reason === "address_mismatch")) {
+      if (receiptCoordinates?.reason === "address_mismatch") return json(paymentErrorForRouteFailure("address_mismatch", receiptCoordinates.endpoint), 409, origin);
+      const ends = [
+        { endpoint: "pickup" as const, evidence: serviceAreaEvidence({ address: paymentPickupLabel, placeId: paymentPickupPlaceId }) },
+        { endpoint: "dropoff" as const, evidence: serviceAreaEvidence({ address: paymentDropoffLabel, placeId: paymentDropoffPlaceId }) },
+      ];
+      const outside = receiptCoordinates?.reason === "outside_service_area"
+        ? receiptCoordinates.endpoint
+        : ends.find((end) => end.evidence === "outside")?.endpoint;
+      if (outside) return json(paymentErrorForRouteFailure("outside_service_area", outside), 409, origin);
+      if (ends.some((end) => end.evidence === "unknown")) {
+        // A failed lookup is worth another try. Otherwise the quote is made again, which confirms the addresses.
+        return receiptCoordinates
+          ? json(paymentErrorForRouteFailure("provider_unavailable"), 503, origin)
+          : json({ error: QUOTE_RECEIPT_REFRESH_MESSAGE, code: "quote_refresh_required" }, 409, origin);
+      }
+    }
     const routeOutcome = receiptClaims
       ? {
           ok: true as const,
@@ -4998,6 +5064,7 @@ async function preparePaymentRequest(
         checkoutId: checkout.checkoutId,
         checkoutReference: checkout.checkoutReference,
         paymentUrl: checkout.paymentUrl,
+        ...(closedOfferCheckoutId ? { replacesClosedCheckoutId: closedOfferCheckoutId } : {}),
       });
     }
 
@@ -6606,6 +6673,7 @@ export default {
         googlePlacesApiKey: env.GOOGLE_PLACES_API_KEY,
         pricing: savedQuotePricingFor(await loadOwnerPricingOrDefault(env), latest),
         env,
+        airportToAirport: true,
       });
       if (!priced.ok) {
         return json({ error: priced.message, reason: priced.reason }, 422, origin);
@@ -8551,6 +8619,9 @@ export default {
           .catch((error) => console.error("Card balance cron failed", error)),
       );
     }
+
+    // Euro reference rate for the Irish meter illustration (#1427). Nothing is requested while the owner's switch is off. Never throws.
+    if (env.TRACKING_STORE) ctx.waitUntil(import("./ecb-rate").then((m) => m.refreshEurGbpRate(env.TRACKING_STORE!, new Date(event.scheduledTime))).catch(() => undefined));
 
     // Google rating + review count for the website badge (refreshes about once a day).
     ctx.waitUntil(

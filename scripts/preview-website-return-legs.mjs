@@ -19,6 +19,7 @@
  * that every line is readable in the colour the browser actually paints (Safari paints
  * -webkit-text-fill-color over `color`), and that a one-way quote shows no rows.
  */
+import { chooseVehicle } from './playwright-choose-vehicle.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -102,7 +103,7 @@ try {
         await page.locator('#returnDate').fill(returnDate);
         await page.locator('#returnTime').fill('22:30');
       }
-      await page.getByRole('button', { name: /Get My Fixed Price/ }).last().click();
+      await page.getByRole('button', { name: /Get My Fixed Price/ }).last().click(); await chooseVehicle(page);
       await page.getByRole('button', { name: /BOOK THIS TRANSFER.*£|Continue (?:with|to booking)/i }).waitFor();
       await page.waitForTimeout(1200);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth), false, `${width}px: nothing overflows sideways`);

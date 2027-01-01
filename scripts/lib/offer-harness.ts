@@ -88,19 +88,21 @@ export function installOfferStandIns(): void {
       const made = checkouts.find((c) => url.includes(c.id));
       if (!made) return Response.json({}, { status: 404 });
       const paid = paidIds.has(made.id);
-      return Response.json({ id: made.id, checkout_reference: made.reference, status: paid ? "PAID" : "PENDING", amount: made.amount, currency: "GBP", ...(paid ? { transactions: [{ id: `t-${made.id}`, transaction_code: `c-${made.id}`, status: "SUCCESSFUL" }] } : {}) });
+      return Response.json({ id: made.id, checkout_reference: made.reference, status: paid ? "PAID" : closedIds.has(made.id) ? "EXPIRED" : "PENDING", amount: made.amount, currency: "GBP", ...(paid ? { transactions: [{ id: `t-${made.id}`, transaction_code: `c-${made.id}`, status: "SUCCESSFUL" }] } : {}) });
     }
     return map(input as never, init);
   }) as typeof fetch;
 }
 export const paidIds = new Set<string>();
+/** Payment pages that closed unpaid. */
+export const closedIds = new Set<string>();
 /** What WhatsApp says about the offer's own message. */
 export const whatsAppOffer = { status: "approved" };
 /** The owner's promotion dates to avoid, in the tests: one Christmas, and no end date. */
 export const CHRISTMAS = { from: "2027-12-14", to: "2028-01-05", label: "Christmas & New Year" };
 
 export const OWNER_KEY = "test-owner-key";
-export const ON: PromotionalOfferChoices = { website: "on", minutes: 30, minimumVehicleFareGbp: 0 };
+export const ON: PromotionalOfferChoices = { website: "on", minutes: 24 * 60, minimumVehicleFareGbp: 0 };
 
 export async function offerEnv(settings: Partial<PromotionalOfferChoices> | null = {}, options: { migrated?: boolean; promoSettings?: PromoSettings; secret?: string } = {}) {
   const sqlite = new DatabaseSync(":memory:");

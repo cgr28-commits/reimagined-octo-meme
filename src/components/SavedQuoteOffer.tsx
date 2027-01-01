@@ -1,7 +1,7 @@
 "use client";
 /**
- * The optional 10% saved-quote offer on the quote screen (issue #1407): shown with the selected
- * vehicle's price, before any personal details. Tapping it opens a small email or WhatsApp picker.
+ * The optional 10% saved-quote offer on the quote screen (issue #1407): a compact box beside the selected
+ * vehicle's price (#1435), before any personal details. Tapping it opens a small email or WhatsApp picker.
  * Once the quote is sent the same box shows the new price and exactly when it ends, and the page's
  * own "Continue to booking details" carries it on. Booking at the ordinary price never needs any of it.
  *
@@ -14,7 +14,7 @@ import type { BuildSaveQuotePayloadResult } from "@/lib/save-quote-payload";
 import { saveQuote, type SaveQuoteResult } from "@/lib/saved-quote-api";
 import type { SaveQuoteSettings } from "../../shared/save-quote-settings";
 import type { SavedQuotePromotionalOfferPublic } from "../../shared/saved-quote";
-import { formatOfferPence, promotionalOfferScope, type WebsiteQuoteOffer } from "../../shared/promotional-offer";
+import { formatOfferPence, promotionalOfferDurationLabel, promotionalOfferScope, type WebsiteQuoteOffer } from "../../shared/promotional-offer";
 
 export type ClaimedQuoteOffer = {
   offer: SavedQuotePromotionalOfferPublic;
@@ -56,11 +56,9 @@ export function SavedQuoteOfferPanel({ offer, claimed, onOpen }: {
   if (!offer) return null;
   return (
     <section data-saved-quote-offer="open" aria-label="Optional offer">
-      <p data-sqo="title">Save {offer.percent}% on this journey</p>
       <p data-sqo="prices"><strong>{formatOfferPence(offer.totalPence)}</strong> <span>instead of {formatOfferPence(offer.originalPence)}</span></p>
-      <p data-sqo="text">Ask us to send you this quote and get {promotionalOfferScope(offer)}</p>
       <button type="button" data-sqo-open aria-haspopup="dialog" onClick={onOpen}>Save {offer.percent}% — send me my quote</button>
-      <p data-sqo="small">Optional. It lasts up to {offer.minutes} minutes, and your {formatOfferPence(offer.originalPence)} fixed price stays available.</p>
+      <p data-sqo="small">{promotionalOfferScope(offer)} Optional, and lasts up to {promotionalOfferDurationLabel(offer.minutes)}.</p>
     </section>
   );
 }
@@ -113,7 +111,7 @@ export function SavedQuoteOfferDialog({ offer, settings, buildPayload, onClose, 
     <QuoteActionDialog title={`Save ${offer.percent}%: send me my quote`} onClose={() => { if (!busy) onClose(); }} closeDisabled={busy}>
       <form className="space-y-4 text-sm text-white" data-saved-quote-offer-dialog onSubmit={(event) => { event.preventDefault(); void send(); }}>
         <p>
-          We’ll send this quote once, at <strong>{formatOfferPence(offer.totalPence)}</strong> instead of {formatOfferPence(offer.originalPence)}. The offer lasts up to {offer.minutes} minutes.
+          We’ll send this quote once, at <strong>{formatOfferPence(offer.totalPence)}</strong> instead of {formatOfferPence(offer.originalPence)}. The offer lasts up to {promotionalOfferDurationLabel(offer.minutes)}.
         </p>
         {both ? (
           <div role="radiogroup" aria-label="How should we send it?" className="flex flex-wrap gap-2">

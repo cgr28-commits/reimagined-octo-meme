@@ -1,5 +1,6 @@
 // Run: PLAYWRIGHT_EXECUTABLE_PATH=/path/to/chromium node --import tsx scripts/check-premium-desktop-vehicles.cjs
 // All API responses are intercepted. No live requests, customer messages or payments are made.
+const chooseVehicle = async (...args) => (await import('./playwright-choose-vehicle.mjs')).chooseVehicle(...args);
 const {chromium}=require('playwright'),assert=require('assert/strict'),fs=require('fs'),path=require('path'),{spawn}=require('child_process');
 const root=path.resolve(__dirname,'..'),harness=path.join(root,'src/app/desktop-style-check/page.tsx');
 if(fs.existsSync(harness))throw new Error('Refusing to replace an existing test route');
@@ -33,7 +34,7 @@ let browser;let publicSummary,requestCount=0;const payments=[],errors=[],submitt
   await p.locator('#quote-section-passengers').waitFor();
   const consent=p.getByRole('button',{name:'Essential only',exact:true});if(await consent.isVisible())await consent.click();
   await p.evaluate(({date})=>window.dispatchEvent(new CustomEvent('quote-prefill-draft',{detail:{passengers:1,suitcases:1,returnJourney:false,tripDate:date,tripTime:'12:00'}})),{date});
-  await p.getByRole('button',{name:'Get My Fixed Price',exact:false}).click();
+  await p.getByRole('button',{name:'Get My Fixed Price',exact:false}).click(); await chooseVehicle(p);
   await p.locator('[data-quote-result-card]').waitFor();
   for (const id of ids) {
    await p.locator('[data-vehicle-category='+id+']').click();

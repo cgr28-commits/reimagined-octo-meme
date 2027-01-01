@@ -27,6 +27,8 @@ import {
   quoteValueSpokenBrief,
   type QuoteValueTrigger,
 } from "./quote-value-message";
+import { buildIrishMeterIllustration, irishIllustrationAllowed, usableEurGbpRate, type IrishMeterIllustration, type IrishMeterRateId } from "./irish-taxi-meter";
+import { isExecutiveVehicle } from "./executive-vehicle";
 import { isGreaterBelfastServiceAddress } from "./ldy-service-area";
 import { isServedAirportLabel } from "./served-airports";
 import { fareComparisonLines, type FareComparisonCard, type FareComparisonEmailBox, type QuoteCardFareComparison } from "./fare-comparison-card";
@@ -171,6 +173,8 @@ export type FareExplanation = QuoteClarity & {
   fixedFareLabel: string;
   returnJourney: boolean;
   outboundDate: string;
+  /** Republic of Ireland meter rates over the same route (#1427), only when the owner's own switch for it allows. */
+  irish: IrishMeterIllustration | null;
 };
 
 /**
@@ -222,8 +226,35 @@ export function explainQuickQuote(
     now,
   });
   if (!clarity) return null;
+  const irish = dublinRoute ? irishFigure(record, parts, clarity, options, now) : null;
   const when = [whenLabel(j.outboundDate, j.outboundTime), j.returnJourney ? whenLabel(j.returnDate, j.returnTime) : ""].filter(Boolean).join(" and ");
-  return { ...clarity, when, fixedFareLabel: record.quotedAmountLabel, returnJourney: j.returnJourney === true, outboundDate: j.outboundDate ?? "" };
+  return { ...clarity, when, fixedFareLabel: record.quotedAmountLabel, returnJourney: j.returnJourney === true, outboundDate: j.outboundDate ?? "", irish };
+}
+
+/**
+ * The Irish illustration for a verified Belfast and Dublin quotation, on the same passenger route and
+ * dates as the Northern Ireland one, and independent of it: each has its own switch and its own rule.
+ */
+function irishFigure(
+  record: ExplainableQuotation,
+  parts: ExplainableQuotation["fareParts"] | null,
+  clarity: QuoteClarity,
+  options: Partial<FareExplanationFigures>,
+  now: Date,
+): IrishMeterIllustration | null {
+  const mode = options.irish ?? "off";
+  const j = record.journey;
+  if (mode === "off" || !parts || isExecutiveVehicle(j.vehicleType)) return null;
+  const illustration = buildIrishMeterIllustration({
+    legs: [
+      { date: j.outboundDate, time: j.outboundTime, airportCollection: Boolean(clarity.benefits.pickupAirport) },
+      ...(j.returnJourney ? [{ date: j.returnDate, time: j.returnTime, airportCollection: Boolean(clarity.benefits.dropoffAirport) }] : []),
+    ],
+    distanceKm: parts.routeDistanceKm,
+    durationMinutes: parts.routeDurationMinutes,
+    rate: usableEurGbpRate(options.eurGbp, now),
+  });
+  return illustration && irishIllustrationAllowed(mode, illustration, record.quotedAmount) ? illustration : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -345,8 +376,36 @@ function tariffWords(tariff: string, date: string, returnJourney: boolean): stri
   return `${words.charAt(0).toUpperCase()}${words.slice(1)} tariff`;
 }
 
+const IRISH_RATE_NAMES: Record<IrishMeterRateId, string> = { standard: "Standard", premium: "Premium", special: "Special" };
+/** "Premium rate", "Standard to Premium rate"; a return at different rates names each journey's. */
+function irishRateWords(rates: IrishMeterRateId[][]): string {
+  const named = rates.map((leg) => (leg.length > 1 ? `${IRISH_RATE_NAMES[leg[0]!]} to ${IRISH_RATE_NAMES[leg[leg.length - 1]!]}` : IRISH_RATE_NAMES[leg[0]!]));
+  return named.length > 1 && named[0] !== named[1] ? `${named[0]} rate out, ${named[1]} rate back` : `${named[0]} rate`;
+}
+const span = (sign: string, low: number, high: number) => (low === high ? `${sign}${low}` : `${sign}${low}–${sign}${high}`);
+
+function buildIrishComparisonCard(irish: IrishMeterIllustration): FareComparisonCard {
+  const both = irish.rates.length > 1;
+  return {
+    label: `Illustrative Irish metered fare${both ? ", both journeys" : ""}`,
+    // In euro, as an Irish meter is (owner, 30 Dec 2026, 22:59). The pounds are only for his "If lower" choice.
+    range: span("€", irish.lowEuro, irish.highEuro),
+    basis: `${irishRateWords(irish.rates)} · 0–${irish.waitingMinutes} min waiting${both ? " each way" : ""}`,
+    notes: [
+      "Irish rates, whole route: illustration, not a cross-border fare.",
+      "Excludes booking and passenger fees, tolls and airport charges.",
+    ],
+  };
+}
+
 /** The comparison for one quotation, or null when there is no figure to give. One source for every channel that shows it. */
 export function buildFareComparisonCard(explanation: FareExplanation): FareComparisonCard | null {
+  const ni = buildNiComparisonCard(explanation);
+  const irish = explanation.irish ? buildIrishComparisonCard(explanation.irish) : null;
+  return ni && irish ? { ...ni, also: irish } : ni ?? irish;
+}
+
+function buildNiComparisonCard(explanation: FareExplanation): FareComparisonCard | null {
   const facts = explanation.message.comparisonFacts;
   if (!facts || facts.scope !== "quotation") return null;
   const illustration = facts.basis === "cross_border_illustration";
@@ -379,10 +438,21 @@ export function buildWebsiteFareComparison(
 
 /** What Olivia adds to a festive quotation. The price has just been said, so it is not repeated. */
 export function buildFestiveQuotationSpoken(explanation: FareExplanation): string {
-  return quoteValueSpokenBrief(explanation.message);
+  return quoteValueSpokenBrief(explanation.message, irishSpoken(explanation.irish));
 }
 
 /** What Olivia says once if the caller finds it dear. Kept short: calls are charged. */
 export function buildPriceObjectionSpoken(explanation: FareExplanation): string {
-  return `I understand. ${quoteValueSpokenBrief(explanation.message)}`;
+  return `I understand. ${quoteValueSpokenBrief(explanation.message, irishSpoken(explanation.irish))}`;
+}
+
+/** The Irish illustration as it is spoken: said to be an example first, and not a real cross-border fare last. */
+function irishSpoken(irish: IrishMeterIllustration | null): string {
+  if (!irish) return "";
+  const range = (low: number, high: number) => (low === high ? `${low}` : `${low} to ${high}`);
+  const both = irish.rates.length > 1;
+  return (
+    `As an example only, Republic of Ireland meter rates over the whole route would be around ${range(irish.lowEuro, irish.highEuro)} euro${both ? " for both journeys" : ""}, ` +
+    `at the ${irishRateWords(irish.rates).toLowerCase()}, with up to ${irish.waitingMinutes} minutes' waiting${both ? " each way" : ""}, before booking and passenger fees, tolls and airport charges. That isn't an actual cross-border fare.`
+  );
 }

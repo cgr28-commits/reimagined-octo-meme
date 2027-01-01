@@ -24,7 +24,7 @@ const SWITCHES: { key: keyof Draft; label: string; help: string; modes: { mode: 
   {
     key: "whatsapp",
     label: "10% offer when a customer says it’s too expensive",
-    help: "They’re told straight away that the fare is being checked. Three minutes later, if the journey qualifies, they get one 10% offer that ends within 30 minutes. While this is on it replaces your instant 5% offer, so nobody gets both.",
+    help: "They’re told straight away that the fare is being checked. Three minutes later, if the journey qualifies, they get one 10% offer that ends within 24 hours, or sooner when their quote does. While this is on it replaces your instant 5% offer, so nobody gets both.",
     modes: [
       { mode: "off", label: "Off" },
       { mode: "owner", label: "Owner only" },
@@ -192,8 +192,8 @@ export function OwnerPriceOffer({ ownerKey }: { ownerKey: string }) {
           <li>Belfast ⇄ Dublin journeys, which have their own switches and discount (Promo Codes → Belfast ⇄ Dublin offer)</li>
           <li>Returns, 8-Seater Minibus, Business Class, events and prices you set yourself</li>
           <li>Smart Journey prices and anything already discounted</li>
-          <li>Addresses without a house number, unless it’s an airport or hotel</li>
-          <li>Fares the 10% would take below your minimum fare</li>
+          <li>Addresses without a house number, unless it’s an airport, a hotel or another named building with its road and postcode</li>
+          <li>Fares the 10% would take below your minimum fare, except your own Belfast city centre prices</li>
           <li>Journeys you need to approve first, or times you’re not free</li>
         </ul>
       </details>

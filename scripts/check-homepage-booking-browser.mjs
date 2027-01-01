@@ -1,3 +1,4 @@
+import { chooseVehicle } from './playwright-choose-vehicle.mjs';
 import { setQuoteCount, checkQuoteCountDefaults } from './playwright-quote-count.mjs';
 /** Browser regression against the static export. All external requests are intercepted.
  * Run after building and serving out/: node --import tsx scripts/check-homepage-booking-browser.mjs
@@ -82,6 +83,7 @@ async function requestFixedPrice(page, { returning = false, date = futureDate() 
   await schedule.screenshot({path:`${output}/${page.viewportSize().width}-schedule-complete.png`});
   await trigger.click();
   await page.locator('[data-quote-results="ready"]').waitFor({ state: 'attached' });
+  await chooseVehicle(page);
 }
 async function editJourney(page) {
   if (await page.locator('#pickup').isVisible()) return;

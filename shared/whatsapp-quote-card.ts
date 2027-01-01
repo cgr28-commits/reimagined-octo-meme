@@ -22,7 +22,7 @@ import {
   type QuoteCardWeight,
 } from "./quote-card-render";
 import { quoteBenefitsForQuotedJourney, type QuotedJourneyFacts } from "./quote-benefits";
-import { fareComparisonLines, type FareComparisonCard, type QuoteCardFareComparison } from "./fare-comparison-card";
+import { fareComparisonLines, shortFareComparisonLines, type FareComparisonCard, type QuoteCardFareComparison } from "./fare-comparison-card";
 
 export const QUOTE_CARD_WIDTH = 1200;
 export const QUOTE_CARD_HEIGHT = 628;
@@ -245,6 +245,8 @@ function layoutComparisonCard(facts: QuoteCardFacts, card: FareComparisonCard): 
   push("meter-label", card.label.replace(/, both journeys$/, ""), 40, QUOTE_CARD_MIN_TEXT, other.x + inset, top + 52, 600, NAVY, "left", other.width - 2 * inset);
   push("meter-range", card.range, 92, 56, other.x + inset, top + 136, 800, NAVY, "left", other.width - 2 * inset);
 
+  // The picture has room for one metered figure. With both, it is the Northern Ireland one, as before, and
+  // the caption gives both (#1427).
   const under = [card.basis, ...card.notes.map((note) => note.replace(/\.$/, ""))];
   if (under.length > 3) return null;
   const start = under.length === 3 ? 348 : 366;
@@ -438,10 +440,10 @@ function comparisonMessageBody(input: QuoteCardMessageInput, extra: QuoteCardFar
   const benefits = [...listed, ...(driver >= 0 ? [] : [`✓ Driver’s ${extra.driverDetails}`]), ...extra.points.map((point) => `✓ ${point}`)];
   const pickup = (input.journey.pickupAddress ?? "").trim() || facts.from;
   const dropoff = (input.journey.dropoffAddress ?? "").trim() || facts.to;
-  const build = (from: string, to: string, closing: boolean) =>
+  const build = (from: string, to: string, closing: boolean, comparison = extra.comparison ? fareComparisonLines(extra.comparison, starred) : null) =>
     [
       [starred(`${facts.fareLabel} ${facts.returnJourney ? "fixed return fare" : "fixed fare"}`), extra.legs].filter(Boolean).join("\n"),
-      extra.comparison ? fareComparisonLines(extra.comparison, starred).join("\n") : "",
+      comparison ? comparison.join("\n") : "",
       [
         `From: ${from}`,
         `To: ${to}`,
@@ -454,8 +456,18 @@ function comparisonMessageBody(input: QuoteCardMessageInput, extra: QuoteCardFar
       extra.note,
       closing ? "Need to change anything? Simply reply to this message." : "",
     ].filter(Boolean).join("\n\n");
+  const fits = (body: string) => body.length <= QUOTE_CARD_BODY_MAX;
+  if (extra.comparison?.also) {
+    // Both figures (#1427), in full or in fewer words, when they fit with the addresses whole. When they don't, the message is the one the
+    // Northern Ireland figure has always had: the Irish one never shortens it or adds a second message.
+    const { also, ...first } = extra.comparison;
+    const short = shortFareComparisonLines({ ...first, also }, starred);
+    const both = [build(pickup, dropoff, true), build(pickup, dropoff, false), ...(short ? [build(pickup, dropoff, false, short)] : [])].find(fits);
+    if (both) return both;
+    return comparisonMessageBody(input, { ...extra, comparison: first }, now);
+  }
   return [build(pickup, dropoff, true), build(pickup, dropoff, false), build(trimmedAddress(pickup, 2), trimmedAddress(dropoff, 2), false), build(facts.from, facts.to, false)]
-    .find((body) => body.length <= QUOTE_CARD_BODY_MAX) ?? null;
+    .find(fits) ?? null;
 }
 
 function trimmedAddress(address: string | null | undefined, segments: number): string {

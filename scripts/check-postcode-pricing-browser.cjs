@@ -1,6 +1,7 @@
 // PLAYWRIGHT_EXECUTABLE_PATH=/path/to/chromium node --import tsx scripts/check-postcode-pricing-browser.cjs
 // Production-shaped browser origin, but ALL requests are intercepted. Only a local dev server
 // and an in-memory Worker are used. No real owner keys, live KV, messages or payments.
+const chooseVehicle = async (...args) => (await import('./playwright-choose-vehicle.mjs')).chooseVehicle(...args);
 const {chromium}=require('playwright'), assert=require('node:assert/strict'), fs=require('node:fs'), path=require('node:path'), {spawn}=require('node:child_process');
 const root=path.resolve(__dirname,'..'), routeFile=path.join(root,'src/app/postcode-flow-check/page.tsx');
 if(fs.existsSync(routeFile))throw new Error('Refusing to overwrite an existing route');
@@ -82,7 +83,7 @@ async function main(){try{
   for(const [airport,saloon,estate] of [['BHD',35,45],['BFS',55,65],['DUB',245,255]]){
    await page.goto(url+'?mode=quote&to='+airport);await page.locator('#quote-section-passengers').waitFor();
    await page.evaluate(date=>window.dispatchEvent(new CustomEvent('quote-prefill-draft',{detail:{passengers:2,suitcases:1,returnJourney:false,tripDate:date,tripTime:'12:00'}})),date);
-   await page.getByRole('button',{name:'Get My Fixed Price',exact:false}).click();await expectSelectedFare(page,instantFare(saloon,airport));
+   await page.getByRole('button',{name:'Get My Fixed Price',exact:false}).click(); await chooseVehicle(page);await expectSelectedFare(page,instantFare(saloon,airport));
    await page.locator('[data-vehicle-category="estate"]').click();await expectSelectedFare(page,instantFare(estate,airport));
    await bookingButton(page).click();await page.getByPlaceholder('John Smith').waitFor();await chooseTerminalAccess(page,airport);
   }
@@ -135,7 +136,7 @@ async function main(){try{
   for(const [airport,saloon,estate] of [['DUB',245,255],['BFS',55,65],['BHD',35,45]]){
   await page.goto(url+'?mode=quote&to='+airport);await page.locator('#quote-section-passengers').waitFor();
   await page.evaluate(date=>window.dispatchEvent(new CustomEvent('quote-prefill-draft',{detail:{passengers:2,suitcases:1,returnJourney:false,tripDate:date,tripTime:'12:00'}})),date);
-  await page.getByRole('button',{name:'Get My Fixed Price',exact:false}).click();
+  await page.getByRole('button',{name:'Get My Fixed Price',exact:false}).click(); await chooseVehicle(page);
   await expectSelectedFare(page,instantFare(saloon,airport));
   await page.locator('[data-vehicle-category="estate"]').click();await expectSelectedFare(page,instantFare(estate,airport));
   await bookingButton(page).click();await page.getByPlaceholder('John Smith').waitFor();await chooseTerminalAccess(page,airport);
@@ -146,7 +147,7 @@ async function main(){try{
   await new Promise(r=>setTimeout(r,10500)); // Existing public quote settings cache; no product cache changes.
   await page.goto(url+'?mode=quote&to=DUB');await page.locator('#quote-section-passengers').waitFor();
   await page.evaluate(date=>window.dispatchEvent(new CustomEvent('quote-prefill-draft',{detail:{passengers:2,suitcases:1,returnJourney:false,tripDate:date,tripTime:'12:00'}})),date);
-  await page.getByRole('button',{name:'Get My Fixed Price',exact:false}).click();await expectSelectedFare(page,245.45);
+  await page.getByRole('button',{name:'Get My Fixed Price',exact:false}).click(); await chooseVehicle(page);await expectSelectedFare(page,245.45);
   await page.locator('[data-vehicle-category="estate"]').click();await expectSelectedFare(page,255.45);
   console.log('OK '+width+'px explicitly configured pence fare: fixed £245.45 / £255.45 shown exactly, ordinary whole-pound rounding unaffected');
   await page.goto(url);await page.getByRole('button',{name:'Load inactive workbook drafts',exact:true}).waitFor();

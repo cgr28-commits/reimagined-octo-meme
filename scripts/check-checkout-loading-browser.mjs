@@ -1,3 +1,4 @@
+import { chooseVehicle } from './playwright-choose-vehicle.mjs';
 import { setQuoteCount } from "./playwright-quote-count.mjs";
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -55,7 +56,7 @@ try {
   await setQuoteCount(page, 'suitcases', 2);
   await page.locator('#date').fill(pickupDate);
   await page.locator('#time').fill('12:00');
-  await page.getByRole('button',{name:/Get My Fixed Price/}).last().click();
+  await page.getByRole('button',{name:/Get My Fixed Price/}).last().click(); await chooseVehicle(page);
   await page.getByRole('button',{name:/BOOK THIS TRANSFER|Continue (?:with|to booking)/i}).click();
   for(const [id,value] of [['name','Preview Test'],['mobile','07700900123'],['email','preview@example.com']]) {
     await page.locator('#'+id).fill(value); await page.locator('#'+id).press('Tab');

@@ -111,7 +111,14 @@ const PROTECTED: Array<[string, string]> = [
   // Owner, 30 Dec 2026 (#1395; draft, merging needs his separate approval): vehicle names, the 8-passenger minibus limit
   // (eight is always a request) and "From" prices on request-only cards. No fare, tracking, attribution, conversion,
   // payment or golf change; scripts/check-vehicle-names-8-seater.ts asserts it.
-  ["src/components/QuoteCard.tsx", "2ec85ae257db6bf2f18a716aeb2bde4b64f5012296b9229ba598fd39115098dd"],
+  // #1451, 31 Dec 2026 (draft; merging needs the owner's separate approval): when the quote service says a journey leaves
+  // the island of Ireland, or that an address needs confirming, the card shows that reason in place of "couldn't load your price" and offers no retry for
+  // that journey. No price, tracking, attribution, conversion, payment, Save My Quote or golf change;
+  // scripts/check-ireland-only-quotes.ts asserts it.
+  // Owner, 31 Dec 2026 (#1454, #1448; draft, merging needs his separate approval): the customer chooses the vehicle, so
+  // nothing is preselected and booking, saving and the offer wait for a choice; the private-party line is removed. No
+  // fare, tracking, attribution, conversion, payment or golf change; scripts/check-vehicle-choice-browser.mjs asserts it.
+  ["src/components/QuoteCard.tsx", "5147f61ab35f591de1d8183a1436d84216e86bd34d98f423bb7b538e5e233184"],
   // Email migration stage 3 (owner order, 8 Dec 2026: branded paid confirmations): one routing hook
   // around the existing customer confirmation send, plus two imports. No tracking, pricing,
   // payment or Ads code changed; scripts/check-paid-confirmation.ts asserts the hook.
