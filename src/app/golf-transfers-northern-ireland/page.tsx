@@ -246,6 +246,9 @@ export default function GolfTransfersPage() {
                   <a href={`#${GOLF_ENQUIRY_ANCHOR}`} className={BTN_GREEN}>
                     Request My Golf Quote
                   </a>
+                  <Link href={c.coursePage.path} className={LINK}>
+                    {c.coursePage.label}
+                  </Link>
                   <Link href={c.townLink.path} className={LINK}>
                     {c.townLink.label}
                   </Link>
@@ -262,7 +265,15 @@ export default function GolfTransfersPage() {
             <ul className="mt-6 grid grid-cols-[repeat(auto-fill,minmax(min(100%,150px),1fr))] sm:grid-cols-[repeat(auto-fill,minmax(230px,1fr))] gap-4">
               {GOLF_MORE_COURSES.map((c) => (
                 <li key={c.name} className={`${CARD} !p-5`}>
-                  <p className="font-extrabold">{c.name}</p>
+                  <p className="font-extrabold">
+                    {"coursePage" in c ? (
+                      <Link href={c.coursePage} className={LINK}>
+                        {c.name}
+                      </Link>
+                    ) : (
+                      c.name
+                    )}
+                  </p>
                   <p className="mt-1 text-sm font-semibold text-[#18700a]">{c.town}</p>
                 </li>
               ))}

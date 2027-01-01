@@ -24,6 +24,7 @@ import {
   GOLF_MAX_ROUNDS,
   GOLF_PHONE_REGIONS,
   GOLF_REFERRAL_SOURCES,
+  type GolfCourseId,
   type GolfRequestType,
 } from "../../../shared/golf-enquiry";
 import s from "./GolfEnquiryForm.module.css";
@@ -87,7 +88,11 @@ function Field({
   );
 }
 
-export default function GolfEnquiryForm() {
+/**
+ * `presetCourseId` (golf course landing pages, 28 Dec 2026): the course is already chosen in the
+ * course field and in the first round. The customer can still change it.
+ */
+export default function GolfEnquiryForm({ presetCourseId }: { presetCourseId?: GolfCourseId } = {}) {
   const uid = useId().replace(/:/g, "");
   const id = (name: string) => `golf-${uid}-${name}`;
   const today = useMemo(todayIso, []);
@@ -101,7 +106,7 @@ export default function GolfEnquiryForm() {
   const [journeyTime, setJourneyTime] = useState("");
   const [flightNumber, setFlightNumber] = useState("");
   const [stay, setStay] = useState<Stay>({ name: "", address: "" });
-  const [courseId, setCourseId] = useState("");
+  const [courseId, setCourseId] = useState<string>(presetCourseId ?? "");
   const [courseOther, setCourseOther] = useState("");
   const [returnDate, setReturnDate] = useState("");
   const [returnTime, setReturnTime] = useState("");
@@ -111,7 +116,7 @@ export default function GolfEnquiryForm() {
   const [arrivalAirport, setArrivalAirport] = useState("");
   const [arrivalFlight, setArrivalFlight] = useState("");
   const [stays, setStays] = useState<Stay[]>([{ name: "", address: "" }]);
-  const [rounds, setRounds] = useState<Round[]>([{ ...EMPTY_ROUND }]);
+  const [rounds, setRounds] = useState<Round[]>([{ ...EMPTY_ROUND, courseId: presetCourseId ?? "" }]);
   const [notes, setNotes] = useState("");
   // Party
   const [golfers, setGolfers] = useState("");
@@ -288,6 +293,7 @@ export default function GolfEnquiryForm() {
     }
   }
 
+  const presetCourse = presetCourseId ? GOLF_COURSES.find((c) => c.id === presetCourseId)?.label : undefined;
   const heading = (
     <div className="flex max-w-[720px] flex-col gap-2.5">
       <p className={s.eyebrow}>Golf enquiry · personalised quote</p>
@@ -302,7 +308,7 @@ export default function GolfEnquiryForm() {
   if (!onlineReady) {
     const subject = encodeURIComponent("Golf transfer enquiry");
     const body = encodeURIComponent(
-      "Hello,\n\nPlease send a personalised quote for our golf transportation.\n\nDates:\nAirport and flight (if arriving by air):\nAccommodation:\nCourses and tee-off times:\nGolfers and other passengers:\nGolf travel bags:\nSuitcases:\nName and contact number:\n",
+      `Hello,\n\nPlease send a personalised quote for our golf transportation.\n\nDates:\nAirport and flight (if arriving by air):\nAccommodation:\nCourses and tee-off times:${presetCourse ? ` ${presetCourse}` : ""}\nGolfers and other passengers:\nGolf travel bags:\nSuitcases:\nName and contact number:\n`,
     );
     return (
       <div className={s.form}>
@@ -356,6 +362,11 @@ export default function GolfEnquiryForm() {
   return (
     <form className={s.form} onSubmit={submit} noValidate aria-describedby={formError ? id("form-error") : undefined}>
       {heading}
+      {presetCourse ? (
+        <p className={s.hint} data-golf-preset-course={presetCourseId}>
+          Course: <strong>{presetCourse}</strong>. It is already chosen in the course field, and you can change it.
+        </p>
+      ) : null}
 
       <ol className={s.steps} aria-label="Enquiry steps">
         {stepLabels.map((label, i) => (

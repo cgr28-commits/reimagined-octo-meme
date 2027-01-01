@@ -61,12 +61,14 @@ export const GOLF_AIRPORT_POINTS = [
   "Cancel up to 24 hours before pickup for a full refund, on transfers booked online at the instant price",
 ] as const;
 
+/** `coursePage`: the course's own landing page (owner, 28 Dec 2026). All ten courses stay listed here. */
 export const GOLF_FEATURED_COURSES = [
   {
     name: "Royal Portrush",
     heading: "Royal Portrush golf transfers",
     area: "Portrush, County Antrim",
     note: "Dunluce Links and Valley Links. Host of The Open in 1951, 2019 and 2025.",
+    coursePage: { path: "/golf-transfers-northern-ireland/royal-portrush/", label: "Private transfers to Royal Portrush" },
     townLink: { path: "/locations/coleraine-airport-taxis/", label: "Coleraine airport transfers" },
   },
   {
@@ -74,6 +76,7 @@ export const GOLF_FEATURED_COURSES = [
     heading: "Royal County Down golf transfers",
     area: "Newcastle, County Down",
     note: "Championship links beneath the Mourne Mountains.",
+    coursePage: { path: "/golf-transfers-northern-ireland/royal-county-down/", label: "Private transfers to Royal County Down" },
     townLink: { path: "/locations/newcastle-airport-taxis/", label: "Newcastle airport transfers" },
   },
 ] as const;
@@ -85,7 +88,7 @@ export const GOLF_MORE_COURSES = [
   { name: "Royal Belfast", town: "Holywood" },
   { name: "Malone Golf Club", town: "Belfast" },
   { name: "Galgorm Castle", town: "Ballymena" },
-  { name: "Lough Erne Resort", town: "Enniskillen" },
+  { name: "Lough Erne Resort", town: "Enniskillen", coursePage: "/golf-transfers-northern-ireland/lough-erne-resort/" },
   { name: "Clandeboye Golf Club", town: "Bangor" },
 ] as const;
 
