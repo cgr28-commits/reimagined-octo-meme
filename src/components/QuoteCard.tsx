@@ -3573,7 +3573,6 @@ function QuoteCard({
   /** Sent, or perhaps sent, without this page getting it: the full price is then paid only if the customer says so. */
   const [unsettledOffer, setUnsettledOffer] = useState<(UnsettledOffer & { journeyKey: string }) | null>(null);
   const [unsettledOfferOpen, setUnsettledOfferOpen] = useState(false);
-  const fullPriceChosenRef = useRef(false);
   const [claimedOffer, setClaimedOffer] = useState<(ClaimedQuoteOffer & { journeyKey: string }) | null>(null);
   const [, setClaimedOfferClock] = useState(0);
   const claimedOfferUntil = claimedOffer?.offer.expiresAt ?? null;
@@ -5694,19 +5693,20 @@ function QuoteCard({
       : PAYMENT_METHOD_FULL_ONLINE;
 
   /** The offer was asked for or claimed on this page: it is only ever paid at the offer price, on its own booking page. */
-  function goesOnWithOffer(): boolean {
+  function goesOnWithOffer(fullPriceChosen = false): boolean {
     if (offerBeingClaimedRef.current) return true;
     const claimed = currentClaimedOffer();
     if (claimed) continueWithClaimedOffer(claimed);
-    else if (currentUnsettledOffer() && !fullPriceChosenRef.current) {
+    else if (currentUnsettledOffer() && !fullPriceChosen) {
       setUnsettledOfferOpen(true);
       return true;
     }
     return Boolean(claimed);
   }
 
-  async function handlePayNow() {
-    if (goesOnWithOffer()) return;
+  /** fullPriceChosen: pressed just now, beside the total on the page. It counts for that press only, never a later one. */
+  async function handlePayNow(fullPriceChosen = false) {
+    if (goesOnWithOffer(fullPriceChosen)) return;
     if (previewPaymentsDisabled()) {
       setPaymentError(PREVIEW_PAYMENTS_DISABLED_MESSAGE);
       return;
@@ -9724,7 +9724,7 @@ function QuoteCard({
   }
   const claimedOfferSavingGbp = () => (currentClaimedOffer()?.offer.savingPence ?? 0) / 100;
 
-  const currentUnsettledOffer = () => (unsettledOffer?.journeyKey === offerJourneyKey() ? unsettledOffer : null);
+  const currentUnsettledOffer = () => (unsettledOffer?.journeyKey === offerJourneyKey() && unsettledOffer.until > Date.now() ? unsettledOffer : null);
 
   /** The offer that can be claimed for the price on screen, or null. Never again for a journey already claimed here. */
   function openQuoteOffer() {
@@ -9758,15 +9758,15 @@ function QuoteCard({
     // While it is being sent the box stays as it was, whatever else on the page refreshes: the answer is never lost.
     const offer = offerDialogOpen ? offerBeingClaimedRef.current ?? openQuoteOffer() : null;
     const unsettled = unsettledOfferOpen ? currentUnsettledOffer() : null;
-    if (unsettled) {
+    if (unsettled && paymentAmount != null) {
       return (
         <UnsettledOfferDialog
           unsettled={unsettled}
+          totalPence={Math.round(paymentAmount * 100)}
           onClose={() => setUnsettledOfferOpen(false)}
           onFullPrice={() => {
-            fullPriceChosenRef.current = true;
             setUnsettledOfferOpen(false);
-            void handlePayNow();
+            void handlePayNow(true);
           }}
         />
       );
@@ -9780,8 +9780,7 @@ function QuoteCard({
         buildPayload={() => buildSaveQuotePayload()}
         onBusyChange={(busy) => { offerBeingClaimedRef.current = busy ? offer : null; }}
         onUnsettled={(kind) => {
-          fullPriceChosenRef.current = false;
-          setUnsettledOffer({ kind, totalPence: offer.totalPence, fullPence: offer.originalPence, journeyKey: offerJourneyKey() });
+          setUnsettledOffer({ kind, totalPence: offer.totalPence, fullPence: offer.originalPence, until: Date.now() + offer.minutes * 60000, journeyKey: offerJourneyKey() });
         }}
         onClose={() => setOfferDialogOpen(false)}
         onClaimed={(claimed, contact) => {

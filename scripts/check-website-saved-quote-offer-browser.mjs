@@ -362,11 +362,11 @@ try {
       await ask(page);
       const says = page.locator('[data-saved-quote-offer-dialog] [role="alert"]');
       await says.waitFor();
-      assert.match(await says.textContent(), /Your offer has been sent/);
+      assert.match(await says.textContent(), /Your offer may have been sent\..*If nothing arrives/, 'recorded is not the same as received');
       assert.deepEqual(await page.evaluate(faultsIn, '[data-saved-quote-offer-dialog]'), []);
       assert.equal(offersSent(), 1, 'asked twice, sent once');
       await page.getByRole('button', { name: 'Close' }).click();
-      assert.match(await page.locator('[data-saved-quote-offer="unsettled"]:visible').textContent(), /already sent/);
+      assert.match(await page.locator('[data-saved-quote-offer="unsettled"]:visible').textContent(), /may have been sent/);
       assert.deepEqual(await page.evaluate(faultsIn, box), []);
       await shot(page, `details-lost-1-${width}`);
       await payButton(page).click();
@@ -377,10 +377,25 @@ try {
       await page.getByRole('button', { name: /check my messages/ }).click();
       await page.waitForTimeout(700);
       assert.equal(toPayments(posts), 0, 'pressing Pay asked first');
-      // They want the full price after all: said in so many words, and taken once.
+      // An extra is added afterwards: the button says today's total, explains the message, and charges exactly that.
       await payButton(page).click();
+      assert.match(await page.locator('[data-pay-full-price]').textContent(), new RegExp(`£${price}(\\.00)? instead`));
+      assert.equal(await page.locator('[data-unsettled-changed]').count(), 0);
+      await page.getByRole('button', { name: 'Close' }).click();
+      await page.getByText('Terminal Drop-off', { exact: true }).filter({ visible: true }).first().click();
+      await page.waitForTimeout(1500);
+      const dearer = await full(page);
+      assert.ok(dearer > price, 'the paid drop-off is in the total');
+      await page.getByRole('checkbox', { name: /confirm the updated price/ }).check({ force: true });
+      await payButton(page).click();
+      assert.match(await page.locator('[data-unsettled-changed]').textContent(), /doesn’t include the change/);
+      assert.deepEqual(await page.evaluate(faultsIn, '[data-unsettled-offer-dialog]'), []);
+      await page.screenshot({ path: `${SHOTS}/${engine}-details-lost-3-${width}.png` });
+      const says2 = Number((await page.locator('[data-pay-full-price]').textContent()).match(/£([\d.,]*\d)/)[1].replace(/,/g, ''));
+      assert.equal(says2, dearer, 'the button never shows an old amount');
+      assert.equal(toPayments(posts), 0);
       await page.locator('[data-pay-full-price]').click();
-      assert.deepEqual(await paid(page), [price]);
+      assert.deepEqual(await paid(page), [dearer], 'and that is what is charged');
       await done();
       // And the link in the message books at the offer price.
       checkouts.length = emails.length = 0;
@@ -423,6 +438,11 @@ try {
       await payButton(page).click();
       await page.locator('[data-unsettled-offer-dialog]').waitFor();
       assert.equal(toPayments(posts), 0);
+      // Closed without choosing: the next press asks again.
+      await page.getByRole('button', { name: 'Close' }).click();
+      assert.equal(await page.locator('[data-saved-quote-offer="unsettled"]:visible').count(), 1);
+      await payButton(page).click();
+      await page.locator('[data-unsettled-offer-dialog]').waitFor();
       await page.locator('[data-pay-full-price]').click();
       assert.deepEqual(await paid(page), [price]);
       await done();

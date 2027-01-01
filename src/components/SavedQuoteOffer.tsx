@@ -25,8 +25,12 @@ export type ClaimedQuoteOffer = {
   sentTo: string;
 };
 
-/** An offer that was given, or may have been, without this page getting hold of it. */
-export type UnsettledOffer = { kind: "sent" | "uncertain"; totalPence: number; fullPence: number };
+/**
+ * An offer this page never got hold of. "given": the server has recorded one for this journey, which doesn't prove the
+ * message arrived. "uncertain": no answer at all. Neither is ever called sent or received.
+ */
+export type UnsettledOffer = { kind: "given" | "uncertain"; totalPence: number; fullPence: number; /** When it must have ended by. */ until: number };
+const NOTHING_ARRIVED = "If nothing arrives in a few minutes, message us on WhatsApp @belfasttaxi and we’ll help.";
 
 /** "Offer valid until Wednesday 30 December, 10:30am (UK time)": the date, the time and "(UK time)" each stay whole. */
 export function OfferDeadline({ label }: { label: string }) {
@@ -63,8 +67,8 @@ export function SavedQuoteOfferPanel({ offer, claimed, unsettled = null, atBooki
   if (unsettled) {
     return (
       <section data-saved-quote-offer="unsettled" data-sqo-at={atBooking ? "booking" : undefined} aria-label="Your offer" role="status">
-        <p data-sqo="title">{unsettled.kind === "sent" ? "Your offer was already sent" : "Your offer may have been sent"}</p>
-        <p data-sqo="text">Please check your messages. The link there books this journey at {formatOfferPence(unsettled.totalPence)}.</p>
+        <p data-sqo="title">Your offer may have been sent</p>
+        <p data-sqo="text">Please check your messages. The link there books this journey at {formatOfferPence(unsettled.totalPence)}. {unsettled.kind === "given" ? NOTHING_ARRIVED : ""}</p>
         {unsettled.kind === "uncertain" && offer ? <button type="button" data-sqo-open aria-haspopup="dialog" onClick={onOpen}>Ask for it again</button> : null}
       </section>
     );
@@ -138,9 +142,9 @@ export function SavedQuoteOfferDialog({ offer, settings, atBooking = false, type
     } catch (err) {
       const alreadySent = err instanceof SaveQuoteRefused && err.code === "offer_used" && /for this journey/.test(err.message);
       const unknown = !alreadySent && (unanswered || !(err instanceof SaveQuoteRefused));
-      if (alreadySent || unknown) onUnsettled(alreadySent ? "sent" : "uncertain");
+      if (alreadySent || unknown) onUnsettled(alreadySent ? "given" : "uncertain");
       setError(
-        alreadySent && unanswered ? "Your offer has been sent. Please open that message to book at the lower price."
+        alreadySent && unanswered ? `Your offer may have been sent. Please check your messages and use the link there. ${NOTHING_ARRIVED}`
         : unknown ? "We lost the connection, so we don’t know whether your offer was sent. Please check your messages before trying again."
         : err instanceof Error ? err.message : "Something went wrong. Please try again.");
       sending.current = false;
@@ -194,15 +198,24 @@ export function SavedQuoteOfferDialog({ offer, settings, atBooking = false, type
 }
 
 /** Before the full price is paid for a journey whose offer was sent, or may have been: their choice, in plain words. */
-export function UnsettledOfferDialog({ unsettled, onClose, onFullPrice }: { unsettled: UnsettledOffer; onClose: () => void; onFullPrice: () => void }) {
+export function UnsettledOfferDialog({ unsettled, totalPence, onClose, onFullPrice }: {
+  unsettled: UnsettledOffer;
+  /** The total on the page now: what the full-price button says, and what is then charged. */
+  totalPence: number;
+  onClose: () => void;
+  onFullPrice: () => void;
+}) {
+  const changed = totalPence !== unsettled.fullPence;
   return (
     <QuoteActionDialog title="Before you pay the full price" onClose={onClose}>
       <div className="space-y-4 text-sm text-white" data-unsettled-offer-dialog>
         <p>
-          {unsettled.kind === "sent" ? "Your offer for this journey has already been sent." : "Your offer for this journey may already have been sent."} The link in that message books it at <strong>{formatOfferPence(unsettled.totalPence)}</strong> instead of {formatOfferPence(unsettled.fullPence)}.
+          Your offer for this journey may already have been sent. The link in that message books it at <strong>{formatOfferPence(unsettled.totalPence)}</strong> instead of {formatOfferPence(unsettled.fullPence)}.
         </p>
+        {changed ? <p data-unsettled-changed>You’ve changed your options since. That message doesn’t include the change, and your total here is now {formatOfferPence(totalPence)}.</p> : null}
+        {unsettled.kind === "given" ? <p>{NOTHING_ARRIVED}</p> : null}
         <button type="button" className="btn-primary w-full" onClick={onClose}>I’ll check my messages</button>
-        <button type="button" data-pay-full-price className="min-h-12 w-full rounded-xl border-2 border-white/25 px-3 text-base font-semibold text-white" onClick={onFullPrice}>Book at {formatOfferPence(unsettled.fullPence)} instead</button>
+        <button type="button" data-pay-full-price className="min-h-12 w-full rounded-xl border-2 border-white/25 px-3 text-base font-semibold text-white" onClick={onFullPrice}>Book at {formatOfferPence(totalPence)} instead</button>
       </div>
     </QuoteActionDialog>
   );
