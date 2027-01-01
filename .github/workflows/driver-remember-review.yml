@@ -17,6 +17,11 @@ on:
       - 'workers/addresses/migrations/driver-db/**'
       - 'scripts/check-driver-remember-browser.ts'
       - 'scripts/check-driver-app-sessions.ts'
+      - 'scripts/check-driver-remember-key.ts'
+      - 'workers/addresses/src/driver-auth.ts'
+      - 'workers/addresses/src/driver-vehicle-handlers.ts'
+      - 'shared/driver-portal-access.ts'
+      - 'src/components/owner-mobile/OwnerDriversScreen.tsx'
       - 'scripts/check-driver-db-migration-0009.ts'
       - '.github/workflows/driver-remember-review.yml'
 permissions:
@@ -41,14 +46,16 @@ jobs:
       - name: Session rules (12 h / 30 days rolling / 90-day cap, outage, sign-out, owner revoke)
         run: |
           npx tsx scripts/check-driver-app-sessions.ts
+          npx tsx scripts/check-driver-remember-key.ts
           npx tsx scripts/check-driver-accounts.ts
           npx tsx scripts/check-driver-jobs.ts
-      - name: Migration 0009 rehearsal against main's code
+      # The code from just before #1300, which is what 0009 was applied under. main itself has the new code now.
+      - name: Migration 0009 rehearsal against the code before it
         run: |
-          git worktree add "$RUNNER_TEMP/main" origin/main
-          OLD_WORKER_SRC="$RUNNER_TEMP/main/workers/addresses/src" npx tsx scripts/check-driver-db-migration-0009.ts
-      - name: Main's own driver checks on the migrated schema
-        working-directory: ${{ runner.temp }}/main
+          git worktree add "$RUNNER_TEMP/before" a27e74310db7255187f55c6c6c62b849c0386e21
+          OLD_WORKER_SRC="$RUNNER_TEMP/before/workers/addresses/src" npx tsx scripts/check-driver-db-migration-0009.ts
+      - name: That earlier code's own driver checks on the migrated schema
+        working-directory: ${{ runner.temp }}/before
         run: |
           ln -s "$GITHUB_WORKSPACE/node_modules" node_modules
           cp "$GITHUB_WORKSPACE/workers/addresses/migrations/driver-db/0009_driver_app_sessions.sql" workers/addresses/migrations/driver-db/

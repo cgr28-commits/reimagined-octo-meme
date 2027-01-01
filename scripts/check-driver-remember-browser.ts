@@ -33,12 +33,15 @@ import type { AddressInfo } from "node:net";
 import { handleDriverAccountsRequest } from "../workers/addresses/src/driver-accounts";
 import {
   handleDriverPortalExchangeRequest,
+  handleDriverPortalRememberKeyRequest,
   handleDriverPortalSignOutRequest,
   handleOwnerRevokeDriverAppSessionsRequest,
 } from "../workers/addresses/src/driver-portal-handlers";
 import { handleDriverVehicleProfilesRequest } from "../workers/addresses/src/driver-vehicle-handlers";
 import { saveDriverVehicleProfile } from "../workers/addresses/src/driver-vehicle-store";
-import { createDriverPortalLink, readDriverPortalSession, type SessionDb } from "../workers/addresses/src/driver-portal-session";
+import { companyDriverKeyId } from "../workers/addresses/src/driver-auth";
+import { handleDriverJobsRequest, handleDriverStatusRequest } from "../workers/addresses/src/tracking-handlers";
+import { createDriverPortalLink, readDriverPortalSession, resolveAuthorizedSession, type SessionDb } from "../workers/addresses/src/driver-portal-session";
 
 const root = process.cwd();
 const require = createRequire(join(root, "package.json"));
@@ -76,6 +79,9 @@ const kv = {
   },
   async delete(k: string) {
     kvMap.delete(k);
+  },
+  async list({ prefix = "" }: { prefix?: string } = {}) {
+    return { keys: [...kvMap.keys()].filter((k) => k.startsWith(prefix)).map((name) => ({ name })), list_complete: true };
   },
 } as unknown as KVNamespace;
 
@@ -181,6 +187,10 @@ const server = createServer(async (req, res) => {
       }
       return send(res, await handleOwnerRevokeDriverAppSessionsRequest(request, portalEnv, null));
     }
+    if (p === "/driver/portal/remember-key") return send(res, await handleDriverPortalRememberKeyRequest(request, portalEnv, null));
+    if (p === "/driver/status") return send(res, await handleDriverStatusRequest(request, portalEnv as never, null));
+    // With an access key or a remembered device, the real jobs route decides who is signed in.
+    if (p === "/driver/jobs" && (headers["x-driver-key"] || headers["x-driver-session"]?.startsWith("dps_k"))) return send(res, await handleDriverJobsRequest(request, portalEnv as never, null));
     if (p === "/driver/vehicle/profiles") return send(res, await handleDriverVehicleProfilesRequest(request, portalEnv as never, null));
     if (p.startsWith("/driver/")) {
       // Jobs, status etc. are outside this check: an empty answer keeps the signed-in page quiet.
@@ -461,11 +471,142 @@ async function main() {
       await context.close();
     }
 
+    // 6b. The company access key screen (#1471): unticked as before, ticked swaps the key for a session, owner key refused.
+    {
+      const { exchangeDriverPortalLink } = await import("../workers/addresses/src/driver-portal-session");
+      const KEY = "fictional-company-driver-key";
+      const everything = (page: import("playwright").Page) => page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }]));
+      const keySession = async (token: string) =>
+        (await resolveAuthorizedSession(new Request("http://127.0.0.1/", { headers: { "X-Driver-Session": token } }), portalEnv as never)).authorized;
+      const open = async (key: string, tick: boolean) => {
+        const made = await newPage();
+        await made.page.goto(`${base}/driver/`);
+        const box = made.page.getByRole("checkbox", { name: /Remember me on this device/ });
+        await box.waitFor({ timeout: 30000 });
+        assert.equal(await box.isChecked(), false, "unticked by default");
+        if (tick) await box.check();
+        await made.page.locator("#owner-access-key").fill(key);
+        return made;
+      };
+      const go = (page: import("playwright").Page) => page.getByRole("button", { name: "Open with access key" }).click();
+
+      for (const [width, height] of [[320, 640], [360, 740], [390, 844], [430, 932], [820, 1180], [1280, 800]]) {
+        const { context, page } = await open("", false);
+        await page.setViewportSize({ width, height });
+        if (width === 390) {
+          // Text enlarged by half, as someone may have their phone set.
+          await page.getByRole("checkbox", { name: /Remember me on this device/ }).check();
+          await page.addStyleTag({ content: "html{font-size:24px!important}" });
+          assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), "enlarged text: no sideways scrolling");
+          await page.screenshot({ path: join(shotsDir, "9-key-large-text-390.png"), fullPage: true });
+          await page.evaluate(() => document.querySelectorAll("style").forEach((s) => s.textContent?.includes("24px!important") && s.remove()));
+          await page.getByRole("checkbox", { name: /Remember me on this device/ }).uncheck();
+        }
+        for (const ticked of [false, true]) {
+          if (ticked) await page.getByRole("checkbox", { name: /Remember me on this device/ }).check();
+          assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `${width}: no sideways scrolling`);
+          await page.screenshot({ path: join(shotsDir, `9-key-${ticked ? "ticked" : "unticked"}-${width}.png`), fullPage: true });
+        }
+        await context.close();
+      }
+
+      // Not ticked: exactly as before, this tab only.
+      {
+        const { context, page } = await open(KEY, false);
+        await go(page);
+        await signOutButton(page).waitFor({ timeout: 15000 });
+        assert.deepEqual(await storage(page, APP_KEY), { local: null, session: null });
+        assert.equal(await page.evaluate(() => localStorage.length && JSON.stringify({ ...localStorage }).includes("fictional-company")), 0 as never, "nothing kept beyond this tab");
+        assert.equal(await page.evaluate(() => sessionStorage.getItem("matni-driver-key")), KEY);
+        await context.close();
+      }
+
+      // Ticked: a session is kept and the key is nowhere. Closing the browser and coming back stays signed in.
+      {
+        const { context, page } = await open(KEY, true);
+        await go(page);
+        await signOutButton(page).waitFor({ timeout: 15000 });
+        const token = (await storage(page, APP_KEY)).local!;
+        assert.match(token, /^dps_k[0-9a-f]{48}$/);
+        assert.ok(!(await everything(page)).includes(KEY), "the key isn't stored");
+        assert.equal(await page.evaluate((k) => document.documentElement.outerHTML.includes(k), KEY), false, "or left on the page");
+        const saved = await context.storageState();
+        await context.close();
+        const again = await browser.newContext({ viewport: { width: 390, height: 844 }, userAgent: IPHONE_UA, storageState: saved });
+        const back = await again.newPage();
+        await back.goto(`${base}/driver/`);
+        await signOutButton(back).waitFor({ timeout: 15000 });
+        await back.screenshot({ path: join(shotsDir, "10-key-remembered-390.png") });
+        assert.ok(await keySession(token));
+        await signOutButton(back).click();
+        await back.waitForSelector('[data-sign-out-status="confirmed"]', { timeout: 15000 });
+        assert.equal(await keySession(token), false, "ended on the server");
+        assert.deepEqual(await storage(back, APP_KEY), { local: null, session: null });
+        await back.reload();
+        await back.getByRole("checkbox", { name: /Remember me on this device/ }).waitFor({ timeout: 15000 });
+        await again.close();
+      }
+
+      // Wrong key, then the database down: nothing kept, and a plain message.
+      {
+        const { context, page } = await open("fictional-wrong-key", true);
+        await go(page);
+        await page.locator("p.text-red-100").waitFor({ timeout: 15000 });
+        assert.ok(!(await everything(page)).includes("fictional-wrong-key"));
+        await page.locator("#owner-access-key").fill(KEY);
+        d1Down.on = true;
+        await go(page);
+        await page.getByText(/can't be remembered just now/).waitFor({ timeout: 15000 });
+        d1Down.on = false;
+        assert.ok(!(await everything(page)).includes(KEY), "a refusal keeps nothing");
+        assert.deepEqual(await storage(page, APP_KEY), { local: null, session: null });
+        await context.close();
+      }
+
+      // An owner key works for this visit as it always has, but is never remembered here.
+      {
+        const before = sqlite.prepare("SELECT COUNT(*) AS n FROM driver_app_sessions").get()!.n;
+        const { context, page } = await open("fictional-owner", true);
+        await go(page);
+        await page.locator("[data-owner-key-note]").waitFor({ timeout: 15000 });
+        assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM driver_app_sessions").get()!.n, before);
+        assert.equal(await page.evaluate(() => JSON.stringify({ ...localStorage }).includes("fictional-owner")), false);
+        await page.screenshot({ path: join(shotsDir, "11-owner-key-note-390.png") });
+        await context.close();
+      }
+
+      // The owner signs every remembered device out; a device then says so instead of showing jobs.
+      {
+        const { context, page } = await open(KEY, true);
+        await go(page);
+        await signOutButton(page).waitFor({ timeout: 15000 });
+        const token = (await storage(page, APP_KEY)).local!;
+        const other = (await exchangeDriverPortalLink(kv, await createDriverPortalLink(kv, { profileKey: "second-driver", driverName: "Second" }), { db: db as unknown as SessionDb, remember: true }))!;
+        const owner = await newPage();
+        await owner.page.goto(`${base}/owner-preview/`);
+        await owner.page.locator("[data-my-jobs-phones]").click();
+        await owner.page.locator("[data-revoke-company-key]").click();
+        await owner.page.screenshot({ path: join(shotsDir, "12-owner-company-key-390.png"), fullPage: true });
+        await owner.page.locator("[data-revoke-go]").click();
+        const done = owner.page.locator('[data-revoke-result="done"]');
+        await done.waitFor({ timeout: 15000 });
+        assert.match((await done.textContent()) ?? "", /Signed out 1 device remembered with the company access key\. Jobs are unchanged\..*sign these devices out first/);
+        await owner.context.close();
+        assert.equal(await keySession(token), false);
+        assert.ok(await serverSession(other.sessionToken), "drivers' own phones stay signed in");
+        await page.reload();
+        await page.getByText(/Your sign-in has ended or couldn't be checked/).waitFor({ timeout: 15000 });
+        await context.close();
+      }
+      assert.ok(await companyDriverKeyId(portalEnv));
+    }
+    console.log(`OK  [${ENGINE}] company access key: opt-in, key never kept, survives a restart, owner key refused, owner can sign devices out`);
+
     // 7. Privacy across all of the above.
     {
       const afterLoad = requestUrls.filter((u) => !u.includes("/driver/?access=") && !u.includes("/driver-portal/#"));
-      assert.ok(!afterLoad.some((u) => /dps_|dacc_|dpl_|dsig_/.test(u)), "no token in any request URL");
-      assert.ok(!consoleLines.some((l) => /dps_|dacc_|dpl_|dsig_/.test(l)), "no token in the console");
+      assert.ok(!afterLoad.some((u) => /dps_|dacc_|dpl_|dsig_|fictional-company|fictional-owner/.test(u)), "no token or key in any request URL");
+      assert.ok(!consoleLines.some((l) => /dps_|dacc_|dpl_|dsig_|fictional-company|fictional-owner/.test(l)), "no token or key in the console");
       assert.ok(!consoleLines.some((l) => l.startsWith("pageerror")), `no page errors: ${consoleLines.filter((l) => l.startsWith("pageerror")).join(" | ")}`);
     }
     console.log(`OK  [${ENGINE}] no token in URLs or console, no page errors`);

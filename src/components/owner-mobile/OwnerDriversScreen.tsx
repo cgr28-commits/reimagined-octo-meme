@@ -1019,15 +1019,18 @@ function SupportContactSettings({ ownerKey, onBack, onToast }: Props) {
  * not. Only sessions end: jobs, profile, link and role are not changed. Honest about its limits: it
  * can't reach sign-ins from before this update and doesn't cancel the driver's My Jobs link.
  */
+const COMPANY_KEY = { profileKey: "", displayName: "the company access key", company: true as const };
+type PhonesTarget = { profileKey: string; displayName: string; company?: true };
+
 function MyJobsPhones({ ownerKey, onBack, onToast }: Props) {
   const [profiles, setProfiles] = useState<Array<{ profileKey: string; displayName: string }> | null>(null);
   const [loadError, setLoadError] = useState("");
-  const [confirming, setConfirming] = useState<{ profileKey: string; displayName: string } | null>(null);
+  const [confirming, setConfirming] = useState<PhonesTarget | null>(null);
   const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<
-    | { kind: "done"; displayName: string; revoked: number }
+    | { kind: "done"; displayName: string; revoked: number; company?: true }
     | { kind: "refused"; message: string }
-    | { kind: "unconfirmed"; profile: { profileKey: string; displayName: string } }
+    | { kind: "unconfirmed"; profile: PhonesTarget }
     | null
   >(null);
 
@@ -1048,14 +1051,14 @@ function MyJobsPhones({ ownerKey, onBack, onToast }: Props) {
     };
   }, [ownerKey]);
 
-  async function signOutPhones(profile: { profileKey: string; displayName: string }) {
+  async function signOutPhones(profile: PhonesTarget) {
     setBusy(true);
     try {
-      const res = await revokeDriverAppSessions(ownerKey, profile.profileKey);
+      const res = await revokeDriverAppSessions(ownerKey, profile.company ? { companyKey: true } : profile.profileKey);
       if (res.kind === "done") {
-        setOutcome({ kind: "done", displayName: res.displayName || profile.displayName, revoked: res.revoked });
+        setOutcome({ kind: "done", displayName: res.displayName || profile.displayName, revoked: res.revoked, company: profile.company });
         setConfirming(null);
-        onToast(`${res.displayName || profile.displayName}: ${res.revoked} session${res.revoked === 1 ? "" : "s"} signed out`);
+        onToast(`${profile.company ? "Company access key" : res.displayName || profile.displayName}: ${res.revoked} ${profile.company ? "device" : "session"}${res.revoked === 1 ? "" : "s"} signed out`);
       } else if (res.kind === "refused") {
         setOutcome({ kind: "refused", message: res.message });
         setConfirming(null);
@@ -1070,6 +1073,8 @@ function MyJobsPhones({ ownerKey, onBack, onToast }: Props) {
 
   const olderNote =
     "Sign-ins from before this update can't be counted or signed out here; they end by themselves within 30 days.";
+  const companyNote =
+    "Anyone with the key can still sign in again. To stop that, sign these devices out first, then change the key in Cloudflare to a new one.";
   const linkNote =
     "This doesn't cancel their My Jobs link: it keeps working until it expires (up to 14 days), and sending a new link does not stop the old one. So this isn't full protection for a lost phone.";
 
@@ -1080,12 +1085,22 @@ function MyJobsPhones({ ownerKey, onBack, onToast }: Props) {
         {outcome?.kind === "done" ? (
           <div className={`${styles.notice} ${styles.green}`} role="status" data-revoke-result="done" style={{ display: "grid", gap: 6 }}>
             <span>
-              {outcome.revoked === 0
+              {outcome.company
+                ? outcome.revoked === 0
+                  ? "No devices were remembered with the company access key."
+                  : `Signed out ${outcome.revoked} device${outcome.revoked === 1 ? "" : "s"} remembered with the company access key. Jobs are unchanged.`
+                : outcome.revoked === 0
                 ? `No active My Jobs sessions made since this update were found for ${outcome.displayName}.`
                 : `Signed out ${outcome.revoked} active My Jobs session${outcome.revoked === 1 ? "" : "s"} for ${outcome.displayName}. Their jobs are unchanged.`}
             </span>
-            <span style={{ fontWeight: 400 }}>{olderNote}</span>
-            <span style={{ fontWeight: 400 }}>{linkNote}</span>
+            {outcome.company ? (
+              <span style={{ fontWeight: 400 }}>{companyNote}</span>
+            ) : (
+              <>
+                <span style={{ fontWeight: 400 }}>{olderNote}</span>
+                <span style={{ fontWeight: 400 }}>{linkNote}</span>
+              </>
+            )}
           </div>
         ) : null}
         {outcome?.kind === "refused" ? (
@@ -1096,8 +1111,8 @@ function MyJobsPhones({ ownerKey, onBack, onToast }: Props) {
         {outcome?.kind === "unconfirmed" ? (
           <div className={`${styles.notice} ${styles.amber}`} role="alert" data-revoke-result="unconfirmed" style={{ display: "grid", gap: 10 }}>
             <span>
-              Couldn&rsquo;t get confirmation from the server, so we don&rsquo;t know whether {outcome.profile.displayName}&rsquo;s phones were
-              signed out. Please try again.
+              Couldn&rsquo;t get confirmation from the server, so we don&rsquo;t know whether{" "}
+              {outcome.profile.company ? "these devices" : <>{outcome.profile.displayName}&rsquo;s phones</>} were signed out. Please try again.
             </span>
             <button type="button" className={styles.secondaryButton} disabled={busy} onClick={() => signOutPhones(outcome.profile)} data-revoke-retry>
               {busy ? "Trying again…" : "Try again"}
@@ -1112,17 +1127,23 @@ function MyJobsPhones({ ownerKey, onBack, onToast }: Props) {
         {confirming ? (
           <section className={`${styles.card} ${styles.cardPad}`} style={{ display: "grid", gap: 12 }} data-revoke-confirm>
             <h2 className={styles.sectionTitle} style={{ margin: 0 }}>
-              Sign out {confirming.displayName}&rsquo;s My Jobs sessions?
+              {confirming.company ? "Sign out every device remembered with the company access key?" : <>Sign out {confirming.displayName}&rsquo;s My Jobs sessions?</>}
             </h2>
             <p style={{ margin: 0, fontSize: 14, color: "#33445C", lineHeight: 1.5 }}>
-              Phones signed in to My Jobs as {confirming.displayName} since this update are signed out straight away, including ones
-              that chose &ldquo;Remember me&rdquo;. Their jobs, pay and profile don&rsquo;t change.
+              {confirming.company ? (
+                <>Devices that ticked &ldquo;Remember me&rdquo; with the access key are signed out straight away. Jobs and pay don&rsquo;t change.</>
+              ) : (
+                <>
+                  Phones signed in to My Jobs as {confirming.displayName} since this update are signed out straight away, including ones
+                  that chose &ldquo;Remember me&rdquo;. Their jobs, pay and profile don&rsquo;t change.
+                </>
+              )}
             </p>
             <p style={{ margin: 0, fontSize: 13, color: "#5B6B80", lineHeight: 1.5 }} data-revoke-limits>
-              {olderNote} {linkNote}
+              {confirming.company ? companyNote : `${olderNote} ${linkNote}`}
             </p>
             <button type="button" className={styles.dangerButton} disabled={busy} onClick={() => signOutPhones(confirming)} data-revoke-go>
-              {busy ? "Signing out…" : `Sign out ${confirming.displayName}’s sessions`}
+              {busy ? "Signing out…" : confirming.company ? "Sign out these devices" : `Sign out ${confirming.displayName}’s sessions`}
             </button>
             <button type="button" className={styles.secondaryButton} disabled={busy} onClick={() => setConfirming(null)}>
               Cancel
@@ -1131,10 +1152,29 @@ function MyJobsPhones({ ownerKey, onBack, onToast }: Props) {
         ) : (
           <section className={styles.card} style={{ overflow: "hidden" }}>
             <p style={{ margin: 0, padding: "14px 16px 6px", fontSize: 14, color: "#33445C", lineHeight: 1.5 }}>
-              Choose a driver to sign out their My Jobs sessions.
+              Choose who to sign out.
             </p>
             {profiles === null ? <p className={styles.empty}>Loading…</p> : null}
             {profiles && profiles.length === 0 && !loadError ? <p className={styles.empty}>No saved driver profiles yet.</p> : null}
+            <button
+              type="button"
+              className={styles.row}
+              onClick={() => {
+                setOutcome(null);
+                setConfirming(COMPANY_KEY);
+              }}
+              data-revoke-company-key
+            >
+              <span className={styles.rowBody}>
+                <span className={styles.rowTitle} style={{ fontWeight: 700 }}>
+                  Company access key
+                </span>
+                <span className={styles.rowDetail} style={{ whiteSpace: "normal" }}>
+                  Every device remembered with the key
+                </span>
+              </span>
+              <ChevronIcon size={18} />
+            </button>
             {(profiles ?? []).map((p) => (
               <button
                 key={p.profileKey}

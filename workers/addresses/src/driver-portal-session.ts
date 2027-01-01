@@ -1,4 +1,5 @@
 import {
+  COMPANY_SESSION_PREFIX,
   createPortalToken,
   DRIVER_PORTAL_COOKIE,
   isPortalLinkToken,
@@ -8,7 +9,7 @@ import {
   PORTAL_SESSION_PREFIX,
   PORTAL_SESSION_TTL_SECONDS,
 } from "../shared/driver-portal-access";
-import { resolveDriverSession, type DriverAuthEnv, type DriverSession } from "./driver-auth";
+import { COMPANY_KEY_PREFIX, companyDriverKeyId, companyDriverName, resolveDriverSession, type DriverAuthEnv, type DriverSession } from "./driver-auth";
 
 export type PortalIdentity = {
   profileKey: string;
@@ -21,6 +22,8 @@ type PortalLinkRecord = PortalIdentity & {
 
 type PortalSessionRecord = PortalIdentity & {
   expiresAt: string;
+  /** Signed in with the company driver key: no saved profile, so profileKey is empty. */
+  company?: true;
 };
 
 function linkKey(token: string): string {
@@ -76,6 +79,8 @@ export type PortalSessionOptions = {
   /** Only an explicit `true` remembers the device. */
   remember?: boolean;
   now?: () => Date;
+  /** companyDriverKeyId() now. A company-key session made with any other key has ended. */
+  companyKeyId?: string | null;
 };
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -120,6 +125,75 @@ async function hashSessionToken(token: string): Promise<string> {
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+/** Stores one Driver App session, by hash only. Returns when it ends. */
+async function saveAppSession(
+  db: SessionDb,
+  s: { sessionToken: string; profileKey: string; driverName: string; remember: boolean; now: Date },
+): Promise<string> {
+  const absolute = new Date(s.now.getTime() + (s.remember ? APP_SESSION_ABSOLUTE_MS : APP_SESSION_SHORT_MS));
+  const expires = new Date(
+    Math.min(s.now.getTime() + (s.remember ? APP_SESSION_REMEMBER_MS : APP_SESSION_SHORT_MS), absolute.getTime()),
+  );
+  try {
+    await db
+      .prepare(
+        "INSERT INTO driver_app_sessions (token_hash, profile_key, driver_name, remember, created_at, renewed_at, expires_at, absolute_expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      )
+      .bind(
+        await hashSessionToken(s.sessionToken),
+        s.profileKey,
+        s.driverName,
+        s.remember ? 1 : 0,
+        s.now.toISOString(),
+        s.now.toISOString(),
+        expires.toISOString(),
+        absolute.toISOString(),
+      )
+      .run();
+  } catch (error) {
+    throw new SessionStoreUnavailableError(error);
+  }
+  return expires.toISOString();
+}
+
+/**
+ * "Remember me" after signing in with the company driver key (#1471). The key is checked exactly as it is for any other
+ * request, then swapped for a random session, so the key itself is never kept on the device. The session is the same
+ * company driver the key is: never the owner, and never a saved driver.
+ */
+export async function rememberCompanyDriver(
+  request: Request,
+  env: DriverAuthEnv,
+  options: { db: SessionDb; now?: () => Date },
+): Promise<{ kind: "invalid" } | { kind: "owner-key" } | { kind: "unavailable" } | { kind: "ok"; sessionToken: string; driverName: string; expiresAt: string }> {
+  // Only the header: never a key in the address, or an owner header passed off as a driver's.
+  const key = request.headers.get("X-Driver-Key")?.trim();
+  if (!key) return { kind: "invalid" };
+  const session = resolveDriverSession(new Request("https://driver.invalid/", { headers: { "X-Driver-Key": key } }), env);
+  if (!session.authorized) return { kind: "invalid" };
+  if (session.role === "owner") return { kind: "owner-key" };
+  const keyId = await companyDriverKeyId(env);
+  if (!keyId) return { kind: "unavailable" };
+  const sessionToken = createPortalToken(COMPANY_SESSION_PREFIX);
+  const driverName = companyDriverName(env);
+  const expiresAt = await saveAppSession(options.db, {
+    sessionToken, profileKey: keyId, driverName, remember: true, now: (options.now ?? (() => new Date()))(),
+  });
+  return { kind: "ok", sessionToken, driverName, expiresAt };
+}
+
+/** Owner control: ends every remembered sign-in made with the company driver key. */
+export async function revokeCompanyKeySessions(db: SessionDb, now: Date = new Date()): Promise<{ revoked: number }> {
+  const at = now.toISOString();
+  const result = await db
+    .prepare(
+      "UPDATE driver_app_sessions SET revoked_at = ? WHERE substr(profile_key, 1, ?) = ? AND revoked_at IS NULL AND expires_at > ? AND absolute_expires_at > ?",
+    )
+    .bind(at, COMPANY_KEY_PREFIX.length, COMPANY_KEY_PREFIX, at, at)
+    .run();
+  return { revoked: changedRows(result) ?? 0 };
+}
+
 export async function exchangeDriverPortalLink(
   store: KVNamespace,
   accessToken: string,
@@ -134,39 +208,21 @@ export async function exchangeDriverPortalLink(
     return null;
   }
 
+  if (record.profileKey.trim().toLowerCase().startsWith(COMPANY_KEY_PREFIX)) {
+    return null; // Reserved for the company driver key.
+  }
+
   const sessionToken = createPortalToken(PORTAL_SESSION_PREFIX);
   const rememberRequested = options.remember === true;
   if (options.db) {
     const now = (options.now ?? (() => new Date()))();
     const remember = options.remember === true;
-    const absolute = new Date(now.getTime() + (remember ? APP_SESSION_ABSOLUTE_MS : APP_SESSION_SHORT_MS));
-    const expires = new Date(
-      Math.min(now.getTime() + (remember ? APP_SESSION_REMEMBER_MS : APP_SESSION_SHORT_MS), absolute.getTime()),
-    );
     const profileKey = record.profileKey.trim().toLowerCase();
     const driverName = record.driverName?.trim() || "Driver";
-    try {
-      await options.db
-        .prepare(
-          "INSERT INTO driver_app_sessions (token_hash, profile_key, driver_name, remember, created_at, renewed_at, expires_at, absolute_expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        )
-        .bind(
-          await hashSessionToken(sessionToken),
-          profileKey,
-          driverName,
-          remember ? 1 : 0,
-          now.toISOString(),
-          now.toISOString(),
-          expires.toISOString(),
-          absolute.toISOString(),
-        )
-        .run();
-      return { sessionToken, driverName, profileKey, expiresAt: expires.toISOString(), remember };
-    } catch (error) {
-      // No quiet fallback to longer-lived, slower-to-revoke KV storage: the caller refuses and the
-      // driver tries again. Older KV sessions that already exist are still honoured (see the read).
-      throw new SessionStoreUnavailableError(error);
-    }
+    // No quiet fallback to longer-lived, slower-to-revoke KV storage: on an error the caller refuses and the
+    // driver tries again. Older KV sessions that already exist are still honoured (see the read).
+    const expiresAt = await saveAppSession(options.db, { sessionToken, profileKey, driverName, remember, now });
+    return { sessionToken, driverName, profileKey, expiresAt, remember };
   }
   // Without a session database (tests and unconfigured Workers only): the original KV session.
   void rememberRequested;
@@ -198,6 +254,9 @@ export async function readDriverPortalSession(
   if (!isPortalSessionToken(token)) {
     return null;
   }
+  // A company-key session lives only in the database, and only its own kind of token can open one.
+  const companyToken = token.startsWith(COMPANY_SESSION_PREFIX);
+  if (companyToken && !options.db) return null;
   if (options.db) {
     const now = (options.now ?? (() => new Date()))();
     const tokenHash = await hashSessionToken(token);
@@ -217,6 +276,18 @@ export async function readDriverPortalSession(
     if (row) {
       const at = now.getTime();
       if (row.revoked_at || Date.parse(row.expires_at) <= at || Date.parse(row.absolute_expires_at) <= at) {
+        return null;
+      }
+      const company = row.profile_key.startsWith(COMPANY_KEY_PREFIX);
+      if (company !== companyToken) return null;
+      // A key has been changed or removed since. Every sign-in made with other keys is ended for good, so putting the old
+      // key back doesn't bring them back.
+      if (company && row.profile_key !== options.companyKeyId) {
+        await options.db
+          .prepare("UPDATE driver_app_sessions SET revoked_at = ? WHERE substr(profile_key, 1, ?) = ? AND profile_key <> ? AND revoked_at IS NULL")
+          .bind(now.toISOString(), COMPANY_KEY_PREFIX.length, COMPANY_KEY_PREFIX, options.companyKeyId ?? "")
+          .run()
+          .catch(() => undefined);
         return null;
       }
       let expiresAt = row.expires_at;
@@ -245,15 +316,18 @@ export async function readDriverPortalSession(
           // Renewal is best effort: the session keeps its current expiry and the next request tries again.
         }
       }
+      if (company) return { profileKey: "", driverName: row.driver_name, expiresAt, company };
       return { profileKey: row.profile_key, driverName: row.driver_name, expiresAt };
     }
+    if (companyToken) return null;
     // Not in D1: an older KV session (issued before 30 Dec 2026), read below until it expires.
   }
   const record = await store.get<PortalSessionRecord>(sessionKey(token), "json");
   if (!record || !stillValid(record.expiresAt) || !record.profileKey?.trim()) {
     return null;
   }
-  return record;
+  // Only what an older session holds: nothing stored there can claim to be the company driver.
+  return { profileKey: record.profileKey, driverName: record.driverName, expiresAt: record.expiresAt };
 }
 
 /**
@@ -343,6 +417,7 @@ export async function resolveAuthorizedSession(
     try {
       session = await readDriverPortalSession(env.TRACKING_STORE, presented, {
         db: env.DRIVER_DB as SessionDb | undefined,
+        companyKeyId: await companyDriverKeyId(env),
       });
     } catch {
       // Fail closed: an error never falls back to an access key.
@@ -351,6 +426,8 @@ export async function resolveAuthorizedSession(
     if (!session) {
       return { authorized: false };
     }
+    // The same identity the company key itself gives: no saved profile, and the name set for it now.
+    if (session.company) return { authorized: true, role: "driver", driverName: companyDriverName(env) };
     return {
       authorized: true,
       role: "driver",
@@ -359,6 +436,19 @@ export async function resolveAuthorizedSession(
     };
   }
   return resolveDriverSession(request, env);
+}
+
+/**
+ * For the routes that take an access key and not a saved driver's My Jobs session (own vehicle details, cash collected).
+ * A device remembered with the company key may use them as the key does. A My Jobs session still may not.
+ */
+export async function resolveAccessKeySession(
+  request: Request,
+  env: DriverAuthEnv & { TRACKING_STORE?: KVNamespace; DRIVER_DB?: unknown },
+): Promise<DriverSession> {
+  if (!request.headers.get("X-Driver-Session")?.trim()) return resolveDriverSession(request, env);
+  const session = await resolveAuthorizedSession(request, env);
+  return session.authorized && !session.profileKey ? session : { authorized: false };
 }
 
 /**
