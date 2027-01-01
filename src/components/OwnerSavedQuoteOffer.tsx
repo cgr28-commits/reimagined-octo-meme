@@ -6,7 +6,7 @@
 import { useEffect, useState } from "react";
 import { OWNER_PANEL_CHECKING, OWNER_PANEL_SAVE_UNKNOWN, type OwnerPanelSave } from "@/lib/owner-panel-fetch";
 import { fetchSavedQuoteOffer, sameSavedQuoteOfferChoices, savedQuoteOfferChoices, saveSavedQuoteOffer, type SavedQuoteOfferReport } from "@/lib/saved-quote-offer-api";
-import { formatOfferPence, PROMOTIONAL_OFFER_DEFAULT_MINUTES, PROMOTIONAL_OFFER_MAX_MINUTES, promotionalOfferAmounts, promotionalOfferDurationLabel, readPromotionalOfferChoices, type PromotionalOfferChoices } from "../../shared/promotional-offer";
+import { formatOfferPence, PROMOTIONAL_OFFER_DEFAULT_MINUTES, PROMOTIONAL_OFFER_MAX_MINUTES, promotionalOfferAmounts, promotionalOfferDurationLabel, promotionalOfferEnded, promotionalOfferEndFromUk, promotionalOfferEndToUk, promotionalOfferUntilLabel, readPromotionalOfferChoices, type PromotionalOfferChoices } from "../../shared/promotional-offer";
 
 /** Up to the most the rules allow. A length saved before this list existed is shown as well. */
 const LENGTHS = [30, 60, 120, 360, 720, PROMOTIONAL_OFFER_MAX_MINUTES];
@@ -16,7 +16,7 @@ const money = (gbp: number) => `£${gbp.toLocaleString("en-GB", { minimumFractio
 
 export default function OwnerSavedQuoteOffer({ ownerKey }: { ownerKey: string }) {
   const [report, setReport] = useState<SavedQuoteOfferReport | null>(null);
-  const [draft, setDraft] = useState<{ website: "off" | "on"; minutes: string; minimum: string }>({ website: "off", minutes: String(PROMOTIONAL_OFFER_DEFAULT_MINUTES), minimum: "0" });
+  const [draft, setDraft] = useState<{ website: "off" | "on"; minutes: string; minimum: string; ends: string }>({ website: "off", minutes: String(PROMOTIONAL_OFFER_DEFAULT_MINUTES), minimum: "0", ends: "" });
   const [reading, setReading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [confirmOn, setConfirmOn] = useState(false);
@@ -25,7 +25,7 @@ export default function OwnerSavedQuoteOffer({ ownerKey }: { ownerKey: string })
 
   function show(next: SavedQuoteOfferReport) {
     setReport(next);
-    setDraft({ website: next.settings.website, minutes: String(next.settings.minutes), minimum: String(next.settings.minimumVehicleFareGbp) });
+    setDraft({ website: next.settings.website, minutes: String(next.settings.minutes), minimum: String(next.settings.minimumVehicleFareGbp), ends: promotionalOfferEndToUk(next.settings.endsAt) });
   }
   async function load() {
     setReading(true);
@@ -44,7 +44,8 @@ export default function OwnerSavedQuoteOffer({ ownerKey }: { ownerKey: string })
   }, [ownerKey]);
 
   const typed = (value: string) => (/^\d+$/.test(value.trim()) ? Number(value) : NaN);
-  const choices: PromotionalOfferChoices | null = readPromotionalOfferChoices({ website: draft.website, minutes: typed(draft.minutes), minimumVehicleFareGbp: typed(draft.minimum) });
+  const end = promotionalOfferEndFromUk(draft.ends);
+  const choices: PromotionalOfferChoices | null = end === undefined ? null : readPromotionalOfferChoices({ website: draft.website, minutes: typed(draft.minutes), minimumVehicleFareGbp: typed(draft.minimum), endsAt: end });
   const dirty = Boolean(report) && (!choices || !sameSavedQuoteOfferChoices(choices, savedQuoteOfferChoices(report!.settings)));
   const change = (next: Partial<typeof draft>) => {
     setConfirmOn(false);
@@ -55,7 +56,7 @@ export default function OwnerSavedQuoteOffer({ ownerKey }: { ownerKey: string })
   async function save() {
     if (!report) return;
     if (!choices) {
-      setStatus("Not saved. Choose how long it lasts, and a minimum fare from £0 to £1,000 in whole pounds.");
+      setStatus("Not saved. Choose how long it lasts, and a minimum fare from £0 to £1,000 in whole pounds, and a full end date and time or none.");
       return;
     }
     if (choices.website === "on" && report.settings.website !== "on" && !confirmOn) {
@@ -119,6 +120,27 @@ export default function OwnerSavedQuoteOffer({ ownerKey }: { ownerKey: string })
           <span className="mb-1 block font-semibold">Smallest vehicle fare (£, 0 for none)</span>
           <input inputMode="numeric" data-offer-minimum value={draft.minimum} disabled={locked} onChange={(event) => change({ minimum: event.target.value })} className={field} />
         </label>
+      </div>
+
+      <div className="space-y-2">
+        <label className="block text-sm text-white">
+          <span className="mb-1 block font-semibold">All 10% offers end (UK time, blank for no end)</span>
+          <input type="datetime-local" data-offer-ends value={draft.ends} disabled={locked} onChange={(event) => change({ ends: event.target.value })} className={`${field} [color-scheme:dark]`} />
+        </label>
+        {draft.ends ? (
+          <button type="button" data-offer-ends-clear disabled={locked} onClick={() => change({ ends: "" })} className="min-h-11 rounded-lg border border-white/40 px-4 text-sm font-bold text-white disabled:opacity-60">No end date</button>
+        ) : null}
+        {report ? (
+          <p data-offer-ends-note className="text-sm text-white/80">
+            {end === undefined
+              ? "Choose the full date and time."
+              : end === null
+                ? "No end date: the offers run until you switch them off."
+                : promotionalOfferEnded({ endsAt: end }, new Date())
+                  ? `${promotionalOfferUntilLabel(end)} has passed, so no new offers are given, even with a switch on.`
+                  : `New offers stop on ${promotionalOfferUntilLabel(end)}: the website, Belfast ⇄ Dublin, WhatsApp and Olivia. Offers already sent keep their own deadline.`}
+          </p>
+        ) : null}
       </div>
 
       <div className="rounded-lg border border-white/20 p-3 text-sm text-white">

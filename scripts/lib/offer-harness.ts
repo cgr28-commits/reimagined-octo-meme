@@ -102,7 +102,7 @@ export const whatsAppOffer = { status: "approved" };
 export const CHRISTMAS = { from: "2027-12-14", to: "2028-01-05", label: "Christmas & New Year" };
 
 export const OWNER_KEY = "test-owner-key";
-export const ON: PromotionalOfferChoices = { website: "on", minutes: 24 * 60, minimumVehicleFareGbp: 0 };
+export const ON: PromotionalOfferChoices = { website: "on", minutes: 24 * 60, minimumVehicleFareGbp: 0, endsAt: null };
 
 export async function offerEnv(settings: Partial<PromotionalOfferChoices> | null = {}, options: { migrated?: boolean; promoSettings?: PromoSettings; secret?: string } = {}) {
   const sqlite = new DatabaseSync(":memory:");

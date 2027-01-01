@@ -50,6 +50,7 @@ jobs:
       - run: npm ci && npm ci --prefix workers/addresses
       - run: node scripts/sync-worker-shared.mjs
       - run: node --import tsx scripts/check-website-saved-quote-offer.ts
+      - run: node --import tsx scripts/check-quotation-offer.ts
       - name: Build static export
         run: |
           for attempt in 1 2 3; do

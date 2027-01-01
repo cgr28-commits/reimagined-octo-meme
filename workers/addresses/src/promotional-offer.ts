@@ -4,7 +4,7 @@
  * promotional-offer-store.ts, both written for the WhatsApp price-objection offer (#1398) to use too.
  *
  *   GET  /owner/saved-quote-offer   settings and totals (owner key)
- *   POST /owner/saved-quote-offer   save { settings: { website, minutes, minimumVehicleFareGbp } }
+ *   POST /owner/saved-quote-offer   save { settings: { website, minutes, minimumVehicleFareGbp, endsAt } }
  *
  * The offer is a second fixed-price quotation beside the ordinary one. It is paid through the same
  * booking page and payment step as every other quotation, so there is no second checkout and no fare,
@@ -21,6 +21,7 @@ import {
   OFFER_PRICE_CHANGED_MESSAGE,
   OFFER_UNAVAILABLE_MESSAGE,
   promotionalOfferEnd,
+  promotionalOfferEnded,
   promotionalOfferExpiresAt,
   promotionalOfferMinutesFor,
   promotionalOfferFor,
@@ -91,8 +92,12 @@ export function quoteRouteKm(quote: object): number | null {
   return typeof km === "number" && Number.isFinite(km) && km > 0 ? km : null;
 }
 
-/** What the owner has on for the website: the general 10% offer, and Belfast ⇄ Dublin's own. Neither turns the other on. */
-async function websitePermission(env: OfferEnv, settings: PromotionalOfferSettings): Promise<PromotionalOfferPermission> {
+/** What a channel may offer once the whole promotion has ended: nothing, on any route. */
+export const NO_OFFERS: PromotionalOfferPermission = { general: false, belfastDublinPercent: null };
+
+/** What the owner has on for the website: the general 10% offer, and Belfast ⇄ Dublin's own. Neither turns the other on; the promotion's end stops both. */
+async function websitePermission(env: OfferEnv, settings: PromotionalOfferSettings, now: Date): Promise<PromotionalOfferPermission> {
+  if (promotionalOfferEnded(settings, now)) return NO_OFFERS;
   const route = await readBelfastDublinOfferSettings(env.TRACKING_STORE);
   return { general: settings.website === "on", belfastDublinPercent: route.website === "on" ? route.percent : null };
 }
@@ -126,7 +131,8 @@ export async function websiteQuoteOffer(
     if (!airports.isAirportToAirport && airports.fromAirport &&
       !destinationEligibleForStandardAirportPickup({ airportCode: airports.airportCode, addressText: journey.dropoffAddress })) return null;
     const settings = await readPromotionalOfferSettings(db);
-    const permission = await websitePermission(env, settings);
+    const now = facts.now ?? new Date(Date.now());
+    const permission = await websitePermission(env, settings, now);
     if (!anyOffer(permission)) return null;
     const { access, breakdown } = standardWebsitePayable(facts);
     const offer = promotionalOfferFor(
@@ -148,7 +154,6 @@ export async function websiteQuoteOffer(
       permission,
     );
     if (!offer.ok) return null;
-    const now = facts.now ?? new Date(Date.now());
     // Not shown when there wouldn't be time to use it.
     if (!promotionalOfferExpiresAt({
       now, minutes: settings.minutes, fullPriceUntil: new Date(now.getTime() + 86_400_000).toISOString(),
@@ -156,7 +161,7 @@ export async function websiteQuoteOffer(
     })) return null;
     // The length said on the quote screen is the one this journey would really get.
     const minutes = promotionalOfferMinutesFor({ now, minutes: settings.minutes, pickupDate: journey.outboundDate, pickupTime: journey.outboundTime });
-    return { ...offer.amounts, minutes, whatsapp: await quoteOfferWhatsAppReady(env as WhatsAppTemplateEnv) };
+    return { ...offer.amounts, minutes, whatsapp: await quoteOfferWhatsAppReady(env as WhatsAppTemplateEnv), ...(settings.endsAt ? { promotionEndsAt: settings.endsAt } : {}) };
   } catch (error) {
     // Before migration 0010, or while the database can't be read, there is no offer.
     console.warn("[promotional-offer] not shown", error instanceof Error ? error.message : error);
@@ -211,7 +216,8 @@ export async function websiteOfferOpen(env: OfferEnv, channel: "email" | "whatsa
   const db = offerDb(env);
   if (!db) return refuse("offer_unavailable", OFFER_UNAVAILABLE_MESSAGE, "no_database");
   try {
-    if (!anyOffer(await websitePermission(env, await readPromotionalOfferSettings(db)))) return refuse("offer_unavailable", OFFER_UNAVAILABLE_MESSAGE, "switched_off");
+    const settings = await readPromotionalOfferSettings(db), now = new Date(Date.now());
+    if (!anyOffer(await websitePermission(env, settings, now))) return promotionalOfferEnded(settings, now) ? refuse("offer_unavailable", OFFER_ENDED_MESSAGE, "promotion_ended") : refuse("offer_unavailable", OFFER_UNAVAILABLE_MESSAGE, "switched_off");
     if (channel === "whatsapp" && !(await quoteOfferWhatsAppReady(env as WhatsAppTemplateEnv))) return refuse("offer_unavailable", OFFER_NO_WHATSAPP_MESSAGE, "no_approved_message");
     return true;
   } catch (error) {
@@ -251,7 +257,8 @@ export async function issueWebsiteOffer(
   if (!db) return refuse("offer_unavailable", OFFER_UNAVAILABLE_MESSAGE, "no_database");
   try {
     const settings = await readPromotionalOfferSettings(db);
-    const permission = await websitePermission(env, settings);
+    const permission = await websitePermission(env, settings, input.now);
+    if (promotionalOfferEnded(settings, input.now)) return refuse("offer_unavailable", OFFER_ENDED_MESSAGE, "promotion_ended");
     if (!anyOffer(permission)) return refuse("offer_unavailable", OFFER_UNAVAILABLE_MESSAGE, "switched_off");
     const { journey, now } = input;
     const full = input.fullPriceQuoteId ? await getQuickQuote(env.TRACKING_STORE, input.fullPriceQuoteId) : null;
@@ -496,8 +503,11 @@ export async function handleOwnerPromotionalOffer(request: Request, env: OfferEn
   try {
     if (request.method === "POST") {
       const body = (await request.json().catch(() => null)) as { settings?: unknown } | null;
-      const choices = readPromotionalOfferChoices(body?.settings);
-      if (!choices) return Response.json({ error: "Choose on or off, 5 minutes to 24 hours, and a minimum fare from £0 to £1,000" }, { status: 400, headers });
+      const sent = body?.settings;
+      // A dashboard opened before there was an end date doesn't mention one. It never clears the one that is set.
+      const unsaid = sent !== null && typeof sent === "object" && !("endsAt" in sent);
+      const choices = readPromotionalOfferChoices(unsaid ? { ...sent, endsAt: (await readPromotionalOfferSettings(db)).endsAt } : sent);
+      if (!choices) return Response.json({ error: "Choose on or off, 5 minutes to 24 hours, a minimum fare from £0 to £1,000, and a real end date or none" }, { status: 400, headers });
       return Response.json({ ok: true, settings: await savePromotionalOfferSettings(db, choices, now) }, { headers });
     }
     if (request.method !== "GET") return Response.json({ error: "Method not allowed" }, { status: 405, headers });

@@ -12,7 +12,7 @@ import { haversineKm } from "./corridor-fares";
 import { isGreaterBelfastServiceAddress, isWithinGreaterBelfastGeofence } from "./ldy-service-area";
 import { isExecutiveVehicle } from "./executive-vehicle";
 import { matchServedAirportCode } from "./served-airports";
-import { parseLondonLocalDateTime } from "./uk-time";
+import { parseLondonLocalDateTime, parseLondonLocalIso } from "./uk-time";
 
 /** Owner, 30 Dec 2026: 10% is the most any promotional offer may take off one journey. */
 export const PROMOTIONAL_OFFER_PERCENT = 10;
@@ -31,6 +31,12 @@ export type PromotionalOfferSettings = {
   minutes: number;
   /** The owner's own extra floor for the vehicle fare (airport charges and tolls left out). 0: only his ordinary minimum fares apply. */
   minimumVehicleFareGbp: number;
+  /**
+   * When the whole promotion ends (owner, 1 Jan 2027: "I will not always offer 10% off"). One instant for every 10% offer:
+   * the website, Belfast ⇄ Dublin, WhatsApp and Olivia. From then on no new offer is made or claimed; one already
+   * sent keeps its own deadline. Null: no end, as before.
+   */
+  endsAt: string | null;
   updatedAt: string | null;
 };
 
@@ -38,8 +44,37 @@ export const PROMOTIONAL_OFFER_OFF: PromotionalOfferSettings = {
   website: "off",
   minutes: PROMOTIONAL_OFFER_DEFAULT_MINUTES,
   minimumVehicleFareGbp: 0,
+  endsAt: null,
   updatedAt: null,
 };
+/** An end was saved and can't be read: off, and ended, on every channel rather than run on past it. */
+export const PROMOTIONAL_OFFER_UNREADABLE: PromotionalOfferSettings = { ...PROMOTIONAL_OFFER_OFF, endsAt: new Date(0).toISOString() };
+
+/** An exact instant written as this file writes it. Anything else is not an end date. */
+const instant = (value: unknown): value is string =>
+  typeof value === "string" && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
+
+/** Has the whole promotion ended? At the very minute chosen, it has. */
+export function promotionalOfferEnded(settings: Pick<PromotionalOfferSettings, "endsAt">, now: Date): boolean {
+  return settings.endsAt !== null && !(now.getTime() < Date.parse(settings.endsAt));
+}
+
+/** The owner's date and time, as his phone's own picker gives it ("2027-01-06T23:59"), read as UK time. Blank: no end. Undefined: not a real time. */
+export function promotionalOfferEndFromUk(value: string): string | null | undefined {
+  const typed = value.trim();
+  if (!typed) return null;
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(typed)) return undefined;
+  const iso = parseLondonLocalIso(typed)?.toISOString();
+  // 30 February, or an hour the clocks skip, comes back as another time.
+  return iso && promotionalOfferEndToUk(iso) === typed ? iso : undefined;
+}
+/** The other way, for the picker. */
+export function promotionalOfferEndToUk(iso: string | null): string {
+  if (!iso) return "";
+  const parts = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date(iso));
+  const part = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
+  return `${part("year")}-${part("month")}-${part("day")}T${part("hour")}:${part("minute")}`;
+}
 
 const whole = (value: unknown, min: number, max: number) =>
   typeof value === "number" && Number.isInteger(value) && value >= min && value <= max;
@@ -47,21 +82,22 @@ const whole = (value: unknown, min: number, max: number) =>
 /** Stored settings read back. Anything unclear is off, never on. */
 export function parsePromotionalOfferSettings(raw: unknown): PromotionalOfferSettings {
   const complete = readPromotionalOfferChoices(raw);
-  if (!complete) return { ...PROMOTIONAL_OFFER_OFF };
+  if (!complete) return raw && typeof raw === "object" && (raw as { endsAt?: unknown }).endsAt != null ? { ...PROMOTIONAL_OFFER_UNREADABLE } : { ...PROMOTIONAL_OFFER_OFF };
   const at = (raw as { updatedAt?: unknown }).updatedAt;
   return { ...complete, updatedAt: typeof at === "string" ? at : null };
 }
 
-export type PromotionalOfferChoices = Pick<PromotionalOfferSettings, "website" | "minutes" | "minimumVehicleFareGbp">;
+export type PromotionalOfferChoices = Pick<PromotionalOfferSettings, "website" | "minutes" | "minimumVehicleFareGbp" | "endsAt">;
 
-/** The owner's three choices, or null when any is missing or out of range. */
+/** The owner's choices, or null when any is missing or out of range. No end date given is no end: settings saved before there was one. */
 export function readPromotionalOfferChoices(raw: unknown): PromotionalOfferChoices | null {
   if (!raw || typeof raw !== "object") return null;
-  const { website, minutes, minimumVehicleFareGbp } = raw as Record<string, unknown>;
+  const { website, minutes, minimumVehicleFareGbp, endsAt = null } = raw as Record<string, unknown>;
   if (website !== "on" && website !== "off") return null;
   if (!whole(minutes, PROMOTIONAL_OFFER_MIN_MINUTES, PROMOTIONAL_OFFER_MAX_MINUTES)) return null;
   if (!whole(minimumVehicleFareGbp, 0, 1000)) return null;
-  return { website, minutes: minutes as number, minimumVehicleFareGbp: minimumVehicleFareGbp as number };
+  if (endsAt !== null && !instant(endsAt)) return null;
+  return { website, minutes: minutes as number, minimumVehicleFareGbp: minimumVehicleFareGbp as number, endsAt };
 }
 
 type End = { label: string; airportCode?: string | null; lat?: number | null; lng?: number | null };
@@ -354,6 +390,8 @@ export function promotionalOfferScope(amounts: Pick<PromotionalOfferAmounts, "or
 /** What the quote page is told: the figures for one exact total, never a promise that it is claimed. */
 export type WebsiteQuoteOffer = PromotionalOfferAmounts & {
   minutes: number;
+  /** When the whole promotion ends, only when the owner has set an end. Never a claimed offer's own deadline. */
+  promotionEndsAt?: string;
   /** WhatsApp has approved a message for this offer. Otherwise it goes by email only. */
   whatsapp: boolean;
 };
@@ -361,13 +399,14 @@ export type WebsiteQuoteOffer = PromotionalOfferAmounts & {
 /** The server's reply read back. Anything that doesn't add up is no offer at all. */
 export function parseWebsiteQuoteOffer(raw: unknown): WebsiteQuoteOffer | null {
   if (!raw || typeof raw !== "object") return null;
-  const { percent, originalPence, vehicleFarePence, savingPence, totalPence, minutes } = raw as Record<string, unknown>;
+  const { percent, originalPence, vehicleFarePence, savingPence, totalPence, minutes, promotionEndsAt } = raw as Record<string, unknown>;
   if (!whole(percent, 1, PROMOTIONAL_OFFER_PERCENT)) return null;
   if (!whole(minutes, PROMOTIONAL_OFFER_MIN_MINUTES, PROMOTIONAL_OFFER_MAX_MINUTES)) return null;
   if (![originalPence, vehicleFarePence, savingPence, totalPence].every((v) => whole(v, 1, 1_000_000))) return null;
   const again = promotionalOfferAmounts(Number(originalPence) / 100, Number(vehicleFarePence) / 100, Number(percent));
   if (!again || again.savingPence !== savingPence || again.totalPence !== totalPence) return null;
-  return { ...again, minutes: minutes as number, whatsapp: (raw as { whatsapp?: unknown }).whatsapp === true };
+  if (promotionEndsAt !== undefined && !instant(promotionEndsAt)) return null;
+  return { ...again, minutes: minutes as number, whatsapp: (raw as { whatsapp?: unknown }).whatsapp === true, ...(promotionEndsAt ? { promotionEndsAt } : {}) };
 }
 
 /** Kept with a quotation that carries an offer. The claim itself is in the offers table. */
