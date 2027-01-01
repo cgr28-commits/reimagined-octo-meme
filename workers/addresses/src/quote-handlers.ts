@@ -311,6 +311,11 @@ export type QuoteCalculateInternals = {
    * reading or filling the shared caches, and no quote log or shadow record is made. Pricing is the same.
    */
   comparison?: boolean;
+  /**
+   * Add a stop (#1462): price this journey on exactly this road route, which the server measured itself. No
+   * lookup, special price, receipt, quote log or shadow record is made, so the answer can't be booked.
+   */
+  route?: { metrics: { distanceKm: number; durationMinutes: number }; pickup: { lat: number; lng: number }; dropoff: { lat: number; lng: number } };
   /** Told whether the drive-to-pickup charge was measured. Never the base, the miles or an address. */
   onDriveToPickup?: (status: { reason: PositioningChargeResult["reason"]; corridorFareUsed: boolean }) => void;
   /**
@@ -459,6 +464,11 @@ export async function handleQuoteCalculateRequest(
   let routeReused = false;
   if (refusal) {
     routeMetrics = null;
+  } else if (internals?.route) {
+    routeMetrics = internals.route.metrics;
+    routeMetricsSource = "worker";
+    serverPickup = internals.route.pickup;
+    serverDropoff = internals.route.dropoff;
   } else if (serverRouting) {
     const routeKey = quoteRouteReuseKey({
       pickupAddress,
@@ -894,7 +904,7 @@ export async function handleQuoteCalculateRequest(
   // Kept with a special price (inside the signed receipt) so payment can re-check it.
   let emptyRunSnapshot: EmptyRunPriceSnapshot | null = null;
   // Airport-to-airport one-ways count too (e.g. Belfast City → Dublin Airport).
-  if (result.ok && !ownerMode) {
+  if (result.ok && !ownerMode && !internals?.route) {
     const emptyRunPickup = serverPickup ?? (Number.isFinite(pickupLat) && Number.isFinite(pickupLng) ? { lat: pickupLat, lng: pickupLng } : null);
     const emptyRunDropoff = serverDropoff ?? (Number.isFinite(dropoffLat) && Number.isFinite(dropoffLng) ? { lat: dropoffLat, lng: dropoffLng } : null);
     // Pickup at an airport (incl. airport-to-airport): time is the landing time.
@@ -1010,7 +1020,7 @@ export async function handleQuoteCalculateRequest(
     },
   };
 
-  if (!internals?.comparison) console.log(
+  if (!internals?.comparison && !internals?.route) console.log(
     JSON.stringify({
       event: "quote_calculate",
       ok: result.ok,
@@ -1088,7 +1098,7 @@ export async function handleQuoteCalculateRequest(
     }
   }
 
-  if (serverRouting && result.ok) {
+  if (serverRouting && result.ok && !internals?.route) {
     const secret = env?.QUOTE_RECEIPT_SECRET?.trim() ?? "";
     if (!secret) {
       // The fare is already calculated. A missing HMAC key must not hide it.
@@ -1227,7 +1237,7 @@ export async function handleQuoteCalculateRequest(
     if (offer) quoteBody.savedQuoteOffer = offer;
   }
 
-  if (env?.TRACKING_STORE && !internals?.comparison) {
+  if (env?.TRACKING_STORE && !internals?.comparison && !internals?.route) {
     const outboundDate = String(body.outboundDate ?? schedule.outboundDate ?? "");
     const outboundTime = String(body.outboundTime ?? schedule.outboundTime ?? "");
     void recordQuoteShadowSafely({

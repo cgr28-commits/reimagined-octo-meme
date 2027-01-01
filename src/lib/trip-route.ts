@@ -156,8 +156,19 @@ export async function fetchOsrmTripRouteMetrics(
   destinationLng: number,
   options: { timeoutMs?: number } = {},
 ): Promise<ResolvedTripRouteMetrics | null> {
-  const path =
-    `${originLng},${originLat};${destinationLng},${destinationLat}?overview=false`;
+  return fetchOsrmRouteThrough(
+    [{ lat: originLat, lng: originLng }, { lat: destinationLat, lng: destinationLng }],
+    options,
+  );
+}
+
+/** The road route through every point, in the order given (Add a stop, #1462). Null when it can't be measured. */
+export async function fetchOsrmRouteThrough(
+  points: readonly { lat: number; lng: number }[],
+  options: { timeoutMs?: number } = {},
+): Promise<ResolvedTripRouteMetrics | null> {
+  if (points.length < 2) return null;
+  const path = `${points.map((point) => `${point.lng},${point.lat}`).join(";")}?overview=false`;
   const headers = buildOsrmFetchHeaders();
 
   for (let attempt = 1; attempt <= OSRM_ROUTE_BASES.length; attempt += 1) {
