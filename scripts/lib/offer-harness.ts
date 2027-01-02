@@ -13,7 +13,13 @@ import { savePromotionalOfferSettings } from "../../workers/addresses/src/promot
 import { isolatedShortNoticeCoordinator } from "../fixtures/payment-coordinator";
 import { channelEnv, installOutsideStandIns } from "./fare-explanation-harness";
 
+const own = new DatabaseSync(":memory:");
 export function d1(db: DatabaseSync): PromoDb {
+  // The database's own clock follows the test's. Everything else strftime is asked goes to SQLite's own, untouched.
+  db.function("strftime", { varargs: true }, (...args: unknown[]) => {
+    const at = args[1] === "now" ? new Date(Date.now()).toISOString() : args[1];
+    return (own.prepare("SELECT strftime(?, ?) AS at").get(args[0] as string, at as string) as { at: string | null }).at;
+  });
   const make = (sql: string, values: unknown[] = []): ReturnType<PromoDb["prepare"]> => ({
     bind: (...v: unknown[]) => make(sql, v),
     first: async <T>() => (db.prepare(sql).get(...(values as never[])) as T) ?? null,
@@ -102,7 +108,7 @@ export const whatsAppOffer = { status: "approved" };
 export const CHRISTMAS = { from: "2027-12-14", to: "2028-01-05", label: "Christmas & New Year" };
 
 export const OWNER_KEY = "test-owner-key";
-export const ON: PromotionalOfferChoices = { website: "on", minutes: 24 * 60, minimumVehicleFareGbp: 0 };
+export const ON: PromotionalOfferChoices = { website: "on", minutes: 24 * 60, minimumVehicleFareGbp: 0, endsAt: null };
 
 export async function offerEnv(settings: Partial<PromotionalOfferChoices> | null = {}, options: { migrated?: boolean; promoSettings?: PromoSettings; secret?: string } = {}) {
   const sqlite = new DatabaseSync(":memory:");

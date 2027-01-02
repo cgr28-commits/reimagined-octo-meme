@@ -97,7 +97,7 @@ async function start(browser, env, { width, height = width < 768 ? 844 : width <
       }), env, { waitUntil: () => {}, passThroughOnException: () => {} });
       if (request.method() === 'POST') posts.push({ path: target.pathname, body: JSON.parse(request.postData() || '{}'), status: response.status });
       let body = await response.text();
-      // The promotion's end date comes from its own change (#1481). Until that is on main, this puts it in the Worker's answer.
+      // An end on the browser's own clock, which the Worker's moved one can't share. Elsewhere the end is the owner's saved setting.
       if (promotionEndsAt && target.pathname === '/quote/calculate' && body.includes('"savedQuoteOffer"')) { const quoted = JSON.parse(body); if (quoted.savedQuoteOffer) quoted.savedQuoteOffer.promotionEndsAt = promotionEndsAt; body = JSON.stringify(quoted); }
       if (target.pathname.endsWith('/by-token')) lookups.push(`${response.status} ${body.slice(0, 80)}`);
       return route.fulfill({ status: response.status, contentType: 'application/json', headers, body });
@@ -657,7 +657,7 @@ try {
   for (const [width, scale] of sizes) {
     const tag = `${width}${scale === 1 ? '' : '-large-text'}`;
     await check(`${width}px${scale === 1 ? '' : ' at 150% text'}: Claim your 10% discount: the exact saving, the end date, and the same claim from the phone bar`, async () => {
-      const { page, posts, done } = await start(browser, await offerEnv(), { width, scale, promotionEndsAt: '2099-01-07T23:59:00.000Z' });
+      const { page, posts, done } = await start(browser, await offerEnv({ endsAt: '2099-01-07T23:59:00.000Z' }), { width, scale });
       const offer = page.locator(`${box}:visible`), full = await priceOf(page);
       const pounds = (text) => Number(text.replace(/[£,]/g, ''));
       const [offerPrice, was] = amounts(await offer.locator('[data-sqo="prices"]').textContent()), [saving] = amounts(await offer.locator('[data-sqo="saving"]').textContent());
