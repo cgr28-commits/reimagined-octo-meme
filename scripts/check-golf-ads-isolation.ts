@@ -132,7 +132,7 @@ const PROTECTED: Array<[string, string]> = [
   // on, plus one sentence. No fare, eligibility, tracking, conversion, payment or golf change; the booking-details
   // checks in check-website-saved-quote-offer-browser.mjs cover it. Same draft, same day: the owner's "Claim your 10% discount"
   // wording, and a second link to that same picker in the phone and tablet bar.
-  ["src/components/QuoteCard.tsx", "60e2200747ee0f22aa18b3163a1de94c2bb49388d3abe5e430357a07447d99be"],
+  ["src/components/QuoteCard.tsx", "12cdccd59b67c4ec3a8eadece5702b999c4306578013c6a5af582451dc6828ce"],
   // Email migration stage 3 (owner order, 8 Dec 2026: branded paid confirmations): one routing hook
   // around the existing customer confirmation send, plus two imports. No tracking, pricing,
   // payment or Ads code changed; scripts/check-paid-confirmation.ts asserts the hook.
