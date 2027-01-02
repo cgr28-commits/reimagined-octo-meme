@@ -17,6 +17,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { defaultOwnerPricingSettings, toPublicOwnerPricingConfig } from "../shared/owner-pricing-config";
+import { smartJourneyServicesPence } from "../src/components/SmartJourneyQuoteOffer";
 import { setQuoteCount } from "./playwright-quote-count.mjs";
 import { standardFareTestDate } from "./lib/standard-fare-date";
 
@@ -237,6 +238,15 @@ const contrastOf = (locator) =>
     return Math.round(((hi + 0.05) / (lo + 0.05)) * 10) / 10;
   });
 
+// 0. The amount on the buttons: whole pence, real numbers that fit together, or nothing.
+{
+  const fare = { priceGbp: 56, normalFareGbp: 70 };
+  for (const [total, pence] of [[70, 0], [75, 500], [73.5, 350], [70.1 + 0.2, 30]]) assert.equal(smartJourneyServicesPence(fare, total), pence, String(total));
+  for (const total of [null, undefined, NaN, Infinity, -Infinity, 69.99, 0, -70, "75"]) assert.equal(smartJourneyServicesPence(fare, total), null, String(total));
+  for (const over of [{ normalFareGbp: NaN }, { normalFareGbp: Infinity }, { priceGbp: NaN }, { priceGbp: 0 }, { priceGbp: 70 }, { priceGbp: 71 }, { priceGbp: -Infinity }]) assert.equal(smartJourneyServicesPence({ ...fare, ...over }, 75), null, JSON.stringify(over));
+  console.log("PASS the amount on the buttons: whole pence from amounts that fit, or no box");
+}
+
 try {
   // 1. On the quote screen, before Book and before any details; chosen there, carried to payment unchanged.
   for (const width of process.env.TEST_WIDTH ? [Number(process.env.TEST_WIDTH)] : [320, 390, 820, 1280]) {
@@ -434,11 +444,24 @@ try {
     const { context, page, seen } = await start({ width: 390 });
     await quoteOffer(page).waitFor();
     assert.match(await quoteOffer(page).innerText(), /£56[\s\S]*instead of £70/);
+    // Every state the box passes through, drawn or not: the observer runs after each change, before the next drawing.
+    await page.evaluate(() => {
+      window.__sjStates = [];
+      new MutationObserver(() => {
+        const text = [...document.querySelectorAll("[data-smart-journey-book], [data-smart-journey-continue-original], [data-smart-journey-quote-total]")].map((el) => el.textContent.trim()).join(" | ");
+        if (window.__sjStates.at(-1) !== text) window.__sjStates.push(text);
+      }).observe(document.body, { subtree: true, childList: true, characterData: true });
+    });
     await page.locator('button[data-vehicle-category="estate"]:visible').first().click();
     await page.waitForFunction(() => /£60/.test(document.querySelector("[data-smart-journey-quote-offer]")?.textContent || ""), null, { timeout: 15_000 });
     const text = await quoteOffer(page).innerText();
     assert.match(text, /instead of £75/, "the Estate's own normal fare");
     assert.match(text, /You save £15 \(20%\)/);
+    const states = await page.evaluate(() => window.__sjStates);
+    assert.ok(states.some((state) => state.includes("£60")), "the observer saw the new offer");
+    for (const state of states) {
+      assert.ok(state === "" || /^Book Smart Journey fare · £56 \| Continue at the original fare \(£70\)$/.test(state) || /^Book Smart Journey fare · £60 \| Continue at the original fare \(£75\)$/.test(state), `never one vehicle's offer with another's total: "${state}"`);
+    }
     assert.ok(seen.offerRequests.some((r) => r.quoteReceipt === ESTATE_RECEIPT), "a new offer was asked for with the Estate quote");
     await goOn(page, quoteOffer(page).locator("[data-smart-journey-book]"));
     assert.equal(await payAmount(page), 60, "the Estate's Smart Journey fare at payment");

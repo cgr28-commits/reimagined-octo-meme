@@ -52,6 +52,14 @@ function submitQuoteForm(button: HTMLButtonElement) {
 
 const round = (n: number) => Math.round(n * 100) / 100;
 
+/** Airport services in whole pence: the total less the fare it contains. Null unless every amount is a real one and they fit. */
+export function smartJourneyServicesPence(offer: Pick<SmartJourneyCustomerOffer, "priceGbp" | "normalFareGbp">, normalTotalGbp: number | null): number | null {
+  const [total, normal, price] = [normalTotalGbp, offer.normalFareGbp, offer.priceGbp].map((gbp) =>
+    typeof gbp === "number" && Number.isFinite(gbp) ? Math.round(gbp * 100) : NaN,
+  );
+  return price > 0 && price < normal && total >= normal ? total - normal : null;
+}
+
 /**
  * The offer, only when the whole amount to pay is certain. normalTotalGbp is what the customer would pay at the original
  * fare, airport services included: the buttons show the full amount to pay (owner decision, 23 Dec 2026), and the prices
@@ -59,8 +67,8 @@ const round = (n: number) => Math.round(n * 100) / 100;
  * on): nothing is shown or counted as shown, never part of the amount.
  */
 export function SmartJourneyQuoteOffer({ normalTotalGbp, ...panel }: Omit<Parameters<typeof SmartJourneyOfferPanel>[0], "servicesGbp"> & { normalTotalGbp: number | null }) {
-  const servicesGbp = normalTotalGbp == null ? NaN : round(normalTotalGbp - panel.offer.normalFareGbp);
-  return servicesGbp >= 0 ? <SmartJourneyOfferPanel {...panel} servicesGbp={servicesGbp} /> : null;
+  const servicesPence = smartJourneyServicesPence(panel.offer, normalTotalGbp);
+  return servicesPence == null ? null : <SmartJourneyOfferPanel {...panel} servicesGbp={servicesPence / 100} />;
 }
 
 function SmartJourneyOfferPanel({
