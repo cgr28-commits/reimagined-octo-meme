@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { BookingReservations, reservationLedger } from "../workers/addresses/src/booking-reservations-do";
 import { attachCheckout, bookingChanged, confirmPaid, driverAssigned, reserveForCheckout } from "../workers/addresses/src/booking-reservations-wiring";
-import { normalizeCorridorPilot, DEFAULT_CORRIDOR_PILOT, offerAreaEligibility, insideNorthernIreland } from "../shared/smart-journey-corridor";
+import { normalizeCorridorPilot, DEFAULT_CORRIDOR_PILOT, offerAreaEligibility, insideNorthernIreland, shortNoticeAllowed } from "../shared/smart-journey-corridor";
 import { SJ_LOCATED_PREFIX } from "../workers/addresses/src/smart-journey-handlers";
 import { savePaidBookingRecord } from "../workers/addresses/src/paid-booking-store";
 import { straightLineMiles, type SjRouteProvider } from "../shared/smart-journey-core";
@@ -256,7 +256,9 @@ async function main() {
     assert.match(src, /if \(hasReturnOffer\(request\.returnOfferToken\)\) return \{ offer: null, reason: "return_offer" \}/, "never with the 5% return-offer link");
     assert.match(src, /if \(r\.returnJourney\) return \{ offer: null, reason: "return_journey" \}/, "never on a return journey quote");
     assert.match(src, /if \(r\.emptyRun\) return \{ offer: null, reason: "special_price" \}/, "never on an Empty Run special price");
-    assert.match(src, /requestedMs - now\.getTime\(\) < SJ_SHORT_NOTICE_MS\) return \{ offer: null, reason: "short_notice" \}/, "never inside 24 hours");
+    // Owner, 2 Jan 2027 (draft): inside 24 hours only with his separate switch, which never counts in the whole area.
+    assert.match(src, /if \(!shortNoticeOn && requestedMs - now\.getTime\(\) < SJ_SHORT_NOTICE_MS\) return \{ offer: null, reason: "short_notice" \}/, "never inside 24 hours unless he switched that on");
+    assert.equal(shortNoticeAllowed({ shortNotice: true, area: "service" }), false, "the switch does nothing in the whole area");
     ok("A7. no stacking (return offer, Empty Run), no return-journey quotes, nothing inside 24 hours: unchanged in the whole area");
   }
 

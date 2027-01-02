@@ -51,8 +51,18 @@ export type CorridorPilotSettings = {
    * M1 tolls anyway, so the default adds nothing; the per-drive override can still add costs for one drive.
    */
   extraCostsGbp: number;
+  /**
+   * Fares under 24 hours before pickup, on a drive made certain by a paid booking past its free-cancellation time
+   * (owner, 2 Jan 2027). Off unless he switches it on, and only while the area is Belfast–Dublin.
+   */
+  shortNotice: boolean;
   updatedAt: string | null;
 };
+
+/** Under-24-hour fares are on now. */
+export function shortNoticeAllowed(s: Pick<CorridorPilotSettings, "shortNotice" | "area">): boolean {
+  return s.shortNotice === true && s.area === "belfast_dublin";
+}
 
 /** Fixed core areas. Circles in km around verified centres. */
 export const CORRIDOR_CORE = {
@@ -100,6 +110,7 @@ export const DEFAULT_CORRIDOR_PILOT: CorridorPilotSettings = {
   emergencyStop: false,
   towns: DEFAULT_CORRIDOR_TOWNS,
   extraCostsGbp: 0,
+  shortNotice: false,
   updatedAt: null,
 };
 
@@ -157,6 +168,7 @@ export function normalizeCorridorPilot(raw: unknown): CorridorPilotSettings {
     emergencyStop: r.emergencyStop === true,
     towns,
     extraCostsGbp: Math.round(num(r.extraCostsGbp, 0, 50, 0) * 100) / 100,
+    shortNotice: r.shortNotice === true,
     updatedAt: typeof r.updatedAt === "string" ? r.updatedAt : null,
   };
 }

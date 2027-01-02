@@ -341,6 +341,7 @@ export async function handleOwnerCorridorPilot(
       ? { towns: current.towns.map((t) => { const b = (body.towns as Array<{ id?: string; enabled?: boolean; radiusKm?: number }>).find((x) => x?.id === t.id); return b ? { ...t, enabled: b.enabled === true, ...(typeof b.radiusKm === "number" ? { radiusKm: b.radiusKm } : {}) } : t; }) }
       : {}),
     ...(typeof body.extraCostsGbp === "number" ? { extraCostsGbp: body.extraCostsGbp } : {}),
+    ...(typeof body.shortNotice === "boolean" ? { shortNotice: body.shortNotice } : {}),
   };
   const saved = await saveCorridorPilot(store, merged, now);
   const central = await stop.read();

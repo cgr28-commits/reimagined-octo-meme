@@ -5,6 +5,7 @@
  */
 import { handleReservationsActivation } from "../../workers/addresses/src/reservations-activation-handlers";
 import { BookingReservations } from "../../workers/addresses/src/booking-reservations-do";
+import { RefundCoordinator } from "../../workers/addresses/src/refund-coordinator";
 import { savePaidBookingRecord } from "../../workers/addresses/src/paid-booking-store";
 import { handleOwnerSmartJourney } from "../../workers/addresses/src/smart-journey-handlers";
 import { setOffersSwitch } from "../../workers/addresses/src/smart-journey-offers";
@@ -12,6 +13,7 @@ import { PILOT_KEY } from "../../workers/addresses/src/smart-journey-pilot";
 import { getSmartOpsState, saveSmartOpsState } from "../../workers/addresses/src/smart-ops-store";
 import { EMPTY_RUN_CONFIG_KEY } from "../../shared/empty-run-pricing";
 import { fakeQuoteLeadCoordinatorNamespace } from "../fake-quote-lead-coordinator";
+import { fictionalCustomer } from "../fixtures/fictional-customers";
 import { clock, offerEnv, OWNER_KEY } from "./offer-harness";
 
 /** The reservation ledger's Durable Object, with in-memory storage and one request at a time, as Cloudflare runs it. */
@@ -38,10 +40,28 @@ function reservationsNamespace(): DurableObjectNamespace {
   return { idFromName: (name: string) => name, get: () => ({ fetch: (url: string, init: RequestInit) => instance.fetch(new Request(url, init)) }) } as unknown as DurableObjectNamespace;
 }
 
+/** The booking system's own refund and cancellation step, one at a time for each booking, with in-memory storage. */
+function refundNamespace(env: () => unknown): DurableObjectNamespace {
+  const made = new Map<string, RefundCoordinator>();
+  const make = () => {
+    const data = new Map<string, unknown>();
+    let tail: Promise<unknown> = Promise.resolve();
+    return new RefundCoordinator({
+      storage: { get: async (k: string) => structuredClone(data.get(k)), put: async (k: string, v: unknown) => void data.set(k, structuredClone(v)), delete: async (k: string) => data.delete(k) },
+      blockConcurrencyWhile: (fn: () => Promise<unknown>) => { const run = tail.then(fn); tail = run.catch(() => undefined); return run; },
+    } as never, env() as never);
+  };
+  return {
+    idFromName: (name: string) => name,
+    get: (name: string) => ({ fetch: (input: string | Request, init?: RequestInit) => { if (!made.has(name)) made.set(name, make()); return made.get(name)!.fetch(input instanceof Request ? input : new Request(input, init)); } }),
+  } as unknown as DurableObjectNamespace;
+}
+
 export type SourceBooking = { pickup: string; dropoff: string; date: string; time: string; fromAirport?: string; toAirport?: string; minutes: number; at: [number, number, number, number] };
 
 export async function smartJourneyEnv(booking: SourceBooking) {
-  const env = Object.assign(await offerEnv(null), {
+  const env: Record<string, unknown> & Awaited<ReturnType<typeof offerEnv>> & { BOOKING_RESERVATIONS: DurableObjectNamespace } = Object.assign(await offerEnv(null), {
+    REFUND_COORDINATOR: refundNamespace(() => env),
     BOOKING_RESERVATIONS: reservationsNamespace(),
     BOOKING_RESERVATIONS_MODE: "enforce",
     SMART_JOURNEY_OFFERS: "1",
@@ -56,9 +76,11 @@ export async function smartJourneyEnv(booking: SourceBooking) {
   await env.TRACKING_STORE.put(PILOT_KEY, JSON.stringify({ enabled: true, area: "belfast_dublin" }));
   // Empty Run prices are off, as the owner has them: an Empty Run price never carries a Smart Journey fare as well.
   await env.TRACKING_STORE.put(EMPTY_RUN_CONFIG_KEY, JSON.stringify({ enabled: false }));
+  const who = fictionalCustomer(4);
   const [pickupLat, pickupLng, dropoffLat, dropoffLng] = booking.at;
   await savePaidBookingRecord(env.TRACKING_STORE, {
-    paymentReference: "pi_test_source", checkoutId: "cs_test_source", amount: 200, currency: "GBP", status: "confirmed",
+    paymentReference: "pi_test_source", checkoutId: "cs_test_source", amount: 200, currency: "GBP", status: "confirmed", paymentMethod: "FULL_ONLINE", totalFare: 200, onlineAmountPaid: 200, originalAmount: 200,
+    customerName: who.name, customerEmail: who.email, mobileNumber: who.mobile, tripLabel: "Airport transfer", amountPaidLabel: "£200.00",
     tripDate: booking.date, tripTime: booking.time, pickupLabel: booking.pickup, dropoffLabel: booking.dropoff, pickupLat, pickupLng, dropoffLat, dropoffLng,
     returnJourney: false, vehicle: "Standard Saloon (1–4 passengers)", passengers: 2, routeDurationMinutes: booking.minutes,
     airportCode: booking.fromAirport ?? booking.toAirport ?? null, isFromAirport: Boolean(booking.fromAirport), createdAt: new Date().toISOString(),
