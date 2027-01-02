@@ -27,7 +27,7 @@ const root = path.resolve(process.argv[2] || 'out');
 const base = 'http://localhost:3000';
 const shots = path.resolve('test-results/vehicle-choice', engine);
 await fs.mkdir(shots, { recursive: true });
-const WIDTHS = process.env.WIDTHS ? process.env.WIDTHS.split(',').map(Number) : [320, 360, 375, 390, 430, 820, 1440];
+const WIDTHS = process.env.WIDTHS ? process.env.WIDTHS.split(',').map(Number) : [320, 360, 375, 390, 430, 820, 1200, 1440];
 const FARES = { saloon: 60, estate: 72 };
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.png': 'image/png', '.jpg': 'image/jpeg', '.woff2': 'font/woff2', '.avif': 'image/avif' };
 const settings = defaultOwnerPricingSettings();
@@ -191,6 +191,8 @@ try {
       if (width >= 1200) {
         // Ordinary text: the large-text rules must not touch this. Save and Email sit side by side, as before.
         const row = await page.evaluate(() => [...document.querySelectorAll('[data-results-secondary-row] > *')].filter((el) => el.getClientRects().length).map((el) => Math.round(el.getBoundingClientRect().top)));
+        const head = await page.evaluate(() => [document.querySelector('header[data-site-header]'), document.querySelector('[data-checkout-progress]')].map((el) => Math.round(el.getBoundingClientRect().height)));
+        assert.deepEqual(head, [85, 84], `${width}: the ordinary header stays one row, 84px and its border: ${head}`);
         assert.ok(row.length === 2 && row[0] === row[1], `${width}: the two small buttons stay on one row at ordinary text size: ${row}`);
       }
       await choose('saloon'); now = await look(page);
@@ -330,9 +332,12 @@ try {
           const logo = box('.quote-header-logo-wide'), steps = box('[data-checkout-progress]'), panel = box('[data-quote-result-card]'), list = box('[data-quote-vehicle-categories]');
           const out = [...document.querySelectorAll('[data-quote-result-card] button, [data-quote-result-card] a')].filter((el) => el.getClientRects().length && (el.scrollWidth > el.clientWidth + 1 || el.getBoundingClientRect().right > panel.right || el.getBoundingClientRect().left < panel.left)).map((el) => el.innerText);
           const sure = box('[data-vehicle-confidence]');
-          return { sure: Math.round(sure.right) <= Math.round(list.right) + 1, clear: logo.right <= steps.left && steps.right <= innerWidth, list: Math.round(list.width), panelClear: list.right <= panel.left, out };
+          return { sure: Math.round(sure.right) <= Math.round(list.right) + 1, clear: (logo.right <= steps.left || logo.bottom <= [...document.querySelectorAll('[data-checkout-progress] li')].map((li) => li.getBoundingClientRect().top).sort((a, b) => a - b)[0] + 1) && steps.left >= 0 && steps.right <= innerWidth,
+            steps: Math.round(parseFloat(getComputedStyle(document.querySelector('[data-checkout-progress]')).fontSize) * 10) / 10,
+            covered: document.querySelector('header[data-site-header]').getBoundingClientRect().bottom + 1 < steps.bottom, list: Math.round(list.width), panelClear: list.right <= panel.left, out };
         });
-        assert.ok(desk.clear && desk.sure && desk.panelClear && desk.list >= 380 && !desk.out.length, `${width}: desktop header, list and panel keep apart with ${size} text: ${JSON.stringify(desk)}`);
+        assert.ok(desk.steps >= 14 * parseInt(size, 10) / 100 - 0.5, `${width}: the step labels grow with the customer's text: ${desk.steps}px at ${size}`);
+        assert.ok(!desk.covered && desk.clear && desk.sure && desk.panelClear && desk.list >= 380 && !desk.out.length, `${width}: desktop header, list and panel keep apart with ${size} text: ${JSON.stringify(desk)}`);
       }
       const covered = await page.evaluate(() => [...document.querySelectorAll('[data-vehicle-option-layout]')].filter((el) => el.getClientRects().length).filter((el) => {
         const parts = [...el.children].filter((part) => part.getClientRects().length && !part.matches('[data-vehicle-selection-indicator]')).map((part) => part.getBoundingClientRect());

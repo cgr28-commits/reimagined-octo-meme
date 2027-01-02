@@ -81,5 +81,7 @@ jobs:
         if: always()
         with:
           name: private-transfer-quote-review
-          path: test-results/private-transfer-quote/
+          path: |
+            test-results/private-transfer-quote/
+            test-results/vehicle-choice/
           if-no-files-found: warn
