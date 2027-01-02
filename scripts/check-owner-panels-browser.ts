@@ -557,6 +557,7 @@ async function main() {
       assert.ok(await save.isDisabled(), "nothing to save yet");
       await ends.fill("2099-01-07T23:59");
       assert.match(await note.innerText(), /^New offers stop on Wednesday 7 January 2099, 11:59pm: the website, Belfast ⇄ Dublin, WhatsApp and Olivia\. Offers already sent keep their own deadline\.$/);
+      assert.equal(await panel.locator("[data-offer-ends-chosen]").innerText(), "Chosen: Wednesday 7 January 2099, 11:59pm (UK time)");
       const faults = await panel.evaluate((el) => [...el.querySelectorAll("label, input, button, p")].filter((x) => x.getClientRects().length && (x.getBoundingClientRect().right > el.getBoundingClientRect().right + 1 || x.scrollWidth > x.clientWidth + 1 && x.tagName !== "INPUT")).map((x) => x.textContent));
       assert.deepEqual(faults, [], "nothing cut or outside the panel");
       assert.ok((await ends.boundingBox())!.height >= 44);
@@ -567,6 +568,7 @@ async function main() {
       assert.deepEqual([worker.saved["saved-quote-offer"]!.endsAt, worker.saved["saved-quote-offer"]!.website], ["2099-01-07T23:59:00.000Z", "on"]);
       await page.reload();
       await until("it is read back", async () => (await ends.inputValue()) === "2099-01-07T23:59");
+      assert.match(await panel.locator("[data-offer-ends-chosen]").innerText(), /^Chosen: Wednesday 7 January 2099/);
       await ends.fill("2026-01-07T23:59");
       assert.match(await note.innerText(), /^Wednesday 7 January 2026, 11:59pm has passed, so no new offers are given, even with a switch on\.$/);
       await panel.locator("[data-offer-ends-clear]").tap();

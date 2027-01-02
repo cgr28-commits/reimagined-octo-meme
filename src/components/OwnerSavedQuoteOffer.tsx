@@ -127,6 +127,8 @@ export default function OwnerSavedQuoteOffer({ ownerKey }: { ownerKey: string })
           <span className="mb-1 block font-semibold">All 10% offers end (UK time, blank for no end)</span>
           <input type="datetime-local" data-offer-ends value={draft.ends} disabled={locked} onChange={(event) => change({ ends: event.target.value })} className={`${field} [color-scheme:dark]`} />
         </label>
+        {/* The picker above is drawn by the phone or browser, and some put the month first. This line can't be misread. */}
+        {end ? <p data-offer-ends-chosen className="text-sm font-bold text-white">Chosen: {promotionalOfferUntilLabel(end, new Date(0))} (UK time)</p> : null}
         {draft.ends ? (
           <button type="button" data-offer-ends-clear disabled={locked} onClick={() => change({ ends: "" })} className="min-h-11 rounded-lg border border-white/40 px-4 text-sm font-bold text-white disabled:opacity-60">No end date</button>
         ) : null}
