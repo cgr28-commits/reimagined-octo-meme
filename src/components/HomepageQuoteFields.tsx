@@ -131,6 +131,10 @@ type HomepageQuoteFieldsProps = {
   formResetKey: number;
   /** False once the homepage is showing quote results. */
   quoteFormActive?: boolean;
+  /** Add a stop (#1462): shown under the addresses. Nothing at all is added to the form when left out. */
+  outboundStops?: ReactNode;
+  /** Shown on a return booking, after One way / Return. */
+  returnStops?: ReactNode;
 };
 
 function requestCurrentPosition(): Promise<GeolocationPosition> {
@@ -379,6 +383,8 @@ export default function HomepageQuoteFields({
   onCapacityConfirmedChange,
   formResetKey,
   quoteFormActive = true,
+  outboundStops = null,
+  returnStops = null,
 }: HomepageQuoteFieldsProps) {
   useReportJourney(pickupConfirmedPlace, dropoffConfirmedPlace, journeyMode === "return");
   // Airport landing pages (owner, 22 Dec 2026) show the homepage's airport buttons too. The neutral
@@ -590,6 +596,8 @@ export default function HomepageQuoteFields({
         </p>
       ) : null}
 
+      {/* The laptop form sets its own order: addresses 2, journey type 3. */}
+      {outboundStops && !lockedJourney ? <div data-stops-slot="outbound" className="min-[1200px]:order-2 min-[1200px]:basis-full">{outboundStops}</div> : null}
       {quickPicks && !lockedJourney && onQuickPickAirport ? <QuickPickChips placement="fields" onPick={pickAirport} chosenPlaceIds={[pickupConfirmedPlace?.placeId, dropoffConfirmedPlace?.placeId]} /> : null}
       </>)}
 
@@ -604,6 +612,7 @@ export default function HomepageQuoteFields({
         </div>
       ) : null}
       {scheduleFields}
+      {returnStops && !lockedJourney && journeyMode === "return" ? <div data-stops-slot="return" className="min-[1200px]:order-3 min-[1200px]:basis-full">{returnStops}</div> : null}
 
       {/* items-end: level steppers when Suitcases / Large Bags wraps (Linux CI fonts). */}
       {design2 ? (

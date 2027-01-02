@@ -3,6 +3,8 @@
  *
  * Owner, 1 Jan 2027: £5 per stop plus the actual extra road miles, up to 3 stops each way, 5 minutes included at
  * each stop, and the outbound and return journeys have their own stops. Waiting longer is never charged automatically.
+ * 2 Jan 2027: the 5% return discount comes off the extra miles and the stop charges too, never off airport charges or
+ * tolls. A route with a fixed fare keeps it, and the stops are added to it.
  *
  * Off is the default, and anything missing or unreadable is off.
  */
@@ -118,6 +120,22 @@ export function priceStopLeg(input: { stops: number; directFareGbp: number; rout
   };
 }
 
-export function totalWithStops(directTotalGbp: number, legs: readonly PricedStopLeg[]): number {
-  return legs.reduce((sum, leg) => sum + pence(leg.extraMilesFareGbp) + pence(leg.stopChargeGbp), pence(directTotalGbp)) / 100;
+const extrasPence = (legs: readonly PricedStopLeg[]) =>
+  legs.reduce((sum, leg) => sum + pence(leg.extraMilesFareGbp) + pence(leg.stopChargeGbp), 0);
+
+/**
+ * What the return discount takes off the stops. Worked out on both vehicle fares and the stops together, as the
+ * calculator does for an out-and-back, less what it already took off the vehicle fares: so there is one rounding.
+ */
+export function returnDiscountOnStops(input: { vehicleFaresGbp: number; legs: readonly PricedStopLeg[]; rate: number }): number {
+  const { rate } = input;
+  const extras = extrasPence(input.legs);
+  if (!extras || !(rate > 0 && rate < 1)) return 0;
+  const fares = pence(input.vehicleFaresGbp);
+  const after = (amount: number) => Math.round(Number((amount * (1 - rate)).toFixed(6)));
+  return (extras - (after(fares + extras) - after(fares))) / 100;
+}
+
+export function totalWithStops(directTotalGbp: number, legs: readonly PricedStopLeg[], discountOnStopsGbp = 0): number {
+  return (pence(directTotalGbp) + extrasPence(legs) - pence(discountOnStopsGbp)) / 100;
 }

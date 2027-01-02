@@ -12,6 +12,8 @@
  */
 import { corsHeaders } from "../shared/google-places";
 import { ADDRESS_CONFIRMATION_MESSAGE, ADDRESS_CONFIRMATION_REASON, OUTSIDE_SERVICE_AREA_MESSAGE, OUTSIDE_SERVICE_AREA_REASON } from "../shared/ireland-service-area";
+import { normalizeBfsCityCentreFare, normalizeCityCentreFare } from "../shared/city-centre-fare";
+import { normalizeDerryCorridor } from "../shared/corridor-fares";
 import { cityOfResolvedPoint } from "../shared/belfast-dublin-ends";
 import { isPublishedPickupPlace } from "../shared/event-venue-pickups";
 import { resolvePaymentAirportContextFromAddresses } from "../shared/open-website-payment-fares";
@@ -28,6 +30,7 @@ import {
   parseJourneyStops,
   parseJourneyStopsSettings,
   priceStopLeg,
+  returnDiscountOnStops,
   readJourneyStopsChoices,
   totalWithStops,
   type JourneyStop,
@@ -206,23 +209,33 @@ async function quoteWithStops(body: Record<string, unknown>, settings: JourneySt
     outboundDate: text("outboundDate"), outboundTime: text("outboundTime"), returnDate: text("returnDate"), returnTime: text("returnTime"),
     passengers: body.passengers as number, suitcases: body.suitcases as number, vehicleType: text("vehicleType"),
   });
-  /** The normal calculator, on one road route. Fares that don't go by mileage can't price a detour. */
-  const price = async (metrics: { distanceKm: number; durationMinutes: number }) => {
+  /**
+   * The normal calculator, on one road route. The direct journey keeps any fixed fare the owner has set for it
+   * (Derry, city centre). Detours are priced with those off, so the extra miles are always at the mileage fares.
+   */
+  const byMileage = {
+    ...pricing,
+    derryCorridor: { ...normalizeDerryCorridor(pricing.derryCorridor), enabled: false },
+    cityCentreFare: { ...normalizeCityCentreFare(pricing.cityCentreFare), enabled: false },
+    bfsCityCentreFare: { ...normalizeBfsCityCentreFare(pricing.bfsCityCentreFare), enabled: false },
+  };
+  const price = async (metrics: { distanceKm: number; durationMinutes: number }, settingsUsed: typeof pricing) => {
     let fixedFare = false, protectedFare = false;
     const quote = await priceWithMainQuoteTool(journey, withQuoteInternals(env, {
-      pricing,
+      pricing: settingsUsed,
       route: { metrics, pickup, dropoff },
       onDriveToPickup: (status) => { fixedFare = status.corridorFareUsed; },
       onOfferFacts: (facts) => { protectedFare = facts.profitProtected; },
     }));
     if (!quote.ok) throw new Refused(quote.status, quote.reason ?? "no_fare", quote.message);
     if (quote.vehicleType !== SALOON_VEHICLE && quote.vehicleType !== ESTATE_VEHICLE) throw needsOwner("Only the Saloon and Estate can be priced with stops.");
-    if (fixedFare) throw needsOwner("This route has a fixed fare that doesn't go by mileage.");
+    // Should a fixed fare ever reach the detour sums, they can't be trusted.
+    if (fixedFare && settingsUsed === byMileage) throw needsOwner("The extra miles couldn't be worked out for this fixed fare.");
     if (protectedFare) throw needsOwner("Your profit protection set this fare.");
     return quote;
   };
 
-  const base = await price(direct.metrics);
+  const base = await price(direct.metrics, pricing);
   let closed = (base.payload.ownerAvailability as { blocked?: boolean } | undefined)?.blocked === true;
   const priced = [];
   for (const leg of legs) {
@@ -238,9 +251,9 @@ async function quoteWithStops(body: Record<string, unknown>, settings: JourneySt
       ]);
       if (!isRoadRouteMetrics(road) || (leg.direction === "return" && !isRoadRouteMetrics(home))) throw noRoute();
       if (home) directMetrics = { distanceKm: home.distanceKm, durationMinutes: home.durationMinutes };
-      const baseline = home ? await price(directMetrics) : base;
+      const baseline = await price(directMetrics, byMileage);
       metrics = { distanceKm: road.distanceKm, durationMinutes: road.durationMinutes + leg.stops.length * JOURNEY_STOP_INCLUDED_MINUTES };
-      const routed = await price(metrics);
+      const routed = await price(metrics, byMileage);
       const before = baseline[field], after = routed[field];
       if (before == null || after == null) throw needsOwner("The fare for one direction couldn't be worked out on its own.");
       parts = priceStopLeg({ stops: leg.stops.length, directFareGbp: before, routedFareGbp: after, chargeGbp: settings.chargeGbp });
@@ -256,7 +269,13 @@ async function quoteWithStops(body: Record<string, unknown>, settings: JourneySt
       ...parts,
     });
   }
-  const amount = totalWithStops(base.amount, priced);
+  let returnDiscountOnStopsGbp = 0;
+  if (returnJourney) {
+    const { outboundOneWayBeforeAccessGbp: out, returnOneWayBeforeAccessGbp: back } = base;
+    if (out == null || back == null) throw needsOwner("The fare for one direction couldn't be worked out on its own.");
+    returnDiscountOnStopsGbp = returnDiscountOnStops({ vehicleFaresGbp: out + back, legs: priced, rate: pricing.returnDiscount.rate });
+  }
+  const amount = totalWithStops(base.amount, priced, returnDiscountOnStopsGbp);
   return {
     ok: true as const,
     /** No booking, payment or diary entry carries stops yet. */
@@ -265,6 +284,8 @@ async function quoteWithStops(body: Record<string, unknown>, settings: JourneySt
     amountLabel: formatQuote(amount),
     directAmount: base.amount,
     vehicleType: base.vehicleType,
+    /** The return discount on the extra miles and stop charges. The one on the normal fare is already in directAmount. */
+    returnDiscountOnStopsGbp,
     chargePerStopGbp: settings.chargeGbp,
     includedMinutesPerStop: JOURNEY_STOP_INCLUDED_MINUTES,
     /** The owner has closed this time. */

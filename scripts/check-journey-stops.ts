@@ -11,7 +11,7 @@ import { mockOutside } from "./lib/mock-outside";
 import { defaultOwnerPricingSettings, type OwnerPricingSettings } from "../shared/owner-pricing-config";
 import { SERVED_AIRPORTS } from "../shared/served-airports";
 import { clearGeocodeCache } from "../workers/addresses/shared/google-places";
-import { journeyStopsAllowed, journeyViaLine, JOURNEY_STOPS_OFF, JOURNEY_STOPS_SETTINGS_KEY, parseJourneyStops, parseJourneyStopsSettings, priceStopLeg, totalWithStops } from "../shared/journey-stops";
+import { journeyStopsAllowed, journeyViaLine, JOURNEY_STOPS_OFF, JOURNEY_STOPS_SETTINGS_KEY, parseJourneyStops, parseJourneyStopsSettings, priceStopLeg, returnDiscountOnStops, totalWithStops } from "../shared/journey-stops";
 import { ESTATE_VEHICLE, EXECUTIVE_VEHICLE, SALOON_VEHICLE } from "../src/lib/vehicle-selection";
 import worker from "../workers/addresses/src/index";
 
@@ -172,7 +172,7 @@ async function main() {
     const km = body.legs[0].miles / 0.621371;
     assert.ok(Math.abs(body.legs[0].durationMinutes - (km + 10)) <= 1.5, `${body.legs[0].durationMinutes} for ${km} km at 1 km a minute`);
   });
-  await check("return: each way has its own stops, nothing is copied, and the 5% discount is only on the normal fare", async () => {
+  await check("return: each way has its own stops, nothing is copied, and 5% comes off the fare, the extra miles and the stops", async () => {
     const normal = await ordinary(back);
     const out = (await quote({ ...back, stops: { outbound: [stop("lisburn")] } })).body;
     assert.equal(out.directAmount, normal.amount);
@@ -183,7 +183,55 @@ async function main() {
     const home = routes.find((r) => r.split(";").length === 4)!;
     assert.ok(home.startsWith(`${bfs.lng},${bfs.lat};`) && home.endsWith("-5.67,54.66"), "the return starts at the drop-off");
     const extras = both.legs.reduce((sum: number, l: any) => sum + l.extraMilesFareGbp + l.stopChargeGbp, 0);
-    assert.equal(both.amount, Math.round((normal.amount + extras) * 100) / 100);
+    const fares = normal.outboundOneWayBeforeAccessGbp + normal.returnOneWayBeforeAccessGbp, airport = normal.amount - Math.round(fares * 95) / 100;
+    assert.ok(Math.abs(both.amount - ((fares + extras) * 0.95 + airport)) < 0.006, `${both.amount}: fares ${fares}, extras ${extras}, airport ${airport}`);
+    assert.ok(Math.abs(both.returnDiscountOnStopsGbp - extras * 0.05) <= 0.01);
+    assert.equal(out.returnDiscountOnStopsGbp > 0, true, "stops one way only still earn it on a return booking");
+    assert.equal((await quote({ stops: { outbound: [stop("lisburn")] } })).body.returnDiscountOnStopsGbp, 0, "never on a one-way");
+  });
+  await check("airport charges stay at full price on a return with stops", async () => {
+    const a = (await quote({ ...back, stops: { outbound: [stop("lisburn")] } })).body, plainQuote = await ordinary(back);
+    const stopsOnly = a.legs[0].extraMilesFareGbp + a.legs[0].stopChargeGbp;
+    assert.ok(Math.abs(a.amount - plainQuote.amount - stopsOnly * 0.95) <= 0.011, "only the stops are added, less their 5%");
+  });
+  await check("the return discount rate is the owner's own setting", async () => {
+    pricing((s) => { s.returnDiscount = { ...s.returnDiscount, rate: 0.1 }; });
+    const none = (await quote({ ...back, stops: { outbound: [stop("lisburn")] } })).body;
+    pricing();
+    const stopsOnly = none.legs[0].extraMilesFareGbp + none.legs[0].stopChargeGbp;
+    assert.ok(Math.abs(none.returnDiscountOnStopsGbp - stopsOnly * 0.1) <= 0.011, `${none.returnDiscountOnStopsGbp} of ${stopsOnly}`);
+  });
+  await check("fixed fares are kept: Derry, both directions, and the stops are added at the mileage fares", async () => {
+    const derry = { address: PLACES["place-derry"]!.address, id: "place-derry" };
+    const to = { dropoffAddress: derry.address, dropoffPlaceId: derry.id, pickupAddress: bfs.formattedAddress, pickupPlaceId: bfs.placeId };
+    const from = { pickupAddress: derry.address, pickupPlaceId: derry.id };
+    for (const [bfsFare, ends] of [[110, to], [110, from], [99, to]] as const) {
+      const set = (enabled: boolean) => pricing((s) => { s.derryCorridor = { ...s.derryCorridor, enabled, bfsSaloonFareGbp: bfsFare } as never; });
+      set(false);
+      const mileage = (await quote({ ...ends, stops: { outbound: [stop("portrush")] } })).body;
+      set(true);
+      const fixed = (await quote({ ...ends, stops: { outbound: [stop("portrush")] } })).body;
+      assert.equal(fixed.ok, true, JSON.stringify(fixed));
+      assert.ok(fixed.directAmount < mileage.directAmount, `the fixed fare is in use: ${fixed.directAmount} and ${mileage.directAmount}`);
+      assert.ok(fixed.legs[0].extraMilesFareGbp > 0);
+      assert.deepEqual(fixed.legs, mileage.legs, "the detour costs the same as it would without the fixed fare");
+      assert.equal(fixed.amount, Math.round((fixed.directAmount + fixed.legs[0].extraMilesFareGbp + 5) * 100) / 100);
+    }
+    pricing();
+  });
+  await check("fixed fares are kept: Belfast city centre", async () => {
+    const bhd = airport("BHD");
+    PLACES["place-city"] = { lat: 54.5968, lng: -5.9301, address: "6 Example Street, Belfast BT1 5GS, UK" };
+    const ends = { pickupAddress: PLACES["place-city"].address, pickupPlaceId: "place-city", dropoffAddress: bhd.formattedAddress, dropoffPlaceId: bhd.placeId };
+    const set = (enabled: boolean) => pricing((s) => { s.cityCentreFare = { enabled, saloonFareGbp: 27, nightExtraGbp: 9 }; });
+    set(false); const mileage = (await quote({ ...ends, stops: { outbound: [stop("bangor")] } })).body;
+    set(true); const fixed = (await quote({ ...ends, stops: { outbound: [stop("bangor")] } })).body;
+    const late = (await quote({ ...ends, outboundTime: "02:00", stops: { outbound: [stop("bangor")] } })).body;
+    pricing();
+    assert.equal(fixed.ok, true, JSON.stringify(fixed));
+    assert.ok(fixed.directAmount < mileage.directAmount, `${fixed.directAmount} and ${mileage.directAmount}`);
+    assert.deepEqual(fixed.legs, mileage.legs);
+    assert.equal(late.directAmount - fixed.directAmount, 9, "the night extra is added once");
   });
   await check("return detour: measured against the direct road that way, so a longer road home isn't charged as a detour", async () => {
     const body = { ...back, stops: { return: [stop("lisburn")] } };
@@ -257,7 +305,7 @@ async function main() {
     refused(await quote({ stops: { outbound: [stop("portrush")] } }), "routing_unavailable");
     routerDown = false;
   });
-  await check("a stop can't get round airport charges, Dublin tolls or a fixed fare: the owner prices those", async () => {
+  await check("a stop can't get round airport charges or Dublin tolls: the owner prices those", async () => {
     const need = "stops_need_owner_price";
     refused(await quote({ stops: { outbound: [{ address: airport("BHD").formattedAddress, placeId: airport("BHD").placeId }] } }), need);
     refused(await quote({ stops: { outbound: [stop("by-airport")] } }), need);
@@ -268,9 +316,6 @@ async function main() {
     assert.match(alias.body.ownerNote, /airport/);
     refused(await quote({ dropoffAddress: PLACES["place-drogheda"]!.address, dropoffPlaceId: "place-drogheda", stops: { outbound: [stop("dublin")] } }), need);
     refused(await quote({ pickupAddress: bfs.formattedAddress, pickupPlaceId: bfs.placeId, dropoffAddress: dub.formattedAddress, dropoffPlaceId: dub.placeId, stops: { outbound: [stop("newry")] } }), need);
-    const derry = await quote({ pickupAddress: PLACES["place-derry"]!.address, pickupPlaceId: "place-derry", stops: { outbound: [stop("portrush")] } });
-    refused(derry, need);
-    assert.match(derry.body.ownerNote, /fixed fare/);
   });
   await check("fixed postcode fares in use: the owner prices it. Switched on with no rules: normal", async () => {
     const rule = { district: "BT20", airportCode: "BFS", saloonFareGbp: 70, enabled: true, approvalStatus: "approved", direction: "to-airport" };
@@ -302,6 +347,12 @@ async function main() {
   await check("sums: pence exact, never cheaper than direct, no stops changes nothing", () => {
     assert.deepEqual(priceStopLeg({ stops: 2, directFareGbp: 60, routedFareGbp: 55, chargeGbp: 5 }), { stops: 2, extraMilesFareGbp: 0, stopChargeGbp: 10 });
     assert.equal(totalWithStops(114.95, [priceStopLeg({ stops: 1, directFareGbp: 60.1, routedFareGbp: 70.3, chargeGbp: 5 })]), 130.15);
+    const two = [priceStopLeg({ stops: 1, directFareGbp: 60, routedFareGbp: 70, chargeGbp: 5 })];
+    assert.equal(returnDiscountOnStops({ vehicleFaresGbp: 120, legs: two, rate: 0.05 }), 0.75);
+    assert.equal(totalWithStops(114, two, 0.75), 128.25);
+    assert.equal(returnDiscountOnStops({ vehicleFaresGbp: 120, legs: [], rate: 0.05 }), 0);
+    // One rounding on the whole: fares 60.10 + 60.10 and stops 15.10 at 5% off is 128.54 (135.30 x 0.95 = 128.535).
+    assert.equal(returnDiscountOnStops({ vehicleFaresGbp: 120.2, legs: [priceStopLeg({ stops: 1, directFareGbp: 60, routedFareGbp: 70.1, chargeGbp: 5 })], rate: 0.05 }), 0.75);
     assert.equal(totalWithStops(114.95, [priceStopLeg({ stops: 0, directFareGbp: 1, routedFareGbp: 99, chargeGbp: 5 })]), 114.95);
     assert.equal(journeyViaLine([{ address: "A" }, { address: "B" }]), "Via A, then B");
     const none = parseJourneyStops(undefined, { pickupAddress: "A", dropoffAddress: "B", returnJourney: false });

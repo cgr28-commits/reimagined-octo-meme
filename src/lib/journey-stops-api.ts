@@ -40,7 +40,7 @@ export function saveJourneyStops(ownerKey: string, shown: JourneyStopsSettings, 
 }
 
 export type StopsQuoteLeg = { direction: "outbound" | "return"; via: string; miles: number; extraMiles: number; durationMinutes: number; stops: number; extraMilesFareGbp: number; stopChargeGbp: number };
-export type StopsQuote = { ok: true; bookable: boolean; amount: number; amountLabel: string; directAmount: number; chargePerStopGbp: number; includedMinutesPerStop: number; closed: boolean; legs: StopsQuoteLeg[] };
+export type StopsQuote = { ok: true; bookable: boolean; amount: number; amountLabel: string; directAmount: number; returnDiscountOnStopsGbp: number; chargePerStopGbp: number; includedMinutesPerStop: number; closed: boolean; legs: StopsQuoteLeg[] };
 export type StopsQuoteResult = StopsQuote | { ok: false; message: string; ownerNote?: string };
 
 export type StopsQuoteRequest = {

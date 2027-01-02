@@ -46,7 +46,8 @@ async function check(name: string, run: () => Promise<void> | void) {
 }
 
 const WEEKDAY = standardFareTestDate(20, "09:30");
-const LATER = standardFareTestDate(27, "09:30");
+// Monday to Thursday: late on a Friday is a dearer metered rate, so these checks failed whenever this landed on one.
+const LATER = [27, 28, 29, 30, 31, 32, 33, 34].map((days) => standardFareTestDate(days, "09:30")).find((date) => [1, 2, 3, 4].includes(new Date(`${date}T12:00:00Z`).getUTCDay()))!;
 const toBfs = (address: string, date = WEEKDAY, time = "09:30") => ({ pickupAddress: address, dropoffAddress: BFS, airportCode: "BFS" as const, fromAirport: false, outboundDate: date, outboundTime: time });
 const returning = (address: string, out: [string, string], back: [string, string]) => ({
   ...toBfs(address, ...out), returnJourney: true, returnDate: back[0], returnTime: back[1],

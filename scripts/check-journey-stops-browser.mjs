@@ -117,8 +117,10 @@ try {
     assert.match(text, /Via 8 Example Street, Newry, UK/);
     assert.match(text, /3 stops at £5\s+£15/);
     assert.match(text, /can't be booked/);
-    const pounds = [...text.matchAll(/£(\d+(?:\.\d\d)?)/g)].map((m) => Number(m[1]));
-    assert.equal(Math.round(pounds[0] * 100), Math.round((pounds[1] + pounds[2] + pounds.at(-1)) * 100), "the parts add up to the price");
+    assert.match(text, /Return discount on the stops\s+−£/);
+    const pence = (value) => Math.round(Number(value.replace(/[^\d.]/g, "")) * 100) * (value.includes("−") ? -1 : 1);
+    const parts = (await result.locator("dd").allInnerTexts()).map(pence);
+    assert.equal(parts.reduce((sum, part) => sum + part, 0), pence(await result.locator("p").first().innerText()), "the parts add up to the price");
     await page.screenshot({ path: `test-results/journey-stops/${engine}-${width}-price.png`, fullPage: true });
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "no sideways scroll");
     const boxes = await trial.locator("input[role=combobox]").evaluateAll((nodes) => nodes.map((node) => { const s = getComputedStyle(node); return `${s.webkitTextFillColor} on ${s.backgroundColor}`; }));

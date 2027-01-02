@@ -14,7 +14,7 @@ import { ESTATE_VEHICLE, SALOON_VEHICLE } from "@/lib/vehicle-selection";
 import { JOURNEY_STOP_INCLUDED_MINUTES, JOURNEY_STOPS_MAX_PER_LEG, journeyViaLine, type JourneyStopsChoices, type JourneyStopsMode } from "../../shared/journey-stops";
 
 const OWNER_KEY_STORAGE = "matni-owner-key";
-const money = (gbp: number) => `£${gbp.toFixed(gbp % 1 ? 2 : 0)}`;
+const money = (gbp: number) => `${gbp < 0 ? "−" : ""}£${Math.abs(gbp).toFixed(gbp % 1 ? 2 : 0)}`;
 const time = (minutes: number) => (minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} hr ${minutes % 60} min`);
 const field = "min-h-11 w-full rounded-lg border border-navy/25 bg-white px-3 text-base text-navy";
 type End = { text: string; place: SelectedPlace | null };
@@ -207,6 +207,7 @@ function TrialQuote({ ownerKey }: { ownerKey: string }) {
               ["Without stops", result.directAmount],
               [`Extra miles (${Math.round(result.legs.reduce((sum, leg) => sum + leg.extraMiles, 0) * 10) / 10})`, result.legs.reduce((sum, leg) => sum + leg.extraMilesFareGbp, 0)],
               [`${stopCount} ${stopCount === 1 ? "stop" : "stops"} at ${money(result.chargePerStopGbp)}`, result.legs.reduce((sum, leg) => sum + leg.stopChargeGbp, 0)],
+              ...(result.returnDiscountOnStopsGbp > 0 ? [["Return discount on the stops", -result.returnDiscountOnStopsGbp]] : []),
             ].map(([label, gbp]) => <div key={label} className="flex justify-between gap-3"><dt>{label}</dt><dd className="whitespace-nowrap font-semibold">{money(gbp as number)}</dd></div>)}
           </dl>
           {result.closed ? <p className="text-sm font-semibold text-[#9f1c1c]">You&apos;ve marked this time as unavailable.</p> : null}
