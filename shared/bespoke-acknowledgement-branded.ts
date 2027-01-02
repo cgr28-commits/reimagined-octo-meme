@@ -32,7 +32,7 @@ function serviceName(record: BespokeQuoteRecord): string {
 export function buildBespokeAcknowledgementBrandedEmail(record: BespokeQuoteRecord): RenderedBrandedEmail {
   const kind = serviceName(record);
   const groupNote = record.journey.groupVehicleRequested
-    ? "Group and 7-seater vehicles are subject to vehicle and driver availability."
+    ? "Group and 8-seater vehicles are subject to vehicle and driver availability."
     : "";
   return renderBrandedEmail({
     subject: `We've received your ${kind} request — ${record.reference}`,

@@ -21,7 +21,9 @@ const PROTECTED: Array<[string, string]> = [
     // Owner-approved 9 Dec 2026 (PR #1154, confirmation display): one added line, requestSummaryFormat: true,
   // which only keeps the old wording of the on-screen request summary. No tracking, conversion, pricing or payment code.
   // Smart Journey Stage 2c: the confirmation page names a chosen Smart Journey fare (no change otherwise).
-  ["src/app/booking-confirmed/BookingConfirmedClient.tsx", "a8d60dc34972a9f20ff924fd621da18ed3160216d34b5e2135c0dacbdaaed268"],
+  // Owner-approved 1 Jan 2027 (invoice parking and toll rows; draft, go-live needs Colin's separate approval): passes the
+  // booking's own journey, booking time and server-confirmed total to the invoice row formatter. No tracking, conversion, pricing or payment code.
+  ["src/app/booking-confirmed/BookingConfirmedClient.tsx", "b3135ff49e2a26d396d9ec75a63622940e4060e5dfd19e262d2fa96cec7f08c2"],
   ["shared/google-ads-offline-feed.ts", "aea9c5c5c7aff480248f7bb205008fb68c0ab60864c104c417618f873e9c84cf"],
   ["shared/google-ads-click-conversions.ts", "7e430e808f86cbbba8514160749eb9c63a26a3a447f7f540ea800155f2ba3fc1"],
   ["workers/addresses/src/paid-booking-ads-conversion.ts", "c782679765678b99b592d459d4b49309a346553088968c01e563600c23f46e7d"],
@@ -108,11 +110,21 @@ const PROTECTED: Array<[string, string]> = [
   // quotation's own booking page. The card works out no price and its payment step is unchanged. No tracking,
   // attribution, conversion or golf change; scripts/check-website-saved-quote-offer.ts and its browser check assert it.
   // #1419 (owner, 30 Dec 2026): that offer's row in the price summary names its own percentage, not always "10%".
+  // Owner, 30 Dec 2026 (#1395; draft, merging needs his separate approval): vehicle names, the 8-passenger minibus limit
+  // (eight is always a request) and "From" prices on request-only cards. No fare, tracking, attribution, conversion,
+  // payment or golf change; scripts/check-vehicle-names-8-seater.ts asserts it.
   // #1451, 31 Dec 2026 (draft; merging needs the owner's separate approval): when the quote service says a journey leaves
   // the island of Ireland, or that an address needs confirming, the card shows that reason in place of "couldn't load your price" and offers no retry for
   // that journey. No price, tracking, attribution, conversion, payment, Save My Quote or golf change;
   // scripts/check-ireland-only-quotes.ts asserts it.
-  ["src/components/QuoteCard.tsx", "b0014928ea71e759cb79d131e70e8d5e9d25610d87805f6949976c81e53998dc"],
+  // Owner, 31 Dec 2026 (#1454, #1448; draft, merging needs his separate approval): the customer chooses the vehicle, so
+  // nothing is preselected and booking, saving and the offer wait for a choice; the private-party line is removed. No
+  // fare, tracking, attribution, conversion, payment or golf change; scripts/check-vehicle-choice-browser.mjs asserts it.
+  // #1454, second part (owner, 1 Jan 2027: "I don’t think the site should show a price unless the customer selects a vehicle";
+  // draft, merging needs his separate approval): no price on the vehicle cards, the offer and fare comparison move into the
+  // desktop price panel, and the starting price shows only for the chosen request-only vehicle. Where figures are shown, not
+  // what they are: no fare, tracking, attribution, conversion, payment or golf change; check-vehicle-choice-browser.mjs.
+  ["src/components/QuoteCard.tsx", "318215d230fc78986b0a526f114874633e934e8fb77884271e244c8152955e76"],
   // Email migration stage 3 (owner order, 8 Dec 2026: branded paid confirmations): one routing hook
   // around the existing customer confirmation send, plus two imports. No tracking, pricing,
   // payment or Ads code changed; scripts/check-paid-confirmation.ts asserts the hook.
@@ -122,8 +134,11 @@ const PROTECTED: Array<[string, string]> = [
   // reservations are enforced. No Ads, golf or tracking code changed; check-smart-journey-stage2c asserts it.
   ["workers/addresses/src/finalize-paid-checkout.ts", "70cf5e82dd62b806dc21f4e0fa43726c42cc675b571e8baa733aeafcf9934f40"],
   ["workers/addresses/src/payment-provider.ts", "077b5d8e0e49edaf7a285a919349047c426320420af37ecbeebbcc7cab605a47"],
-  ["src/components/BespokeRequestForm.tsx", "aecd88dd0d9053a736ec0030e61770ec914a39b27906556cab9e45bc8c764005"],
-  ["src/lib/bespoke-public.ts", "fd40228e060246fd530520733af262e76d470c0268e43e27d3ff0917b186194b"],
+  // Owner, 30 Dec 2026 (#1395; draft, merging needs his separate approval): vehicle names, the 8-passenger minibus limit
+  // (eight is always a request) and "From" prices on request-only cards. No fare, tracking, attribution, conversion,
+  // payment or golf change; scripts/check-vehicle-names-8-seater.ts asserts it.
+  ["src/components/BespokeRequestForm.tsx", "a97145ab01079bf27dd3537287d7181dba42c52923b8e1b6a892f679370b701b"],
+  ["src/lib/bespoke-public.ts", "fa155eca678960162304bc80c5447bc13ff7f3c2e9524595b319e01e8856d923"],
   // Owner-approved 7 Dec 2026 (Concerts & Events rename): one fallback label only.
   // Events project, 8 Dec 2026 (separate driver jobs per journey): two added lines only, an
   // import and one <OwnerEventJourneys /> element. Display-only; that component renders nothing
@@ -168,7 +183,10 @@ const PROTECTED: Array<[string, string]> = [
   // scripts/check-city-centre-fare.ts asserts that every fare is identical while it is off.
   // Owner request 31 Dec 2026 (the same for Belfast International, £57; go-live needs Colin's approval): adds the
   // bfsCityCentreFare setting, off by default, and its change-history rows. Same check, same assertion.
-  ["shared/owner-pricing-config.ts", "9dfe4a26ef2ee82e7fcff09e9bbaac18f8ca4b63727fa580838ea896bedae9e5"],
+  // Owner, 30 Dec 2026 (#1395; draft, merging needs his separate approval): vehicle names, the 8-passenger minibus limit
+  // (eight is always a request) and "From" prices on request-only cards. No fare, tracking, attribution, conversion,
+  // payment or golf change; scripts/check-vehicle-names-8-seater.ts asserts it.
+  ["shared/owner-pricing-config.ts", "2c1fad73c805ffa6556c3d881ffe04f0af1a3120a08362136348cd60a4317edf"],
   ["shared/postcode-pricing.ts", "80722a0448d1560d33fcf9187254d8e70f2a045119fe1bc5531fc48bdfae593e"],
   // Owner request 20 Dec 2026 (pricing investigation, go-live needs Colin's approval): a 0% special-date rule
   // (his "City Hall normal price" rule for 22 Dec) is no longer skipped, so it can lift the Christmas rate.
@@ -181,7 +199,10 @@ const PROTECTED: Array<[string, string]> = [
   // No fare calculation, payment or Ads code changed; scripts/check-no-surcharge-in-confirmation.ts asserts the rows.
   // Owner request 19 Dec 2026 (return-offer price breakdown; go-live needs Colin's approval): the invoice row label
   // "Return journey saving 5%" becomes "Return journey saving". Label text only: amounts and fare calculation unchanged.
-  ["shared/website-promo-pricing.ts", "1f31fdaf973db464a853e8caeed3cffcf15c015b91208261f911dc0a3550d9d3"],
+  // Owner-approved 1 Jan 2027 (invoice parking and toll rows; draft, go-live needs Colin's separate approval): customer
+  // invoice rows name the Dublin / Derry airport charges in force when the customer booked, only when they explain the
+  // amount paid to the penny. Display only: no fare, payment, stored booking or Ads change.
+  ["shared/website-promo-pricing.ts", "89d438cf3e7efdfef7411b1f75078fb9bdea9c55c3a5ae8aa36717171bb7bc78"],
   // Owner-approved 14 Dec 2026 (Smart Journey Stage 2c, staging only until activated): QuoteCard shows an
   // optional Smart Journey fare beside the normal quote (off unless the server allows offers); finalisation
   // confirms the shared reservation once per payment; Stripe sessions can be given a 30-minute life when

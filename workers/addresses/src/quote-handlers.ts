@@ -687,7 +687,7 @@ export async function handleQuoteCalculateRequest(
   // One-way road miles: Business Class has an instant price from the owner's distance
   // up (default 50 miles); shorter journeys are request-only.
   const journeyMilesForRules = drivingMilesFromKm(routeMetrics.distanceKm);
-  if (publicVehicleRequiresPersonalQuote(resolved.vehicleType, pricing, ownerMode, journeyMilesForRules)) {
+  if (publicVehicleRequiresPersonalQuote(resolved.vehicleType, pricing, ownerMode, journeyMilesForRules, passengers)) {
     return json(
       {
         ok: false,

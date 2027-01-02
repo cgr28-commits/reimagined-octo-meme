@@ -105,7 +105,8 @@ try {
     // Nothing outside this machine is contacted, so the live site, analytics and Google never see the review.
     await page.route((u) => !["127.0.0.1", "localhost"].includes(u.hostname) && u.protocol.startsWith("http"), (r) => r.abort());
     page.on("pageerror", (e) => errors.push(String(e).slice(0, 300)));
-    await page.clock.install();
+    // The made-up world's own day (fare-recommendation-world.ts). On today's date its jobs drop into "Past date".
+    await page.clock.install({ time: new Date("2026-12-16T12:00:00Z") });
     await page.addInitScript(() => addEventListener("DOMContentLoaded", () => {
       const s = document.createElement("style");
       s.textContent = ".cookie-wall,nextjs-portal{display:none!important}";

@@ -383,12 +383,12 @@ check("public Minibus OFF hides and is enforced", () => {
     true,
   );
   assert.equal(publicMaxPassengers(false), 4);
-  assert.equal(publicMaxPassengers(true), 7);
+  assert.equal(publicMaxPassengers(true), 8);
   assert.equal(publicMaxSuitcases(false), 4);
   assert.equal(publicMaxSuitcases(true), 5);
 });
 
-check("8 passengers rejected; 7 accepted when public ON; MPV unavailable", () => {
+check("9 passengers rejected; 7 and 8 accepted when public ON; MPV unavailable", () => {
   const on = withOverrides({ minibus: { publicEnabled: true, multiplier: 1.55 } });
   const seven = calculateAuthoritativeWebsiteQuote({
     pickupAddress: "Belfast City Hall, Belfast",
@@ -414,9 +414,22 @@ check("8 passengers rejected; 7 accepted when public ON; MPV unavailable", () =>
     vehicleType: MINIBUS_VEHICLE,
     routeMetrics: { distanceKm: 22, durationMinutes: 25 },
     pricing: on,
-    maxPassengers: 7,
+    maxPassengers: 8,
   });
-  assert.equal(eight.ok, false);
+  assert.equal(eight.ok, true);
+  const nine = calculateAuthoritativeWebsiteQuote({
+    pickupAddress: "Belfast City Hall, Belfast",
+    dropoffAddress: "Belfast International Airport",
+    airportCode: "BFS",
+    returnJourney: false,
+    passengers: 9,
+    suitcases: 2,
+    vehicleType: MINIBUS_VEHICLE,
+    routeMetrics: { distanceKm: 22, durationMinutes: 25 },
+    pricing: on,
+    maxPassengers: 9,
+  });
+  assert.equal(nine.ok, false);
   const vehicles = read("src/lib/data.ts");
   assert.match(vehicles, /Minibus \(5–7 passengers\)/);
   assert.doesNotMatch(vehicles, /"MPV"/);
@@ -457,8 +470,8 @@ check("public OFF rejects public Minibus quote; owner mode still works", () => {
   assert.equal(owner.ok, true);
 });
 
-check("customer label is 7 Seater Minibus, never raw minibus", () => {
-  assert.equal(vehicleCustomerLabel(MINIBUS_VEHICLE), "7 Seater Minibus");
+check("customer label is 8-Seater Minibus, never raw minibus", () => {
+  assert.equal(vehicleCustomerLabel(MINIBUS_VEHICLE), "8-Seater Minibus (Minivan)");
   assert.doesNotMatch(vehicleCustomerLabel(MINIBUS_VEHICLE), /^minibus$/i);
 });
 
@@ -611,7 +624,7 @@ check("Pricing tab, public gate, image slot, no MPV restore", () => {
   const pricing = read("shared/universal-distance-pricing.ts");
   const quoteLib = read("src/lib/quote.ts");
   assert.match(switcher, /"pricing"/);
-  assert.match(panel, /7 Seater Minibus/);
+  assert.match(panel, /8-Seater Minibus/);
   assert.match(panel, /inputMode="decimal"/);
   assert.match(panel, /multiplierText/);
   assert.match(panel, /isMultiplierTyping/);
@@ -632,7 +645,7 @@ check("Pricing tab, public gate, image slot, no MPV restore", () => {
   );
   assert.match(card, /publicMinibusEnabled/);
   assert.match(read("src/components/QuoteVehicleCategories.tsx"), /MINIBUS_CUSTOMER_NAME/);
-  assert.match(read("shared/vehicle-display.ts"), /7 Seater Minibus/);
+  assert.match(read("shared/vehicle-display.ts"), /8-Seater Minibus/);
   assert.match(showcase, /quote-minibus\.webp/);
   assert.match(handlers, /PUBLIC_MINIBUS_UNAVAILABLE/);
   assert.match(index, /isOwnerPricingPath/);

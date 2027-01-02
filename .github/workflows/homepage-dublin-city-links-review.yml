@@ -1,0 +1,48 @@
+name: Home page Dublin city links review
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - 'src/components/PopularBelfastTransfers.tsx'
+      - 'scripts/check-homepage-dublin-city-links.mjs'
+      - '.github/workflows/homepage-dublin-city-links-review.yml'
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  page-review:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        shell: bash ${{ github.workspace }}/scripts/ci/test-shell.sh {0}
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: GITHUB_PAGES=true npm run build
+      - run: node scripts/fix-github-pages-paths.mjs
+      - run: npm install --no-save --package-lock=false playwright@1.58.2
+      - name: Reuse the test browsers downloaded by earlier runs
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-ms-playwright-${{ github.workflow }}-${{ hashFiles('package-lock.json') }}
+      - run: npx playwright install --with-deps chromium webkit
+      - name: Phone, tablet and desktop in Chromium and WebKit
+        run: |
+          python3 -m http.server 3000 --directory out &
+          sleep 2
+          node scripts/check-homepage-dublin-city-links.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: homepage-dublin-city-links-previews
+          path: test-results/homepage-dublin-city-links/

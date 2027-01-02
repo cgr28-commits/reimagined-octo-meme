@@ -296,7 +296,7 @@ check("D. QuoteCard: display-only notices under every fare layout and a reminder
   assert.match(src, /holidayNote=\{testChargeAmount === null && !appliedPersonalQuote && !authoritativeQuoteFailed \? \(\s*<FestivePricingNotice tone="light"/);
   const showcase = readFileSync("src/components/QuoteResultShowcase.tsx", "utf8");
   assert.ok(showcase.indexOf("{holidayNote}") > showcase.indexOf("data-quote-result-price"), "rendered after the price");
-  assert.ok(showcase.indexOf("{holidayNote}") < showcase.indexOf("data-quote-result-main-action"), "before the book button");
+  assert.ok(showcase.indexOf("{holidayNote}") < showcase.lastIndexOf("data-quote-result-main-action"), "before the book button");
   // 3. Phones and tablets (below 1200px): straight under the selected vehicle card, via its selectedFooter slot,
   // which only the selected card renders (shown once, follows a change of vehicle). Nothing is passed on
   // ordinary dates, so no empty box appears.

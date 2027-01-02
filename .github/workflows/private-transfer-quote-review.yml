@@ -3,11 +3,13 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
+      - 'src/components/QuoteCard.tsx'
       - 'src/components/QuoteVehicleCategories.tsx'
       - 'src/components/QuoteResultShowcase.tsx'
       - 'src/lib/private-transfer-copy.ts'
       - 'shared/event-fare-share.ts'
       - 'scripts/check-private-transfer-*'
+      - 'scripts/check-vehicle-choice-browser.mjs'
       - '.github/workflows/private-transfer-quote-review.yml'
   workflow_dispatch:
 permissions:
@@ -72,6 +74,7 @@ jobs:
             suffix=$([ "$engine" = chromium ] && echo "" || echo "-$engine")
             EXPECT_PRIVATE_NOTE=0 PLAYWRIGHT_BROWSER=$engine node --import tsx scripts/check-private-transfer-quote-browser.mjs baseline/out before || status=1
             BASELINE_REPORT="test-results/private-transfer-quote/before${suffix}/report.json" PLAYWRIGHT_BROWSER=$engine node --import tsx scripts/check-private-transfer-quote-browser.mjs out after || status=1
+            PLAYWRIGHT_BROWSER=$engine node --import tsx scripts/check-vehicle-choice-browser.mjs out || status=1
           done
           exit "$status"
       - uses: actions/upload-artifact@v4

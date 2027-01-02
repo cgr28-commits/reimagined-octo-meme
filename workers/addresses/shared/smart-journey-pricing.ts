@@ -35,7 +35,7 @@ export const SJ_VEHICLE_CLASSES: readonly SjVehicleClass[] = ["standard", "estat
 export const SJ_VEHICLE_LABELS: Record<SjVehicleClass, string> = {
   standard: "Standard saloon",
   estate: "Estate",
-  seven_seater: "7-Seater",
+  seven_seater: "8-Seater",
   business: "Business Class",
 };
 

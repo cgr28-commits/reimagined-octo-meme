@@ -8,7 +8,7 @@ import { BUSINESS_CLASS_MAX_PASSENGERS } from "../../shared/passenger-limits";
 
 export const EVENTS_HUB_SEO_TITLE = "Belfast Event Transfers: Concerts, Sport & Theatre";
 export const EVENTS_HUB_SEO_DESCRIPTION =
-  "Private transfers to Belfast concerts, sport, theatre, comedy, festivals and exhibitions. Tell us your plans and we send a personal fixed quotation. Groups up to 7 on request.";
+  "Private transfers to Belfast concerts, sport, theatre, comedy, festivals and exhibitions. Tell us your plans and we send a personal fixed quotation. Groups up to 8 on request.";
 export const EVENTS_HUB_H1 = "Belfast Event Transfers";
 export const EVENTS_HUB_INTRO =
   "Going to a concert at The O2, a match at Windsor Park or a show at the Grand Opera House? We'll take you there and bring you home afterwards, in a vehicle reserved exclusively for your group. Tell us your plans and we'll send a personal fixed quotation.";
@@ -37,7 +37,7 @@ export const EVENT_STEPS = [
 
 export const EVENT_GROUP_NOTE = {
   title: "Travelling as a group?",
-  body: `Our cars carry up to 4 passengers. For ${GROUP_VEHICLE_FROM_PASSENGERS}–${EVENT_REQUEST_MAX_PASSENGERS} people you can request a 7-seater. It is subject to availability, and we confirm the vehicle in your quotation before you pay. For larger groups, please call us to talk it through.`,
+  body: `Our cars carry up to 4 passengers. For ${GROUP_VEHICLE_FROM_PASSENGERS}–${EVENT_REQUEST_MAX_PASSENGERS} people you can request an 8-seater. It is subject to availability, and we confirm the vehicle in your quotation before you pay. For larger groups, please call us to talk it through.`,
 } as const;
 
 export const EVENT_FAQS = [
@@ -52,7 +52,7 @@ export const EVENT_FAQS = [
       "Event journeys are priced individually because finish times, waiting and traffic vary. We email a fixed quotation after checking availability. The price you accept is the price you pay.",
   },
   {
-    question: "Can we book the 7-seater?",
+    question: "Can we book the 8-seater?",
     answer: `You can request it for groups of ${GROUP_VEHICLE_FROM_PASSENGERS}–${EVENT_REQUEST_MAX_PASSENGERS}. It is subject to availability, and your quotation confirms the vehicle before you pay.`,
   },
   {

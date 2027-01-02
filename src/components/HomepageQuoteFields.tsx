@@ -691,7 +691,7 @@ export default function HomepageQuoteFields({
       ) : null}
       {suitcases === 5 && publicMinibusEnabled && capacityConfirmationRequired ? (
         <div className="rounded-xl border border-white/20 p-3 text-xs text-white/85" data-homepage-capacity-check>
-          <p>5+ means five or more suitcases. Contact us to confirm that the available 7-Seater can carry your full party and luggage before requesting a price.</p>
+          <p>5+ means five or more suitcases. Contact us to confirm that the available 8-Seater can carry your full party and luggage before requesting a price.</p>
           <QuoteHelpContact />
           <label className="mt-2 flex items-start gap-2">
             <input type="checkbox" checked={capacityConfirmed} onChange={(event) => onCapacityConfirmedChange(event.target.checked)} className="mt-0.5 h-4 w-4 shrink-0 accent-emerald" />
@@ -710,7 +710,7 @@ export default function HomepageQuoteFields({
       ) : null}
       <p id="homepage-quote-requirements" role="status" className={design2 ? "sr-only" : "text-xs leading-snug text-white/75"}>
         {!publicMinibusEnabled && ((passengers ?? 0) > 4 || (suitcases ?? 0) > 4)
-          ? "The 7-Seater is unavailable. Online quotes currently support up to 4 passengers and 4 suitcases."
+          ? "The 8-Seater is unavailable. Online quotes currently support up to 4 passengers and 4 suitcases."
           : !pickupConfirmedPlace || !dropoffConfirmedPlace
             ? "Select and confirm both pickup and drop-off addresses."
             : dropoffNeedsHouseNumber

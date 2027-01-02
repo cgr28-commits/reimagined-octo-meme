@@ -278,8 +278,8 @@ async function main(): Promise<void> {
     .join("\n");
   assert.ok(!/guarantee/i.test(pageCopy), "never promise a vehicle");
   assert.ok(!/minibus|coach|16[- ]seater|people carrier|limousine|stretch/i.test(pageCopy), "no vehicles we do not run");
-  assert.match(pageCopy, /7-seater[\s\S]{0,40}subject to availability/i, "7-seater always subject to availability");
-  assert.match(read("src/lib/bespoke-public.ts"), /EVENT_REQUEST_MAX_PASSENGERS = 7/);
+  assert.match(pageCopy, /8-seater[\s\S]{0,40}subject to availability/i, "8-seater always subject to availability");
+  assert.match(read("src/lib/bespoke-public.ts"), /EVENT_REQUEST_MAX_PASSENGERS = MINIBUS_MAX_PASSENGERS/);
   const form = read("src/components/BespokeRequestForm.tsx");
   assert.match(form, /BUSINESS_CLASS_MAX_PASSENGERS : EVENT_REQUEST_MAX_PASSENGERS/, "Business Class form capped by the shared 3-passenger limit");
   assert.match(form, /\/bespoke-quotes\/request|submitBespokeRequest/, "uses the existing bespoke backend");

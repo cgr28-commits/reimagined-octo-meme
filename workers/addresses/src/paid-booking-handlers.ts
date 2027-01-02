@@ -18,7 +18,8 @@ import type { PaidBookingRecord } from "../shared/paid-booking-record";
 import { pickAdsClickIdentifier } from "../shared/google-ads-click-conversions";
 import { cameFromGoogleAd } from "../shared/ads-attribution";
 import { corsHeaders } from "../shared/google-places";
-import { ownerAuthorized, resolveDriverSession, type DriverAuthEnv } from "./driver-auth";
+import { ownerAuthorized, type DriverAuthEnv } from "./driver-auth";
+import { resolveAccessKeySession } from "./driver-portal-session";
 import type { LogPaidBookingCalendarFn } from "./finalize-paid-checkout";
 import {
   getPaidBookingRecord,
@@ -1093,7 +1094,7 @@ export async function handlePaidBookingCashCollectedRequest(
   if (request.method !== "POST") {
     return jsonResponse({ error: "Method not allowed" }, 405, origin);
   }
-  const session = resolveDriverSession(request, env);
+  const session = await resolveAccessKeySession(request, env);
   if (!session.authorized) {
     return jsonResponse({ error: "Unauthorized" }, 401, origin);
   }

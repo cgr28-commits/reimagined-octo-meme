@@ -27,6 +27,7 @@
  * Every request that is not for the local server is answered here or refused, so nothing live is
  * contacted and no booking, payment or message can be made. The address is a made-up one.
  */
+import { chooseVehicle } from './playwright-choose-vehicle.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -447,7 +448,7 @@ async function checkJourneyKept(browser, viewport, item) {
   const final = await journeyDetails(page);
   assert.match(final.dropoff, AIRPORTS[other].field);
   assert.deepEqual({ ...final, dropoff: null }, { ...before, dropoff: null }, `${where}: back to the original direction with every detail kept`);
-  await page.getByRole('button', { name: /Get My Fixed Price/ }).last().click();
+  await page.getByRole('button', { name: /Get My Fixed Price/ }).last().click(); await chooseVehicle(page);
   await page.locator('[data-quote-fare-status="ready"]').first().waitFor({ state: 'attached' });
   // The page prices a complete journey straight away and reuses a price it already has, so look at every
   // request: this exact journey was priced for the chosen airport, and nothing else was asked for since.

@@ -124,6 +124,8 @@ async function approvedDriver(name: string, email: string, options: { reg?: stri
   assert.equal(inv.status, 201, inv.raw);
   const acc = await call("POST", "/driver-portal/account/accept-invite", {
     token: inv.body.inviteToken, operatorName: `${name} Cars`, operatorLicenceNumber: "OP-1", confirmOwnOperatorLicence: true, vehicleSummary: "Skoda Superb",
+    // Drivers' phones stay signed in across these multi-day scenarios ("Remember me", 30 Dec 2026).
+    remember: true,
   });
   assert.equal(acc.status, 200, acc.raw);
   const session = acc.body.sessionToken as string;

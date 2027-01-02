@@ -23,7 +23,7 @@ export default function VitoVehiclePlaceholder({ compact = false, lazy = false }
       <DesktopVehicleSources vehicle="minibus" sizes={compact ? "40vw" : "768px"} />
       <img
         src={withBasePath("/images/vehicles/quote-minibus.webp")}
-        alt="Representative 7-seater people carrier (illustrative image; the vehicle sent can vary)"
+        alt="Representative 8-seater people carrier (illustrative image; the vehicle sent can vary)"
         width={1400}
         height={700}
         {...(lazy ? { loading: "lazy" as const, decoding: "async" as const } : {})}
@@ -34,7 +34,7 @@ export default function VitoVehiclePlaceholder({ compact = false, lazy = false }
         data-vito-caption
         className="border-t border-white/10 bg-[#071c38] px-4 py-3 text-sm leading-snug text-white/80"
       >
-        Representative image only. The 7-seater is available on request, subject to
+        Representative image only. The 8-seater is available on request, subject to
         confirmation, and the people carrier sent can vary.
       </figcaption>
     </figure>

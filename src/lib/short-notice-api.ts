@@ -691,7 +691,7 @@ export async function updateMinibusMinimumBookingNoticeHours(
   });
   const payload = await parseJson(response);
   if (!response.ok) {
-    throw new Error(String(payload.error || "Could not save 7-Seater minimum booking notice"));
+    throw new Error(String(payload.error || "Could not save 8-Seater minimum booking notice"));
   }
   return payload.settings as BookingSettings;
 }

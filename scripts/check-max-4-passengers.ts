@@ -26,15 +26,16 @@ console.log("=== Limits ===");
 assert.equal(MAX_PASSENGERS, 4);
 assert.equal(INSTANT_QUOTE_MAX_PASSENGERS, 4);
 assert.equal(MAX_ONLINE_PASSENGERS, 4);
-assert.equal(OWNER_QUICK_QUOTE_MAX_PASSENGERS, 7);
-assert.equal(QUICK_QUOTE_MINIBUS_MAX_PASSENGERS, 7);
+assert.equal(OWNER_QUICK_QUOTE_MAX_PASSENGERS, 8);
+assert.equal(QUICK_QUOTE_MINIBUS_MAX_PASSENGERS, 8);
 assert.equal(isValidPassengerCount(4), true);
 assert.equal(isValidPassengerCount(5), false);
 assert.equal(isValidPassengerCount(7), false);
-assert.equal(isValidOwnerQuickQuotePassengerCount(7), true);
+assert.equal(isValidOwnerQuickQuotePassengerCount(8), true);
+assert.equal(isValidOwnerQuickQuotePassengerCount(9), false);
 assert.equal(clampPassengerCount(9), 4);
 assert.match(PASSENGER_LIMIT_ERROR, /up to 4 passengers/);
-console.log("OK  public max 4; owner QQ minibus still 7");
+console.log("OK  public max 4; owner QQ minibus 8 (owner, 29 Dec 2026, #1395)");
 
 console.log("\n=== Public UI ===");
 {

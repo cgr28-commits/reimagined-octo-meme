@@ -95,8 +95,8 @@ function checkTrip(body: Record<string, unknown>): BookingJobRecord | null {
   const returnJourney = body.returnDate !== undefined || body.returnTime !== undefined;
   const returnDate = day(body.returnDate), returnTime = time(body.returnTime);
   const vehicle = RECOMMENDATION_VEHICLES.find((v) => v === body.vehicle);
-  const whole = (v: unknown, least: number) => typeof v === "number" && Number.isInteger(v) && v >= least && v <= 7;
-  if (!pickupLabel || !dropoffLabel || !tripDate || !tripTime || !vehicle || !whole(body.passengers, 1) || !whole(body.suitcases, 0)) return null;
+  const whole = (v: unknown, least: number, most: number) => typeof v === "number" && Number.isInteger(v) && v >= least && v <= most;
+  if (!pickupLabel || !dropoffLabel || !tripDate || !tripTime || !vehicle || !whole(body.passengers, 1, 8) || !whole(body.suitcases, 0, 7)) return null;
   if (returnJourney && (!returnDate || !returnTime)) return null;
   return {
     id: "FARE-CHECK", createdAt: "", status: "awaiting_payment", kind: "booking-request", customerName: "", customerMobile: "", tripLabel: "",

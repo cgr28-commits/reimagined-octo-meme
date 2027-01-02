@@ -2,7 +2,8 @@
  * Phone hero photographs are CSS backgrounds, so the browser only finds them once the stylesheet has loaded. The
  * pages below preload theirs with these values, which starts the download with the page itself.
  *
- * Belfast and Dublin airports, framed above the quote card on the airport hub (white quote pages, #1391): drawn by src/app/white-quote-pages.css. Keep all three in step with
+ * Belfast and Dublin airports, framed above the quote card: drawn by src/app/white-quote-pages.css. No page shows it
+ * since the airport hubs took the home page's three-airport picture (owner, 31 Dec 2026, #1436). Keep them in step with
  * it; scripts/check-homepage-load-speed.ts fails if they drift.
  */
 export const AIRPORTS_FRAMED_PHOTO_PRELOAD = {
@@ -16,7 +17,7 @@ export const AIRPORTS_FRAMED_PHOTO_PRELOAD = {
  * airports above the quote card. It is the smallest copy of the home page's picture (THREE_AIRPORTS_HERO in
  * src/lib/homepage-desktop-hero.ts), drawn as a CSS background by src/app/home-white-canvas.css, so the
  * home page preloads this file for phones.
- * The airport and Belfast ⇄ Dublin pages with starting prices show the same frame and preload it too (HeroSlideshow).
+ * The airport and Belfast ⇄ Dublin pages, and the two airport hubs, show the same frame and preload it too (HeroSlideshow).
  *
  * Keep all three in step with that stylesheet's phone block, exactly as above;
  * scripts/check-homepage-load-speed.ts fails if they drift.

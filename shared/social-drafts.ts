@@ -24,9 +24,9 @@ export type DraftInput = {
   hashtags: string[];
 };
 
-const VEHICLE_WORDS: Record<SocialFareRequest["vehicle"], string> = { saloon: "Standard Saloon", estate: "Estate car", business: "Business Class", minibus: "7-seater" };
+const VEHICLE_WORDS: Record<SocialFareRequest["vehicle"], string> = { saloon: "Standard Saloon", estate: "Estate car", business: "Business Class", minibus: "8-seater" };
 /** For use inside a sentence. */
-const VEHICLE_PHRASE: Record<SocialFareRequest["vehicle"], string> = { saloon: "a Standard Saloon", estate: "an Estate car", business: "Business Class", minibus: "a 7-seater" };
+const VEHICLE_PHRASE: Record<SocialFareRequest["vehicle"], string> = { saloon: "a Standard Saloon", estate: "an Estate car", business: "Business Class", minibus: "an 8-seater" };
 export const TOPIC_PAGE: Record<SocialTopic, string> = {
   fare: "/", review: "/", airport: "/", brand: "/", seasonal: "/", feature: "/",
   "business-class": "/business-class/", golf: "/golf-transfers-northern-ireland/", events: "/events/",

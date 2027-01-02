@@ -10,6 +10,7 @@
  *
  *   PLAYWRIGHT_BROWSER=chromium|webkit  SJ_SHOTS=<dir>  npx tsx scripts/check-smart-journey-offer-browser.mjs
  */
+import { chooseVehicle } from './playwright-choose-vehicle.mjs';
 import assert from "node:assert/strict";
 import http from "node:http";
 import fs from "node:fs/promises";
@@ -145,7 +146,7 @@ async function start({ width = 390, offer = OFFER(), offerAfterPayment, payment 
   await page.locator("#date").fill(DATE);
   await page.locator("#time").fill("11:00");
   const quoteClickedAt = Date.now();
-  await page.getByRole("button", { name: /Get My Fixed Price/ }).last().click();
+  await page.getByRole("button", { name: /Get My Fixed Price/ }).last().click(); await chooseVehicle(page);
   await mainContinue(page).waitFor();
   seen.quoteShownMs = Date.now() - quoteClickedAt;
   return { context, page, seen };
@@ -264,7 +265,7 @@ try {
     }
     // Until chosen, the quote's own price (desktop price panel, phone vehicle list) is the normal fare.
     for (const el of await page.locator("[data-quote-result-price]:visible").all()) assert.match(await el.innerText(), /£70(?!\d)/, "until chosen, the quote's own price is the normal fare");
-    assert.doesNotMatch((await page.locator("[data-vehicle-price-amount]:visible").allInnerTexts()).join(" "), /£56/, "until chosen, the vehicles show their normal fares");
+    assert.doesNotMatch((await page.locator("[data-vehicle-category]:visible").allInnerTexts()).join(" "), /£/, "no price on any vehicle card (#1454)");
     await noSideways(page);
     await shot(page, `${width}-1-quote-offer`, panel);
 
@@ -305,7 +306,7 @@ try {
     await quoteOffer(page).waitFor();
     const sticky = page.locator("[data-d2-sticky-price]:visible");
     if (await sticky.count()) assert.match(await sticky.first().innerText(), /£56(?!\d)/, "the sticky total is the chosen fare");
-    assert.match((await page.locator("[data-vehicle-price-amount]:visible").allInnerTexts()).join(" "), /£56(?!\d)/, "the chosen vehicle shows the chosen fare");
+    assert.doesNotMatch((await page.locator("[data-vehicle-category]:visible").allInnerTexts()).join(" "), /£/, "no price on any vehicle card (#1454)");
     const shownPrices = await page.locator("[data-quote-result-price]:visible").all();
     for (const el of shownPrices) assert.match(await el.innerText(), /£56(?!\d)/, "the quote screen's price is the chosen fare");
     if (width >= 1200) assert.equal(shownPrices.length, 1, "desktop: the price panel's total is checked");

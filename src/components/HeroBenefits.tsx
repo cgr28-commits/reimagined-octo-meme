@@ -2,65 +2,66 @@
 
 import { ShieldCheck } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { JOURNEY_BENEFIT_TEXT, type JourneyBenefitId } from "@/lib/journey-benefits";
+import { googleReviewsAriaLabel, useGoogleReviewSummary } from "@/lib/google-review-summary";
+import { HERO_BENEFITS, firstStep, heroBenefitText, nextStep, type HeroBenefitsFor } from "@/lib/hero-benefits";
+import { withBasePath } from "@/lib/paths";
 import { JOURNEY_BENEFIT_ICONS } from "./JourneyBenefits";
 import styles from "./HeroStartingPrices.module.css";
 
 /**
- * Benefits over the framed photograph, and no prices (owner, 31 Dec 2026: "I need the prices removed from all the
- * animations"). In place of HeroStartingPrices, which is kept, unused, for a dashboard switch to bring them back.
+ * Moving benefits above the quote tool, and no prices (owner, 31 Dec 2026: "I need the prices removed from all the
+ * animations", and "all my pages that have a quote tool, except concert and events to have the animations bar above
+ * the quote tool"). HeroSlideshow puts one on every page it draws, except events and a saved quote. In place of
+ * HeroStartingPrices, which is kept, unused, for a dashboard switch to bring prices back.
  *
- * Home page, airport pages and Belfast ⇄ Dublin pages: the photograph, then three benefits one after another, then the
- * photograph, then the next three. A benefit is a panel the size of the whole frame that slides in from the right as
- * the one before leaves to the left. Nothing is asked of the server, so nothing here can fail or run out of date.
+ * On a page with a photograph above its quote tool: the photograph, then three benefits one after another, then the
+ * photograph, then the next three, exactly over its frame. On a page without one: a navy bar of the same shape, one
+ * benefit after another. A benefit is a panel the size of the whole frame that slides in from the right as the one
+ * before leaves to the left.
  *
- * The words are the site's approved ones (src/lib/journey-benefits.ts). Flight monitoring and free airport waiting are
- * only for journeys that can start at an airport.
+ * The words are in src/lib/hero-benefits.ts. The Google slide shows the live rating and count that the reviews badge
+ * on the same page already asks for (one request between them); with no valid rating the slide is left out.
  */
-type BenefitId = JourneyBenefitId | "guaranteed";
-export type HeroBenefitsFor = "any-airport" | "to-airport" | "from-airport" | "to-city" | "from-city";
-
-export const HERO_BENEFITS: Record<HeroBenefitsFor, readonly BenefitId[]> = {
-  "any-airport": ["fixed", "guaranteed", "cancel", "flight", "waiting", "driver", "door", "early", "tracking"],
-  "to-airport": ["fixed", "guaranteed", "cancel", "early", "door", "driver", "tracking"],
-  "from-airport": ["flight", "guaranteed", "cancel", "waiting", "fixed", "driver", "tracking"],
-  "to-city": ["fixed", "guaranteed", "cancel", "door", "driver", "early", "tracking"],
-  "from-city": ["door", "guaranteed", "cancel", "fixed", "driver", "early", "tracking"],
-};
-/** Owner, 31 Dec 2026: these two come early on every page, always with their conditions. */
-const GUARANTEED = { title: "Guaranteed collection", text: "Once your booking is confirmed." };
-const CANCEL = { title: "Free cancellation", text: "With at least 24 hours’ notice before your original pickup. T&Cs apply." };
-const EARLY_FOR_CITY = "Book ahead for an early start.";
+/** The photograph underneath: the home page's 32:9 three airports, the page's own (taller), or none. */
+export type HeroBenefitsPhoto = "airports" | "own" | "none";
 
 /** Each view is still for four seconds, after a 600ms change (the stylesheet's --change). */
 const HOLD_MS = 4000;
 const CHANGE_MS = 600;
-/** The first benefit comes in this long after the visitor lands. */
+/** Over a photograph, the first benefit comes in this long after the visitor lands. */
 const FIRST_MS = 1000;
-/** Benefits between one look at the photograph and the next. */
-const IN_A_ROW = 3;
 
-/** What shows at a step, counted from landing: a benefit's place in its list, or null for the photograph. */
-export function benefitAt(step: number, benefits: number): number | null {
-  const place = step % (IN_A_ROW + 1);
-  return place === 0 ? null : (Math.floor(step / (IN_A_ROW + 1)) * IN_A_ROW + place - 1) % benefits;
+/** Five stars, filled to the actual rating: 4.6 fills four and six tenths. */
+function Stars({ rating }: { rating: number }) {
+  const row = [0, 1, 2, 3, 4].map((n) => (
+    <path key={n} transform={`translate(${n * 24} 0)`} d="M12 2.2l2.95 6.2 6.8.9-4.97 4.7 1.24 6.75L12 17.45l-6.02 3.3L7.22 14 2.25 9.3l6.8-.9z" />
+  ));
+  return (
+    <svg className={styles.stars} viewBox="0 0 120 24" aria-hidden="true" data-stars={rating}>
+      <g fill="#ffffff" opacity="0.28">{row}</g>
+      <g fill="#fbbf24" style={{ clipPath: `inset(0 ${(5 - rating) * 20}% 0 0)`, transformBox: "view-box" }}>{row}</g>
+    </svg>
+  );
 }
 
-export default function HeroBenefits({ journey }: { journey: HeroBenefitsFor }) {
+export default function HeroBenefits({ journey, photo }: { journey: HeroBenefitsFor; photo: HeroBenefitsPhoto }) {
+  const overPhoto = photo !== "none";
   // Drawn only in the browser: none of these words are in the page's own HTML, so search engines read it as before.
   const [ready, setReady] = useState(false);
-  const [step, setStep] = useState(0);
+  const [step, setStep] = useState(() => firstStep(overPhoto));
+  const summary = useGoogleReviewSummary();
+  const hasRating = Boolean(summary.rating);
   const [playing, setPlaying] = useState(true);
   const [inView, setInView] = useState(true);
   const strip = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    // Asked to keep movement down: stays on the photograph until Play is pressed.
+    // Asked to keep movement down: nothing moves until Play is pressed.
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) setPlaying(false);
     setReady(true);
   }, []);
 
-  // Nothing moves while the photograph is off the screen or the tab is in the background.
+  // Nothing moves while the frame is off the screen or the tab is in the background.
   useEffect(() => {
     if (!ready || !strip.current) return;
     let near = true;
@@ -79,30 +80,45 @@ export default function HeroBenefits({ journey }: { journey: HeroBenefitsFor }) 
 
   useEffect(() => {
     if (!ready || !playing || !inView) return;
-    const timer = window.setTimeout(() => setStep((now) => now + 1), step === 0 ? Math.max(100, FIRST_MS - performance.now()) : CHANGE_MS + HOLD_MS);
+    const timer = window.setTimeout(() => setStep((at) => nextStep(at, HERO_BENEFITS[journey], overPhoto, hasRating)), step.last < 0 ? Math.max(100, FIRST_MS - performance.now()) : CHANGE_MS + HOLD_MS);
     return () => window.clearTimeout(timer);
-  }, [ready, playing, inView, step]);
+  }, [ready, playing, inView, step, journey, overPhoto, hasRating]);
 
-  if (!ready) return null;
+  // A bar with no photograph keeps its place from the start, empty, so the quote tool never moves down.
+  if (!ready) return overPhoto ? null : <div className={styles.strip} data-hero-benefits={journey} data-photo={photo} />;
   const list = HERO_BENEFITS[journey];
-  const over = benefitAt(step, list.length);
-  const before = step === 0 ? null : benefitAt(step - 1, list.length);
-  const wordsOf = (id: BenefitId) =>
-    id === "guaranteed" ? GUARANTEED : id === "cancel" ? CANCEL : { ...JOURNEY_BENEFIT_TEXT[id], ...(id === "early" && journey.endsWith("-city") ? { text: EARLY_FOR_CITY } : {}) };
   return (
-    <div ref={strip} className={styles.strip} role="group" aria-label="Why book with us" data-hero-benefits={journey} data-nosnippet="">
+    <div ref={strip} className={styles.strip} role="group" aria-label="Why book with us" data-hero-benefits={journey} data-photo={photo} data-nosnippet="">
       <ul className="sr-only">
-        {list.map((id) => <li key={id}>{`${wordsOf(id).title}. ${wordsOf(id).text}`}</li>)}
+        {list.map((id) => {
+          if (id === "reviews") return hasRating ? <li key={id}>{`${googleReviewsAriaLabel(summary)}.`}</li> : null;
+          const { title, text } = heroBenefitText(id, journey);
+          return <li key={id}>{`${title}. ${text}`}</li>;
+        })}
       </ul>
       <div className={styles.stage} aria-hidden="true">
         {list.map((id, n) => {
-          const Icon = id === "guaranteed" ? ShieldCheck : JOURNEY_BENEFIT_ICONS[id];
+          const slide = step.now === n ? "in" : step.before === n ? "out" : "wait";
+          if (id === "reviews") {
+            return hasRating ? (
+              <div key={id} className={styles.benefit} data-benefit={id} data-slide={slide}>
+                <span className={`${styles.icon} ${styles.google}`}><img src={withBasePath("/images/google-g.svg")} alt="" width={36} height={36} /></span>
+                <span className={styles.words}>
+                  <Stars rating={Number(summary.rating)} />
+                  <span className={styles.title}>{summary.rating} Google rating</span>
+                  <span className={styles.text}>{summary.count ? `${summary.count} Google reviews` : "From our Google reviews"}</span>
+                </span>
+              </div>
+            ) : null;
+          }
+          const Icon = id === "prebooked" ? ShieldCheck : JOURNEY_BENEFIT_ICONS[id];
+          const { title, text } = heroBenefitText(id, journey);
           return (
-            <div key={id} className={styles.benefit} data-benefit={id} data-slide={over === n ? "in" : before === n ? "out" : "wait"}>
+            <div key={id} className={styles.benefit} data-benefit={id} data-slide={slide}>
               <span className={styles.icon}><Icon aria-hidden="true" strokeWidth={2.2} /></span>
               <span className={styles.words}>
-                <span className={styles.title}>{wordsOf(id).title}</span>
-                <span className={styles.text}>{wordsOf(id).text}</span>
+                <span className={styles.title}>{title}</span>
+                <span className={styles.text}>{text}</span>
               </span>
             </div>
           );

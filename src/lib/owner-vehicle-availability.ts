@@ -52,7 +52,7 @@ export const OWNER_AVAILABILITY_VEHICLES: ReadonlyArray<{
 }> = [
   { key: "saloon", label: "Saloon", vehicleType: "Standard Saloon (1–4 passengers)" },
   { key: "estate", label: "Estate", vehicleType: "Estate Car (1–4 passengers)" },
-  { key: "minibus", label: "7-Seater", vehicleType: "Minibus (5–7 passengers)" },
+  { key: "minibus", label: "8-Seater", vehicleType: "Minibus (5–7 passengers)" },
   { key: "executive", label: "Business Class", vehicleType: "Executive Saloon (1–4 passengers)" },
 ];
 
@@ -153,7 +153,7 @@ export const OWNER_AVAILABILITY_SCOPE_NOTE =
 
 /** Shown while a 7-Seater or Business Class restriction is running: where it was set. */
 export const OWNER_AVAILABILITY_VEHICLE_BLOCKS_NOTE =
-  "7-Seater and Business Class blocks are set in Fares & pricing.";
+  "8-Seater and Business Class blocks are set in Fares & pricing.";
 
 export const OWNER_AVAILABILITY_CHECKING_HEADLINE = "CHECKING…";
 export const OWNER_AVAILABILITY_UNKNOWN_HEADLINE = "STATUS NOT LOADED";

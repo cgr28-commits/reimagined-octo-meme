@@ -42,7 +42,8 @@ const ALL_SCENARIOS = [
   { id: 'smart-journey', route: ROUTE.dub, amount: 255, smartJourney: true, journey: { ...BELFAST, ...DUB, ...oneWay, tripDate: '2027-03-03', tripTime: '06:00', passengers: 2, suitcases: 2, vehicle: SALOON_VEHICLE } },
 ];
 const SCENARIOS = process.env.SCENARIOS ? ALL_SCENARIOS.filter((s) => process.env.SCENARIOS.split(',').includes(s.id)) : ALL_SCENARIOS;
-const WIDTHS = process.env.WIDTHS ? process.env.WIDTHS.split(',').map(Number) : [320, 375, 390, 430, 820, 1440];
+// 360 is the commonest Android width; it sits between the narrow-phone layout (under 340) and the iPhone widths (#1395).
+const WIDTHS = process.env.WIDTHS ? process.env.WIDTHS.split(',').map(Number) : [320, 360, 375, 390, 430, 820, 1440];
 const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1';
 const pricing = defaultOwnerPricingSettings();
 pricing.minibus = { ...pricing.minibus, publicEnabled: true };
@@ -98,7 +99,10 @@ try {
       try {
         await page.goto(`${base}/quote/#t=${token}`, { waitUntil: 'domcontentloaded' });
         await page.getByRole('button', { name: 'Decline all', exact: true }).click();
-        await page.locator('[data-vehicle-category][aria-pressed="true"] [data-vehicle-desktop-price]').filter({ visible: true }).first().waitFor();
+        // The chosen vehicle, then its fare: in the bottom bar below 1200px and in the price panel from 1200px (#1454). The
+        // base build may still have it on the card as well.
+        await page.locator('[data-vehicle-category][aria-pressed="true"]').filter({ visible: true }).first().waitFor();
+        await page.locator(width >= 1200 ? '[data-quote-result-price] [data-quote-fare-status="ready"]' : '[data-d2-sticky-state="price"] [data-d2-sticky-price]').filter({ visible: true }).first().waitFor();
         await page.waitForTimeout(800);
         const r = await page.evaluate(() => {
           const visible = (el) => el && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden' && getComputedStyle(el).display !== 'none';
@@ -117,6 +121,28 @@ try {
             const lh = cap ? parseFloat(getComputedStyle(cap).lineHeight) || 18 : 18;
             return cap && cap.getBoundingClientRect().height > lh * 1.5 ? [cap.textContent.trim()] : [];
           });
+          // Room to spare on each card's capacity line, in px (negative means it wraps). Measured only, never asserted:
+          // GitHub's test Chromium draws this text a few px wider than Chrome itself does, so this shows how close a width is.
+          const spare = [...document.querySelectorAll('[data-vehicle-option-copy]')].filter(visible).flatMap((copy) => {
+            const cap = [...copy.children].find((c) => /passengers/.test(c.textContent) && !c.hasAttribute('data-vehicle-name'));
+            if (!cap) return [];
+            const before = cap.style.whiteSpace;
+            cap.style.whiteSpace = 'nowrap';
+            const range = document.createRange(); range.selectNodeContents(cap);
+            const room = cap.getBoundingClientRect().width - range.getBoundingClientRect().width;
+            cap.style.whiteSpace = before;
+            return [Math.round(room * 10) / 10];
+          });
+          // A bracketed name ("(Station Wagon)") is kept on one line, so it can be wider than its column. It must never
+          // sit on top of the price beside it. A sliver of shared line box is not a collision: 4px of height is.
+          const nameOverPrice = [...document.querySelectorAll('[data-vehicle-category]')].filter(visible).flatMap((card) => {
+            const bracket = card.querySelector('[data-vehicle-name-bracket]');
+            const amount = card.querySelector('[data-vehicle-desktop-price] [data-vehicle-price-amount]');
+            if (!visible(bracket) || !visible(amount)) return [];
+            const a = bracket.getBoundingClientRect(), b = amount.getBoundingClientRect();
+            const across = Math.min(a.right, b.right) - Math.max(a.left, b.left), down = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+            return across > 0.5 && down > 4 ? [`${card.querySelector('[data-vehicle-name]').textContent.trim()} over ${amount.textContent.trim()}`] : [];
+          });
           const others = [...document.querySelectorAll('[data-vehicle-category]:not([aria-pressed="true"]) [data-vehicle-price-label]')].filter(visible).map((e) => e.textContent.trim());
           const sticky = pick('[data-d2-sticky]');
           const noteBox = note?.getBoundingClientRect();
@@ -124,12 +150,17 @@ try {
             overflow: document.documentElement.scrollWidth > window.innerWidth,
             label: label?.textContent.trim() ?? null,
             otherLabels: [...new Set(others)],
+            cardMoney: [...document.querySelectorAll('[data-vehicle-category]')].filter(visible).flatMap((el) => el.innerText.match(/£\s?[\d.,]+/g) ?? []),
+            total: (desktop ? pick('[data-quote-result-price]') : pick('[data-d2-sticky-price]'))?.innerText.replace(/\s+/g, ' ') ?? '',
             note: visible(note) ? note.textContent.trim() : null,
             noteLines: visible(note) ? Math.round(noteBox.height / lh) : 0,
             noteAfterPrice: visible(note) && ref ? noteBox.top >= ref.getBoundingClientRect().bottom - 1 : null,
             priceFont: ref ? parseFloat(getComputedStyle(ref.querySelector('span') || ref).fontSize) : null,
             noteFont: visible(note) ? parseFloat(getComputedStyle(note).fontSize) : null,
+            privateParty: /Your own vehicle|Your party only/i.test(document.body.innerText),
             squeezed,
+            spare,
+            nameOverPrice,
             shares: [...document.querySelectorAll('[data-event-fare-share]')].filter(visible).map((el) => el.textContent.trim()),
             stickyHeight: sticky ? Math.round(sticky.getBoundingClientRect().height) : null,
             stickyCoversNote: sticky && visible(note) ? false : null,
@@ -141,13 +172,12 @@ try {
         assert.equal(r.overflow, false, `${name2}: horizontal overflow`);
         // No new wrapping compared with the unchanged base build (some lines already wrap on main with real fonts).
         if (expectNote) assert.deepEqual(r.squeezed.filter((t) => !(baseline[name2]?.squeezed ?? []).includes(t)), [], `${name2}: a vehicle card's passenger line wraps that didn't before`);
+        if (expectNote) assert.deepEqual(r.nameOverPrice, [], `${name2}: a vehicle name runs into the price beside it`);
         if (expectNote) {
-          assert.equal(r.note, 'Your own vehicle. Your party only.', `${name2}: note`);
-          assert.equal(r.noteLines, 1, `${name2}: note on one line`);
-          assert.equal(r.noteAfterPrice, true, `${name2}: note below the fare`);
-          assert.ok(r.priceFont > r.noteFont * 1.5, `${name2}: total stays the main price`);
-          assert.equal(r.label, 'Fixed private transfer price', `${name2}: label`);
-          for (const other of r.otherLabels) assert.equal(other, 'fixed price', `${name2}: other vehicles keep their label`);
+          assert.equal(r.note, null, `${name2}: the private-party line is gone (#1448)`);
+          assert.equal(r.privateParty, false, `${name2}: no "Your own vehicle. Your party only." anywhere`);
+          assert.deepEqual([r.label, r.otherLabels, r.cardMoney], [null, [], []], `${name2}: no price or price label on any vehicle card (#1454)`);
+          assert.match(r.total, /£\d/, `${name2}: the chosen vehicle's fare is shown once it is chosen`);
         }
         // The baseline run only records layout for comparison: since #1290 is on main, the base build may already have the new wording.
         if (sc.share && expectNote) for (const s of r.shares) assert.equal(s, sc.share, `${name2}: event share`);
@@ -174,7 +204,7 @@ try {
         assert.deepEqual(errors, [], `${name}: page errors`);
         assert.deepEqual(mutations, [], `${name}: no bookings or payments`);
         report.push({ name, ...r, whatsappText: whatsappText || undefined });
-        console.log(`PASS ${name}: ${JSON.stringify({ squeezed: r.squeezed, label: r.label, others: r.otherLabels, note: r.note, lines: r.noteLines, shares: r.shares, sticky: r.stickyHeight, sj: r.smartJourney, festive: r.festive })}`);
+        console.log(`PASS ${name}: ${JSON.stringify({ squeezed: r.squeezed, spare: r.spare, label: r.label, others: r.otherLabels, note: r.note, lines: r.noteLines, shares: r.shares, sticky: r.stickyHeight, sj: r.smartJourney, festive: r.festive })}`);
       } catch (error) {
         await page.screenshot({ path: path.join(shots, `${name}-failure.png`), fullPage: true });
         throw error;

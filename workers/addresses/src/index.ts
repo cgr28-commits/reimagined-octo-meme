@@ -422,7 +422,9 @@ import {
   handleDriverAssignmentResponseRequest,
   handleDriverRosterRequest,
 } from "./driver-assignment-handlers";
-import { handleDriverPortalExchangeRequest } from "./driver-portal-handlers";
+import { handleDriverPortalExchangeRequest,
+  handleDriverPortalRememberKeyRequest,
+  handleDriverPortalSignOutRequest, handleOwnerRevokeDriverAppSessionsRequest } from "./driver-portal-handlers";
 import {
   handleDriverVehicleGetRequest,
   handleDriverVehicleProfilesRequest,
@@ -713,6 +715,7 @@ import {
   PUBLIC_MINIBUS_UNAVAILABLE_MESSAGE,
   ownerPricingEngineOptions,
   publicMinibusAllowed,
+  publicMaxPassengers,
   publicVehicleRequiresPersonalQuote,
   MINIBUS_PERSONAL_QUOTE_CODE,
   vehiclePersonalQuoteMessage,
@@ -993,6 +996,9 @@ function parseDriverRoute(
   | "vehicle"
   | "vehicle-profiles"
   | "portal-exchange"
+  | "portal-sign-out"
+  | "portal-remember-key"
+  | "portal-revoke-profile"
   | null {
   if (pathname === "/driver/jobs" || pathname === "/api/driver/jobs") {
     return "jobs";
@@ -1000,6 +1006,18 @@ function parseDriverRoute(
 
   if (pathname === "/driver/portal/exchange" || pathname === "/api/driver/portal/exchange") {
     return "portal-exchange";
+  }
+
+  if (pathname === "/driver/portal/sign-out" || pathname === "/api/driver/portal/sign-out") {
+    return "portal-sign-out";
+  }
+
+  if (pathname === "/driver/portal/remember-key" || pathname === "/api/driver/portal/remember-key") {
+    return "portal-remember-key";
+  }
+
+  if (pathname === "/driver/portal/revoke-profile" || pathname === "/api/driver/portal/revoke-profile") {
+    return "portal-revoke-profile";
   }
 
   if (pathname === "/driver/status" || pathname === "/api/driver/status") {
@@ -3460,7 +3478,7 @@ async function preparePaymentRequest(
           returnTime: booking.returnTime,
         });
     const paymentRouteMiles = routeMetrics.distanceKm * 0.621371;
-    if (publicVehicleRequiresPersonalQuote(booking.vehicle, pricing, false, paymentRouteMiles)) {
+    if (publicVehicleRequiresPersonalQuote(booking.vehicle, pricing, false, paymentRouteMiles, Number(booking.passengers))) {
       return json({ error: vehiclePersonalQuoteMessage(booking.vehicle, pricing, paymentRouteMiles), code: MINIBUS_PERSONAL_QUOTE_CODE }, 409, origin);
     }
     const requoteMinibusOn = pricing.minibus.publicEnabled === true;
@@ -3588,7 +3606,7 @@ async function preparePaymentRequest(
         vehicleType,
         pricing,
         ownerMode: false,
-        maxPassengers: pricing.minibus.publicEnabled ? 7 : 4,
+        maxPassengers: publicMaxPassengers(pricing.minibus.publicEnabled),
       });
       if (!requote.ok && requote.reason === "vehicle_unavailable") {
         return json(
@@ -3863,7 +3881,7 @@ async function preparePaymentRequest(
           vehicleType,
           pricing,
           ownerMode: false,
-          maxPassengers: pricing.minibus.publicEnabled ? 7 : 4,
+          maxPassengers: publicMaxPassengers(pricing.minibus.publicEnabled),
         });
         if (legQuote.ok) {
           let outboundLeg = legQuote.outboundOneWayBeforeAccessGbp;
@@ -4241,7 +4259,7 @@ async function preparePaymentRequest(
   const bookingRouteKm = Number((booking as { routeDistanceKm?: unknown }).routeDistanceKm);
   const bookingRouteMiles = Number.isFinite(bookingRouteKm) && bookingRouteKm > 0 ? bookingRouteKm * 0.621371 : null;
   if (!quickQuoteId && !a2aQuoteToken && !shortNoticeToken && !personalQuoteCode &&
-      publicVehicleRequiresPersonalQuote(booking.vehicle, paymentPricing, false, bookingRouteMiles)) {
+      publicVehicleRequiresPersonalQuote(booking.vehicle, paymentPricing, false, bookingRouteMiles, Number(booking.passengers))) {
     return json({ error: vehiclePersonalQuoteMessage(booking.vehicle, paymentPricing, bookingRouteMiles), code: MINIBUS_PERSONAL_QUOTE_CODE }, 409, origin);
   }
   const paymentMinibusOn = paymentPricing.minibus.publicEnabled === true;
@@ -6753,6 +6771,18 @@ export default {
     const driverRoute = parseDriverRoute(url.pathname);
     if (driverRoute === "portal-exchange" && request.method === "POST") {
       return handleDriverPortalExchangeRequest(request, env, origin);
+    }
+
+    if (driverRoute === "portal-sign-out" && request.method === "POST") {
+      return handleDriverPortalSignOutRequest(request, env, origin);
+    }
+
+    if (driverRoute === "portal-remember-key" && request.method === "POST") {
+      return handleDriverPortalRememberKeyRequest(request, env, origin);
+    }
+
+    if (driverRoute === "portal-revoke-profile" && request.method === "POST") {
+      return handleOwnerRevokeDriverAppSessionsRequest(request, env, origin);
     }
 
     if (driverRoute === "jobs" && request.method === "GET") {
