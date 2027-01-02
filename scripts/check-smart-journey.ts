@@ -522,6 +522,9 @@ async function main() {
         "workers/addresses/src/reservations-activation-handlers.ts",
         // 17 Dec 2026: the customer-offer road-route budget (remembered routes, time limits). Offer path only.
         "workers/addresses/src/smart-journey-route-budget.ts",
+        // 2 Jan 2027 (owner, draft): proof that a drive is certain, for fares under 24 hours. Offer path and its checkout only;
+        // reads bookings and job sheets, writes nothing, and uses only a type from the diary.
+        "workers/addresses/src/smart-journey-short-notice.ts",
         // 22 Dec 2026 (owner approval): the Down Royal instant booking reads the owner's one diary. Reads only: no Smart Journey fare.
         "workers/addresses/src/event-instant-booking.ts",
         // 18 Dec 2026: the owner's journeys are kept in the reservation ledger (one writer), with their rules.

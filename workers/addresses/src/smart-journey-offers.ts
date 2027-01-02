@@ -43,8 +43,9 @@ import { matchOnwardJourney, type SjOnwardMatch } from "../shared/smart-journey-
 import { bestSmartJourneyOffer, driveKeyOf, onwardOverrideFor, priceOnwardLeg, priceSmartJourneyLeg, vehicleClassOf, type SjPricedOffer } from "../shared/smart-journey-pricing";
 import { bytesToBase64Url, base64UrlToBytes, hmacSha256, timingSafeEqual, verifyQuoteReceipt, type QuoteReceiptClaims } from "./quote-receipt";
 import { resolveProtectedQuoteRoute } from "./quote-handlers";
-import { corridorEligibility, corridorPilotLive, offerAreaEligibility } from "../shared/smart-journey-corridor";
+import { corridorEligibility, corridorPilotLive, offerAreaEligibility, shortNoticeAllowed } from "../shared/smart-journey-corridor";
 import { readCorridorPilot, recordPilotOffer, recordPilotOfferShown, recordPilotOfferWithdrawn, type PilotOfferEvent } from "./smart-journey-pilot";
+import { proveShortNoticeAnchors, shortNoticeAnchorIds, shortNoticeAnchorsUnchanged, type ShortNoticeAnchor } from "./smart-journey-short-notice";
 import { buildOwnerDiary, ownerPlanSetAfter, readPricing, routesFor, smartJourneyActivated, type SmartJourneyDeps, type SmartJourneyEnv } from "./smart-journey-handlers";
 import { budgetedRoutes, within, type RouteBudgetStats } from "./smart-journey-route-budget";
 import type { SjRouteProvider } from "../shared/smart-journey-core";
@@ -152,6 +153,8 @@ export type SjOfferClaims = {
   /** Made by the Belfast–Dublin pilot: payable only while the pilot is live (no emergency stop). */
   /** Where the offer was made: the Belfast–Dublin corridor or the whole service area (21 Dec 2026). */
   corridor?: "belfast-dublin" | "service-area";
+  /** Offered under 24 hours before pickup: the bookings it rests on, proved again at checkout. Absent on every other fare. */
+  shortNotice?: ShortNoticeAnchor[];
 };
 
 const journeyOf = (c: QuoteReceiptClaims): SjOfferJourney => ({
@@ -436,7 +439,10 @@ async function findSmartJourneyOfferInner(env: SjOffersEnv, quoteReceipt: unknow
     const vehicle = vehicleClassOf(r.vehicleType);
     if (vehicle !== "standard" && vehicle !== "estate") return { offer: null, reason: "vehicle" };
     const requestedMs = parseLondonLocalDateTime(r.outboundDate, r.outboundTime)?.getTime();
-    if (!requestedMs || requestedMs - now.getTime() < SJ_SHORT_NOTICE_MS) return { offer: null, reason: "short_notice" };
+    if (!requestedMs || requestedMs <= now.getTime()) return { offer: null, reason: "short_notice" };
+    // Under 24 hours: only with the owner's separate switch, and only on a drive that is certain (see proved below).
+    const shortNoticeOn = shortNoticeAllowed(await readCorridorPilot(env.TRACKING_STORE));
+    if (!shortNoticeOn && requestedMs - now.getTime() < SJ_SHORT_NOTICE_MS) return { offer: null, reason: "short_notice" };
 
     const journey = journeyOf(r);
     mark("locate");
@@ -581,9 +587,24 @@ async function findSmartJourneyOfferInner(env: SjOffersEnv, quoteReceipt: unknow
     const inDiary = (x: (typeof live)[number]) =>
       shown.some((c) => c.startMs >= x.startMs && c.startMs < x.endMs &&
         (x.idempotencyKey.startsWith("manual:") ? x.idempotencyKey.startsWith(`manual:${c.id}:`) : x.stage === "confirmed" && Boolean(x.paymentReference) && (c.id === x.paymentReference || c.id === `${x.paymentReference}:return`)));
+    // Drives certain enough for a pickup under 24 hours away: each booking they rest on is paid in full, past its
+    // free-cancellation time, accepted by the owner, and a confirmed reservation in the ledger. Never an onward fare.
+    const proved = new Map<string, ShortNoticeAnchor[]>();
+    let notProved: string | null = null;
+    if (shortNoticeOn && corridor.scope === "belfast-dublin") {
+      for (const m of matches) {
+        if ("onward" in m || m.pickupMs === null || m.pickupMs - now.getTime() >= SJ_SHORT_NOTICE_MS || proved.has(m.movementId)) continue;
+        const movement = byId.get(m.movementId);
+        const ids = movement ? shortNoticeAnchorIds(movement) : [];
+        const inLedger = ids.every((id) => live.some((x) => x.stage === "confirmed" && (x.paymentReference === id || `${x.paymentReference}:return` === id)));
+        const checked = inLedger ? await proveShortNoticeAnchors(env.TRACKING_STORE, ids, secret, now.getTime()) : ({ ok: false, reason: "not_in_ledger" } as const);
+        if (checked.ok) proved.set(m.movementId, checked.anchors);
+        else notProved = checked.reason;
+      }
+    }
     const commitmentFor = (m: SjMatch | SjOnwardMatch) => {
       if (m.pickupMs === null || !m.routes) return null;
-      if (m.pickupMs - now.getTime() < SJ_SHORT_NOTICE_MS) return null;
+      if (m.pickupMs - now.getTime() < SJ_SHORT_NOTICE_MS && ("onward" in m || !proved.has(m.movementId))) return null;
       const rideStartMs = m.pickupMs;
       const rideEndMs = m.pickupMs + ((m.extraWaitingMinutes ?? 0) + m.routes.passenger.minutes) * 60_000;
       const travelStartMs = rideStartMs - m.routes.toPickup.minutes * 60_000;
@@ -658,6 +679,7 @@ async function findSmartJourneyOfferInner(env: SjOffersEnv, quoteReceipt: unknow
       best = bestSmartJourneyOffer(choices);
     }
     if (!best && movedTimeRefused) return { offer: null, reason: "time_unavailable" };
+    if (!best && notProved && !timed.length) return { offer: null, reason: `short_notice:${notProved}` };
     if (!best) return { offer: null, reason: timed.length > 0 && sameFare.length === 0 ? "moved_pickup_fare" : "no_fit" };
     const priced = best.offer as SjPricedOffer;
     const m = best.m;
@@ -696,6 +718,7 @@ async function findSmartJourneyOfferInner(env: SjOffersEnv, quoteReceipt: unknow
       commitEndMs,
       ...(best.commitment.handover ? { handover: best.commitment.handover } : {}),
       corridor: corridor.scope,
+      ...(rideStartMs - now.getTime() < SJ_SHORT_NOTICE_MS ? { shortNotice: proved.get(m.movementId)! } : {}),
     };
     // Pilot reporting: journey areas, prices and mileage only (no customer details).
     const passengerMiles = m.routes?.passenger.miles ?? 0;
@@ -779,6 +802,18 @@ function samePence(a: unknown, b: unknown): boolean {
 }
 
 /** Checked again immediately before a Smart Journey payment page is created. */
+/** The owner's ordinary rules would take this pickup as a normal booking now: never one needing his approval. */
+async function ordinaryNoticeMet(store: KVNamespace, c: SjOfferClaims, r: QuoteReceiptClaims, now: Date): Promise<boolean> {
+  try {
+    const { shouldForceShortNotice } = await import("./short-notice-handlers");
+    const at = { tripDate: c.pickupDate, tripTime: c.pickupTime };
+    const held = await shouldForceShortNotice(store, { ...at, pickupLabel: r.pickupAddress, dropoffLabel: r.dropoffAddress, vehicle: r.vehicleType, passengers: r.passengers, suitcases: r.suitcases, returnJourney: false, routeDurationMinutes: r.durationMinutes } as never, now);
+    return !held.shortNotice && !held.noAvailability && !held.tooSoon;
+  } catch {
+    return false;
+  }
+}
+
 export async function decideSmartJourneyCheckout(env: SjOffersEnv, input: { token: unknown; receipt: QuoteReceiptClaims; nowMs: number; returnOfferToken?: unknown }): Promise<SjCheckoutDecision> {
   const gone = (reason: string): SjCheckoutDecision => ({ ok: false, reason, message: SJ_OFFER_GONE_MESSAGE });
   // No discount stacking: a checkout carrying a return-offer link (5% off the journey back) never takes a Smart
@@ -825,7 +860,14 @@ export async function decideSmartJourneyCheckout(env: SjOffersEnv, input: { toke
     const planned = await ownerPlanSetAfter(env.TRACKING_STORE, c.driveKey.slice("onward>".length)).catch(() => true);
     if (planned) return gone("owner_plan");
   }
-  if (c.rideStartMs - input.nowMs < SJ_SHORT_NOTICE_MS - SJ_OFFER_TTL_MS) return gone("short_notice");
+  if (c.shortNotice) {
+    // Offered under 24 hours before pickup: still switched on, his ordinary minimum notice still met, and every booking
+    // it rests on unchanged and still certain. The ledger then refuses it if his diary changed since the offer.
+    if (!shortNoticeAllowed(pilot) || c.corridor !== "belfast-dublin" || !Array.isArray(c.shortNotice)) return gone("short_notice");
+    if (!(await ordinaryNoticeMet(env.TRACKING_STORE, c, input.receipt, new Date(input.nowMs)))) return gone("minimum_notice");
+    const anchors = await shortNoticeAnchorsUnchanged(env.TRACKING_STORE, c.shortNotice, secret, input.nowMs);
+    if (!anchors.ok) return gone(`short_notice:${anchors.reason}`);
+  } else if (c.rideStartMs - input.nowMs < SJ_SHORT_NOTICE_MS - SJ_OFFER_TTL_MS) return gone("short_notice");
   const collection = c.type === "airport_collection";
   return {
     ok: true,

@@ -2450,6 +2450,26 @@ export function BelfastDublinPilotControls({ ownerKey }: { ownerKey: string }) {
           data-sj="pilot-toggle"
         />
       </div>
+      {st?.area === "belfast_dublin" ? (
+        <div className={s.switchRow} data-sj="short-notice-row">
+          <span>
+            <span className={s.fieldLabel}>Under 24 hours</span>
+            <span className={s.fieldHint} style={{ marginTop: 0 }}>
+              {st.shortNotice ? "On" : "Off"}. Only on a drive to or from a job that is paid in full, past free cancellation and accepted by you. Your minimum booking notice still applies.
+            </span>
+          </span>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={Boolean(st.shortNotice)}
+            aria-label="Smart Journey fares under 24 hours"
+            className={`${s.toggle} ${st.shortNotice ? s.toggleOn : ""}`}
+            disabled={busy}
+            onClick={() => run(() => smartJourneyApi.savePilot(ownerKey, { shortNotice: !st.shortNotice }))}
+            data-sj="short-notice-toggle"
+          />
+        </div>
+      ) : null}
       <div className={s.actions}>
         {st?.emergencyStop ? (
           <button type="button" className={s.btn} style={STOP_BUTTON} disabled={busy} onClick={() => runStop(true)} data-sj="pilot-resume">
