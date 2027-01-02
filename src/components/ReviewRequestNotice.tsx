@@ -16,9 +16,12 @@ import { fetchReviewNoticeConfig, reviewNoticeBuildEnabled, setReviewNoticeState
  * on the laptop tour form, and the navy payment panel of the laptop checkout. The sentence is a
  * span, not a paragraph, so the payment panel's centred footnote style does not catch it.
  */
-export default function ReviewRequestNotice() {
+export default function ReviewRequestNotice({ startAsNoThanks = false }: {
+  /** They ticked "No thanks" on the page before this one. */
+  startAsNoThanks?: boolean;
+} = {}) {
   const [config, setConfig] = useState<ReviewNoticeConfig | null>(null);
-  const [noThanks, setNoThanks] = useState(false);
+  const [noThanks, setNoThanks] = useState(startAsNoThanks);
   const sentenceId = useId();
 
   useEffect(() => {

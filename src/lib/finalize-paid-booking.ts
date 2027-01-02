@@ -1,3 +1,4 @@
+import { forgetAllOfferContacts } from "@/lib/offer-contact";
 import type { BookingDetails } from "@/lib/booking-message";
 import {
   confirmPaidBooking,
@@ -167,6 +168,7 @@ export async function finalizePaidBookingFromUrl(
         booking?.customerEmail || "your email",
       );
       markPaymentConfirmed(checkoutId, summary, returnToken || undefined, result);
+      forgetAllOfferContacts();
 
       if (paymentNeedsFollowUp(result) && followUps < PAYMENT_FOLLOW_UP_MAX_RETRIES && attempt < PAYMENT_CONFIRM_MAX_ATTEMPTS - 1) {
         followUps += 1;

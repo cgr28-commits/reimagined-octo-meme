@@ -207,6 +207,17 @@ try {
       hold = false; release.splice(0).forEach((go) => go());
       await page.waitForFunction(() => /£72/.test(document.getElementById('quote').innerText));
       await choose('saloon');
+      // A changed journey at the very same price: the card's total goes until the server has signed the new journey's fare.
+      assert.deepEqual((await look(page)).onCards, ['saloon £60']);
+      hold = true; await page.locator('[data-d2-edit]:visible,[data-results-journey-edit]:visible').first().click();
+      await page.locator('#time').fill('14:00'); await page.getByRole('button', { name: /Get My Fixed Price/ }).last().click();
+      await page.locator('[data-vehicle-category="saloon"]:visible').waitFor(); await page.waitForTimeout(400);
+      if (!(await look(page)).chosen.length) await choose('saloon');
+      now = await look(page);
+      assert.deepEqual([now.chosen, now.onCards, now.money], [['saloon'], [], []], `${width}: the last journey's total is not kept, though the price is the same`);
+      hold = false; release.splice(0).forEach((go) => go());
+      await page.waitForFunction(() => /£60/.test([...document.querySelectorAll('[data-vehicle-card-total]')].map((el) => el.innerText).join(' '))); await settled();
+      assert.match(JSON.stringify(calculated.at(-1)), /14:00/, `${width}: priced again for the new time`);
       pass(`${width}px: choosing and changing shows that vehicle's fare`);
 
       // 3. Request-only vehicles stay requests.
@@ -362,6 +373,17 @@ try {
       }
       await bottom.evaluate((el) => { el.scrollIntoView({ block: 'start' }); scrollBy(0, -180); }); await shot(`10-text-${parseInt(size, 10)}-guide`);
       await page.locator('[data-vehicle-category="estate"]:visible').evaluate((el) => { el.scrollIntoView({ block: 'start' }); scrollBy(0, -180); }); await shot(`10-text-${parseInt(size, 10)}-cards`);
+      // The longest names in the phone bar, whole, at the customer's larger text too.
+      if (width < 1200) {
+        for (const id of ['executive', 'minibus']) {
+          await choose(id);
+          const label = await page.evaluate(() => { const el = document.querySelector('[data-d2-sticky-label]'), b = document.querySelector('#quote-book-now-button').getBoundingClientRect(); const r = document.createRange(); r.selectNodeContents(el); const w = r.getBoundingClientRect(); return { text: el.innerText.trim(), px: parseFloat(getComputedStyle(el).fontSize), name: (() => { const card = [...document.querySelectorAll('[data-vehicle-category][aria-pressed="true"]')].find((c) => c.getClientRects().length), n = card.querySelector('[data-vehicle-name]'), q = document.createRange(); q.selectNodeContents(n); return [Math.round(card.getBoundingClientRect().right - q.getBoundingClientRect().right), getComputedStyle(n).fontSize, Math.round(card.getBoundingClientRect().width)]; })(), lines: Math.round(w.height / parseFloat(getComputedStyle(el).lineHeight)), priceLines: (() => { const p = document.querySelector('[data-d2-sticky-price] strong'), q = document.createRange(); q.selectNodeContents(p); return new Set([...q.getClientRects()].map((x) => Math.round(x.top))).size; })(), cut: (el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflowX !== 'visible') || w.right > innerWidth || (b.left < w.right && b.top < w.bottom && b.bottom > w.top) }; });
+          console.log(`  ${width}px bar label at ${size}: ${JSON.stringify(label)}`);
+          assert.ok(!label.cut && label.name[0] >= 2 && label.lines <= 2 && label.priceLines === 1 && label.px >= 12.4 * parseInt(size, 10) / 100 - 0.2, `${width}: the bar's label is whole at ${size}: ${JSON.stringify(label)}`);
+          await shot(`10-text-${parseInt(size, 10)}-bar-${id}`);
+        }
+        await choose('saloon');
+      }
       }
       pass(`${width}px: starting prices, luggage guide and 150% and 200% text`);
       await page.evaluate(() => { document.documentElement.style.fontSize = ''; });
@@ -427,5 +449,11 @@ try {
       assert.deepEqual(writes, [], `${width}: no bookings, messages or payments`);
     } catch (error) { await shot('failure', { fullPage: true }); throw error; } finally { await context.close(); }
   }
+  // One sheet of the tightest screens, for review: the phone bar's longest names and the desktop header at larger text.
+  const sheet = await browser.newPage({ viewport: { width: 1480, height: 900 } });
+  const files = WIDTHS.flatMap((width) => width <= 390 ? ['8-from-executive', '8-from-minibus', ...[150, 200].flatMap((size) => ['executive', 'minibus'].map((id) => `10-text-${size}-bar-${id}`))].map((name) => [`${width}-${name}`, 220]) : width === 1440 ? [150, 200].map((size) => [`${width}-10-text-${size}-cards`, 720]) : []);
+  const pictures = await Promise.all(files.map(async ([name, wide]) => `<figure style="margin:0 10px 14px 0;width:${wide}px;display:inline-block;vertical-align:top"><figcaption>${name}</figcaption><img style="width:100%;border:1px solid #999" src="data:image/png;base64,${(await fs.readFile(path.join(shots, `${name}.png`))).toString('base64')}"></figure>`));
+  await sheet.setContent(`<body style="font:13px sans-serif;margin:12px"><p>${engine}: fictional test journeys</p>${pictures.join('')}`, { waitUntil: 'load' });
+  await sheet.screenshot({ path: path.join(shots, 'contact-sheet.png'), fullPage: true });
 } finally { await browser.close(); }
 console.log(`All ${passed} vehicle choice checks passed (${engine}).`);

@@ -2,7 +2,9 @@
 
 import { overnightTooSoonBody } from "../../../shared/owner-quiet-hours";
 import PaymentMethodLogos from "@/components/PaymentMethodLogos";
-import { formatUkDateTime } from "../../../shared/uk-time";
+import { formatBookingDate } from "@/lib/format-datetime";
+import { buildMarketingOptInFields } from "@/lib/marketing-api";
+import MarketingOptIn from "@/components/MarketingOptIn";
 import { emailAddressProblem } from "../../../shared/email-typo";
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
@@ -32,7 +34,8 @@ import {
   rescheduleQuickQuote,
   type QuickQuotePublicSummary,
 } from "@/lib/quick-quote-api";
-import { OfferDeadline, recallOfferContact } from "@/components/SavedQuoteOffer";
+import { OfferDeadline } from "@/components/SavedQuoteOffer";
+import { forgetOfferContact, recallOfferContact, type OfferContact } from "@/lib/offer-contact";
 import { formatOfferPence } from "../../../shared/promotional-offer";
 import { TERMS_LAST_UPDATED } from "@/lib/terms";
 import { CANCELLATION_POLICY_VERSION } from "../../../shared/refund-ops";
@@ -75,6 +78,9 @@ import { useCardBalanceDepositEnabled } from "@/lib/use-card-balance-deposit-ena
 const fieldClass =
   "quote-text-input min-h-12 rounded-xl border border-white/15 bg-navy px-3 text-base text-white placeholder:text-white/35";
 
+/** "1 Feb 2027 at 12:00 (UK time)": the month in words, so it reads the same wherever the customer's phone is set to. */
+const plainUkDateTime = (date: string, time: string) => `${formatBookingDate(date)} at ${time.trim()} (UK time)`;
+
 function readIdFromLocation(): string {
   if (typeof window === "undefined") return "";
   return new URLSearchParams(window.location.search).get("id")?.trim() ?? "";
@@ -112,6 +118,9 @@ function BookQuoteInner() {
   } | null>(null);
 
   const [customerName, setCustomerName] = useState("");
+  /** What they chose on the booking details page before taking the offer there. */
+  const [broughtAlong, setBroughtAlong] = useState<OfferContact>({});
+  const [marketingOptIn, setMarketingOptIn] = useState(false);
   const [customerEmail, setCustomerEmail] = useState("");
   const [mobileNumber, setMobileNumber] = useState("");
   const [flightNumber, setFlightNumber] = useState("");
@@ -167,6 +176,9 @@ function BookQuoteInner() {
         if (loaded.offer) {
           // What they typed on the quote screen a moment ago, in this tab only.
           const typed = recallOfferContact(loaded.id);
+          setBroughtAlong(typed);
+          setMarketingOptIn(typed.marketingOptIn === true);
+          if (typed.name) setCustomerName((now) => now || typed.name!);
           if (typed.email) setCustomerEmail((now) => now || typed.email!);
           if (typed.mobile) setMobileNumber((now) => now || typed.mobile!);
         }
@@ -187,6 +199,9 @@ function BookQuoteInner() {
       cancelled = true;
     };
   }, [id]);
+
+  // The offer has ended: nothing they typed for it is kept.
+  useEffect(() => { if (offerEnded) forgetOfferContact(id); }, [offerEnded, id]);
 
   const journey = quote?.journey;
   const offerUntil = quote?.offer?.expiresAt ?? null;
@@ -395,6 +410,10 @@ function BookQuoteInner() {
       termsAcceptedAt: termsAccepted ? new Date().toISOString() : undefined,
       termsVersion: TERMS_LAST_UPDATED,
       cancellationPolicyVersion: CANCELLATION_POLICY_VERSION,
+      ...(broughtAlong.heardAbout ? { heardAbout: broughtAlong.heardAbout } : {}),
+      ...buildMarketingOptInFields(marketingOptIn),
+      // Ticked on the page before: it stands even if the line can't be shown here. What is on screen here comes after it.
+      ...(broughtAlong.noReviewRequest ? { reviewNotice: "no_thanks" as const } : {}),
     };
   }, [
     quote,
@@ -413,6 +432,9 @@ function BookQuoteInner() {
     tripTime,
     returnDate,
     returnTime,
+    broughtAlong.heardAbout,
+    broughtAlong.noReviewRequest,
+    marketingOptIn,
   ]);
 
   async function pay() {
@@ -631,7 +653,7 @@ function BookQuoteInner() {
     <div className="mx-auto w-full min-w-0 max-w-lg space-y-5">
       <section className="min-w-0 overflow-hidden rounded-2xl border border-emerald/35 bg-emerald/10 px-4 py-6 text-center sm:px-5">
         <p className="text-xs font-semibold uppercase tracking-wider text-emerald">Fixed fare</p>
-        <p className="mt-1 break-words font-display text-4xl text-white">
+        <p className="mt-1 break-words font-sans text-4xl font-extrabold tabular-nums text-white">
           {displayPricing
             ? formatQuickQuoteAmount(displayPricing.totalGbp)
             : quote.quotedAmountLabel}
@@ -729,14 +751,14 @@ function BookQuoteInner() {
         <p className="break-words">
           <span className="text-white/50">When:</span>{" "}
           {tripDate.trim() && tripTime.trim()
-            ? formatUkDateTime(tripDate, tripTime) || `${tripDate} ${tripTime}`
+            ? plainUkDateTime(tripDate, tripTime)
             : "Not set"}
         </p>
         {journey.returnJourney ? (
           <p className="break-words">
             <span className="text-white/50">Return:</span>{" "}
             {returnDate.trim() && returnTime.trim()
-              ? formatUkDateTime(returnDate, returnTime) || `${returnDate} ${returnTime}`
+              ? plainUkDateTime(returnDate, returnTime)
               : "Not set"}
           </p>
         ) : (
@@ -746,21 +768,22 @@ function BookQuoteInner() {
         )}
         <div className="grid grid-cols-2 gap-3 pt-2">
           <div className="min-w-0">
-            <label className="mb-1 block text-xs text-white/45">Pickup date</label>
+            <label htmlFor="book-quote-date" className="mb-1 block text-xs text-white/45">Pickup date</label>
+            {/* An offer's date and time can't change, so they are shown in words. A date picker shows the phone's own order. */}
             <input
               id="book-quote-date"
-              type="date"
-              value={tripDate}
+              type={quote.offer ? "text" : "date"}
+              value={quote.offer ? formatBookingDate(tripDate) : tripDate}
               disabled={Boolean(quote.offer)}
               onChange={(e) => setTripDate(e.target.value)}
               className={`${fieldClass} block w-full min-w-0 max-w-full appearance-none`}
             />
           </div>
           <div className="min-w-0">
-            <label className="mb-1 block text-xs text-white/45">Pickup time</label>
+            <label htmlFor="book-quote-time" className="mb-1 block text-xs text-white/45">Pickup time</label>
             <input
               id="book-quote-time"
-              type="time"
+              type={quote.offer ? "text" : "time"}
               value={tripTime}
               disabled={Boolean(quote.offer)}
               onChange={(e) => setTripTime(e.target.value)}
@@ -771,7 +794,7 @@ function BookQuoteInner() {
         {journey.returnJourney ? (
           <div className="grid grid-cols-2 gap-3">
             <div className="min-w-0">
-              <label className="mb-1 block text-xs text-white/45">Return date</label>
+              <label htmlFor="book-quote-return-date" className="mb-1 block text-xs text-white/45">Return date</label>
               <input
                 id="book-quote-return-date"
                 type="date"
@@ -781,7 +804,7 @@ function BookQuoteInner() {
               />
             </div>
             <div className="min-w-0">
-              <label className="mb-1 block text-xs text-white/45">Return time</label>
+              <label htmlFor="book-quote-return-time" className="mb-1 block text-xs text-white/45">Return time</label>
               <input
                 id="book-quote-return-time"
                 type="time"
@@ -793,7 +816,9 @@ function BookQuoteInner() {
           </div>
         ) : null}
         <p className="text-xs text-white/45">
-          Date and time are required before secure payment. Empty fields show as Not set.
+          {quote.offer
+            ? "Your offer is for this date and time. To travel at another time, use Change my journey."
+            : "Date and time are required before secure payment. Empty fields show as Not set."}
         </p>
         <p>
           <span className="text-white/50">Passengers / bags:</span> {journey.passengers} /{" "}
@@ -832,7 +857,7 @@ function BookQuoteInner() {
         <div className="min-w-0">
           <input
             value={mobileNumber}
-            onChange={(e) => setMobileNumber(e.target.value)}
+            onChange={(e) => { setMobileNumber(e.target.value); setMarketingOptIn(false); }}
             placeholder="WhatsApp / mobile number"
             autoComplete="tel"
             inputMode="tel"
@@ -843,7 +868,7 @@ function BookQuoteInner() {
           <input
             type="email"
             value={customerEmail}
-            onChange={(e) => setCustomerEmail(e.target.value)}
+            onChange={(e) => { setCustomerEmail(e.target.value); setMarketingOptIn(false); }}
             placeholder="Email for confirmation"
             autoComplete="email"
             className={fieldClass}
@@ -932,7 +957,9 @@ function BookQuoteInner() {
           error={!termsAccepted && error.includes("Terms") ? error : undefined}
         />
         )}
-        {isTooSoonPickup ? null : <ReviewRequestNotice />}
+        {/* Shown only to someone who ticked it a moment ago. It was agreed for that contact, so changing it asks again. */}
+        {broughtAlong.marketingShown && !isTooSoonPickup ? <MarketingOptIn checked={marketingOptIn} onCheckedChange={setMarketingOptIn} /> : null}
+        {isTooSoonPickup ? null : <ReviewRequestNotice startAsNoThanks={broughtAlong.noReviewRequest} />}
       </div>
 
       {isOwnerNoAvailabilityMessage(error) ? (
@@ -949,8 +976,8 @@ function BookQuoteInner() {
           {isAvailabilityRequest ? (
             <ShortNoticePaymentFollowUp windowHours={shortNoticeConfirmationWindowHours} />
           ) : (
-            <p className="text-xs leading-relaxed text-white/70">
-              Your transfer is reserved for your selected pickup time.
+            <p className="text-balance text-xs leading-relaxed text-white/70">
+              {depositChosen ? "Your booking is confirmed once your deposit is paid." : "Your booking is confirmed once your payment is complete."}
             </p>
           )}
           {cardBalanceOffer?.eligible ? (

@@ -19,8 +19,13 @@ on:
       - 'src/app/quote/**'
       - 'src/app/saved-quote-offer.css'
       - 'src/components/SavedQuoteOffer.tsx'
+      - 'src/components/ReviewRequestNotice.tsx'
+      - 'src/lib/offer-contact.ts'
+      - 'src/lib/saved-quote-api.ts'
       - 'src/components/QuoteCard.tsx'
       - 'src/components/QuoteVehicleCategories.tsx'
+      - 'src/components/SmartJourneyQuoteOffer.tsx'
+      - 'scripts/check-smart-journey-offer-browser.mjs'
       - 'scripts/check-website-saved-quote-offer.ts'
       - 'scripts/check-website-saved-quote-offer-browser.mjs'
       - 'scripts/lib/offer-harness.ts'
@@ -40,7 +45,8 @@ jobs:
       run:
         shell: bash ${{ github.workspace }}/scripts/ci/test-shell.sh {0}
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
-    timeout-minutes: 45
+    # Both engines, and since #1319 the Smart Journey cases in each: 42 minutes of browser time on 2 Jan 2027, with one case set left.
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -50,6 +56,7 @@ jobs:
       - run: npm ci && npm ci --prefix workers/addresses
       - run: node scripts/sync-worker-shared.mjs
       - run: node --import tsx scripts/check-website-saved-quote-offer.ts
+      - run: node --import tsx scripts/check-quotation-offer.ts
       - name: Build static export
         run: |
           for attempt in 1 2 3; do
@@ -71,11 +78,15 @@ jobs:
           status=0
           for engine in chromium webkit; do
             PLAYWRIGHT_BROWSER="$engine" node --import tsx scripts/check-website-saved-quote-offer-browser.mjs || status=1
+            # The Smart Journey fare on the same screen, and the two offers together (#1319). Serves out/ itself.
+            PLAYWRIGHT_BROWSER="$engine" node --import tsx scripts/check-smart-journey-offer-browser.mjs || status=1
           done
           exit "$status"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: website-saved-quote-offer
-          path: test-results/website-saved-quote-offer/
+          path: |
+            test-results/website-saved-quote-offer/
+            test-results/smart-journey-offer/
           if-no-files-found: warn

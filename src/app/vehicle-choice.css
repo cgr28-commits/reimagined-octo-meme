@@ -123,6 +123,28 @@
     html:root:root:root:root:root:root:root:root:root:root:root[data-mobile-d3] [data-d2="vehicle"] [data-vehicle-category] [data-vehicle-desktop-request] [data-vehicle-desktop-request-action]::before { min-width: 0 !important; max-width: 100% !important; white-space: normal !important; text-align: center; text-wrap: balance; }
   }
 }
+/* A vehicle on request at about 150%: one thing under another too. Its bar has no Save button, so it stays short, and the
+   name and "From £75" are never split. */
+@layer base {
+  @container (max-width: 15.5rem) {
+    html:root:root:root:root:root:root:root:root:root:root:root:root[data-mobile-d3] [data-d2-sticky][data-d2-sticky-state="request"] { flex-wrap: wrap !important; }
+    html:root:root:root:root:root:root:root:root:root:root:root:root[data-mobile-d3] [data-d2-sticky][data-d2-sticky-state="request"] > :is([data-d2-sticky-summary], #quote-book-now-button, [data-d3-sticky-save-quote]) { flex: 1 1 100% !important; width: 100% !important; max-width: 100% !important; }
+    html:root:root:root:root:root:root:root:root:root:root:root:root[data-mobile-d3] [data-d2-sticky][data-d2-sticky-state="request"] > [data-d3-sticky-save-quote][data-unavailable] > button { display: none !important; }
+  }
+}
+/* The same with the 10% offer claimed or open (#1476), whose own rule keeps both buttons to half the screen. */
+@layer base {
+  @container (max-width: 11.6rem) {
+    html:root:root:root:root:root:root:root:root:root:root:root:root:root:root[data-mobile-d3] [data-d2-sticky][data-sqo-sticky] > #quote-book-now-button,
+    html:root:root:root:root:root:root:root:root:root:root:root:root:root:root[data-mobile-d3] [data-d2-sticky][data-sqo-sticky] > [data-d3-sticky-save-quote] > button[data-d3-sticky-send-quote] { flex: 1 1 100% !important; width: 100% !important; max-width: 100% !important; }
+  }
+}
+/* The offer box on the smallest phones at 200%: its words wrap inside it. At ordinary sizes they already fit, so nothing moves. */
+@media (max-width: 767.98px) {
+  html:root [data-saved-quote-offer] [data-sqo="prices"] span { min-width: 0; white-space: normal; }
+  html:root [data-saved-quote-offer] button[data-sqo-open] { padding-inline: min(.75rem, 3.8vw); }
+  html:root section[data-saved-quote-offer] { padding-inline: min(.85rem, 4.3vw); }
+}
 /* Tablets at 200%: each card stacks as on a phone; in the bar, the vehicle and total on one row, the two buttons below. */
 @media (min-width: 768px) {
   @layer base {
@@ -141,6 +163,7 @@
 @layer base {
   @container (max-width: 9.5rem) {
     html:root:root:root:root:root:root:root:root:root:root:root[data-mobile-d3] [data-d2="vehicle"] [data-vehicle-category] { padding-inline: 0.35rem !important; }
+    html:root:root:root:root:root:root:root:root:root:root:root:root:root[data-mobile-d3] [data-d2="vehicle"] [data-vehicle-category][aria-pressed="true"] [data-vehicle-option-copy] [data-vehicle-name] { font-size: 1.1rem !important; }
     html:root:root:root:root:root:root:root:root:root:root:root[data-mobile-d3] [data-d2="vehicle"] [data-vehicle-category] [data-vehicle-option-copy] .whitespace-nowrap { white-space: normal !important; }
     html:root:root:root:root:root:root:root:root:root:root:root[data-mobile-d3] [data-d2="vehicle"] [data-vehicle-category] [data-vehicle-option-copy] > span > svg { display: none !important; }
   }
