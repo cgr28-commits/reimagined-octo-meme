@@ -145,6 +145,8 @@
   html:root [data-saved-quote-offer] button[data-sqo-open] { padding-inline: min(.75rem, 3.8vw); }
   html:root section[data-saved-quote-offer] { padding-inline: min(.85rem, 4.3vw); }
 }
+/* Short phone screens have their own, slimmer sides (saved-quote-offer.css): kept, or a line more goes under the bar. */
+@media (max-width: 767.98px) and (max-height: 700px) { html:root section[data-saved-quote-offer="open"] { padding-inline: min(.75rem, 4.3vw); } }
 /* Tablets at 200%: each card stacks as on a phone; in the bar, the vehicle and total on one row, the two buttons below. */
 @media (min-width: 768px) {
   @layer base {
