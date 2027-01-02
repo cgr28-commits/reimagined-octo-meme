@@ -10379,6 +10379,9 @@ function QuoteCard({
    */
   function renderSmartJourneyQuoteOffer() {
     if (currentPositioningBlock() || !smartJourneyQuoteOfferVisible || !smartJourneyOffer) return null;
+    // A claimed 10% saved-quote price is the price on this screen and both buttons would go on to its own booking page
+    // (handleSubmit), so the two are never side by side: one discount at a time.
+    if (currentClaimedOffer()) return null;
     const choose = (intent: "chosen" | "original") => {
       smartJourneyIntentRef.current = intent;
       // As the Book button: plain booking goes back to the normal payment default if the deposit pill was tapped.
@@ -10387,6 +10390,7 @@ function QuoteCard({
     return (
       <SmartJourneyQuoteOffer
         offer={smartJourneyOffer}
+        normalTotalGbp={standardPaymentAmount}
         disabled={submitted || (instantPriceExpected && !mayPaintNumericFare)}
         onChoose={() => choose("chosen")}
         onContinueOriginal={() => choose("original")}

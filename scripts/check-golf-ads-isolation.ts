@@ -124,7 +124,10 @@ const PROTECTED: Array<[string, string]> = [
   // draft, merging needs his separate approval): no price on the vehicle cards, the offer and fare comparison move into the
   // desktop price panel, and the starting price shows only for the chosen request-only vehicle. Where figures are shown, not
   // what they are: no fare, tracking, attribution, conversion, payment or golf change; check-vehicle-choice-browser.mjs.
-  ["src/components/QuoteCard.tsx", "318215d230fc78986b0a526f114874633e934e8fb77884271e244c8152955e76"],
+  // #1319 (owner, 23 Dec 2026, refreshed 1 Jan 2027; merging needs his separate approval): the Smart Journey buttons show the
+  // full amount to pay, airport services included, and the panel is not shown beside a claimed
+  // 10% price. No Ads, golf, tracking or fare code changed; check-smart-journey-offer-browser.mjs asserts it.
+  ["src/components/QuoteCard.tsx", "15444b15876e457b8e5eeab98ffdace05f7910e2f264bcb8946da0e2bd9316fa"],
   // Email migration stage 3 (owner order, 8 Dec 2026: branded paid confirmations): one routing hook
   // around the existing customer confirmation send, plus two imports. No tracking, pricing,
   // payment or Ads code changed; scripts/check-paid-confirmation.ts asserts the hook.
