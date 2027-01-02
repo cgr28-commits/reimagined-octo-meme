@@ -655,7 +655,7 @@ try {
       assert.equal(was, full);
       assert.equal(Math.round((pounds(offerPrice) + pounds(saving)) * 100), Math.round(pounds(full) * 100), 'the three figures add up');
       assert.match(await offer.locator('[data-sqo="saving"]').textContent(), /^Save £[\d.]+ on this journey$/);
-      assert.match(await offer.locator('[data-sqo="small"]').textContent(), /^Optional\. Valid for up to 24 hours from claiming\. 10% offer ends Wednesday 7 January 2099, 11:59pm\.$/);
+      assert.deepEqual(await offer.locator('[data-sqo="small"]').allTextContents(), ['Valid for up to 24 hours from claiming.', '10% offer ends Wednesday 7 January 2099, 11:59pm.']);
       assert.equal(await offer.locator('[data-sqo-open]').textContent(), 'Claim your 10% discount');
       assert.deepEqual(await page.evaluate(faultsIn, box), []);
       const link = page.locator('[data-sqo-sticky-open]:visible');
@@ -730,7 +730,10 @@ try {
     });
   }
   await check('844×390: a phone on its side: the claim link and every button in the bar get their own press', async () => {
-    const { page, done } = await start(browser, await offerEnv(), { width: 844, height: 390 });
+    const { page, done } = await start(browser, await offerEnv(), { width: 390 });
+    // Quoted upright, then turned.
+    await page.setViewportSize({ width: 844, height: 390 });
+    await page.waitForTimeout(500);
     const stolen = await page.evaluate(() => [...document.querySelectorAll('[data-d2-sticky] button')].filter((b) => b.getClientRects().length).filter((b) => { const o = b.getBoundingClientRect(), hit = document.elementFromPoint(o.left + o.width / 2, o.top + o.height / 2); return !hit || !b.contains(hit); }).map((b) => b.textContent));
     assert.deepEqual(stolen, []);
     await page.locator('[data-sqo-sticky-open]:visible').click();

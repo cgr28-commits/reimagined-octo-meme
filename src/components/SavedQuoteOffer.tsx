@@ -82,7 +82,9 @@ export function SavedQuoteOfferPanel({ offer, claimed, unsettled = null, atBooki
       <p data-sqo="saving">Save {formatOfferPence(offer.savingPence)} on this journey</p>
       <p data-sqo="prices"><strong>{formatOfferPence(offer.totalPence)}</strong> <span>instead of {formatOfferPence(offer.originalPence)}</span></p>
       <button type="button" data-sqo-open aria-haspopup="dialog" onClick={onOpen}>{claimOfferLabel(offer)}</button>
-      <p data-sqo="small">{/* With no airport charge or toll in the price, the saving above already says it all. */}{offer.originalPence === offer.vehicleFarePence ? "" : `${promotionalOfferScope(offer)} `}Optional. Valid for up to {promotionalOfferDurationLabel(offer.minutes)} from claiming.{offer.promotionEndsAt ? ` ${offer.percent}% offer ends ${promotionalOfferUntilLabel(offer.promotionEndsAt)}.` : ""}</p>
+      <p data-sqo="small">{/* With no airport charge or toll in the price, the saving above already says it all. */}{offer.originalPence === offer.vehicleFarePence ? "" : `${promotionalOfferScope(offer)} `}Valid for up to {promotionalOfferDurationLabel(offer.minutes)} from claiming.</p>
+      {/* A line of its own: when the whole promotion ends is not how long their own offer lasts. */}
+      {offer.promotionEndsAt ? <p data-sqo="small" data-sqo-ends>{offer.percent}% offer ends {promotionalOfferUntilLabel(offer.promotionEndsAt)}.</p> : null}
     </section>
   );
 }
