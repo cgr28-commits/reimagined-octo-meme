@@ -596,8 +596,7 @@ async function findSmartJourneyOfferInner(env: SjOffersEnv, quoteReceipt: unknow
         if ("onward" in m || m.pickupMs === null || m.pickupMs - now.getTime() >= SJ_SHORT_NOTICE_MS || proved.has(m.movementId)) continue;
         const movement = byId.get(m.movementId);
         const ids = movement ? shortNoticeAnchorIds(movement) : [];
-        const inLedger = ids.every((id) => live.some((x) => x.stage === "confirmed" && (x.paymentReference === id || `${x.paymentReference}:return` === id)));
-        const checked = inLedger ? await proveShortNoticeAnchors(env.TRACKING_STORE, ids, secret, now.getTime()) : ({ ok: false, reason: "not_in_ledger" } as const);
+        const checked = await proveShortNoticeAnchors(env.TRACKING_STORE, listed, ids, secret, now.getTime());
         if (checked.ok) proved.set(m.movementId, checked.anchors);
         else notProved = checked.reason;
       }
@@ -865,7 +864,10 @@ export async function decideSmartJourneyCheckout(env: SjOffersEnv, input: { toke
     // it rests on unchanged and still certain. The ledger then refuses it if his diary changed since the offer.
     if (!shortNoticeAllowed(pilot) || c.corridor !== "belfast-dublin" || !Array.isArray(c.shortNotice)) return gone("short_notice");
     if (!(await ordinaryNoticeMet(env.TRACKING_STORE, c, input.receipt, new Date(input.nowMs)))) return gone("minimum_notice");
-    const anchors = await shortNoticeAnchorsUnchanged(env.TRACKING_STORE, c.shortNotice, secret, input.nowMs);
+    const held = await reservationLedger(env.BOOKING_RESERVATIONS!).list(c.rideStartMs - 2 * 86_400_000, c.rideStartMs + 2 * 86_400_000, OWNER_DRIVER).catch(() => null);
+    if (!held) return gone("short_notice:ledger_unreadable");
+    if ((held.driverVersions[OWNER_DRIVER] ?? 0) !== c.driverVersion) return gone("short_notice:diary_changed");
+    const anchors = await shortNoticeAnchorsUnchanged(env.TRACKING_STORE, held, c.shortNotice, secret, input.nowMs);
     if (!anchors.ok) return gone(`short_notice:${anchors.reason}`);
   } else if (c.rideStartMs - input.nowMs < SJ_SHORT_NOTICE_MS - SJ_OFFER_TTL_MS) return gone("short_notice");
   const collection = c.type === "airport_collection";

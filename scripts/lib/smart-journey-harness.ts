@@ -58,7 +58,7 @@ export async function smartJourneyEnv(booking: SourceBooking) {
   await env.TRACKING_STORE.put(EMPTY_RUN_CONFIG_KEY, JSON.stringify({ enabled: false }));
   const [pickupLat, pickupLng, dropoffLat, dropoffLng] = booking.at;
   await savePaidBookingRecord(env.TRACKING_STORE, {
-    paymentReference: "pi_test_source", checkoutId: "cs_test_source", amount: 200, currency: "GBP", status: "confirmed",
+    paymentReference: "pi_test_source", checkoutId: "cs_test_source", amount: 200, currency: "GBP", status: "confirmed", paymentMethod: "FULL_ONLINE", totalFare: 200, onlineAmountPaid: 200, originalAmount: 200,
     tripDate: booking.date, tripTime: booking.time, pickupLabel: booking.pickup, dropoffLabel: booking.dropoff, pickupLat, pickupLng, dropoffLat, dropoffLng,
     returnJourney: false, vehicle: "Standard Saloon (1–4 passengers)", passengers: 2, routeDurationMinutes: booking.minutes,
     airportCode: booking.fromAirport ?? booking.toAirport ?? null, isFromAirport: Boolean(booking.fromAirport), createdAt: new Date().toISOString(),

@@ -11,13 +11,15 @@
  */
 import { FREE_CANCELLATION_WINDOW_HOURS } from "../shared/quote-benefits";
 import { isJourneyStillActive } from "../shared/refund-ops";
-import { cancelledLegsOf } from "../shared/booking-occupancy";
+import { cancelledLegsOf, OWNER_DRIVER } from "../shared/booking-occupancy";
+import type { InvalidSource, Reservation } from "../shared/booking-reservations";
 import type { PaidBookingRecord } from "../shared/paid-booking-record";
 import type { SjMovement } from "../shared/smart-journey-diary";
 import type { TrackingJobRecord } from "../shared/tracking";
 import { parseLondonLocalDateTime } from "../shared/uk-time";
 import { bytesToBase64Url, hmacSha256 } from "./quote-receipt";
-import { identityOfTrackingJob, namedAsOwner, ownerDriverVerdict } from "./owner-driver-identity";
+import { identityOfTrackingJob, mobileDigits, ownerDriverVerdict, registrationKey } from "./owner-driver-identity";
+import { getOwnerAccountProfile } from "./owner-profile-store";
 import { getPaidBookingRecord } from "./paid-booking-store";
 import { listTrackingJobsForDateRange } from "./tracking-store";
 
@@ -38,13 +40,14 @@ export function shortNoticeAnchorProblem(record: PaidBookingRecord | null, leg: 
   if (record.bookingType === "bespoke" || record.manualPayment) return "not_an_ordinary_booking";
   if (!isJourneyStillActive(record) || cancelledLegsOf(record).has(leg)) return "not_confirmed";
   if (leg === "return" && !record.returnJourney) return "not_confirmed";
-  // Paid in full online, with nothing owed, refunded or waiting to be paid. A deposit booking never counts.
-  if (record.paymentMethod && record.paymentMethod !== "FULL_ONLINE") return "not_paid_in_full";
-  if (!(record.amount > 0) || record.currency !== "GBP" || pence(record.cashBalanceDue ?? 0) !== 0) return "not_paid_in_full";
-  if (record.onlineAmountPaid != null) {
-    const collected = pence(record.onlineAmountPaid) + (record.additionalPayments ?? []).reduce((sum, p) => sum + pence(p.amount), 0);
-    if (!(collected >= pence(record.amount))) return "not_paid_in_full";
-  }
+  // Paid in full online, shown by the record itself: a deposit, an older record that doesn't say how it was paid, or an
+  // amount that can't be read never counts. Later top-ups may be counted in the online total or listed beside it.
+  if (record.paymentMethod !== "FULL_ONLINE" || record.currency !== "GBP" || !(record.amount > 0) || pence(record.cashBalanceDue ?? 0) !== 0) return "not_paid_in_full";
+  const online = typeof record.onlineAmountPaid === "number" ? pence(record.onlineAmountPaid) : NaN;
+  const first = pence(record.originalAmount ?? NaN);
+  const topUps = record.additionalPayments ?? [];
+  const withTopUps = topUps.length && first <= online ? first + topUps.reduce((sum, p) => sum + pence(p.amount), 0) : NaN;
+  if (!(online > 0) || !(online >= pence(record.amount) || withTopUps >= pence(record.amount))) return "not_paid_in_full";
   if (pence(record.amountRefunded ?? 0) !== 0 || pence(record.refundDueAmount ?? 0) !== 0) return "refund";
   if (record.pendingAmendment) return "change_in_progress";
   const pickupMs = parseLondonLocalDateTime(String((leg === "return" ? record.returnDate : record.tripDate) ?? ""), String((leg === "return" ? record.returnTime : record.tripTime) ?? ""))?.getTime();
@@ -55,20 +58,49 @@ export function shortNoticeAnchorProblem(record: PaidBookingRecord | null, leg: 
   return null;
 }
 
-/** Why the job sheet doesn't prove the owner is driving this booking, and that its flight is running to time. */
-async function jobProblem(store: KVNamespace, job: TrackingJobRecord | undefined): Promise<string | null> {
-  if (!job || job.assignmentStatus !== "accepted") return "owner_not_confirmed";
+/**
+ * The accepted driver is the owner, proved by his own account: at least one of his email, mobile or registration on the job,
+ * and none that differs. Stricter than the check that holds his time (any one match, or a shared name): that one errs
+ * towards keeping his diary busy; this one errs towards no fare (#1473).
+ */
+async function ownerProved(store: KVNamespace, job: TrackingJobRecord): Promise<boolean> {
+  const owner = await getOwnerAccountProfile(store);
+  if (!owner) return false;
   const who = identityOfTrackingJob(job);
-  // A shared first name alone is enough to hold his time, but not to prove that he is the driver.
-  const provable = namedAsOwner(who) || Boolean(who.email || who.mobile || who.registration);
-  if (!provable || (await ownerDriverVerdict(store, who)) !== "owner") return "owner_not_confirmed";
+  const email = (v: unknown) => String(v ?? "").trim().toLowerCase();
+  const pairs = [
+    [email(who.email), email(owner.email)],
+    [mobileDigits(who.mobile), mobileDigits(owner.mobile)],
+    [registrationKey(who.registration), registrationKey(owner.registration)],
+  ].filter(([theirs]) => theirs);
+  return pairs.length > 0 && pairs.every(([theirs, his]) => theirs === his) && (await ownerDriverVerdict(store, who)) === "owner";
+}
+
+/** Why the job sheet doesn't prove the owner is driving this booking, or shows its flight has changed. */
+async function jobProblem(store: KVNamespace, job: TrackingJobRecord | undefined): Promise<string | null> {
+  if (!job || job.assignmentStatus !== "accepted" || !(await ownerProved(store, job))) return "owner_not_confirmed";
   const flight = job.flightWatch;
-  if (flight && (flight.lastAlert?.kind === "cancelled" || flight.lastAlert?.kind === "diverted" || Math.abs(Number(flight.delayMinutes ?? 0)) >= 15)) return "flight_changed";
+  // Anything the job sheet says about the flight must say it is running to time. Flights that were never checked are
+  // allowed: automatic checks start three hours before pickup and are off on the live site, so requiring one would
+  // leave no fare to offer. Whether that is acceptable is the owner's decision (see the PR).
+  if (flight) {
+    if (flight.lastAlert?.kind === "cancelled" || flight.lastAlert?.kind === "diverted" || flight.lastError) return "flight_changed";
+    if (flight.delayMinutes != null && !(Math.abs(flight.delayMinutes) < 15)) return "flight_changed";
+  }
   return null;
 }
 
+/** What the reservation ledger says now: the one place that is the same everywhere at once. */
+export type LedgerNow = { reservations: Array<Reservation & { live: boolean }>; invalidSources?: InvalidSource[] };
+
+/** The ledger holds this exact journey as paid, on the owner, at its booked time. The booking's other journey never counts. */
+function heldInLedger(ledger: LedgerNow, id: string, reference: string, pickupMs: number): boolean {
+  if ((ledger.invalidSources ?? []).some((s) => s.sourceRef === id)) return false;
+  return ledger.reservations.some((x) => x.live && x.stage === "confirmed" && !x.conflict && x.driver === OWNER_DRIVER && x.paymentReference === reference && x.startMs <= pickupMs && x.endMs > pickupMs);
+}
+
 /** Every anchor proved now, each with its stamp; or the first reason it can't be. Never throws. */
-export async function proveShortNoticeAnchors(store: KVNamespace, ids: string[], secret: string, nowMs: number): Promise<{ ok: true; anchors: ShortNoticeAnchor[] } | { ok: false; reason: string }> {
+export async function proveShortNoticeAnchors(store: KVNamespace, ledger: LedgerNow, ids: string[], secret: string, nowMs: number): Promise<{ ok: true; anchors: ShortNoticeAnchor[] } | { ok: false; reason: string }> {
   try {
     if (!ids.length) return { ok: false, reason: "no_anchor" };
     const anchors: ShortNoticeAnchor[] = [];
@@ -80,10 +112,12 @@ export async function proveShortNoticeAnchors(store: KVNamespace, ids: string[],
       if (problem) return { ok: false, reason: problem };
       const r = record!;
       const date = (leg === "return" ? r.returnDate : r.tripDate)!;
+      const time = (leg === "return" ? r.returnTime : r.tripTime)!;
+      if (!heldInLedger(ledger, id, reference, parseLondonLocalDateTime(date, time)!.getTime())) return { ok: false, reason: "not_in_ledger" };
       const jobs = (await listTrackingJobsForDateRange(store, date, date)).filter((j) => j.paymentReference?.trim() === reference && (j.journeyLeg === "return") === (leg === "return"));
       const unproved = jobs.length === 1 ? await jobProblem(store, jobs[0]) : "owner_not_confirmed";
       if (unproved) return { ok: false, reason: unproved };
-      const facts = JSON.stringify([id, r.status, r.operationalStatus ?? null, pence(r.amount), r.tripDate, r.tripTime, r.returnDate ?? null, r.returnTime ?? null, r.pickupLabel, r.dropoffLabel, r.flightNumber ?? null, r.returnFlightNumber ?? null, r.vehicle ?? null, r.amendmentHistory?.length ?? 0, r.dateTimeAmendmentHistory?.length ?? 0, jobs[0]!.token]);
+      const facts = JSON.stringify([id, r.status, r.operationalStatus ?? null, pence(r.amount), r.tripDate, r.tripTime, r.returnDate ?? null, r.returnTime ?? null, r.pickupLabel, r.dropoffLabel, r.flightNumber ?? null, r.returnFlightNumber ?? null, r.vehicle ?? null, r.amendmentHistory?.length ?? 0, r.dateTimeAmendmentHistory?.length ?? 0, jobs[0]!.token, jobs[0]!.acceptedAt ?? null, identityOfTrackingJob(jobs[0]!)]);
       anchors.push({ id, stamp: bytesToBase64Url(await hmacSha256(secret, `sj-short-notice-anchor.${facts}`)) });
     }
     return { ok: true, anchors };
@@ -93,8 +127,8 @@ export async function proveShortNoticeAnchors(store: KVNamespace, ids: string[],
 }
 
 /** At checkout: the same bookings, unchanged since the fare was offered, still proved now. */
-export async function shortNoticeAnchorsUnchanged(store: KVNamespace, offered: ShortNoticeAnchor[], secret: string, nowMs: number): Promise<{ ok: true } | { ok: false; reason: string }> {
-  const now = await proveShortNoticeAnchors(store, offered.map((a) => a.id), secret, nowMs);
+export async function shortNoticeAnchorsUnchanged(store: KVNamespace, ledger: LedgerNow, offered: ShortNoticeAnchor[], secret: string, nowMs: number): Promise<{ ok: true } | { ok: false; reason: string }> {
+  const now = await proveShortNoticeAnchors(store, ledger, offered.map((a) => a.id), secret, nowMs);
   if (!now.ok) return now;
   return now.anchors.every((a, i) => a.stamp === offered[i]!.stamp) ? { ok: true } : { ok: false, reason: "booking_changed" };
 }

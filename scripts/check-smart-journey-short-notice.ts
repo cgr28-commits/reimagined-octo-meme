@@ -10,9 +10,12 @@ import worker from "../workers/addresses/src/index";
 import { saveBookingSettings, getBookingSettings } from "../workers/addresses/src/booking-settings-store";
 import { getPaidBookingRecord, savePaidBookingRecord } from "../workers/addresses/src/paid-booking-store";
 import { createTrackingJobFromBooking, saveTrackingJob } from "../workers/addresses/src/tracking-store";
-import { shortNoticeAnchorProblem } from "../workers/addresses/src/smart-journey-short-notice";
+import { proveShortNoticeAnchors, shortNoticeAnchorProblem } from "../workers/addresses/src/smart-journey-short-notice";
 import { PILOT_KEY } from "../workers/addresses/src/smart-journey-pilot";
 import { normalizeCorridorPilot } from "../shared/smart-journey-corridor";
+import { reservationLedger } from "../workers/addresses/src/booking-reservations-do";
+import { bookingChanged, confirmPaid, driverAssigned } from "../workers/addresses/src/booking-reservations-wiring";
+import { saveOwnerAccountProfile } from "../workers/addresses/src/owner-profile-store";
 import { PRIMARY_DRIVER_LABEL } from "../shared/paid-booking-record";
 import { parseLondonLocalDateTime } from "../shared/uk-time";
 import { fictionalCustomer } from "./fixtures/fictional-customers";
@@ -70,13 +73,18 @@ async function accepted(env: Env, driver: Record<string, unknown>) {
   const job = (await createTrackingJobFromBooking(env.TRACKING_STORE, (await getPaidBookingRecord(env.TRACKING_STORE, REF)) as never, REF))!;
   await saveTrackingJob(env.TRACKING_STORE, { ...job, ...driver } as never);
 }
-const OWNER = { assignmentStatus: "accepted", assignedDriverName: PRIMARY_DRIVER_LABEL };
+/** The owner's own account and job details, and another driver's: all fictional. */
+const me = fictionalCustomer(5);
+const other = fictionalCustomer(3);
+const OWNER = { assignmentStatus: "accepted", assignedDriverName: me.name.split(" ")[0], assignedDriverEmail: me.email, assignedDriverMobile: me.mobile, assignedDriverReg: "TE57 OWN" };
+const OTHER = { assignmentStatus: "accepted", assignedDriverName: other.name, assignedDriverEmail: other.email, assignedDriverMobile: other.mobile, assignedDriverReg: "TE57 OTH" };
 const change = async (env: Env, more: Record<string, unknown>) => savePaidBookingRecord(env.TRACKING_STORE, { ...(await getPaidBookingRecord(env.TRACKING_STORE, REF))!, ...more } as never);
 
 /** Everything in place, 22 hours before the collection (19 before the customer's pickup). */
 async function ready(): Promise<Env> {
   at(14 * 24 * HOUR);
   const env = await smartJourneyEnv({ pickup: DUB, dropoff: CITY_HALL, date: DAY, time: "16:00", fromAirport: "DUB", minutes: 110, at: [53.4264, -6.2499, 54.5964, -5.9302] });
+  await saveOwnerAccountProfile(env.TRACKING_STORE, { displayName: me.name, email: me.email, mobile: me.mobile, make: "Test", model: "Car", colour: "Grey", registration: "TE57 OWN" } as never);
   await accepted(env, OWNER);
   await setSwitch(env, {});
   at(22 * HOUR);
@@ -114,7 +122,7 @@ async function main() {
   await check("the free-cancellation boundary: nothing at exactly 24 hours before the collection, offered a minute later", async () => {
     const env = await ready();
     at(24 * HOUR);
-    const fixed = { amount: 100, currency: "GBP", status: "confirmed", tripDate: DAY, tripTime: "16:00" } as never;
+    const fixed = { amount: 100, onlineAmountPaid: 100, paymentMethod: "FULL_ONLINE", currency: "GBP", status: "confirmed", tripDate: DAY, tripTime: "16:00" } as never;
     assert.equal(shortNoticeAnchorProblem(fixed, "outbound", COLLECTION_MS - 24 * HOUR), "free_cancellation_open");
     assert.equal(shortNoticeAnchorProblem(fixed, "outbound", COLLECTION_MS - 24 * HOUR + 1), null);
     at(24 * HOUR + 60_000);
@@ -142,18 +150,29 @@ async function main() {
     await saveBookingSettings(strict.TRACKING_STORE, { ...settings, minimumBookingNoticeHours: 24 });
     assert.equal((await ask(strict)).offer, null, "with his minimum at 24 hours, the switch changes nothing");
   });
+  const NO_DETAILS = { assignmentStatus: "accepted", assignedDriverEmail: undefined, assignedDriverMobile: undefined, assignedDriverReg: undefined };
   const notCertain: [string, (env: Env) => Promise<unknown>][] = [
     ["a deposit, with cash still due", (e) => change(e, { paymentMethod: "DEPOSIT_CASH", onlineAmountPaid: 40, cashBalanceDue: 160 })],
     ["a deposit, with a card balance", (e) => change(e, { paymentMethod: "DEPOSIT_CARD_BALANCE", onlineAmountPaid: 40 })],
+    ["an older record that doesn't say how it was paid", (e) => change(e, { paymentMethod: undefined })],
+    ["a record with no amount collected", (e) => change(e, { onlineAmountPaid: undefined })],
+    ["a record whose collected amount can't be read", (e) => change(e, { onlineAmountPaid: Number.NaN })],
+    ["repriced, with only part of the extra paid", (e) => change(e, { amount: 250, additionalPayments: [{ amount: 20 }] })],
     ["not fully collected", (e) => change(e, { onlineAmountPaid: 100 })],
     ["part refunded", (e) => change(e, { amountRefunded: 20 })],
     ["a change waiting for payment", (e) => change(e, { pendingAmendment: { id: "test" } })],
     ["cancelled", (e) => change(e, { status: "cancelled", operationalStatus: "cancelled" })],
     ["not accepted by anyone", (e) => accepted(e, { assignmentStatus: "unassigned", assignedDriverName: undefined })],
     ["offered to the owner, not accepted", (e) => accepted(e, { ...OWNER, assignmentStatus: "pending" })],
-    ["accepted by another driver", (e) => accepted(e, { assignmentStatus: "accepted", assignedDriverName: fictionalCustomer(3).name, assignedDriverEmail: fictionalCustomer(3).email })],
-    ["accepted under a name that can't be proved", (e) => accepted(e, { assignmentStatus: "accepted", assignedDriverName: "Fictional" })],
+    ["accepted by another driver", (e) => accepted(e, OTHER)],
+    ["accepted with the owner's email but another driver's mobile", (e) => accepted(e, { ...OWNER, assignedDriverMobile: other.mobile })],
+    ["accepted with the owner's details but another car", (e) => accepted(e, { ...OWNER, assignedDriverReg: "TE57 OTH" })],
+    ["accepted under the owner label alone", (e) => accepted(e, { ...NO_DETAILS, assignedDriverName: PRIMARY_DRIVER_LABEL })],
+    ["accepted under the owner's full name alone", (e) => accepted(e, { ...NO_DETAILS, assignedDriverName: me.name })],
+    ["accepted under a name that can't be proved", (e) => accepted(e, { ...NO_DETAILS, assignedDriverName: me.name.split(" ")[0] })],
     ["its flight is delayed", (e) => accepted(e, { ...OWNER, flightWatch: { checkedAt: new Date().toISOString(), delayMinutes: 45 } })],
+    ["its flight check failed", (e) => accepted(e, { ...OWNER, flightWatch: { checkedAt: new Date().toISOString(), lastError: "unavailable" } })],
+    ["its flight delay can't be read", (e) => accepted(e, { ...OWNER, flightWatch: { checkedAt: new Date().toISOString(), delayMinutes: "late" } })],
     ["its flight is cancelled", (e) => accepted(e, { ...OWNER, flightWatch: { checkedAt: new Date().toISOString(), lastAlert: { at: new Date().toISOString(), kind: "cancelled" } } })],
   ];
   for (const [what, make] of notCertain) {
@@ -191,6 +210,66 @@ async function main() {
     const r = await pay(env, a);
     assert.equal(r.status, 409);
     assert.equal(r.pages, 0);
+  });
+  await check("the full price counts when later top-ups are listed beside the first payment", async () => {
+    const env = await ready();
+    await change(env, { amount: 250, additionalPayments: [{ amount: 50 }] });
+    assert.ok((await ask(env)).offer);
+  });
+  await check("only the booking's own journey counts: its other journey in the ledger proves nothing", async () => {
+    const env = await ready();
+    await change(env, { returnJourney: true, tripDate: DAY, tripTime: "06:00", returnDate: DAY, returnTime: "16:00" });
+    await accepted(env, { ...OWNER, journeyLeg: "return" }); // the 4:00pm job sheet is now the return's
+    const listed = await reservationLedger(env.BOOKING_RESERVATIONS).list(COLLECTION_MS - 48 * HOUR, COLLECTION_MS + 48 * HOUR);
+    const prove = (reservations: typeof listed.reservations, invalidSources = listed.invalidSources) => proveShortNoticeAnchors(env.TRACKING_STORE, { reservations, invalidSources }, [`${REF}:return`], "test", Date.now());
+    const mine = listed.reservations.find((x) => x.paymentReference === REF && x.startMs <= COLLECTION_MS && x.endMs > COLLECTION_MS)!;
+    assert.ok(mine);
+    const good = await prove([mine]);
+    assert.ok(good.ok, JSON.stringify(good));
+    const outbound = { ...mine, startMs: COLLECTION_MS - 11 * HOUR, endMs: COLLECTION_MS - 7 * HOUR };
+    for (const [what, rows] of [["only the other journey", [outbound]], ["released", [{ ...mine, live: false, stage: "released" as const }]], ["not yet paid", [{ ...mine, stage: "held" as const }]], ["on another driver", [{ ...mine, driver: "other" }]],
+      ["double-booked", [{ ...mine, conflict: { withIds: ["x"], reason: "test" } }]]] as const) {
+      assert.deepEqual(await prove([...rows] as never), { ok: false, reason: "not_in_ledger" }, what);
+    }
+    assert.deepEqual(await prove([mine], [{ sourceRef: `${REF}:return`, reason: "cancelled", atMs: 1 }]), { ok: false, reason: "not_in_ledger" });
+  });
+  // The customer is on the card page when the collection changes. The booking system's own change steps withdraw the unpaid
+  // fare; a payment that still gets through is honoured and flagged for the owner, never lost or quietly double-booked.
+  const whileOpen: [string, (env: Env) => Promise<unknown>][] = [
+    ["cancelled", async (e) => { const was = (await getPaidBookingRecord(e.TRACKING_STORE, REF))!; await change(e, { status: "cancelled", operationalStatus: "cancelled" }); await bookingChanged(e as never, was as never, { ...was, status: "cancelled", operationalStatus: "cancelled" } as never); }],
+    ["moved", async (e) => { const was = (await getPaidBookingRecord(e.TRACKING_STORE, REF))!; await change(e, { tripTime: "17:00" }); await bookingChanged(e as never, was as never, { ...was, tripTime: "17:00" } as never); }],
+    ["given to another driver", async (e) => { const was = (await getPaidBookingRecord(e.TRACKING_STORE, REF))!; await accepted(e, OTHER); await driverAssigned(e as never, was as never, "outbound", { name: other.name, email: other.email, mobile: other.mobile, registration: "TE57 OTH" }); }],
+  ];
+  for (const [what, make] of whileOpen) {
+    await check(`the collection is ${what} while the card page is open: the unpaid fare is withdrawn, and a payment that got through is kept and flagged`, async () => {
+      const env = await ready();
+      const a = await ask(env);
+      const paid = await pay(env, a);
+      assert.equal(paid.pages, 1, JSON.stringify(paid.body));
+      const mine = async () => (await reservationLedger(env.BOOKING_RESERVATIONS).list(COLLECTION_MS - 48 * HOUR, COLLECTION_MS + 48 * HOUR)).reservations.filter((x) => x.kind === "smart_journey");
+      assert.deepEqual((await mine()).map((x) => x.stage), ["held"]);
+      await make(env);
+      assert.deepEqual((await mine()).map((x) => x.stage), ["invalidated"], "withdrawn at once");
+      // Moved, the collection is still certain, so a fresh fare for the new time is right. Otherwise there is none.
+      const again = (await ask(env)).offer;
+      if (what === "moved") assert.notEqual(again?.token, a.offer!.token);
+      else assert.equal(again, null, "and not offered again");
+      const reference = checkouts.at(-1)!.reference;
+      const r = await confirmPaid(env as never, {
+        booking: { pickupLabel: CITY_HALL, dropoffLabel: DUB, tripDate: DAY, tripTime: "13:00", vehicle: SALOON, returnJourney: false, routeDurationMinutes: 146 } as never,
+        checkoutReference: reference, paymentReference: "pi_test_late",
+      });
+      const after = (await mine()).filter((x) => x.paymentReference === "pi_test_late");
+      assert.deepEqual(after.map((x) => x.stage), ["confirmed"], `honoured once: ${JSON.stringify(r)}`);
+      assert.ok(after[0]!.conflict?.reason, "flagged for the owner");
+    });
+  }
+  await check("the collection's flight is delayed while the card page is open: nothing withdraws the fare, and the payment stands", async () => {
+    const env = await ready();
+    assert.equal((await pay(env, await ask(env))).pages, 1);
+    await accepted(env, { ...OWNER, flightWatch: { checkedAt: new Date().toISOString(), delayMinutes: 90 } });
+    const held = (await reservationLedger(env.BOOKING_RESERVATIONS).list(COLLECTION_MS - 48 * HOUR, COLLECTION_MS + 48 * HOUR)).reservations.filter((x) => x.kind === "smart_journey");
+    assert.deepEqual(held.map((x) => x.stage), ["held"]);
   });
   await check("too late to reach the airport before the collection: normal fare only", async () => {
     const env = await ready();
