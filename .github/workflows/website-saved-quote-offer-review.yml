@@ -21,6 +21,8 @@ on:
       - 'src/components/SavedQuoteOffer.tsx'
       - 'src/components/QuoteCard.tsx'
       - 'src/components/QuoteVehicleCategories.tsx'
+      - 'src/components/SmartJourneyQuoteOffer.tsx'
+      - 'scripts/check-smart-journey-offer-browser.mjs'
       - 'scripts/check-website-saved-quote-offer.ts'
       - 'scripts/check-website-saved-quote-offer-browser.mjs'
       - 'scripts/lib/offer-harness.ts'
@@ -50,6 +52,7 @@ jobs:
       - run: npm ci && npm ci --prefix workers/addresses
       - run: node scripts/sync-worker-shared.mjs
       - run: node --import tsx scripts/check-website-saved-quote-offer.ts
+      - run: node --import tsx scripts/check-quotation-offer.ts
       - name: Build static export
         run: |
           for attempt in 1 2 3; do
@@ -71,11 +74,15 @@ jobs:
           status=0
           for engine in chromium webkit; do
             PLAYWRIGHT_BROWSER="$engine" node --import tsx scripts/check-website-saved-quote-offer-browser.mjs || status=1
+            # The Smart Journey fare on the same screen, and the two offers together (#1319). Serves out/ itself.
+            PLAYWRIGHT_BROWSER="$engine" node --import tsx scripts/check-smart-journey-offer-browser.mjs || status=1
           done
           exit "$status"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: website-saved-quote-offer
-          path: test-results/website-saved-quote-offer/
+          path: |
+            test-results/website-saved-quote-offer/
+            test-results/smart-journey-offer/
           if-no-files-found: warn

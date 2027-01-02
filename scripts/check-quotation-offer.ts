@@ -756,6 +756,35 @@ async function main() {
     assert.equal((await pay(env, await byId(env, sent), alex)).status, 200);
   });
 
+  await check("the promotion's end: WhatsApp and Olivia, both routes: an offer before it, the ordinary quotation from that minute, and one already sent still works", async () => {
+    for (const t of [NEWRY, SOUTH]) {
+      const env = await envWith();
+      const end = clock() + 10 * 60_000;
+      await savePromotionalOfferSettings(env.DRIVER_DB, { website: "off", minutes: 24 * 60, minimumVehicleFareGbp: 0, endsAt: new Date(end).toISOString() }, new Date());
+      const before = await quoted(env, t);
+      assert.ok(before.quote.promotionalOffer, t.to);
+      // Told the price just before, asking for the link just after: no new offer, and the caller is told the full price.
+      const told = await spoken(env, { ...t, date: LATER });
+      assert.equal(told.offer, true, t.to);
+      offset += end - clock();
+      const sent = templates.length, late = await sendTo(env, told.quoteId, alex);
+      assert.deepEqual([late.ok, templates.length], [false, sent]);
+      assert.match(late.say, /^I'm sorry, I can't apply that offer to this booking after all\. The full fixed price is /);
+      const after = await quoted(env, t, casey);
+      assert.ok(after.quote && !after.quote.promotionalOffer, t.to);
+      assert.doesNotMatch(after.message.body, /% off|Offer valid/);
+      const phone = await spoken(env, { ...t, date: LATER });
+      assert.deepEqual([phone.ok, phone.offer], [true, undefined]);
+      assert.doesNotMatch(phone.say, /percent/);
+      // "Too expensive" is answered as it is with the 10% switched off: no check is promised.
+      const objected = await customerSays(env, casey.whatsappId, "too expensive");
+      assert.doesNotMatch(objected.map((m) => m.body).join("\n"), new RegExp(`10% off|${PRICE_OFFER_ACKNOWLEDGEMENT}`));
+      assert.equal(rows(env).length, 1, "only the one given before");
+      const paid = await pay(env, before.quote, taylor);
+      assert.deepEqual([paid.status, pence(pages.at(-1)!.amount)], [200, pence(before.quote.quotedAmount)], "honoured after the promotion has ended");
+    }
+  });
+
   await check("no table, no key, or settings that can't be read: ordinary quotations on both channels", async () => {
     for (const broken of ["table", "key", "settings"] as const) {
       const env = await envWith();

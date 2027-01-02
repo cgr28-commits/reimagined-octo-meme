@@ -16,6 +16,8 @@ on:
       - 'src/components/OwnerPriceOffer.tsx'
       - 'src/lib/belfast-dublin-offer-api.ts'
       - 'src/components/OwnerBelfastDublinOffer.tsx'
+      - 'src/lib/saved-quote-offer-api.ts'
+      - 'src/components/OwnerSavedQuoteOffer.tsx'
       - 'src/lib/whatsapp-picture-cards-api.ts'
       - 'src/lib/whatsapp-centre-api.ts'
       - 'src/lib/whatsapp-message-centre-api.ts'
