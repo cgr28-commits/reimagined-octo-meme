@@ -157,6 +157,9 @@ async function main() {
     ["an older record that doesn't say how it was paid", (e) => change(e, { paymentMethod: undefined })],
     ["a record with no amount collected", (e) => change(e, { onlineAmountPaid: undefined })],
     ["a record whose collected amount can't be read", (e) => change(e, { onlineAmountPaid: Number.NaN })],
+    ["a record with an impossible amount", (e) => change(e, { onlineAmountPaid: 200.005 })],
+    ["repriced, with a top-up that may already be in the total", (e) => change(e, { amount: 250, onlineAmountPaid: 230, additionalPayments: [{ amount: 30 }] })],
+    ["repriced, with a top-up that isn't a real amount", (e) => change(e, { amount: 250, additionalPayments: [{ amount: 80 }, { amount: -30 }] })],
     ["repriced, with only part of the extra paid", (e) => change(e, { amount: 250, additionalPayments: [{ amount: 20 }] })],
     ["not fully collected", (e) => change(e, { onlineAmountPaid: 100 })],
     ["part refunded", (e) => change(e, { amountRefunded: 20 })],
@@ -222,15 +225,19 @@ async function main() {
     await accepted(env, { ...OWNER, journeyLeg: "return" }); // the 4:00pm job sheet is now the return's
     const listed = await reservationLedger(env.BOOKING_RESERVATIONS).list(COLLECTION_MS - 48 * HOUR, COLLECTION_MS + 48 * HOUR);
     const prove = (reservations: typeof listed.reservations, invalidSources = listed.invalidSources) => proveShortNoticeAnchors(env.TRACKING_STORE, { reservations, invalidSources }, [`${REF}:return`], "test", Date.now());
-    const mine = listed.reservations.find((x) => x.paymentReference === REF && x.startMs <= COLLECTION_MS && x.endMs > COLLECTION_MS)!;
-    assert.ok(mine);
+    const stored = listed.reservations.find((x) => x.paymentReference === REF && x.startMs <= COLLECTION_MS && x.endMs > COLLECTION_MS)!;
+    assert.ok(stored);
+    assert.deepEqual(await prove([stored]), { ok: false, reason: "not_in_ledger" }, "the outbound's entry, over the return's pickup");
+    const mine = { ...stored, idempotencyKey: `paid:${REF}:return:${stored.startMs}` };
     const good = await prove([mine]);
     assert.ok(good.ok, JSON.stringify(good));
-    const outbound = { ...mine, startMs: COLLECTION_MS - 11 * HOUR, endMs: COLLECTION_MS - 7 * HOUR };
-    for (const [what, rows] of [["only the other journey", [outbound]], ["released", [{ ...mine, live: false, stage: "released" as const }]], ["not yet paid", [{ ...mine, stage: "held" as const }]], ["on another driver", [{ ...mine, driver: "other" }]],
+    const outbound = { ...stored, startMs: COLLECTION_MS - 11 * HOUR, endMs: COLLECTION_MS - 7 * HOUR };
+    for (const [what, rows] of [["only the other journey", [outbound]], ["the other journey stretched over this pickup", [{ ...outbound, endMs: mine.endMs }]], ["both, with the other stretched over it", [mine, { ...outbound, endMs: mine.endMs }]],
+      ["two entries for this journey", [mine, { ...mine, id: "second" }]], ["a key that names no journey", [{ ...mine, idempotencyKey: `amend:${REF}:x` }]], ["a start that isn't this booking's", [{ ...mine, startMs: mine.startMs - HOUR }]], ["another car", [{ ...mine, vehicle: "minibus" }]], ["released", [{ ...mine, live: false, stage: "released" as const }]], ["not yet paid", [{ ...mine, stage: "held" as const }]], ["on another driver", [{ ...mine, driver: "other" }]],
       ["double-booked", [{ ...mine, conflict: { withIds: ["x"], reason: "test" } }]]] as const) {
       assert.deepEqual(await prove([...rows] as never), { ok: false, reason: "not_in_ledger" }, what);
     }
+    assert.ok((await prove([mine, outbound])).ok, "both journeys present, each at its own time");
     assert.deepEqual(await prove([mine], [{ sourceRef: `${REF}:return`, reason: "cancelled", atMs: 1 }]), { ok: false, reason: "not_in_ledger" });
   });
   // The customer is on the card page when the collection changes. The booking system's own change steps withdraw the unpaid

@@ -11,7 +11,7 @@
  */
 import { FREE_CANCELLATION_WINDOW_HOURS } from "../shared/quote-benefits";
 import { isJourneyStillActive } from "../shared/refund-ops";
-import { cancelledLegsOf, OWNER_DRIVER } from "../shared/booking-occupancy";
+import { cancelledLegsOf, occupancyClaimsForBooking, OWNER_DRIVER } from "../shared/booking-occupancy";
 import type { InvalidSource, Reservation } from "../shared/booking-reservations";
 import type { PaidBookingRecord } from "../shared/paid-booking-record";
 import type { SjMovement } from "../shared/smart-journey-diary";
@@ -33,6 +33,8 @@ export function shortNoticeAnchorIds(m: Pick<SjMovement, "kind" | "prevId" | "ne
 }
 
 const pence = (n: unknown) => Math.round(Number(n) * 100);
+/** A positive amount in whole pence. */
+const isMoney = (n: unknown) => typeof n === "number" && Number.isFinite(n) && pence(n) > 0 && Math.abs(n * 100 - pence(n)) < 1e-6;
 
 /** Why this booking can't carry a short-notice fare, or null when it can. */
 export function shortNoticeAnchorProblem(record: PaidBookingRecord | null, leg: "outbound" | "return", nowMs: number): string | null {
@@ -41,13 +43,14 @@ export function shortNoticeAnchorProblem(record: PaidBookingRecord | null, leg: 
   if (!isJourneyStillActive(record) || cancelledLegsOf(record).has(leg)) return "not_confirmed";
   if (leg === "return" && !record.returnJourney) return "not_confirmed";
   // Paid in full online, shown by the record itself: a deposit, an older record that doesn't say how it was paid, or an
-  // amount that can't be read never counts. Later top-ups may be counted in the online total or listed beside it.
-  if (record.paymentMethod !== "FULL_ONLINE" || record.currency !== "GBP" || !(record.amount > 0) || pence(record.cashBalanceDue ?? 0) !== 0) return "not_paid_in_full";
-  const online = typeof record.onlineAmountPaid === "number" ? pence(record.onlineAmountPaid) : NaN;
-  const first = pence(record.originalAmount ?? NaN);
+  // amount that isn't a real sum of money never counts. Top-ups are added only when the online total is plainly the first
+  // payment alone, so no money is ever counted twice.
   const topUps = record.additionalPayments ?? [];
-  const withTopUps = topUps.length && first <= online ? first + topUps.reduce((sum, p) => sum + pence(p.amount), 0) : NaN;
-  if (!(online > 0) || !(online >= pence(record.amount) || withTopUps >= pence(record.amount))) return "not_paid_in_full";
+  if (record.paymentMethod !== "FULL_ONLINE" || record.currency !== "GBP" || pence(record.cashBalanceDue ?? 0) !== 0) return "not_paid_in_full";
+  if (![record.amount, record.onlineAmountPaid, ...topUps.map((p) => p.amount)].every(isMoney)) return "not_paid_in_full";
+  const online = pence(record.onlineAmountPaid);
+  const extra = isMoney(record.originalAmount) && pence(record.originalAmount) === online ? topUps.reduce((sum, p) => sum + pence(p.amount), 0) : 0;
+  if (online + extra < pence(record.amount)) return "not_paid_in_full";
   if (pence(record.amountRefunded ?? 0) !== 0 || pence(record.refundDueAmount ?? 0) !== 0) return "refund";
   if (record.pendingAmendment) return "change_in_progress";
   const pickupMs = parseLondonLocalDateTime(String((leg === "return" ? record.returnDate : record.tripDate) ?? ""), String((leg === "return" ? record.returnTime : record.tripTime) ?? ""))?.getTime();
@@ -93,10 +96,22 @@ async function jobProblem(store: KVNamespace, job: TrackingJobRecord | undefined
 /** What the reservation ledger says now: the one place that is the same everywhere at once. */
 export type LedgerNow = { reservations: Array<Reservation & { live: boolean }>; invalidSources?: InvalidSource[] };
 
-/** The ledger holds this exact journey as paid, on the owner, at its booked time. The booking's other journey never counts. */
-function heldInLedger(ledger: LedgerNow, id: string, reference: string, pickupMs: number): boolean {
+/** Which journey of a booking an entry is for, from the key it was made with. Null: the key doesn't say. */
+const legOfKey = (key: string) => /^(?:chk|paid):.+:(outbound|return)(?::\d+)?$/.exec(key)?.[1] ?? null;
+
+/**
+ * The ledger holds this exact journey as paid, on the owner and his car, from the time the booking needs. Exactly one
+ * entry may be for this journey and it must be the only one of the booking's over its pickup: a second entry, one whose key
+ * doesn't name the journey, or the other journey stretched over this time proves nothing.
+ */
+function heldInLedger(ledger: LedgerNow, record: PaidBookingRecord, id: string, leg: "outbound" | "return", pickupMs: number): boolean {
   if ((ledger.invalidSources ?? []).some((s) => s.sourceRef === id)) return false;
-  return ledger.reservations.some((x) => x.live && x.stage === "confirmed" && !x.conflict && x.driver === OWNER_DRIVER && x.paymentReference === reference && x.startMs <= pickupMs && x.endMs > pickupMs);
+  const needs = occupancyClaimsForBooking(record, { reference: record.paymentReference }).filter((c) => c.legId === id);
+  const mine = ledger.reservations.filter((x) => x.live && x.paymentReference === record.paymentReference);
+  const named = mine.filter((x) => legOfKey(x.idempotencyKey) === leg);
+  const over = mine.filter((x) => x.startMs <= pickupMs && x.endMs > pickupMs);
+  const x = named[0];
+  return needs.length === 1 && named.length === 1 && over.length === 1 && over[0] === x && x!.kind === "booking" && x!.stage === "confirmed" && !x!.conflict && x!.driver === OWNER_DRIVER && x!.vehicle === needs[0]!.vehicle && x!.startMs === needs[0]!.startMs;
 }
 
 /** Every anchor proved now, each with its stamp; or the first reason it can't be. Never throws. */
@@ -113,7 +128,7 @@ export async function proveShortNoticeAnchors(store: KVNamespace, ledger: Ledger
       const r = record!;
       const date = (leg === "return" ? r.returnDate : r.tripDate)!;
       const time = (leg === "return" ? r.returnTime : r.tripTime)!;
-      if (!heldInLedger(ledger, id, reference, parseLondonLocalDateTime(date, time)!.getTime())) return { ok: false, reason: "not_in_ledger" };
+      if (!heldInLedger(ledger, r, id, leg, parseLondonLocalDateTime(date, time)!.getTime())) return { ok: false, reason: "not_in_ledger" };
       const jobs = (await listTrackingJobsForDateRange(store, date, date)).filter((j) => j.paymentReference?.trim() === reference && (j.journeyLeg === "return") === (leg === "return"));
       const unproved = jobs.length === 1 ? await jobProblem(store, jobs[0]) : "owner_not_confirmed";
       if (unproved) return { ok: false, reason: unproved };
