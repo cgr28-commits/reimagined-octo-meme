@@ -298,6 +298,11 @@ try {
         assert.match(`${now.sticky ?? ''} ${now.panel ?? ''}`, new RegExp(`From £${gbp}\\b`), `${width}: ${id} From £${gbp}: ${now.sticky} ${now.panel}`);
         assert.match(await page.locator('#quote').innerText(), /Subject to availability/, `${width}: subject to availability`);
         assert.deepEqual([now.onCards, now.clipped], [[], []], `${width}: nothing on the cards or cut off`);
+        if (width < 1200) {
+          const label = await page.evaluate(() => { const el = document.querySelector('[data-d2-sticky-label]'); const r = document.createRange(); r.selectNodeContents(el); return { text: el.innerText.trim(), px: parseFloat(getComputedStyle(el).fontSize), spare: Math.round((el.getBoundingClientRect().right - r.getBoundingClientRect().right) * 10) / 10 }; });
+          console.log(`  ${width}px bar label: ${JSON.stringify(label)}`);
+          assert.ok(label.px >= 12.4 && label.text === (id === 'minibus' ? '8-Seater · one way' : 'Business Class · one way'), `${width}: the bar's label keeps its ordinary size: ${JSON.stringify(label)}`);
+        }
         await shot(`8-from-${id}`);
       }
       await choose('saloon'); now = await look(page);

@@ -145,12 +145,6 @@
     html:root:root:root:root:root:root:root:root:root:root:root[data-mobile-d3] [data-d2="vehicle"] [data-vehicle-category] [data-vehicle-option-copy] > span > svg { display: none !important; }
   }
 }
-/* 320 to 389px phones: "8-Seater Minibus · one way" fits beside the button without being cut short. */
-@media (max-width: 389.98px) {
-  @layer base {
-    html:root:root:root:root:root:root:root:root:root[data-mobile-d3] [data-d2-sticky] [data-d2-sticky-label] { font-size: 0.72rem !important; letter-spacing: -0.02em; }
-  }
-}
 /* Desktop: "request received" after a quote request. Rules written for the form's own title hid its text here, so a
    customer saw an almost empty navy box. */
 @media (min-width: 1200px) {

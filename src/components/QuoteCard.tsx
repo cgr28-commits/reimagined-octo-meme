@@ -11573,8 +11573,8 @@ function QuoteCard({
                             ) : (
                             <div data-d2-sticky-summary>
                               <span data-d2-sticky-label>
-                                {/* No room for the bracketed name here; the card above carries it in full. */}
-                                {vehicleShortLabel(quoteVehicle).replace(/ \(.*$/, "")} · {returnJourney ? "return" : "one way"}
+                                {/* No room for the bracketed name or "Minibus" here; the card above carries the name in full. */}
+                                {vehicleShortLabel(quoteVehicle).replace(/ \(.*$/, "").replace("8-Seater Minibus", "8-Seater")} · {returnJourney ? "return" : "one way"}
                               </span>
                               <span data-d2-sticky-price>
                                 {isVehiclePersonalQuote
