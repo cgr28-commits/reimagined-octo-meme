@@ -265,7 +265,8 @@ try {
     }
     // Until chosen, the quote's own price (desktop price panel, phone vehicle list) is the normal fare.
     for (const el of await page.locator("[data-quote-result-price]:visible").all()) assert.match(await el.innerText(), /£70(?!\d)/, "until chosen, the quote's own price is the normal fare");
-    assert.doesNotMatch((await page.locator("[data-vehicle-category]:visible").allInnerTexts()).join(" "), /£/, "no price on any vehicle card (#1454)");
+    assert.doesNotMatch((await page.locator('[data-vehicle-category][aria-pressed="false"]:visible').allInnerTexts()).join(" "), /£/, "no price on a vehicle card that isn't chosen (#1454)");
+    assert.match(await page.locator('[data-vehicle-category][aria-pressed="true"]:visible').innerText(), /£70(?!\d)/, "the chosen card shows the same fare as the summary (#1482)");
     await noSideways(page);
     await shot(page, `${width}-1-quote-offer`, panel);
 
@@ -306,7 +307,8 @@ try {
     await quoteOffer(page).waitFor();
     const sticky = page.locator("[data-d2-sticky-price]:visible");
     if (await sticky.count()) assert.match(await sticky.first().innerText(), /£56(?!\d)/, "the sticky total is the chosen fare");
-    assert.doesNotMatch((await page.locator("[data-vehicle-category]:visible").allInnerTexts()).join(" "), /£/, "no price on any vehicle card (#1454)");
+    assert.doesNotMatch((await page.locator('[data-vehicle-category][aria-pressed="false"]:visible').allInnerTexts()).join(" "), /£/, "no price on a vehicle card that isn't chosen (#1454)");
+    assert.match(await page.locator('[data-vehicle-category][aria-pressed="true"]:visible').innerText(), /£56(?!\d)/, "the chosen card shows the same fare as the summary (#1482)");
     const shownPrices = await page.locator("[data-quote-result-price]:visible").all();
     for (const el of shownPrices) assert.match(await el.innerText(), /£56(?!\d)/, "the quote screen's price is the chosen fare");
     if (width >= 1200) assert.equal(shownPrices.length, 1, "desktop: the price panel's total is checked");

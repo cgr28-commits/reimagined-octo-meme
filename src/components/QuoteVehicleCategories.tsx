@@ -129,9 +129,10 @@ function VehicleLineIcon({ name }: { name: "suitcase" | "crown" | null }) {
 }
 
 /**
- * No price is ever shown on these cards, before or after a choice (owner, 1 Jan 2027, #1454: "I don’t think the site
+ * No price before a choice, and never on a card that isn't chosen (owner, 1 Jan 2027, #1454: "I don’t think the site
  * should show a price unless the customer selects a vehicle. Once selected the price appears on the right hand side").
- * The chosen vehicle's fare is in the price panel on desktop and in the bottom bar on phones and tablets.
+ * The chosen vehicle's fare is in the price panel on desktop and in the bottom bar on phones and tablets, and since
+ * 2 Jan 2027 (#1482) the same total is also on the chosen Saloon or Estate card.
  */
 export default function QuoteVehicleCategories({
   passengers,
@@ -141,6 +142,8 @@ export default function QuoteVehicleCategories({
   publicMinibusEnabled = true,
   publicExecutiveEnabled = true,
   recommendedVehicle = null,
+  selectedTotal = null,
+  selectedTotalNote,
   requestQuoteVehicles = [],
   heading,
   desktopTopNotice,
@@ -163,6 +166,9 @@ export default function QuoteVehicleCategories({
   publicExecutiveEnabled?: boolean;
   /** The vehicle that best suits the party: a badge only. It never chooses for the customer (#1466). */
   recommendedVehicle?: string | null;
+  /** The chosen vehicle's current full total, exactly as in the summary. Left out while it is being worked out. */
+  selectedTotal?: string | null;
+  selectedTotalNote?: string;
   requestQuoteVehicles?: readonly string[];
   /** Visible list heading (mobile Design 2 uses "Choose your vehicle"). */
   heading?: string;
@@ -364,6 +370,12 @@ export default function QuoteVehicleCategories({
                         ? EXECUTIVE_INSTANT_DESCRIPTION
                         : DESKTOP_DESCRIPTIONS[option.id]}
                     </span>
+                    {isSelected && selectedTotal && !confirmLuggage && !requestQuoteVehicles.includes(option.vehicle) &&
+                    (option.vehicle === SALOON_VEHICLE || option.vehicle === ESTATE_VEHICLE) ? (
+                      <span data-vehicle-card-total>
+                        <strong>{selectedTotal}</strong> <span>{selectedTotalNote}</span>
+                      </span>
+                    ) : null}
                     {!fits ? (
                       <span data-vehicle-card-status="unavailable">
                         {!offered ? "Not available to book online" : !seats ? "Not enough seats for your group" : VEHICLE_NOT_SUITABLE_CARD_MESSAGE}

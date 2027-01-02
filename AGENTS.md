@@ -142,8 +142,10 @@ wording list recorded on pull request #1429 on 30 Dec 2026. It is a narrow excep
   offer, Continue, Save or payment appears until a vehicle is chosen. A choice that still fits is kept; one that no longer fits
   is asked for again, never swapped. Do not bring back an automatic choice.
 - **No price until a vehicle is chosen (owner, 1 Jan 2027):** "I don’t think the site should show a price unless the customer
-  selects a vehicle. Once selected the price appears on the right hand side." No vehicle card ever shows a price. The chosen
+  selects a vehicle. Once selected the price appears on the right hand side." The chosen
   vehicle's fare, offer and breakdown are in the right-hand panel on desktop and the bottom bar on phones and tablets.
+  **Since 2 Jan 2027 (owner, #1482)** the chosen Saloon or Estate card also repeats that same total, once it can be booked at
+  that price. No other card ever shows a price: not before a choice, not on request, and not over the luggage guide.
 - Every vehicle card carries a "Luggage guide", described as a guide and not a guarantee. Saloon is 2 standard 23kg suitcases +
   3 small bags; Estate is 4 large suitcases + 3 small bags and Business Class is 2 large suitcases + 3 small bags (owner, 1 Jan 2027).
   The 8-seater says space is confirmed on request. The quote form counts suitcases only, so the fit rules are unchanged.

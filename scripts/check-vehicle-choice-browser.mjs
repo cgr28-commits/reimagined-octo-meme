@@ -70,7 +70,7 @@ const look = (page) => page.evaluate(() => {
     checkout: shown(document.getElementById('name')),
     // Every amount of money on the quote screen, and on the cards, wherever it is shown.
     money: text(document.getElementById('quote'))?.match(/£\s?\d[\d.,]*/g) ?? [],
-    onCards: all('[data-vehicle-category]').map(text).join(' ').match(/£|\bfrom\b/gi) ?? [],
+    onCards: all('[data-vehicle-category]').flatMap((card) => (text(card).match(/£[\d.,]+|\bfrom\b/gi) ?? []).map((found) => `${card.dataset.vehicleCategory} ${found}`)),
     selects: all('[data-vehicle-desktop-select]').map(text),
     overflow: document.documentElement.scrollWidth > innerWidth,
   };
@@ -183,7 +183,7 @@ try {
       assert.deepEqual(now.chosen, ['estate']);
       assert.ok(/Estate Car/.test(leads.at(-1)) && !/Not chosen/.test(leads.at(-1)), `${width}: then the vehicle they chose`);
       assert.match(`${now.sticky ?? ''} ${now.panel ?? ''}`, /£72/, `${width}: Estate total`);
-      assert.deepEqual([now.onCards, [...new Set(now.money)]], [[], ['£72']], `${width}: only the Estate fare, and not on a card`);
+      assert.deepEqual([now.onCards, [...new Set(now.money)]], [['estate £72'], ['£72']], `${width}: only the Estate fare, and only on its own card`);
       assert.ok(now.goOn.some((label) => /^continue/i.test(label)), `${width}: Continue appears`);
       assert.equal(now.choose, 0);
       assert.equal(now.party, false, `${width}: private-party line gone from the chosen card and total`);
@@ -191,7 +191,7 @@ try {
       await choose('saloon'); now = await look(page);
       assert.deepEqual(now.chosen, ['saloon']);
       assert.match(`${now.sticky ?? ''} ${now.panel ?? ''}`, /£60/, `${width}: Saloon total`);
-      assert.deepEqual([now.onCards, [...new Set(now.money)]], [[], ['£60']], `${width}: the Estate fare is gone`);
+      assert.deepEqual([now.onCards, [...new Set(now.money)]], [['saloon £60'], ['£60']], `${width}: the Estate fare is gone`);
       // No old total while the newly chosen vehicle's fare is on its way.
       hold = true; await page.locator('[data-d2-edit]:visible,[data-results-journey-edit]:visible').first().click();
       await page.locator('#time').fill('13:00'); await page.getByRole('button', { name: /Get My Fixed Price/ }).last().click();
@@ -294,30 +294,46 @@ try {
         await shot(`8-from-${id}`);
       }
       await choose('saloon'); now = await look(page);
+      assert.deepEqual(now.onCards, ['saloon £65'], `${width}: the card has the full total, with the £5 airport charge in it`);
+      assert.match(`${now.sticky ?? ''} ${now.panel ?? ''}`, /£65\b/, `${width}: the same total as the summary`);
       assert.deepEqual([...new Set(now.money)].filter((m) => m === '£70' || m === `£${settings.executive.minimumFareGbp}`), [], `${width}: no starting price left behind`);
       const bottom = page.locator('[data-vehicle-luggage-note]:visible');
       await bottom.evaluate((el) => { el.scrollIntoView({ block: 'start' }); scrollBy(0, -130); });
       await shot('9-guide-and-confidence');
-      await page.evaluate(() => { document.documentElement.style.fontSize = '150%'; }); await settled(); now = await look(page);
-      assert.equal(now.overflow, false, `${width}: no sideways scrolling with 150% text`);
+      for (const size of ['150%', '200%']) {
+      await page.evaluate((to) => { document.documentElement.style.fontSize = to; }, size); await settled(); now = await look(page);
+      assert.equal(now.overflow, false, `${width}: no sideways scrolling with ${size} text`);
       // Measured as drawn: a card hides what runs past its edge, so scrollWidth alone would miss it.
       const cut = await page.evaluate(() => [...document.querySelectorAll('[data-vehicle-category]')].filter((card) => card.getClientRects().length).flatMap((card) => {
         const edge = card.getBoundingClientRect().right;
         const range = document.createRange();
-        return [...card.querySelectorAll('span')].filter((el) => !el.children.length && el.textContent.trim() && getComputedStyle(el).visibility === 'visible').filter((el) => { range.selectNodeContents(el); return range.getBoundingClientRect().right > edge; }).map((el) => `${card.dataset.vehicleCategory}: ${el.textContent}`);
+        return [...card.querySelectorAll('span, small')].filter((el) => !el.children.length && el.textContent.trim() && getComputedStyle(el).visibility === 'visible').filter((el) => { range.selectNodeContents(el); return range.getBoundingClientRect().right > edge; }).map((el) => `${card.dataset.vehicleCategory}: ${el.textContent}`);
       }));
+      // No word split in two: a word drawn on more than one line has more than one box.
+      const split = await page.evaluate(() => [...document.querySelectorAll('[data-vehicle-option-copy]')].filter((el) => el.getClientRects().length).flatMap((copy) => {
+        const found = []; const walk = document.createTreeWalker(copy, NodeFilter.SHOW_TEXT); const range = document.createRange();
+        while (walk.nextNode()) { const node = walk.currentNode; if (!node.parentElement.getClientRects().length) continue;
+          for (const word of node.data.matchAll(/[A-Za-z]{4,}/g)) { range.setStart(node, word.index); range.setEnd(node, word.index + word[0].length); if (new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size > 1) found.push(word[0]); } }
+        return found; }));
+      if (width < 1200) assert.deepEqual(split, [], `${width}: no word split across lines with ${size} text`);
+      // The request button's words are drawn by the stylesheet, so they can only be measured by their box.
+      const spill = await page.evaluate(() => [...document.querySelectorAll('[data-vehicle-desktop-request-action]')].filter((el) => el.getClientRects().length && (el.scrollWidth > el.clientWidth + 1 || parseFloat(getComputedStyle(el, '::before').width) > el.getBoundingClientRect().width)).length);
+      if (width < 1200) assert.equal(spill, 0, `${width}: request buttons hold their words with ${size} text`);
       // Phones and tablets. The shared 1200px+ two-column layout narrows its list at 150% text with or without this change.
-      if (width < 1200) assert.deepEqual(cut, [], `${width}: no card text cut off with 150% text`);
+      if (width < 1200) assert.deepEqual(cut, [], `${width}: no card text cut off with ${size} text`);
       if (width < 1200) {
         const bar = await page.evaluate(() => {
           const right = (sel) => { const el = document.querySelector(`[data-d2-sticky] ${sel}`); const r = document.createRange(); r.selectNodeContents(el); return { text: r.getBoundingClientRect().right, cut: el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflowX !== 'visible' }; };
-          return { button: document.querySelector('#quote-book-now-button').getBoundingClientRect().left, label: right('[data-d2-sticky-label]'), details: right('[data-d2-price-details]') };
+          const button = document.querySelector('#quote-book-now-button').getBoundingClientRect();
+          const under = button.top >= document.querySelector('[data-d2-sticky-summary]').getBoundingClientRect().bottom - 1;
+          return { button: under ? innerWidth : button.left, share: document.querySelector('[data-d2-sticky]').getBoundingClientRect().height / innerHeight, label: right('[data-d2-sticky-label]'), details: right('[data-d2-price-details]') };
         });
-        assert.ok(bar.label.text <= bar.button && bar.details.text <= bar.button && !bar.label.cut && !bar.details.cut, `${width}: the bar's name and Price details are clear of Continue: ${JSON.stringify(bar)}`);
+        assert.ok(bar.label.text <= bar.button && bar.details.text <= bar.button && !bar.label.cut && !bar.details.cut && bar.share < 0.4, `${width}: the bar's name and Price details are clear of Continue: ${JSON.stringify(bar)}`);
       }
-      await bottom.evaluate((el) => { el.scrollIntoView({ block: 'start' }); scrollBy(0, -180); }); await shot('10-large-text-guide');
-      await page.locator('[data-vehicle-category="estate"]:visible').evaluate((el) => { el.scrollIntoView({ block: 'start' }); scrollBy(0, -180); }); await shot('10-large-text-cards');
-      pass(`${width}px: starting prices, luggage guide and 150% text`);
+      await bottom.evaluate((el) => { el.scrollIntoView({ block: 'start' }); scrollBy(0, -180); }); await shot(`10-text-${parseInt(size, 10)}-guide`);
+      await page.locator('[data-vehicle-category="estate"]:visible').evaluate((el) => { el.scrollIntoView({ block: 'start' }); scrollBy(0, -180); }); await shot(`10-text-${parseInt(size, 10)}-cards`);
+      }
+      pass(`${width}px: starting prices, luggage guide and 150% and 200% text`);
       await page.evaluate(() => { document.documentElement.style.fontSize = ''; });
 
       // 7. Five or more suitcases, a return, and vehicles the owner has switched off or sells at an instant price.
@@ -332,6 +348,8 @@ try {
       await page.locator('#returnDate').fill(returnDate); await page.locator('#returnTime').fill('12:00');
       await ask(2, 2); await choose('saloon'); now = await look(page);
       assert.match(`${now.sticky ?? ''} ${now.panel ?? ''}`, /£1[12]\d/, `${width}: return total: ${now.sticky} ${now.panel}`);
+      const total = /£[\d.]+/.exec(`${now.sticky ?? ''} ${now.panel ?? ''}`)[0];
+      assert.deepEqual(now.onCards, [`saloon ${total}`], `${width}: return: the card and the summary agree`);
       await ask(2, 4); now = await look(page);
       assert.deepEqual([now.cards, now.chosen, now.money, now.recommended], [ALL, [], [], ['estate']], `${width}: return: more suitcases asks again and drops the old total`);
       await choose('saloon'); now = await look(page);
@@ -354,6 +372,7 @@ try {
       await restart({ instant: true, executive: { ...settings.executive, requestQuote: false, shortJourneyQuoteEnabled: false, instantFromMiles: 0 }, minibus: { ...settings.minibus, requestQuote: false } });
       await ask(2, 2); await choose('executive'); now = await look(page);
       assert.match(`${now.sticky ?? ''} ${now.panel ?? ''}`, /£\d/, `${width}: instant Business Class has its fare`);
+      assert.deepEqual(now.onCards, [], `${width}: in the summary only; cards show it for Saloon and Estate`);
       await ask(2, 3); await choose('executive'); now = await look(page);
       assert.deepEqual([now.chosen, now.money], [['executive'], []], `${width}: instant Business Class over its guide is a request, with no fare and no starting price`);
 

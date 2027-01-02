@@ -10178,6 +10178,10 @@ function QuoteCard({
         publicMinibusEnabled={publicMinibusEnabled}
         publicExecutiveEnabled={publicExecutiveEnabled}
         requestQuoteVehicles={enabledVehicleTypesForQuote({ publicMinibusEnabled, publicExecutiveEnabled }).filter((v) => vehicleIsRequestOnly(v))}
+        // The same figure as the bottom bar and the price panel, only when it can be booked at that price now.
+        selectedTotal={vehicleChosen && !isVehiclePersonalQuote && !isEnquiryOnly && !isManualQuoteJourney && !currentPositioningBlock() &&
+          !authoritativeQuoteFailed && vehicleStepTotal != null ? formatQuote(vehicleStepTotal) : null}
+        selectedTotalNote={returnJourney ? "fixed price, return" : "fixed price, one way"}
         recommendedVehicle={currentPositioningBlock() || ownerNoAvailabilityBlocked || authoritativeQuoteFailed ? null
           : recommendedVehicleForParty(effectivePartyPassengers(passengers, passengerLimit) ?? passengers, suitcases, { publicMinibusEnabled, publicExecutiveEnabled })}
         heading="Choose your vehicle"
