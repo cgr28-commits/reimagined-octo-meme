@@ -50,13 +50,37 @@ function submitQuoteForm(button: HTMLButtonElement) {
   proxy.remove();
 }
 
-export function SmartJourneyQuoteOffer({
+const round = (n: number) => Math.round(n * 100) / 100;
+
+/** Airport services in whole pence: the total less the fare it contains. Null unless every amount is a real one and they fit. */
+export function smartJourneyServicesPence(offer: Pick<SmartJourneyCustomerOffer, "priceGbp" | "normalFareGbp">, normalTotalGbp: number | null): number | null {
+  const [total, normal, price] = [normalTotalGbp, offer.normalFareGbp, offer.priceGbp].map((gbp) =>
+    typeof gbp === "number" && Number.isFinite(gbp) ? Math.round(gbp * 100) : NaN,
+  );
+  return price > 0 && price < normal && total >= normal ? total - normal : null;
+}
+
+/**
+ * The offer, only when the whole amount to pay is certain. normalTotalGbp is what the customer would pay at the original
+ * fare, airport services included: the buttons show the full amount to pay (owner decision, 23 Dec 2026), and the prices
+ * above them compare the fares alone. Not known, or less than the fare the offer was worked out from (the quote has moved
+ * on): nothing is shown or counted as shown, never part of the amount.
+ */
+export function SmartJourneyQuoteOffer({ normalTotalGbp, ...panel }: Omit<Parameters<typeof SmartJourneyOfferPanel>[0], "servicesGbp"> & { normalTotalGbp: number | null }) {
+  const servicesPence = smartJourneyServicesPence(panel.offer, normalTotalGbp);
+  return servicesPence == null ? null : <SmartJourneyOfferPanel {...panel} servicesGbp={servicesPence / 100} />;
+}
+
+function SmartJourneyOfferPanel({
   offer,
+  servicesGbp,
   disabled = false,
   onChoose,
   onContinueOriginal,
 }: {
   offer: SmartJourneyCustomerOffer;
+  /** Airport services on top of the fare, the same at either price. */
+  servicesGbp: number;
   disabled?: boolean;
   /** Runs just before the form is sent on: the Smart Journey fare is chosen. */
   onChoose: () => void;
@@ -68,6 +92,7 @@ export function SmartJourneyQuoteOffer({
     reportSmartJourneyOfferShown(offer.token);
   }, [offer.token]);
   const percent = smartJourneySavingPercent(offer);
+  const totalGbp = round(offer.priceGbp + servicesGbp);
   // Type sizes and spacing are inline on purpose: the desktop price panel restyles every text element inside it
   // (globals.css, "Price panel"), and the offer must read the same wherever it is placed.
   const NAVY = "#071C38";
@@ -101,6 +126,11 @@ export function SmartJourneyQuoteOffer({
       <p style={{ fontSize: "0.875rem", lineHeight: 1.4, margin: "0.125rem 0 0", color: NAVY }} data-smart-journey-quote-time>
         {smartJourneyReason(offer)} {smartJourneyTimeLine(offer)}
       </p>
+      {servicesGbp > 0 ? (
+        <p className="font-semibold" style={{ fontSize: "0.875rem", lineHeight: 1.4, margin: "0.5rem 0 0", color: NAVY }} data-smart-journey-quote-total>
+          Total to pay {gbp(totalGbp)}, including {gbp(servicesGbp)} airport services.
+        </p>
+      ) : null}
       <button
         type="button"
         disabled={disabled}
@@ -113,7 +143,7 @@ export function SmartJourneyQuoteOffer({
         style={{ background: "#2FBF4A", color: NAVY, WebkitTextFillColor: NAVY, fontSize: "1rem", lineHeight: 1.25, minHeight: "3rem", padding: "0.5rem 1rem", marginTop: "0.75rem" }}
       >
         <span>
-          Book Smart Journey <span className="whitespace-nowrap">fare · {gbp(offer.priceGbp)}</span>
+          Book Smart Journey <span className="whitespace-nowrap">fare · {gbp(totalGbp)}</span>
         </span>
       </button>
       <button
@@ -128,7 +158,7 @@ export function SmartJourneyQuoteOffer({
         style={{ borderColor: NAVY, background: "#FFFFFF", color: NAVY, WebkitTextFillColor: NAVY, fontSize: "0.875rem", lineHeight: 1.25, minHeight: "2.75rem", padding: "0.5rem 1rem", marginTop: "0.5rem" }}
       >
         <span>
-          Continue at the original <span className="whitespace-nowrap">fare ({gbp(offer.normalFareGbp)})</span>
+          Continue at the original <span className="whitespace-nowrap">fare ({gbp(round(offer.normalFareGbp + servicesGbp))})</span>
         </span>
       </button>
       <p style={{ color: MUTED, fontSize: "0.75rem", lineHeight: 1.4, margin: "0.5rem 0 0" }}>

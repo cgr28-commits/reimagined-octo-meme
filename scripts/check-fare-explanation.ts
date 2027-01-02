@@ -46,7 +46,8 @@ async function check(name: string, run: () => Promise<void> | void) {
 }
 
 const WEEKDAY = standardFareTestDate(20, "09:30");
-const LATER = standardFareTestDate(27, "09:30");
+/** Never a Friday: a return at 23:30 then runs into Saturday, where the weekend meter rate rightly applies. */
+const LATER = [27, 28, 29, 30, 31, 32, 33, 34].map((days) => standardFareTestDate(days, "09:30")).find((date) => new Date(`${date}T12:00:00Z`).getUTCDay() !== 5)!;
 const toBfs = (address: string, date = WEEKDAY, time = "09:30") => ({ pickupAddress: address, dropoffAddress: BFS, airportCode: "BFS" as const, fromAirport: false, outboundDate: date, outboundTime: time });
 const returning = (address: string, out: [string, string], back: [string, string]) => ({
   ...toBfs(address, ...out), returnJourney: true, returnDate: back[0], returnTime: back[1],

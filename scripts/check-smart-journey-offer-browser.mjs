@@ -17,6 +17,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { defaultOwnerPricingSettings, toPublicOwnerPricingConfig } from "../shared/owner-pricing-config";
+import { smartJourneyServicesPence } from "../src/components/SmartJourneyQuoteOffer";
 import { setQuoteCount } from "./playwright-quote-count.mjs";
 import { standardFareTestDate } from "./lib/standard-fare-date";
 
@@ -68,12 +69,14 @@ const OFFER = (over = {}) => ({
   expiresAt: new Date(Date.now() + 20 * 60_000).toISOString(),
   ...over,
 });
+/** The 10% saved-quote offer on the £70 fare. Fictional. */
+const TEN_PERCENT = { percent: 10, originalPence: 7000, vehicleFarePence: 7000, savingPence: 700, totalPence: 6300 };
 const GONE = "Sorry, that Smart Journey fare is no longer available. Your normal quote is still available.";
 const RECEIPT = "v4-optional-terminal-access.ISOLATED.RECEIPT";
 const ESTATE_RECEIPT = "v4-optional-terminal-access.ISOLATED.ESTATE-RECEIPT";
 
 /** Opens the homepage, asks for a quote and stops on the quote screen (no personal details entered). */
-async function start({ width = 390, offer = OFFER(), offerAfterPayment, payment = "uncertain", payPage = "serve", offerMode = "normal", offerDelayMs = 0, reducedMotion = "reduce" } = {}) {
+async function start({ width = 390, offer = OFFER(), offerAfterPayment, payment = "uncertain", payPage = "serve", offerMode = "normal", offerDelayMs = 0, reducedMotion = "reduce", servicesGbp = 0, tenPercent = false } = {}) {
   const browser = await { chromium, webkit }[engine].launch();
   browsers.push(browser);
   const profile = width < 768 ? { ...devices["iPhone 13"], viewport: { width, height: 844 } } : { viewport: { width, height: 900 } };
@@ -83,6 +86,7 @@ async function start({ width = 390, offer = OFFER(), offerAfterPayment, payment 
     const req = route.request();
     const u = new URL(req.url());
     if (u.origin === base) {
+      if (u.pathname.startsWith("/book-isolated-ten-percent")) return route.fulfill({ status: 200, contentType: "text/html", body: "ok" });
       if (u.pathname.startsWith("/pay/card")) {
         seen.payPageLoads += 1;
         // "204": the browser stays on the booking page, as it was when it left for payment (back-forward cache).
@@ -105,8 +109,10 @@ async function start({ width = 390, offer = OFFER(), offerAfterPayment, payment 
       const j = req.postDataJSON();
       const estate = /estate/i.test(String(j.vehicleType ?? ""));
       const fare = estate ? 75 : 70;
-      return json({ ok: true, amount: fare, amountLabel: `£${fare}`, vehicleType: j.vehicleType, vehicleChoice: estate ? "Estate" : "Saloon", premiumApplied: false, returnJourney: Boolean(j.returnJourney), journeyFareGbp: fare, airportFixedCostsGbp: 0, nightWeekendSurchargeGbp: 0, distanceKm: 62, durationMinutes: 48, quoteReceipt: estate ? ESTATE_RECEIPT : RECEIPT });
+      return json({ ok: true, amount: fare + servicesGbp, amountLabel: `£${fare + servicesGbp}`, vehicleType: j.vehicleType, vehicleChoice: estate ? "Estate" : "Saloon", premiumApplied: false, returnJourney: Boolean(j.returnJourney), journeyFareGbp: fare, airportFixedCostsGbp: servicesGbp, nightWeekendSurchargeGbp: 0, distanceKm: 62, durationMinutes: 48, quoteReceipt: estate ? ESTATE_RECEIPT : RECEIPT, ...(tenPercent ? { savedQuoteOffer: { ...TEN_PERCENT, minutes: 60, whatsapp: false } } : {}) });
     }
+    if (u.pathname.endsWith("/saved-quotes/settings")) return json(tenPercent ? { settings: { enabled: true, emailEnabled: true, whatsappEnabled: false } } : { settings: { enabled: false } });
+    if (req.method() === "POST" && u.pathname.endsWith("/saved-quotes")) return json({ token: "ISOLATED-SAVED-QUOTE", reference: "ISOLATED", offerMessage: "sent", offer: { ...TEN_PERCENT, channel: "email", expiresAt: new Date(Date.now() + 60 * 60_000).toISOString(), untilLabel: "Monday 1 February, 12:00pm (UK time)", bookingUrl: `${base}/book-isolated-ten-percent/` } });
     if (u.pathname.endsWith("/quote/smart-journey")) {
       seen.offerRequests.push(req.postDataJSON());
       // Smart Journey matching unavailable: down (500) or hanging (no answer for 25 seconds).
@@ -232,9 +238,18 @@ const contrastOf = (locator) =>
     return Math.round(((hi + 0.05) / (lo + 0.05)) * 10) / 10;
   });
 
+// 0. The amount on the buttons: whole pence, real numbers that fit together, or nothing.
+{
+  const fare = { priceGbp: 56, normalFareGbp: 70 };
+  for (const [total, pence] of [[70, 0], [75, 500], [73.5, 350], [70.1 + 0.2, 30]]) assert.equal(smartJourneyServicesPence(fare, total), pence, String(total));
+  for (const total of [null, undefined, NaN, Infinity, -Infinity, 69.99, 0, -70, "75"]) assert.equal(smartJourneyServicesPence(fare, total), null, String(total));
+  for (const over of [{ normalFareGbp: NaN }, { normalFareGbp: Infinity }, { priceGbp: NaN }, { priceGbp: 0 }, { priceGbp: 70 }, { priceGbp: 71 }, { priceGbp: -Infinity }]) assert.equal(smartJourneyServicesPence({ ...fare, ...over }, 75), null, JSON.stringify(over));
+  console.log("PASS the amount on the buttons: whole pence from amounts that fit, or no box");
+}
+
 try {
   // 1. On the quote screen, before Book and before any details; chosen there, carried to payment unchanged.
-  for (const width of process.env.TEST_WIDTH ? [Number(process.env.TEST_WIDTH)] : [320, 390, 1280]) {
+  for (const width of process.env.TEST_WIDTH ? [Number(process.env.TEST_WIDTH)] : [320, 390, 820, 1280]) {
     const { context, page, seen } = await start({ width });
     const panel = quoteOffer(page);
     await panel.waitFor();
@@ -266,6 +281,7 @@ try {
     // Until chosen, the quote's own price (desktop price panel, phone vehicle list) is the normal fare.
     for (const el of await page.locator("[data-quote-result-price]:visible").all()) assert.match(await el.innerText(), /£70(?!\d)/, "until chosen, the quote's own price is the normal fare");
     assert.doesNotMatch((await page.locator("[data-vehicle-category]:visible").allInnerTexts()).join(" "), /£/, "no price on any vehicle card (#1454)");
+    assert.equal(await panel.locator("[data-smart-journey-quote-total]").count(), 0, "nothing added: no extra line");
     await noSideways(page);
     await shot(page, `${width}-1-quote-offer`, panel);
 
@@ -295,6 +311,55 @@ try {
     assert.equal(body.promoCode, undefined, "no promo code");
     await context.close();
     console.log(`PASS ${engine} ${width}px: offer on the quote screen before details; chosen there, payable at £56 with the agreed time, no second selection`);
+  }
+
+  // 1a. With airport services: both buttons show the full amount to pay (owner decision, 23 Dec 2026), the same amount as
+  // the Pay button, and one line says what is added. The fares above the buttons stay fare against fare.
+  for (const [width, pick, total] of [[390, "book", 61], [820, "book", 61], [1280, "book", 61], [390, "continue-original", 75], [1280, "continue-original", 75]]) {
+    const { context, page } = await start({ width, servicesGbp: 5 });
+    const panel = quoteOffer(page);
+    await panel.waitFor();
+    assert.match((await panel.locator("[data-smart-journey-book]").innerText()).trim(), /Book Smart Journey fare · £61$/);
+    assert.match(await panel.locator("[data-smart-journey-continue-original]").innerText(), /Continue at the original fare \(£75\)/);
+    assert.equal((await panel.locator("[data-smart-journey-quote-total]").innerText()).trim(), "Total to pay £61, including £5 airport services.");
+    assert.match(await panel.locator("[data-smart-journey-quote-prices]").innerText(), /£56\s*instead of £70/);
+    assert.ok((await contrastOf(panel.locator("[data-smart-journey-quote-total]"))) >= 4.5, "readable");
+    await noSideways(page);
+    await shot(page, `${width}-1a-services-${pick}`, panel);
+    await goOn(page, panel.locator(`[data-smart-journey-${pick}]`));
+    assert.equal(await payAmount(page), total, "the button's amount is the amount to pay");
+    await context.close();
+    console.log(`PASS ${engine} ${width}px: with £5 airport services, "${pick}" shows and charges £${total}`);
+  }
+
+  // 1a2. The 10% saved-quote offer. Before it is claimed the Smart Journey fare stands beside it; once claimed, the 10%
+  // price is the price on screen and Continue goes to that quotation, so the Smart Journey buttons are not shown.
+  for (const width of [390, 1280]) {
+    const { context, page } = await start({ width, tenPercent: true });
+    await quoteOffer(page).waitFor();
+    await page.locator("[data-sqo-open]:visible").first().click();
+    await page.locator("[data-saved-quote-offer-dialog] input").fill("test@example.invalid");
+    await page.locator("[data-offer-send]").click();
+    await page.locator('[data-saved-quote-offer="claimed"]:visible').first().waitFor();
+    assert.equal(await page.locator("[data-smart-journey-quote-offer]:visible").count(), 0, "one discount at a time");
+    await shot(page, `${width}-1a2-ten-percent-claimed`);
+    await mainContinue(page).evaluate((el) => el.click());
+    await page.waitForURL(/book-isolated-ten-percent/);
+    await context.close();
+    console.log(`PASS ${engine} ${width}px: a claimed 10% price replaces the Smart Journey fare, and Continue goes to that price`);
+  }
+
+  // 1a3. The page's total is less than the fare the offer was worked out from (the quote has moved on): no Smart Journey
+  // button at all, rather than one that may not match checkout. The normal fare is unaffected.
+  for (const width of [390, 1280]) {
+    const { context, page, seen } = await start({ width, offer: OFFER({ normalFareGbp: 80, savingGbp: 24 }) });
+    await until(() => seen.offerRequests.length > 0, "the page asked for an offer");
+    await page.waitForTimeout(1000);
+    assert.equal(await page.locator("[data-smart-journey-quote-offer]:visible").count(), 0, "an offer that doesn't fit the total is not shown");
+    await goOn(page, mainContinue(page));
+    assert.equal(await payAmount(page), 70, "the normal fare");
+    await context.close();
+    console.log(`PASS ${engine} ${width}px: an offer that doesn't fit the quote's total is not shown; the normal £70 is booked`);
   }
 
   // 1b. Back on the quote screen after choosing the Smart Journey fare: its total shows that fare, and the normal Book
@@ -379,11 +444,24 @@ try {
     const { context, page, seen } = await start({ width: 390 });
     await quoteOffer(page).waitFor();
     assert.match(await quoteOffer(page).innerText(), /£56[\s\S]*instead of £70/);
+    // Every state the box passes through, drawn or not: the observer runs after each change, before the next drawing.
+    await page.evaluate(() => {
+      window.__sjStates = [];
+      new MutationObserver(() => {
+        const text = [...document.querySelectorAll("[data-smart-journey-book], [data-smart-journey-continue-original], [data-smart-journey-quote-total]")].map((el) => el.textContent.trim()).join(" | ");
+        if (window.__sjStates.at(-1) !== text) window.__sjStates.push(text);
+      }).observe(document.body, { subtree: true, childList: true, characterData: true });
+    });
     await page.locator('button[data-vehicle-category="estate"]:visible').first().click();
     await page.waitForFunction(() => /£60/.test(document.querySelector("[data-smart-journey-quote-offer]")?.textContent || ""), null, { timeout: 15_000 });
     const text = await quoteOffer(page).innerText();
     assert.match(text, /instead of £75/, "the Estate's own normal fare");
     assert.match(text, /You save £15 \(20%\)/);
+    const states = await page.evaluate(() => window.__sjStates);
+    assert.ok(states.some((state) => state.includes("£60")), "the observer saw the new offer");
+    for (const state of states) {
+      assert.ok(state === "" || /^Book Smart Journey fare · £56 \| Continue at the original fare \(£70\)$/.test(state) || /^Book Smart Journey fare · £60 \| Continue at the original fare \(£75\)$/.test(state), `never one vehicle's offer with another's total: "${state}"`);
+    }
     assert.ok(seen.offerRequests.some((r) => r.quoteReceipt === ESTATE_RECEIPT), "a new offer was asked for with the Estate quote");
     await goOn(page, quoteOffer(page).locator("[data-smart-journey-book]"));
     assert.equal(await payAmount(page), 60, "the Estate's Smart Journey fare at payment");
