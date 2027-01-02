@@ -145,8 +145,8 @@
     html:root:root:root:root:root:root:root:root:root:root:root[data-mobile-d3] [data-d2="vehicle"] [data-vehicle-category] [data-vehicle-option-copy] > span > svg { display: none !important; }
   }
 }
-/* 320 to 374px phones: "8-Seater Minibus · one way" fits beside the button without being cut short. */
-@media (max-width: 374.98px) {
+/* 320 to 389px phones: "8-Seater Minibus · one way" fits beside the button without being cut short. */
+@media (max-width: 389.98px) {
   @layer base {
     html:root:root:root:root:root:root:root:root:root[data-mobile-d3] [data-d2-sticky] [data-d2-sticky-label] { font-size: 0.72rem !important; letter-spacing: -0.02em; }
   }
@@ -198,7 +198,9 @@
     --step-row: clamp(0px, calc((1rem - 18px) * 999), 3rem);
     --co-header: calc(5.25rem + var(--step-row));
   }
-  html:root:root:root:root:root:root:root:root:not([data-mobile-d3]) body:has(:is(.homepage-hero, [data-hub-quote]) .quote-flow[data-quote-results="ready"]) header[data-site-header] .desktop-shell:has(.quote-header-logo-wide) { box-sizing: border-box !important; height: var(--co-header) !important; padding-bottom: var(--step-row) !important; }
+  html:root:root:root:root:root:root:root:root:not([data-mobile-d3]) body:has(:is(.homepage-hero, [data-hub-quote]) .quote-flow[data-quote-results="ready"]) header[data-site-header] .desktop-shell:has(.quote-header-logo-wide) { box-sizing: border-box !important; height: var(--co-header) !important; padding-bottom: var(--step-row) !important; transition: none !important; }
+  /* The navy bar itself also holds both rows, so the steps never hang below it. */
+  html:root:root:root:root:root:root:root:root:not([data-mobile-d3]) body:has(:is(.homepage-hero, [data-hub-quote]) .quote-flow[data-quote-results="ready"]) header[data-site-header] { box-sizing: border-box; min-height: var(--co-header); }
   html:root:root:root:root:root:root:root:root:not([data-mobile-d3]) body:has(:is(.homepage-hero, [data-hub-quote]) .quote-flow[data-quote-results="ready"]) [data-checkout-progress] { top: calc(var(--step-row) * 1.75) !important; height: calc(5.25rem - var(--step-row) * 0.75) !important; }
 }
 /* The price panel's buttons, and Book with confidence, at the same large text sizes only. */

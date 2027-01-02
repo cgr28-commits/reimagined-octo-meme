@@ -332,7 +332,8 @@ try {
           const logo = box('.quote-header-logo-wide'), steps = box('[data-checkout-progress]'), panel = box('[data-quote-result-card]'), list = box('[data-quote-vehicle-categories]');
           const out = [...document.querySelectorAll('[data-quote-result-card] button, [data-quote-result-card] a')].filter((el) => el.getClientRects().length && (el.scrollWidth > el.clientWidth + 1 || el.getBoundingClientRect().right > panel.right || el.getBoundingClientRect().left < panel.left)).map((el) => el.innerText);
           const sure = box('[data-vehicle-confidence]');
-          return { sure: Math.round(sure.right) <= Math.round(list.right) + 1, clear: (logo.right <= steps.left || logo.bottom <= [...document.querySelectorAll('[data-checkout-progress] li')].map((li) => li.getBoundingClientRect().top).sort((a, b) => a - b)[0] + 1) && steps.left >= 0 && steps.right <= innerWidth,
+          const bar = document.querySelector('header[data-site-header]').getBoundingClientRect(), shell = box('header[data-site-header] .desktop-shell');
+          return { bar: [bar.top, bar.bottom, shell?.bottom, steps.top, steps.bottom, getComputedStyle(document.documentElement).fontSize], sure: Math.round(sure.right) <= Math.round(list.right) + 1, clear: (logo.right <= steps.left || logo.bottom <= [...document.querySelectorAll('[data-checkout-progress] li')].map((li) => li.getBoundingClientRect().top).sort((a, b) => a - b)[0] + 1) && steps.left >= 0 && steps.right <= innerWidth,
             steps: Math.round(parseFloat(getComputedStyle(document.querySelector('[data-checkout-progress]')).fontSize) * 10) / 10,
             covered: document.querySelector('header[data-site-header]').getBoundingClientRect().bottom + 1 < steps.bottom, list: Math.round(list.width), panelClear: list.right <= panel.left, out };
         });
