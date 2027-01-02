@@ -142,11 +142,17 @@ wording list recorded on pull request #1429 on 30 Dec 2026. It is a narrow excep
   offer, Continue, Save or payment appears until a vehicle is chosen. A choice that still fits is kept; one that no longer fits
   is asked for again, never swapped. Do not bring back an automatic choice.
 - **No price until a vehicle is chosen (owner, 1 Jan 2027):** "I don’t think the site should show a price unless the customer
-  selects a vehicle. Once selected the price appears on the right hand side." No vehicle card ever shows a price. The chosen
+  selects a vehicle. Once selected the price appears on the right hand side." The chosen
   vehicle's fare, offer and breakdown are in the right-hand panel on desktop and the bottom bar on phones and tablets.
+  **Since 2 Jan 2027 (owner, #1482)** the chosen Saloon or Estate card also repeats that same total, once it can be booked at
+  that price. No other card ever shows a price: not before a choice, not on request, and not over the luggage guide.
 - Every vehicle card carries a "Luggage guide", described as a guide and not a guarantee. Saloon is 2 standard 23kg suitcases +
   3 small bags; Estate is 4 large suitcases + 3 small bags and Business Class is 2 large suitcases + 3 small bags (owner, 1 Jan 2027).
   The 8-seater says space is confirmed on request. The quote form counts suitcases only, so the fit rules are unchanged.
+- **All four vehicles always show (owner, 1 Jan 2027, #1466).** Never hide a card because of the party or luggage. One
+  "Recommended" badge marks the smallest vehicle that fits; it never chooses. Too few seats, or a vehicle switched off, is
+  shown but can't be chosen. Over the luggage guide can be chosen, but only as a request: no instant price, booking or payment.
+  A request-only vehicle's "From" price is the large figure in the panel and bottom bar once that vehicle is chosen.
 - "Your own vehicle. Your party only." is removed from the quote screen (owner, #1448).
 
 **No prices in the animations (owner, 31 Dec 2026):** "I need the prices removed from all the animations as a priority". The
@@ -276,6 +282,9 @@ completion.
 - Inspect the **rendered** UI (not only DOM/CSS dumps). Capture mobile screenshots where the work
   is visual, then look at those images for awkward wrapping, orphans, poor contrast, clipped text,
   uneven spacing, misaligned icons/buttons, or unbalanced headings — and fix what you find.
+- **Visual evidence (owner, 1 Jan 2027, #1466):** for every customer-facing website, email or WhatsApp change, look at the real
+  rendered result with fictional data on phone (320, 360, 390, 430), tablet (768, 820) and desktop (1280, 1440) widths and with
+  enlarged text. No single word left on its own line, split airport name or detached emoji. Say which devices were not checked.
 - Prefer responsive sizing, `max-width`, line-height and `text-wrap: balance` / intentional structure
   over brittle hardcoded `<br>` that break at other widths. On very narrow screens, graceful wrap is
   fine; never clip or force horizontal scroll for copy.

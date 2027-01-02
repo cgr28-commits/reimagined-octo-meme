@@ -1,0 +1,244 @@
+/* All four vehicles, the "Recommended" badge and the luggage guide (owner, 1 Jan 2027, #1466).
+   Kept out of globals.css so the homepage roomy block stays the last block there. */
+[data-vehicle-recommended-badge] {
+  display: block;
+  width: fit-content;
+  margin: 0 0 0.25rem;
+  padding: 0.2rem 0.5rem;
+  border-radius: 999px;
+  background: #2fbf4a;
+  color: #071c38;
+  -webkit-text-fill-color: #071c38;
+  font-size: 0.75rem;
+  font-weight: 800;
+  line-height: 1.15;
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+/* Under the luggage guide, above "Select". The cards' own rules for their text lines are !important, in the base layer. */
+@layer base {
+  html:root:root:root:root:root:root:root:root:root #quote-results-summary [data-vehicle-option-copy] > [data-vehicle-card-status],
+  [data-vehicle-card-status] {
+    display: block !important;
+    margin-top: 0.3rem !important;
+    color: #071c38 !important;
+    -webkit-text-fill-color: #071c38;
+    font-size: 0.8125rem !important;
+    font-weight: 700 !important;
+    line-height: 1.35 !important;
+    white-space: normal !important;
+    text-wrap: balance;
+  }
+}
+/* The chosen Saloon or Estate's total (owner, 2 Jan 2027, #1482): the same figure as the summary. */
+@layer base {
+  html:root:root:root:root:root:root:root:root:root #quote-results-summary [data-vehicle-option-copy] > [data-vehicle-card-total],
+  [data-vehicle-card-total] {
+    display: flex !important;
+    flex-wrap: wrap;
+    align-items: baseline !important;
+    gap: 0 0.45rem;
+    margin-top: 0.4rem !important;
+    color: #071c38 !important;
+    -webkit-text-fill-color: #071c38;
+    font-size: 0.8125rem !important;
+    font-weight: 600 !important;
+    line-height: 1.25 !important;
+  }
+  [data-vehicle-card-total] > strong { font-size: 1.375rem; font-weight: 800; letter-spacing: -0.02em; }
+}
+/* A vehicle that can't be chosen has no circle to tap. */
+[data-vehicle-category][data-vehicle-suitable="false"] [data-vehicle-selection-indicator] { visibility: hidden; }
+
+[data-vehicle-luggage-note] {
+  margin-top: 0.5rem;
+  padding: 0.7rem 0.85rem;
+  border: 1px solid rgb(7 28 56 / 0.14);
+  border-radius: 0.85rem;
+  background: #f5f8fb;
+}
+[data-vehicle-luggage-note] > p {
+  margin: 0;
+  color: #071c38;
+  -webkit-text-fill-color: #071c38;
+  font-size: 0.875rem;
+  font-weight: 500;
+  line-height: 1.45;
+  text-wrap: pretty;
+}
+[data-vehicle-luggage-note] > p + p { margin-top: 0.2rem; }
+[data-vehicle-luggage-note] > [data-vehicle-luggage-note-title] { font-size: 0.9375rem; font-weight: 800; line-height: 1.3; }
+/* Book with confidence: no single word left on a line of its own. */
+[data-vehicle-confidence-list] > li > span { min-width: 0; text-wrap: balance; }
+[data-vehicle-option-copy] > span:not([data-vehicle-name]) { text-wrap: balance; }
+
+/* "(Executive Sedan)" stays in one piece while it fits a line of its own, and wraps when it is wider than the card. Not left
+   to a container query: Safari's engine was seen to cut it at 200% text on a desktop screen. */
+[data-vehicle-option-copy] [data-vehicle-name] [data-vehicle-name-bracket] { display: inline-block; max-width: 100%; white-space: normal; }
+
+/* Very large text (a phone set to about 150%): the picture goes above the words, so names and buttons are never cut off,
+   and the bottom bar's button leaves room for the price. Measured in rem, so ordinary text sizes never reach these. */
+@media (max-width: 1199.98px) { [data-quote-vehicle-categories] [role="listitem"], [data-d2-sticky] { container-type: inline-size; } }
+@layer base {
+  @container (max-width: 15.5rem) {
+    html:root:root:root:root:root:root:root:root:root:root[data-mobile-d3] [data-d2="vehicle"] [role="listitem"] [data-vehicle-category] [data-vehicle-option-layout] {
+      grid-template-columns: minmax(0, 1fr) !important;
+      grid-template-areas: "art" "copy" "action" !important;
+      row-gap: 0.5rem !important;
+    }
+    html:root:root:root:root:root:root:root:root:root:root[data-mobile-d3] [data-d2="vehicle"] [role="listitem"] [data-vehicle-category] [data-vehicle-option-layout] > [data-vehicle-art-size="option"] {
+      max-width: 9rem !important;
+      justify-self: center !important;
+    }
+  }
+  @container (max-width: 17rem) {
+    html:root:root:root:root:root:root:root:root:root:root[data-mobile-d3] [data-d2-sticky] :is([data-d2-sticky-label], [data-d2-price-details]) {
+      white-space: normal !important;
+      overflow: visible !important;
+      text-align: left !important;
+      min-width: 0 !important;
+      max-width: 100% !important;
+      line-height: 1.15 !important;
+    }
+    html:root:root:root:root:root:root:root:root:root:root:root[data-mobile-d3] [data-d2-sticky] > #quote-book-now-button,
+    html:root:root:root:root:root:root:root:root:root:root:root[data-mobile-d3] [data-d2-sticky] > [data-d3-sticky-save-quote] > button[data-d3-sticky-send-quote] {
+      flex: 0 0 8.25rem !important;
+      width: 8.25rem !important;
+      max-width: 8.25rem !important;
+      padding-inline: 0.4rem !important;
+    }
+  }
+}
+/* About 200% text on a phone: one thing under another, each the full width. */
+@layer base {
+  @container (max-width: 11.6rem) {
+    html:root:root:root:root:root:root:root:root:root:root:root[data-mobile-d3] [data-d2-sticky] > [data-d2-sticky-summary] { flex: 1 1 100% !important; }
+    html:root:root:root:root:root:root:root:root:root:root:root[data-mobile-d3] [data-d2-sticky] > :is(#quote-book-now-button, [data-choose-vehicle-first]) { flex: 1 1 100% !important; width: 100% !important; max-width: 100% !important; }
+    html:root:root:root:root:root:root:root:root:root:root:root[data-mobile-d3] [data-d2-sticky] > [data-d3-sticky-save-quote] { flex: 1 1 100% !important; flex-wrap: wrap !important; }
+    html:root:root:root:root:root:root:root:root:root:root:root[data-mobile-d3] [data-d2-sticky] > [data-d3-sticky-save-quote] > button[data-d3-sticky-send-quote] { flex: 1 1 100% !important; width: 100% !important; max-width: 100% !important; }
+    html:root:root:root:root:root:root:root:root:root:root:root[data-mobile-d3] [data-d2-sticky] > [data-d3-sticky-save-quote] > [data-d3-sticky-save-quote-note]:not([data-d2-sticky-from]) { display: none !important; }
+  }
+}
+@layer base {
+  @container (max-width: 15.5rem) {
+    html:root:root:root:root:root:root:root:root:root:root:root[data-mobile-d3] [data-d2="vehicle"] [data-vehicle-category] [data-vehicle-desktop-request] { flex-wrap: wrap !important; min-width: 0 !important; max-width: 100% !important; white-space: normal !important; }
+    html:root:root:root:root:root:root:root:root:root:root:root[data-mobile-d3] [data-d2="vehicle"] [data-vehicle-category] [data-vehicle-desktop-request] :is([data-vehicle-desktop-from], small, [data-vehicle-desktop-request-action]),
+    html:root:root:root:root:root:root:root:root:root:root:root[data-mobile-d3] [data-d2="vehicle"] [data-vehicle-category] [data-vehicle-desktop-request] [data-vehicle-desktop-request-action]::before { min-width: 0 !important; max-width: 100% !important; white-space: normal !important; text-align: center; text-wrap: balance; }
+  }
+}
+/* A vehicle on request at about 150%: one thing under another too. Its bar has no Save button, so it stays short, and the
+   name and "From £75" are never split. */
+@layer base {
+  @container (max-width: 15.5rem) {
+    html:root:root:root:root:root:root:root:root:root:root:root:root[data-mobile-d3] [data-d2-sticky][data-d2-sticky-state="request"] { flex-wrap: wrap !important; }
+    html:root:root:root:root:root:root:root:root:root:root:root:root[data-mobile-d3] [data-d2-sticky][data-d2-sticky-state="request"] > :is([data-d2-sticky-summary], #quote-book-now-button, [data-d3-sticky-save-quote]) { flex: 1 1 100% !important; width: 100% !important; max-width: 100% !important; }
+    html:root:root:root:root:root:root:root:root:root:root:root:root[data-mobile-d3] [data-d2-sticky][data-d2-sticky-state="request"] > [data-d3-sticky-save-quote][data-unavailable] > button { display: none !important; }
+  }
+}
+/* The same with the 10% offer claimed or open (#1476), whose own rule keeps both buttons to half the screen. */
+@layer base {
+  @container (max-width: 11.6rem) {
+    html:root:root:root:root:root:root:root:root:root:root:root:root:root:root[data-mobile-d3] [data-d2-sticky][data-sqo-sticky] > #quote-book-now-button,
+    html:root:root:root:root:root:root:root:root:root:root:root:root:root:root[data-mobile-d3] [data-d2-sticky][data-sqo-sticky] > [data-d3-sticky-save-quote] > button[data-d3-sticky-send-quote] { flex: 1 1 100% !important; width: 100% !important; max-width: 100% !important; }
+  }
+}
+/* The offer box on the smallest phones at 200%: its words wrap inside it. At ordinary sizes they already fit, so nothing moves. */
+@media (max-width: 767.98px) {
+  html:root [data-saved-quote-offer] [data-sqo="prices"] span { min-width: 0; white-space: normal; }
+  html:root [data-saved-quote-offer] button[data-sqo-open] { padding-inline: min(.75rem, 3.8vw); }
+  html:root section[data-saved-quote-offer] { padding-inline: min(.85rem, 4.3vw); }
+}
+/* Short phone screens have their own, slimmer sides (saved-quote-offer.css): kept, or a line more goes under the bar. */
+@media (max-width: 767.98px) and (max-height: 700px) { html:root section[data-saved-quote-offer="open"] { padding-inline: min(.75rem, 4.3vw); } }
+/* Tablets at 200%: each card stacks as on a phone; in the bar, the vehicle and total on one row, the two buttons below. */
+@media (min-width: 768px) {
+  @layer base {
+    @container (max-width: 22.5rem) {
+      html:root:root:root:root:root:root:root:root:root:root:root[data-mobile-d3] [data-d2="vehicle"] [role="listitem"] [data-vehicle-category] [data-vehicle-option-layout] { grid-template-columns: minmax(0, 1fr) !important; grid-template-areas: "art" "copy" "action" !important; row-gap: 0.5rem !important; }
+      html:root:root:root:root:root:root:root:root:root:root:root[data-mobile-d3] [data-d2="vehicle"] [role="listitem"] [data-vehicle-category] [data-vehicle-option-layout] > [data-vehicle-art-size="option"] { max-width: 9rem !important; justify-self: center !important; }
+      html:root:root:root:root:root:root:root:root:root:root:root[data-mobile-d3] [data-d2="vehicle"] [role="listitem"] [data-vehicle-category] [data-vehicle-option-layout] [data-vehicle-desktop-select] { justify-self: start !important; }
+    }
+    @container (max-width: 27rem) {
+      html:root:root:root:root:root:root:root:root:root:root:root[data-mobile-d3] [data-d2-sticky] { flex-wrap: wrap !important; }
+      html:root:root:root:root:root:root:root:root:root:root:root[data-mobile-d3] [data-d2-sticky] > [data-d2-sticky-summary] { flex: 1 1 100% !important; }
+    }
+  }
+}
+/* The smallest phones at 200%: the card's words get its whole width. */
+@layer base {
+  @container (max-width: 9.5rem) {
+    html:root:root:root:root:root:root:root:root:root:root:root[data-mobile-d3] [data-d2="vehicle"] [data-vehicle-category] { padding-inline: 0.35rem !important; }
+    html:root:root:root:root:root:root:root:root:root:root:root:root:root[data-mobile-d3] [data-d2="vehicle"] [data-vehicle-category][aria-pressed="true"] [data-vehicle-option-copy] [data-vehicle-name] { font-size: 1.1rem !important; }
+    html:root:root:root:root:root:root:root:root:root:root:root[data-mobile-d3] [data-d2="vehicle"] [data-vehicle-category] [data-vehicle-option-copy] .whitespace-nowrap { white-space: normal !important; }
+    html:root:root:root:root:root:root:root:root:root:root:root[data-mobile-d3] [data-d2="vehicle"] [data-vehicle-category] [data-vehicle-option-copy] > span > svg { display: none !important; }
+  }
+}
+/* Desktop: "request received" after a quote request. Rules written for the form's own title hid its text here, so a
+   customer saw an almost empty navy box. */
+@media (min-width: 1200px) {
+  html:root:root #bookingRequestResult#bookingRequestResult > div:first-child {
+    display: block !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 2rem 1.75rem !important;
+    text-align: center;
+  }
+  html:root:root #bookingRequestResult#bookingRequestResult > div:first-child p { display: block !important; }
+  html:root:root #bookingRequestResult#bookingRequestResult > div:first-child h2 { color: #fff !important; -webkit-text-fill-color: #fff; font-size: 1.6rem !important; }
+}
+
+/* Desktop with the browser's text set large (about 150% and more). The margin that keeps the page clear of the WhatsApp button
+   and the price panel both grew with the text, and squeezed the vehicle list to a sliver. They keep a limit now; at ordinary
+   text size neither limit is reached. */
+@media (min-width: 1200px) {
+  html:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) :is(.homepage-hero, [data-hub-quote]):has(.quote-flow[data-quote-results="ready"]) .homepage-hero-layout.homepage-hero-layout {
+    padding-right: min(max(2.5rem, calc((80rem - 100vw) / 2 + 74px)), 120px) !important;
+  }
+  html:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) :is(.homepage-hero, [data-hub-quote]) .quote-flow[data-quote-results="ready"] { --u-right: min(22rem, 34vw); }
+  html:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) :is(.homepage-hero, [data-hub-quote]) #quote-results-summary [data-quote-vehicle-categories] [role="listitem"] { container-type: inline-size; }
+  @container (max-width: 30rem) {
+    html:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) :is(.homepage-hero, [data-hub-quote]) #quote-results-summary [data-quote-vehicle-categories] [data-vehicle-option-layout][data-vehicle-option-layout] { grid-template-columns: 7rem minmax(0, 1fr) !important; row-gap: 0.6rem !important; }
+    html:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) :is(.homepage-hero, [data-hub-quote]) #quote-results-summary [data-quote-vehicle-categories] [data-vehicle-option-layout] > [data-vehicle-art-size="option"][data-vehicle-art-size="option"] { width: 7rem !important; height: auto !important; min-width: 0 !important; grid-column: 1 !important; grid-row: 1 !important; }
+    html:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) :is(.homepage-hero, [data-hub-quote]) #quote-results-summary [data-quote-vehicle-categories] [data-vehicle-option-layout] > [data-vehicle-option-copy][data-vehicle-option-copy] { grid-column: 2 !important; grid-row: 1 !important; }
+    html:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) :is(.homepage-hero, [data-hub-quote]) #quote-results-summary [data-quote-vehicle-categories] [data-vehicle-option-layout] > :is([data-vehicle-desktop-request], [data-vehicle-desktop-select]) { grid-column: 2 !important; grid-row: auto !important; justify-self: start !important; align-items: flex-start !important; margin: 0 !important; border: 0; }
+    html:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) :is(.homepage-hero, [data-hub-quote]) #quote-results-summary [data-quote-vehicle-categories] [data-vehicle-option-layout] > [data-vehicle-desktop-select] { border: 1.5px solid currentColor; align-items: center !important; }
+  }
+  html:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) :is(.homepage-hero, [data-hub-quote]) [data-results-included] * { text-wrap: balance; }
+  html:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) :is(.homepage-hero, [data-hub-quote]) [data-quote-result-card] > [data-quote-vehicle-summary] { grid-template-columns: min(4.75rem, 8vw) minmax(0, 1fr) !important; }
+  html:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) :is(.homepage-hero, [data-hub-quote]) [data-quote-result-card] > [data-quote-vehicle-summary] [data-quote-result-art] { width: 100% !important; }
+  @container (max-width: 18rem) {
+    html:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) :is(.homepage-hero, [data-hub-quote]) #quote-results-summary [data-quote-vehicle-categories] [data-vehicle-option-layout][data-vehicle-option-layout] { grid-template-columns: minmax(0, 1fr) !important; }
+    html:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) :is(.homepage-hero, [data-hub-quote]) #quote-results-summary [data-quote-vehicle-categories] [data-vehicle-option-layout] > :is([data-vehicle-desktop-request], [data-vehicle-desktop-select]) { grid-column: 1 !important; }
+    html:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) :is(.homepage-hero, [data-hub-quote]) #quote-results-summary [data-quote-vehicle-categories] [data-vehicle-option-layout] > [data-vehicle-option-copy][data-vehicle-option-copy] { grid-column: 1 !important; grid-row: 2 !important; }
+  }
+}
+/* The header on this step, at large text: the three steps move to a row of their own under the logo, at the customer's full
+   text size. --step-row is 0 up to an 18px base text size, so the ordinary header (one row) is unchanged. */
+@media (min-width: 1200px) {
+  html:root:root:root:root:root:root:root:root:not([data-mobile-d3]) body:has(:is(.homepage-hero, [data-hub-quote]) .quote-flow[data-quote-results="ready"]) {
+    --step-row: clamp(0px, calc((1rem - 18px) * 999), 3rem);
+    --co-header: calc(5.25rem + var(--step-row));
+  }
+  html:root:root:root:root:root:root:root:root:not([data-mobile-d3]) body:has(:is(.homepage-hero, [data-hub-quote]) .quote-flow[data-quote-results="ready"]) header[data-site-header] .desktop-shell:has(.quote-header-logo-wide) { box-sizing: border-box !important; height: var(--co-header) !important; padding-bottom: var(--step-row) !important; transition: none !important; }
+  /* The navy bar itself also holds both rows, so the steps never hang below it. */
+  html:root:root:root:root:root:root:root:root:not([data-mobile-d3]) body:has(:is(.homepage-hero, [data-hub-quote]) .quote-flow[data-quote-results="ready"]) header[data-site-header] { box-sizing: border-box; min-height: var(--co-header); }
+  html:root:root:root:root:root:root:root:root:not([data-mobile-d3]) body:has(:is(.homepage-hero, [data-hub-quote]) .quote-flow[data-quote-results="ready"]) [data-checkout-progress] { top: calc(var(--step-row) * 1.75) !important; height: calc(5.25rem - var(--step-row) * 0.75) !important; }
+}
+/* The price panel's buttons, and Book with confidence, at the same large text sizes only. */
+@media (min-width: 1200px) {
+  html:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) :is(.homepage-hero, [data-hub-quote]) :is([data-quote-result-main-action], [data-results-secondary-actions], [data-vehicle-confidence]) { container-type: inline-size; }
+  @layer base {
+    @container (max-width: 18rem) {
+      html:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) :is(.homepage-hero, [data-hub-quote]) #quote#quote#quote#quote [data-quote-result-card] [data-results-secondary-row] { grid-template-columns: minmax(0, 1fr) !important; }
+      html:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) :is(.homepage-hero, [data-hub-quote]) #quote#quote#quote#quote [data-quote-result-card] [data-results-secondary-row] > * { min-width: 0 !important; max-width: 100% !important; }
+      html:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) :is(.homepage-hero, [data-hub-quote]) #quote#quote#quote#quote [data-quote-result-card] [data-results-secondary-row] :is(button, .desktop-results-link) { height: auto !important; padding-inline: 0.5rem !important; white-space: normal !important; text-wrap: balance; }
+      html:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) :is(.homepage-hero, [data-hub-quote]) #quote#quote#quote#quote [data-quote-result-card] [data-quote-result-main-action] button, html:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) :is(.homepage-hero, [data-hub-quote]) #quote#quote#quote#quote [data-quote-result-card] [data-quote-result-main-action] button > span { white-space: normal !important; text-wrap: balance; }
+      html:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) :is(.homepage-hero, [data-hub-quote]) #quote#quote#quote#quote [data-quote-result-card] [data-quote-result-main-action] button { height: auto !important; padding-inline: 1rem !important; }
+      html:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) :is(.homepage-hero, [data-hub-quote]) #quote#quote#quote#quote [data-results-secondary-row] { width: 100% !important; }
+    }
+    @container (max-width: 22rem) {
+      html:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) :is(.homepage-hero, [data-hub-quote]) #quote#quote#quote#quote [data-vehicle-confidence-list] > li { max-width: 100% !important; white-space: normal !important; }
+      html:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) :is(.homepage-hero, [data-hub-quote]) #quote#quote#quote#quote [data-confidence-rating-phone] * { flex-wrap: wrap !important; white-space: normal !important; }
+    }
+  }
+}

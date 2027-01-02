@@ -93,9 +93,11 @@ console.log("OK  no 7-seater wording left");
 // request-only vehicle and is shown only beside its request button, compared with the ordinary Saloon fare.
 const card = readFileSync("src/components/QuoteVehicleCategories.tsx", "utf8");
 assert.match(card, /data-vehicle-name-bracket className="whitespace-nowrap"/, "the bracketed part of a name stays on one line");
-assert.doesNotMatch(card, /£|desktopPrices|desktopRequestPrices|data-vehicle-desktop-price|From \{/, "no price on a vehicle card");
+assert.doesNotMatch(card, /£|desktopPrices|desktopRequestPrices|data-vehicle-desktop-price|From \{/, "no price written into a vehicle card");
+// Owner, 2 Jan 2027 (#1482): the chosen Saloon or Estate card repeats the summary's own total. No other card, and not before a choice.
+assert.match(card, /isSelected && selectedTotal && !confirmLuggage && !requestQuoteVehicles\.includes\(option\.vehicle\) &&\s+\(option\.vehicle === SALOON_VEHICLE \|\| option\.vehicle === ESTATE_VEHICLE\)/, "only on the chosen Saloon or Estate");
 const quoteScreen = readFileSync("src/components/QuoteCard.tsx", "utf8");
-assert.match(quoteScreen, /function chosenRequestStartingPrice[\s\S]{0,300}if \(!vehicleChosen \|\| !isVehiclePersonalQuote \|\| appliedPersonalQuote \|\| !publicPricingLoaded/, "only once that vehicle is chosen");
+assert.match(quoteScreen, /function chosenRequestStartingPrice[\s\S]{0,300}if \(!vehicleChosen \|\| !vehicleIsRequestOnly\(quoteVehicle\) \|\| luggageToConfirm \|\| appliedPersonalQuote \|\| !publicPricingLoaded/, "only once that vehicle is chosen");
 assert.match(quoteScreen, /Math\.max\(saloonByDistance, returnJourney \? 0 : knownSaloonFareGbp\(\) \?\? 0\)/, "compared with the ordinary Saloon fare, not a claimed offer price");
 assert.match(quoteScreen, /Not chosen yet \(indicative price for \$\{/, "the owner's report never says a price was shown");
-console.log("OK  no price on any vehicle card; a starting price only for the chosen request-only vehicle");
+console.log("OK  no price on a card except the chosen Saloon or Estate; a starting price only for the chosen request-only vehicle");

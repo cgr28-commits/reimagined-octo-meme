@@ -76,7 +76,7 @@ const RECEIPT = "v4-optional-terminal-access.ISOLATED.RECEIPT";
 const ESTATE_RECEIPT = "v4-optional-terminal-access.ISOLATED.ESTATE-RECEIPT";
 
 /** Opens the homepage, asks for a quote and stops on the quote screen (no personal details entered). */
-async function start({ width = 390, offer = OFFER(), offerAfterPayment, payment = "uncertain", payPage = "serve", offerMode = "normal", offerDelayMs = 0, reducedMotion = "reduce", servicesGbp = 0, tenPercent = false } = {}) {
+async function start({ width = 390, offer = OFFER(), offerAfterPayment, payment = "uncertain", payPage = "serve", offerMode = "normal", offerHeld = null, reducedMotion = "reduce", servicesGbp = 0, tenPercent = false } = {}) {
   const browser = await { chromium, webkit }[engine].launch();
   browsers.push(browser);
   const profile = width < 768 ? { ...devices["iPhone 13"], viewport: { width, height: 844 } } : { viewport: { width, height: 900 } };
@@ -121,7 +121,7 @@ async function start({ width = 390, offer = OFFER(), offerAfterPayment, payment 
         await new Promise((r) => setTimeout(r, 25_000));
         return json({ offer: null }).catch(() => undefined);
       }
-      if (offerDelayMs) await new Promise((r) => setTimeout(r, offerDelayMs));
+      if (offerHeld) await offerHeld;
       // Once a payment page exists the server may offer another drive (the page holds the first one).
       const current = seen.payments.length && offerAfterPayment !== undefined ? offerAfterPayment : offer;
       // The Estate quote has its own receipt and gets its own offer.
@@ -280,7 +280,8 @@ try {
     }
     // Until chosen, the quote's own price (desktop price panel, phone vehicle list) is the normal fare.
     for (const el of await page.locator("[data-quote-result-price]:visible").all()) assert.match(await el.innerText(), /£70(?!\d)/, "until chosen, the quote's own price is the normal fare");
-    assert.doesNotMatch((await page.locator("[data-vehicle-category]:visible").allInnerTexts()).join(" "), /£/, "no price on any vehicle card (#1454)");
+    assert.doesNotMatch((await page.locator('[data-vehicle-category][aria-pressed="false"]:visible').allInnerTexts()).join(" "), /£/, "no price on a vehicle card that isn't chosen (#1454)");
+    assert.match(await page.locator('[data-vehicle-category][aria-pressed="true"]:visible').innerText(), /£70(?!\d)/, "the chosen card shows the same fare as the summary (#1482)");
     assert.equal(await panel.locator("[data-smart-journey-quote-total]").count(), 0, "nothing added: no extra line");
     await noSideways(page);
     await shot(page, `${width}-1-quote-offer`, panel);
@@ -371,7 +372,8 @@ try {
     await quoteOffer(page).waitFor();
     const sticky = page.locator("[data-d2-sticky-price]:visible");
     if (await sticky.count()) assert.match(await sticky.first().innerText(), /£56(?!\d)/, "the sticky total is the chosen fare");
-    assert.doesNotMatch((await page.locator("[data-vehicle-category]:visible").allInnerTexts()).join(" "), /£/, "no price on any vehicle card (#1454)");
+    assert.doesNotMatch((await page.locator('[data-vehicle-category][aria-pressed="false"]:visible').allInnerTexts()).join(" "), /£/, "no price on a vehicle card that isn't chosen (#1454)");
+    assert.match(await page.locator('[data-vehicle-category][aria-pressed="true"]:visible').innerText(), /£56(?!\d)/, "the chosen card shows the same fare as the summary (#1482)");
     const shownPrices = await page.locator("[data-quote-result-price]:visible").all();
     for (const el of shownPrices) assert.match(await el.innerText(), /£56(?!\d)/, "the quote screen's price is the chosen fare");
     if (width >= 1200) assert.equal(shownPrices.length, 1, "desktop: the price panel's total is checked");
@@ -426,10 +428,15 @@ try {
 
   // 4. An offer that arrives only after the customer moved on is still offered at payment (they never saw it).
   {
-    const { context, page } = await start({ width: 390, offerDelayMs: 2500 });
+    // Held until the customer is at payment, not for a set time: a slow browser could still be on the quote screen when it came.
+    let arrive;
+    const { context, page, seen } = await start({ width: 390, offerHeld: new Promise((resolve) => { arrive = resolve; }) });
     assert.equal(await page.locator("[data-smart-journey-quote-offer]").count(), 0, "not there yet");
     await goOn(page, mainContinue(page));
     const card = checkoutCard(page);
+    assert.ok(seen.offerRequests.length, "asked for on the quote screen");
+    assert.equal(await card.count(), 0, "still not there");
+    arrive();
     await card.waitFor({ timeout: 8000 });
     assert.equal(await card.getAttribute("data-smart-journey-chosen"), "false", "offered, normal fare still selected");
     assert.equal(await payAmount(page), 70);

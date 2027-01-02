@@ -159,6 +159,8 @@ const shot = async (page, name, selector = box) => {
   await page.screenshot({ path: `${SHOTS}/${engine}-${name}.png` });
 };
 const priceOf = async (page) => (await page.locator('[data-quote-fare-status="ready"]').first().textContent()).trim();
+/** The one vehicle card with a price on it: the chosen Saloon or Estate, with the same total as the summary (owner, 2 Jan 2027, #1482). */
+const cardTotals = (page) => page.locator('[data-vehicle-category]:visible').evaluateAll((cards) => cards.flatMap((card) => (card.textContent.match(/£[\d,.]*\d/g) ?? []).map((price) => `${card.dataset.vehicleCategory} ${price}`)));
 const amounts = (text) => (text.match(/£[\d,.]*\d/g) ?? []);
 const continueButton = (page) => page.getByRole('button', { name: /Continue to booking|BOOK THIS TRANSFER/i }).filter({ visible: true }).first();
 
@@ -185,6 +187,7 @@ try {
       const [offerPrice, was] = amounts(await page.locator(`${box}:visible [data-sqo="prices"]`).textContent());
       assert.equal(was, full, 'beside the price on screen');
       assert.ok(await continueButton(page).count(), 'the ordinary button is still there');
+      assert.deepEqual(await cardTotals(page), [`saloon ${full}`], 'the chosen card: the full price until it is claimed');
 
       await page.locator('[data-sqo-open]:visible').click();
       const dialog = page.locator('[data-quote-action-dialog]');
@@ -199,6 +202,7 @@ try {
       assert.deepEqual(await page.evaluate(faultsIn, box), [], 'the claimed offer');
       assert.match(await page.locator('[data-sqo="deadline"]:visible').textContent(), /^Offer valid until \w+day \d+ \w+( \d{4})?, \d+:\d\d[ap]m \(UK time\)$/);
       assert.equal(await priceOf(page), offerPrice, 'the page now shows the offer price');
+      assert.deepEqual(await cardTotals(page), [`saloon ${offerPrice}`], 'and so does the chosen card');
       const elsewhere = await page.evaluate((old) => [...document.querySelectorAll('[data-quote-result-price], [data-vehicle-option][aria-pressed="true"], [data-mobile-total], [data-quote-sticky]')].filter((el) => el.getClientRects().length && el.textContent.includes(old)).map((el) => el.textContent.trim().slice(0, 80)), full);
       assert.deepEqual(elsewhere, [], 'and nowhere still shows the old total as the price to pay');
       const covered = await page.evaluate(() => {
@@ -353,7 +357,13 @@ try {
     const full = async (page) => Number((await payButton(page).textContent()).match(/£([\d.,]*\d)/)[1].replace(/,/g, ''));
     const paid = async (page) => { for (let i = 0; i < 60 && !checkouts.length; i += 1) await page.waitForTimeout(100); return checkouts.map((c) => c.amount); };
     const offersSent = () => emails.filter((e) => /10% off/.test(e.subject)).length;
-    const ask = async (page) => { await page.locator('[data-sqo-open]:visible').click(); await page.locator('[data-offer-send]').click(); };
+    const ask = async (page) => {
+      await page.locator('[data-sqo-open]:visible').click();
+      await page.locator('[data-offer-send]').click().catch(async (error) => {
+        const shows = await page.evaluate((offer) => ({ picker: document.querySelectorAll('[data-saved-quote-offer-dialog]').length, offer: document.querySelector(offer)?.innerText ?? null, focus: document.activeElement?.outerHTML.slice(0, 120) }), box);
+        throw new Error(`the picker's send button: ${error.message.split('\n')[0]} ${JSON.stringify(shows)}`);
+      });
+    };
     /** What happens to each request for the offer, in turn: lost on the way there, done but the answer lost, or as usual. */
     const connection = async ({ context, answer }, fates) => {
       await context.route('**/saved-quotes', async (route) => {
@@ -654,9 +664,9 @@ try {
     });
   }
   // Owner, 1 Jan 2027: "Claim your 10% discount", the saving in pounds, and a second way to it beside the full price.
-  for (const [width, scale] of sizes) {
-    const tag = `${width}${scale === 1 ? '' : '-large-text'}`;
-    await check(`${width}px${scale === 1 ? '' : ' at 150% text'}: Claim your 10% discount: the exact saving, the end date, and the same claim from the phone bar`, async () => {
+  for (const [width, scale] of [...sizes, ...[[320, 2], [375, 2], [390, 2]].filter(([w]) => !only || only.includes(w))]) {
+    const tag = `${width}${scale === 1 ? '' : scale === 2 ? '-200' : '-large-text'}`;
+    await check(`${width}px${scale === 1 ? '' : ` at ${scale * 100}% text`}: Claim your 10% discount: the exact saving, the end date, and the same claim from the phone bar`, async () => {
       const { page, posts, done } = await start(browser, await offerEnv({ endsAt: '2099-01-07T23:59:00.000Z' }), { width, scale });
       const offer = page.locator(`${box}:visible`), full = await priceOf(page);
       const pounds = (text) => Number(text.replace(/[£,]/g, ''));
@@ -700,6 +710,25 @@ try {
       await page.locator('[data-offer-send]').click();
       await page.locator('[data-saved-quote-offer="claimed"]:visible').waitFor();
       assert.deepEqual([await priceOf(page), await link.count()], [offerPrice, 0]);
+      // The claimed total on the chosen card and in the bar: whole, inside its box, clear of the buttons beside it.
+      assert.deepEqual(await cardTotals(page), [`saloon ${offerPrice}`]);
+      const cardFaults = await page.evaluate(() => {
+        const wide = (el) => { const r = document.createRange(); r.selectNodeContents(el); return r.getBoundingClientRect(); };
+        const total = [...document.querySelectorAll('[data-vehicle-card-total]')].find((el) => el.getClientRects().length), edge = total.closest('[data-vehicle-category]').getBoundingClientRect().right;
+        const faults = [total, ...total.children].filter((el) => wide(el).right > edge - 4).map((el) => `past the card's edge: ${el.textContent}`);
+        const bar = document.querySelector('[data-d2-sticky]');
+        if (bar?.getClientRects().length) for (const words of bar.querySelectorAll('[data-d2-sticky-label], [data-d2-sticky-price] strong, [data-d2-price-details]')) {
+          const w = wide(words);
+          if (words.scrollWidth > words.clientWidth + 1 && getComputedStyle(words).overflowX !== 'visible') faults.push(`cut short: ${words.textContent}`);
+          for (const b of bar.querySelectorAll('button:not([data-d2-price-details])')) { const o = b.getBoundingClientRect(); if (b.getClientRects().length && o.left < w.right - 1 && o.right > w.left + 1 && o.top < w.bottom - 1 && o.bottom > w.top + 1) faults.push(`${words.textContent} under ${b.textContent}`); }
+        }
+        if (bar?.getClientRects().length && bar.getBoundingClientRect().height > innerHeight * 0.45) faults.push(`the bar covers ${Math.round(bar.getBoundingClientRect().height / innerHeight * 100)}% of the screen`);
+        return faults;
+      });
+      assert.deepEqual(cardFaults, [], 'the card and the bar at the claimed price');
+      await page.locator('[data-vehicle-card-total]:visible').evaluate((el) => window.scrollTo(0, el.getBoundingClientRect().top + scrollY - innerHeight / 2));
+      await page.waitForTimeout(250);
+      await page.screenshot({ path: `${SHOTS}/${engine}-claimed-card-${tag}.png` });
       await done();
     });
   }
@@ -946,6 +975,23 @@ try {
       await shot(page, `new-years-day-${width}`);
       await done();
     });
+    await check(`${width}px: claimed, then another time at the same ordinary price: the card and the summary go back to the full price`, async () => {
+      const { page, done } = await start(browser, await offerEnv(), { width });
+      const full = await priceOf(page);
+      await page.locator('[data-sqo-open]:visible').click();
+      await page.locator('[data-saved-quote-offer-dialog] input').fill(casey.email);
+      await page.locator('[data-offer-send]').click();
+      await page.locator('[data-saved-quote-offer="claimed"]:visible').waitFor();
+      const claimed = await priceOf(page);
+      assert.deepEqual(await cardTotals(page), [`saloon ${claimed}`]);
+      await page.locator('[data-d2-edit]:visible,[data-results-journey-edit]:visible').first().click();
+      await page.locator('#time').fill('13:00', { force: true });
+      await page.getByRole('button', { name: /Get My Fixed Price/ }).last().click(); await chooseVehicle(page);
+      await page.waitForFunction((was) => document.querySelector('[data-quote-fare-status="ready"]')?.textContent.trim() === was, full);
+      await page.waitForTimeout(500);
+      assert.deepEqual([await cardTotals(page), await page.locator('[data-saved-quote-offer="claimed"]:visible').count()], [[`saloon ${full}`], 0], 'the claimed price belongs to the first time only');
+      await done();
+    });
     await check(`${width}px: another vehicle has its own offer, and drops one already claimed`, async () => {
       const { page, done } = await start(browser, await offerEnv(), { width });
       const saloon = await priceOf(page);
@@ -960,6 +1006,7 @@ try {
       await page.waitForTimeout(500);
       assert.equal(await page.locator('[data-saved-quote-offer="claimed"]:visible').count(), 0);
       assert.notEqual(await priceOf(page), saloon);
+      assert.deepEqual(await cardTotals(page), [`estate ${await priceOf(page)}`], 'the Estate card has its own full price, and the Saloon none');
       // Asking again for the same journey is refused in plain words, and the ordinary price still goes on.
       await page.locator('[data-sqo-open]:visible').click();
       await page.locator('[data-saved-quote-offer-dialog] input').fill(casey.email);

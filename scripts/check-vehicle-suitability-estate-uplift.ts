@@ -31,9 +31,13 @@ import {
   SALOON_VEHICLE,
   enabledVehicleTypesForQuote,
   keepOrSmallestSuitableVehicle,
+  luggageNeedsConfirming,
+  recommendedVehicleForParty,
+  resolvePublicVehicleChoice,
   selectVehicleForParty,
   suitableVehicleTypesForParty,
   vehicleFitsParty,
+  vehicleSeatsParty,
 } from "../src/lib/vehicle-selection";
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -115,7 +119,32 @@ check("unsuitable vehicles stay visible and cannot be selected or priced", () =>
   assert.match(read("src/lib/vehicle-selection.ts"), /Not suitable for this passenger\/luggage selection/);
   assert.match(categories, /disabled:opacity-100/);
   assert.match(categories, /disabled:pointer-events-none/);
-  assert.doesNotMatch(categories, /opacity-40|opacity-50|Recommended|recommended/i);
+  assert.doesNotMatch(categories, /opacity-40|opacity-50/i);
+  // Owner, 1 Jan 2027 (#1466): all four cards always show, and one may carry a badge. More suitcases than the guide is
+  // still a choice, as a request. Seats are never negotiable.
+  assert.doesNotMatch(categories, /hideUnsuitable|data-vehicle-not-needed/);
+  assert.match(categories, /recommended \? <span data-vehicle-recommended-badge>Recommended<\/span> : null/);
+  assert.equal(recommendedVehicleForParty(2, 2, quoteFlags), SALOON_VEHICLE);
+  assert.equal(recommendedVehicleForParty(4, 3, quoteFlags), ESTATE_VEHICLE);
+  assert.equal(recommendedVehicleForParty(2, 5, quoteFlags), MINIBUS_VEHICLE);
+  assert.equal(recommendedVehicleForParty(8, 0, quoteFlags), MINIBUS_VEHICLE);
+  assert.equal(recommendedVehicleForParty(9, 0, quoteFlags), null);
+  assert.equal(recommendedVehicleForParty(6, 2, { publicMinibusEnabled: false, publicExecutiveEnabled: true }), null);
+  for (const vehicle of [SALOON_VEHICLE, EXECUTIVE_VEHICLE]) {
+    assert.equal(luggageNeedsConfirming(vehicle, 2, 2), false);
+    assert.equal(luggageNeedsConfirming(vehicle, 2, 3), true);
+  }
+  assert.equal(luggageNeedsConfirming(ESTATE_VEHICLE, 4, 4), false);
+  assert.equal(luggageNeedsConfirming(ESTATE_VEHICLE, 4, 5), true);
+  assert.equal(luggageNeedsConfirming(MINIBUS_VEHICLE, 8, 7), false);
+  for (const vehicle of [SALOON_VEHICLE, ESTATE_VEHICLE, EXECUTIVE_VEHICLE]) {
+    assert.equal(vehicleSeatsParty(vehicle, 5), false);
+    assert.equal(luggageNeedsConfirming(vehicle, 5, 3), false);
+  }
+  assert.equal(vehicleSeatsParty(EXECUTIVE_VEHICLE, 4), false);
+  assert.equal(vehicleSeatsParty(MINIBUS_VEHICLE, 9), false);
+  // The server still refuses an instant price or payment for a vehicle over its guide.
+  assert.equal(resolvePublicVehicleChoice({ requested: SALOON_VEHICLE, passengers: 2, suitcases: 3 }).ok, false);
   assert.doesNotMatch(categories, /Not suitable for your passenger\/luggage selection/);
 
   const saloon = calculateAuthoritativeWebsiteQuote(
@@ -215,7 +244,8 @@ check("larger suitable vehicles stay selectable and a still-valid choice is not 
     card.indexOf("function handleQuoteVehicleChoice"),
     card.indexOf("function renderQuoteVehicleChoice"),
   );
-  assert.match(choice, /vehicleFitsParty/);
+  // Seats only since 1 Jan 2027 (#1466): over the luggage guide is allowed, and goes as a request.
+  assert.match(choice, /vehicleSeatsParty/);
   assert.doesNotMatch(choice, /requiresMinibus/);
   const partyEffect = card.slice(
     card.indexOf("if (manualStillSuitable) return;"),

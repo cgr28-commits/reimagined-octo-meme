@@ -102,6 +102,9 @@ import {
   canonicalVehicleType,
   enabledVehicleTypesForQuote,
   keepOrSmallestSuitableVehicle,
+  luggageNeedsConfirming,
+  recommendedVehicleForParty,
+  vehicleSeatsParty,
   MAX_PUBLIC_SUITCASES,
   requiresMinibus,
   selectVehicleForParty,
@@ -1455,7 +1458,7 @@ function QuoteCard({
     if (
       manualVehicle &&
       enabled.includes(manualVehicle) &&
-      vehicleFitsParty(manualVehicle, pax, suitcases)
+      vehicleSeatsParty(manualVehicle, pax)
     ) {
       return manualVehicle;
     }
@@ -1500,7 +1503,7 @@ function QuoteCard({
         publicMinibusEnabled,
         publicExecutiveEnabled,
       }).includes(manualVehicle) &&
-      vehicleFitsParty(manualVehicle, pax, suitcases);
+      vehicleSeatsParty(manualVehicle, pax);
     if (manualStillSuitable) return;
     const next = keepOrSmallestSuitableVehicle({
       current: vehicle,
@@ -1579,8 +1582,17 @@ function QuoteCard({
   const quoteRouteMiles =
     measuredRoute && measuredRoute.key === currentRouteKey ? measuredRoute.km * 0.621371 : null;
   /** Public personal-quote rule for a vehicle on this route (includes the Business Class distance rule). */
-  const vehicleNeedsPersonalQuote = (vehicleType: string) =>
+  const vehicleIsRequestOnly = (vehicleType: string) =>
     publicVehicleRequiresPersonalQuote(vehicleType, publicPricing, false, quoteRouteMiles, passengers);
+  /**
+   * The customer chose a vehicle whose luggage guide their suitcases are over (#1466): a request, like a vehicle priced
+   * on request, so the space is confirmed first. No instant price, booking or payment. Never the owner's test booking.
+   */
+  const luggageToConfirm =
+    !appliedPersonalQuote && testChargeAmount == null && suitcases != null && passengers != null &&
+    luggageNeedsConfirming(quoteVehicle, effectivePartyPassengers(passengers, passengerLimit) ?? passengers, suitcases);
+  const vehicleNeedsPersonalQuote = (vehicleType: string) =>
+    vehicleIsRequestOnly(vehicleType) || (luggageToConfirm && vehicleType === quoteVehicle);
   const isVehiclePersonalQuote = vehicleNeedsPersonalQuote(quoteVehicle) && !appliedPersonalQuote;
   /**
    * Drop-off picked as a whole street / area (no house number or building name).
@@ -6609,9 +6621,13 @@ function QuoteCard({
     let reference = "";
     try {
       if (isEnquiryOnly || isManualQuoteJourney || pricingConfirmationRequired || exceedsOnlineCapacity) {
-        const enquiryMessage = buildEnquiryBookingMessage(details);
+        const enquiryMessage = luggageToConfirm
+          ? `${buildEnquiryBookingMessage(details)}\nLuggage: more suitcases than the ${vehicleShortLabel(quoteVehicle)} guide. Please confirm the space.\n`
+          : buildEnquiryBookingMessage(details);
         const subject = pricingConfirmationRequired
           ? `Price confirmation request — ${details.customerName}`
+          : luggageToConfirm
+            ? `${vehicleShortLabel(quoteVehicle)} luggage space to confirm — ${details.customerName}`
           : isVehiclePersonalQuote
             ? `${vehicleShortLabel(quoteVehicle)} personal quote request — ${details.customerName}`
           : journeyKind === "address-to-address"
@@ -9264,6 +9280,8 @@ function QuoteCard({
           ? submitInProgressLabel
           : currentPositioningBlock()
             ? "Time unavailable"
+          : luggageToConfirm
+            ? "Confirm luggage space"
           : isVehiclePersonalQuote
             ? "REQUEST QUOTE"
           : authoritativeQuoteFailed
@@ -9391,7 +9409,7 @@ function QuoteCard({
         publicMinibusEnabled,
         publicExecutiveEnabled,
       }).includes(chosen) ||
-      !vehicleFitsParty(chosen, pax, suitcases)
+      !vehicleSeatsParty(chosen, pax)
     ) {
       return;
     }
@@ -10199,7 +10217,7 @@ function QuoteCard({
    */
   function chosenRequestStartingPrice(): string | null {
     const miles = quoteRouteMiles ?? (routeMetrics ? routeMetrics.distanceKm * 0.621371 : null);
-    if (!vehicleChosen || !isVehiclePersonalQuote || appliedPersonalQuote || !publicPricingLoaded || miles == null || isEnquiryOnly) return null;
+    if (!vehicleChosen || !vehicleIsRequestOnly(quoteVehicle) || luggageToConfirm || appliedPersonalQuote || !publicPricingLoaded || miles == null || isEnquiryOnly) return null;
     const saloonByDistance = calculateUniversalJourneyFareGbp(miles, SALOON_VEHICLE, ownerPricingEngineOptions(publicPricing)).saloonGbp;
     // The Saloon fare can be higher than its distance fare (surcharges, airport minimums).
     const prices = requestStartingPrices(publicPricing, Math.max(saloonByDistance, returnJourney ? 0 : knownSaloonFareGbp() ?? 0));
@@ -10231,8 +10249,14 @@ function QuoteCard({
         onSelectVehicle={handleQuoteVehicleChoice}
         publicMinibusEnabled={publicMinibusEnabled}
         publicExecutiveEnabled={publicExecutiveEnabled}
-        requestQuoteVehicles={enabledVehicleTypesForQuote({ publicMinibusEnabled, publicExecutiveEnabled }).filter((v) => vehicleNeedsPersonalQuote(v))}
-        hideUnsuitable={presentation === "homepage"}
+        requestQuoteVehicles={enabledVehicleTypesForQuote({ publicMinibusEnabled, publicExecutiveEnabled }).filter((v) => vehicleIsRequestOnly(v))}
+        // The same figure as the bottom bar and the price panel, only when the server has signed the fare for exactly this
+        // journey, party and vehicle, and it can be booked at that price now.
+        selectedTotal={vehicleChosen && currentServerFareParts?.quoteReceipt &&  !isVehiclePersonalQuote && !isEnquiryOnly && !isManualQuoteJourney && !currentPositioningBlock() &&
+          !authoritativeQuoteFailed && vehicleStepTotal != null ? formatQuote(vehicleStepTotal) : null}
+        selectedTotalNote={returnJourney ? "fixed price, return" : "fixed price, one way"}
+        recommendedVehicle={currentPositioningBlock() || ownerNoAvailabilityBlocked || authoritativeQuoteFailed ? null
+          : recommendedVehicleForParty(effectivePartyPassengers(passengers, passengerLimit) ?? passengers, suitcases, { publicMinibusEnabled, publicExecutiveEnabled })}
         heading="Choose your vehicle"
         desktopTopNotice={<>{desktopWide ? renderPositioningBlock() : null}<EventDemandNotice addresses={[pickupAddress, dropoffAddress]} dropoff={dropoffAddress} dates={[tripDate, returnJourney ? returnDate : undefined]} tripDate={tripDate} tripTime={tripTime} fareGbp={pricedFare?.totalGbp ?? null} /></>}
         // Phones and tablets (below 1200px, homepage): the holiday notice directly under the selected
@@ -10317,8 +10341,10 @@ function QuoteCard({
           layoutBusinessClassInclusions={layoutBusinessClassInclusions}
           startingPrice={chosenRequestStartingPrice()}
           requestQuote={{
-            heading: `${vehicleShortLabel(quoteVehicle)} — Request a Quote`,
-            description: businessClass
+            heading: luggageToConfirm ? "We’ll confirm your luggage space" : `${vehicleShortLabel(quoteVehicle)} — Request a Quote`,
+            description: luggageToConfirm
+              ? "Your suitcases are over this vehicle’s guide. Send a request and we’ll confirm the space and your price before you pay."
+              : businessClass
               ? "Executive airport transfers tailored to your requirements. Contact us for a personalised quotation."
               : "Group airport transfers tailored to your requirements. Contact us for a personalised quotation.",
           }}
@@ -11625,12 +11651,12 @@ function QuoteCard({
                             ) : (
                             <div data-d2-sticky-summary>
                               <span data-d2-sticky-label>
-                                {/* No room for the bracketed name here; the card above carries it in full. */}
-                                {vehicleShortLabel(quoteVehicle).replace(/ \(.*$/, "")} · {returnJourney ? "return" : "one way"}
+                                {/* No room for the bracketed name or "Minibus" here; the card above carries the name in full. */}
+                                {vehicleShortLabel(quoteVehicle).replace(/ \(.*$/, "").replace("8-Seater Minibus", "8-Seater")} · {returnJourney ? "return" : "one way"}
                               </span>
                               <span data-d2-sticky-price>
                                 {isVehiclePersonalQuote
-                                  ? <strong>On request</strong>
+                                  ? <strong>{requestStartingPrice ? `From ${requestStartingPrice}` : "On request"}</strong>
                                   : vehicleStepTotal != null
                                     ? <strong>{formatQuote(vehicleStepTotal)}</strong>
                                     : <strong>…</strong>}
@@ -11665,9 +11691,9 @@ function QuoteCard({
                                 aria-hidden={stickySaveQuoteUsable || requestStartingPrice ? undefined : true}
                                 style={stickySaveQuoteUsable ? undefined : { visibility: "hidden" }}
                               >
-                                {/* On request: its starting price takes this line's place, so the bar stays one height. */}
+                                {/* On request with a starting price: what it depends on takes this line's place, so the bar stays one height. */}
                                 {requestStartingPrice
-                                  ? <p data-d3-sticky-save-quote-note data-d2-sticky-from style={{ visibility: "visible" }}>Prices from {requestStartingPrice}</p>
+                                  ? <p data-d3-sticky-save-quote-note data-d2-sticky-from style={{ visibility: "visible" }}>Subject to availability</p>
                                   : stickyOffer
                                     /* Under the full price, in this line's place, so the bar stays one height (owner, 1 Jan 2027). Opens the same picker as the box above. */
                                     ? <button type="button" data-sqo-sticky-open aria-haspopup="dialog" aria-label={claimOfferLabel(stickyOffer)} onClick={() => setOfferDialogOpen(true)}>Claim {stickyOffer.percent}% off</button>

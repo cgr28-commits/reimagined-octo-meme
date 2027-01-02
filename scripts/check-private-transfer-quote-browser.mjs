@@ -150,7 +150,8 @@ try {
             overflow: document.documentElement.scrollWidth > window.innerWidth,
             label: label?.textContent.trim() ?? null,
             otherLabels: [...new Set(others)],
-            cardMoney: [...document.querySelectorAll('[data-vehicle-category]')].filter(visible).flatMap((el) => el.innerText.match(/£\s?[\d.,]+/g) ?? []),
+            chosenCardMoney: [...document.querySelectorAll('[data-vehicle-category][aria-pressed="true"]')].filter(visible).flatMap((el) => el.innerText.match(/£\s?[\d.,]+/g) ?? []),
+            cardMoney: [...document.querySelectorAll('[data-vehicle-category][aria-pressed="false"]')].filter(visible).flatMap((el) => el.innerText.match(/£\s?[\d.,]+/g) ?? []),
             total: (desktop ? pick('[data-quote-result-price]') : pick('[data-d2-sticky-price]'))?.innerText.replace(/\s+/g, ' ') ?? '',
             note: visible(note) ? note.textContent.trim() : null,
             noteLines: visible(note) ? Math.round(noteBox.height / lh) : 0,
@@ -176,7 +177,8 @@ try {
         if (expectNote) {
           assert.equal(r.note, null, `${name2}: the private-party line is gone (#1448)`);
           assert.equal(r.privateParty, false, `${name2}: no "Your own vehicle. Your party only." anywhere`);
-          assert.deepEqual([r.label, r.otherLabels, r.cardMoney], [null, [], []], `${name2}: no price or price label on any vehicle card (#1454)`);
+          assert.deepEqual([r.label, r.otherLabels, r.cardMoney], [null, [], []], `${name2}: no price label on a card, and no price on one that isn't chosen (#1454)`);
+          assert.ok(r.chosenCardMoney.every((money) => r.total.includes(money)), `${name2}: the chosen card shows the summary's own total (#1482): ${r.chosenCardMoney} / ${r.total}`);
           assert.match(r.total, /£\d/, `${name2}: the chosen vehicle's fare is shown once it is chosen`);
         }
         // The baseline run only records layout for comparison: since #1290 is on main, the base build may already have the new wording.
