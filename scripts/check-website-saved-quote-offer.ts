@@ -14,7 +14,7 @@ import assert from "node:assert/strict";
 import {
   isBelfastDublinOfferRoute, parsePromotionalOfferSettings, parseWebsiteQuoteOffer, promotionalOfferAmounts, promotionalOfferDurationLabel,
   promotionalOfferEnd, promotionalOfferExpiresAt, promotionalOfferMinutesFor, promotionalOfferFor, promotionalOfferScope, promotionalOfferUntilLabel, type PromotionalOfferFacts, type WebsiteQuoteOffer,
-  bookedPromotionalOffer,
+  bookedPromotionalOffer, promotionalOfferEnded, promotionalOfferEndFromUk, promotionalOfferEndToUk, OFFER_ENDED_MESSAGE,
 } from "../shared/promotional-offer";
 import { defaultOwnerPricingSettings } from "../shared/owner-pricing-config";
 import { DEFAULT_PROMO_SETTINGS } from "../shared/promo-code";
@@ -26,7 +26,7 @@ import { finalizePaidCheckout } from "../workers/addresses/src/finalize-paid-che
 import worker from "../workers/addresses/src/index";
 import { getPaidBookingRecord } from "../workers/addresses/src/paid-booking-store";
 import { getPendingCheckout } from "../workers/addresses/src/pending-checkout-store";
-import { claimPromotionalOffer, holdPromotionalOffer, runPromotionalOfferRetention } from "../workers/addresses/src/promotional-offer-store";
+import { claimPromotionalOffer, holdPromotionalOffer, movePromotionalOffer, readPromotionalOfferSettings, runPromotionalOfferRetention, savePromotionalOfferSettings } from "../workers/addresses/src/promotional-offer-store";
 import { promoEmailHash } from "../workers/addresses/src/promo-store";
 import { getOwnerPricingSettings, saveOwnerPricingSettings } from "../workers/addresses/src/owner-pricing-store";
 import { getQuickQuote } from "../workers/addresses/src/quick-quote-store";
@@ -36,6 +36,7 @@ import { CHRISTMAS, whatsAppOffer, cardAnswers, checkouts, clock, closedIds, ema
 import { standardFareTestDate } from "./lib/standard-fare-date";
 import { placeDisplayText, quickSelectToPlace } from "../src/lib/selected-place";
 import { standardWebsitePayable } from "../workers/addresses/src/website-fare-comparison";
+import { sameSavedQuoteOfferChoices, savedQuoteOfferChoices } from "../src/lib/saved-quote-offer-api";
 import { saveBelfastDublinOfferSettings } from "../workers/addresses/src/belfast-dublin-offer";
 
 installOfferStandIns();
@@ -881,14 +882,139 @@ async function main() {
     assert.deepEqual(schema(), before);
   });
 
+  await check("the promotion's end: UK time to the minute, blank is no end, and anything unreadable has ended", () => {
+    const end = promotionalOfferEndFromUk("2027-01-06T23:59")!;
+    assert.equal(end, "2027-01-06T23:59:00.000Z");
+    assert.equal(promotionalOfferEndFromUk("2027-07-06T23:59"), "2027-07-06T22:59:00.000Z", "summer time");
+    for (const value of ["2027-01-06T23:59", "2027-07-06T00:00", ""]) assert.equal(promotionalOfferEndToUk(promotionalOfferEndFromUk(value)!), value);
+    assert.equal(promotionalOfferEndFromUk(" "), null);
+    for (const value of ["2027-01-06", "2027-02-30T10:00", "6/1/2027", "2027-01-06T25:00"]) assert.equal(promotionalOfferEndFromUk(value), undefined, value);
+    assert.deepEqual([promotionalOfferEnded({ endsAt: end }, new Date(Date.parse(end) - 1)), promotionalOfferEnded({ endsAt: end }, new Date(end)), promotionalOfferEnded({ endsAt: null }, new Date(end))], [false, true, false]);
+    assert.equal(promotionalOfferUntilLabel(end, new Date("2027-01-01T12:00:00Z")), "Wednesday 6 January, 11:59pm");
+    // The dashboard sends the end, and calls it saved only when the server states the same one.
+    assert.deepEqual(savedQuoteOfferChoices({ ...ON, endsAt: end }), { ...ON, endsAt: end });
+    assert.deepEqual([sameSavedQuoteOfferChoices({ ...ON, endsAt: end }, { ...ON, endsAt: end }), sameSavedQuoteOfferChoices({ ...ON, endsAt: end }, ON)], [true, false]);
+    // Saved before there was an end date: exactly as it was.
+    assert.deepEqual(parsePromotionalOfferSettings({ website: "on", minutes: 1440, minimumVehicleFareGbp: 0, updatedAt: "x" }), { website: "on", minutes: 1440, minimumVehicleFareGbp: 0, endsAt: null, updatedAt: "x" });
+    for (const endsAt of ["soon", 5, "2027-01-06", ""]) {
+      const read = parsePromotionalOfferSettings({ ...ON, endsAt });
+      assert.deepEqual([read.website, promotionalOfferEnded(read, new Date())], ["off", true], String(endsAt));
+    }
+  });
+
+  await check("the promotion's end on the website: shown with its date before it; not shown, and not claimable, from that minute; switches untouched", async () => {
+    const kept = days; // dates used here are given back: later checks need theirs before the next Christmas
+    const e = await offerEnv({});
+    await saveBelfastDublinOfferSettings(e.TRACKING_STORE as never, { website: "on", whatsapp: "off", percent: 10 });
+    const t = trip(), south = trip({ from: robin.address }), before = trip();
+    const plain = await offered(e, t);
+    assert.ok(plain && !("promotionEndsAt" in plain), "no end set: nothing about one is sent");
+    const end = new Date(Math.ceil((Date.now() + 10 * MINUTE) / MINUTE) * MINUTE);
+    await savePromotionalOfferSettings(e.DRIVER_DB, { ...ON, endsAt: end.toISOString() }, new Date());
+    const shown = (await offered(e, t))!, route = (await offered(e, south))!;
+    assert.deepEqual([shown.promotionEndsAt, route.promotionEndsAt, parseWebsiteQuoteOffer(shown)!.promotionEndsAt], [end.toISOString(), end.toISOString(), end.toISOString()]);
+    assert.deepEqual([shown.totalPence, shown.minutes], [plain.totalPence, plain.minutes], "the price and the customer's own time are the same");
+    assert.equal(parseWebsiteQuoteOffer({ ...shown, promotionEndsAt: "soon" }), null);
+    // Claimed in the last minutes: theirs for its own 24 hours, past the promotion's end, through to payment.
+    const got = await claim(e, before, { email: mail(alex) });
+    assert.equal(got.status, 200, JSON.stringify(got.body));
+    const held = await getQuickQuote(e.TRACKING_STORE, idOf(got.body.offer.bookingUrl));
+    assert.ok(Date.parse(held!.expiresAt!) > end.getTime() + 20 * 60 * MINUTE);
+    clock.shift += end.getTime() - Date.now();
+    for (const [journey, total] of [[t, shown.totalPence], [south, route.totalPence]] as const) {
+      assert.equal(await offered(e, journey), undefined);
+      const sent = emails.length, late = await save(e, journey, { email: mail(casey) }, { claimOffer: true, offerTotalPence: total });
+      assert.deepEqual([late.status, late.body.code, late.body.error, emails.length], [409, "offer_unavailable", OFFER_ENDED_MESSAGE, sent]);
+      const ordinary = await quote(e, journey);
+      assert.equal(ordinary.status, 200, "the ordinary price is still given");
+    }
+    assert.equal(rows(e).length, 1);
+    assert.equal((await pay(e, held!.id, before, person(alex))).status, 200, "the one claimed before the end is still theirs to pay with");
+    assert.equal(Math.round(checkouts.at(-1)!.amount * 100), got.preview.totalPence);
+    days = kept;
+  });
+
+  await check("the promotion's end is checked again as the offer is claimed: a slow request, an end saved meanwhile, and settings that can't be read give none", async () => {
+    const kept = days; // dates used here are given back: later checks need theirs before the next Christmas
+    const e = await offerEnv({}), db = e.DRIVER_DB, began = new Date();
+    await saveBelfastDublinOfferSettings(e.TRACKING_STORE as never, { website: "on", whatsapp: "on", percent: 10 });
+    const expiresAt = new Date(Date.now() + 24 * 60 * MINUTE).toISOString(), amounts = promotionalOfferAmounts(200, 191)!;
+    const made = (id: string, source: "website" | "whatsapp" = "website") => ({ id, source, channel: "email" as const, journeyKey: id, placeKey: null, contactHash: `contact-${id}`, pickupDate: "2099-01-01", amounts, expiresAt });
+    const end = new Date(Date.now() + 2 * MINUTE).toISOString();
+    await savePromotionalOfferSettings(db, { ...ON, endsAt: end }, began);
+    assert.equal(await claimPromotionalOffer(db, made("in-time", "whatsapp"), began), "claimed");
+    const was = clock.shift;
+    clock.shift += 3 * MINUTE;
+    // Both began before the end, and carry that time with them.
+    for (const source of ["website", "whatsapp"] as const) assert.equal(await claimPromotionalOffer(db, made(`late-${source}`, source), began), "promotion_ended");
+    const next = { ...made("moved", "whatsapp"), contactHash: "contact-in-time" };
+    assert.equal(await movePromotionalOffer(db, "in-time", next, began), false, "a new quotation doesn't take it over after the end");
+    assert.equal(await holdPromotionalOffer(db, { id: "in-time", key: "page", now: new Date() }), true, "the one already given can still be paid for");
+    clock.shift = was;
+    await savePromotionalOfferSettings(db, { ...ON, endsAt: null }, new Date());
+    assert.equal(await claimPromotionalOffer(db, made("no-end"), new Date()), "claimed");
+    // The owner ends it between the check and the claim.
+    await savePromotionalOfferSettings(db, { ...ON, endsAt: new Date(Date.now() - 1).toISOString() }, new Date());
+    assert.equal(await claimPromotionalOffer(db, made("raced"), new Date()), "promotion_ended");
+    // Damaged settings: nothing on any route, though Belfast and Dublin has its own switch on.
+    e.sqlite.exec("UPDATE promotional_offer_settings SET json = '{\"website\":\"on\",'");
+    assert.equal(await offered(e, trip()), undefined);
+    assert.equal(await offered(e, trip({ from: robin.address })), undefined);
+    assert.equal(await claimPromotionalOffer(db, made("damaged"), new Date()), "promotion_ended");
+    // Proper JSON, wrong contents, written after the offer was allowed: the claim itself refuses. A record from before the end date is fine.
+    const store = (json: string) => e.sqlite.prepare("UPDATE promotional_offer_settings SET json = ?").run(json);
+    const { endsAt: _none, ...legacy } = ON;
+    for (const [n, json] of [{ ...ON, endsAt: "soon" }, { ...ON, endsAt: "2099-01-06" }, { ...ON, endsAt: 4102444800000 }, { ...ON, endsAt: {} }, { website: "on" }, { ...ON, minutes: "1440" }, { ...ON, minutes: 1441 }, { ...ON, minutes: 4 }, { ...ON, minutes: 30.5 }, { ...ON, minimumVehicleFareGbp: -1 }, { ...ON, minimumVehicleFareGbp: 1001 }, { ...ON, website: true }, { ...ON, endsAt: "2099-19-39T29:59:59.000Z" }, { ...ON, endsAt: "2099-02-29T12:00:00.000Z" }, { ...ON, endsAt: "2099-02-28T24:00:00.000Z" }, { ...ON, endsAt: "2099-01-06T23:59:00Z" }, { endsAt: null }, [], null, "on"].entries()) {
+      store(JSON.stringify(json));
+      assert.equal(await claimPromotionalOffer(db, made(`wrong-${n}`), new Date()), "promotion_ended", JSON.stringify(json));
+      assert.equal(promotionalOfferEnded(await readPromotionalOfferSettings(db), new Date()), true, JSON.stringify(json));
+    }
+    for (const [n, json] of [legacy, ON, { ...ON, endsAt: "2096-02-29T23:59:59.999Z" }, { ...ON, minutes: 5, minimumVehicleFareGbp: 1000 }, { ...ON, endsAt: new Date(Date.now() + MINUTE).toISOString() }].entries()) {
+      store(JSON.stringify(json));
+      assert.equal(await claimPromotionalOffer(db, made(`right-${n}`, "whatsapp"), new Date()), "claimed", JSON.stringify(json));
+    }
+    // Held up between the Worker and the database: the database's own clock decides.
+    const queued = { prepare: (sql: string) => {
+      const late = (statement: ReturnType<typeof db.prepare>): ReturnType<typeof db.prepare> => ({ ...statement, bind: (...v: unknown[]) => late(statement.bind(...v)), run: async () => { clock.shift += 2 * MINUTE; return statement.run(); } });
+      return late(db.prepare(sql));
+    } } as typeof db;
+    assert.equal(await claimPromotionalOffer(queued, made("queued"), new Date()), "promotion_ended");
+    clock.shift = was;
+    assert.equal(await movePromotionalOffer(queued, "right-4", { ...made("queued-move", "whatsapp"), contactHash: "contact-right-4" }, new Date()), false);
+    clock.shift = was;
+    for (const damaged of ["{", '{"website":"on"}', JSON.stringify({ ...legacy, minutes: 1441 })]) {
+      store(damaged);
+      await savePromotionalOfferSettings(db, { ...legacy, endsAt: null }, new Date(), { keepEnd: true });
+      assert.equal(promotionalOfferEnded(await readPromotionalOfferSettings(db), new Date()), true, damaged);
+    }
+    store(JSON.stringify(legacy));
+    await savePromotionalOfferSettings(db, { ...legacy, endsAt: null }, new Date(), { keepEnd: true });
+    assert.equal((await readPromotionalOfferSettings(db)).endsAt, null, "a good record from before the end date still has none");
+    store("{");
+    // An old dashboard page saving over them doesn't bring the offers back either; a current one, stating the end, does.
+    const { endsAt: _unsaid, ...older } = ON;
+    await savePromotionalOfferSettings(db, { ...older, endsAt: null }, new Date(), { keepEnd: true });
+    assert.equal(promotionalOfferEnded(await readPromotionalOfferSettings(db), new Date()), true);
+    await savePromotionalOfferSettings(db, ON, new Date());
+    assert.ok(await offered(e, trip()));
+    days = kept;
+  });
+
   await check("the owner's settings: his key only, in range only, and says so when the database step is missing", async () => {
     const e = await offerEnv(null);
     assert.equal((await call(e, "GET", "/owner/saved-quote-offer")).status, 401);
     const read = await call(e, "GET", "/owner/saved-quote-offer", undefined, { "X-Owner-Key": OWNER_KEY });
     assert.deepEqual([read.body.settings.website, read.body.settings.minutes, read.body.settings.minimumVehicleFareGbp], ["off", 30, 0]);
-    for (const settings of [{ ...ON, minutes: 1441 }, { ...ON, minutes: 4 }, { ...ON, minimumVehicleFareGbp: -1 }, { website: "on" }, null]) {
+    for (const settings of [{ ...ON, minutes: 1441 }, { ...ON, minutes: 4 }, { ...ON, minimumVehicleFareGbp: -1 }, { ...ON, endsAt: "2027-01-06" }, { ...ON, endsAt: 5 }, { website: "on" }, null]) {
       assert.equal((await call(e, "POST", "/owner/saved-quote-offer", { settings }, { "X-Owner-Key": OWNER_KEY })).status, 400);
     }
+    const key = { "X-Owner-Key": OWNER_KEY }, endsAt = "2027-01-06T23:59:00.000Z";
+    const saved = async (settings: unknown) => (await call(e, "POST", "/owner/saved-quote-offer", { settings }, key)).body.settings?.endsAt;
+    assert.equal(await saved({ ...ON, endsAt }), endsAt);
+    const { endsAt: _unsaid, ...older } = ON;
+    assert.equal(await saved({ ...older, minutes: 60 }), endsAt, "a dashboard from before the end date never clears it");
+    assert.equal((await readPromotionalOfferSettings(e.DRIVER_DB)).minutes, 60);
+    assert.equal(await saved({ ...ON, endsAt: null }), null, "blank is no end");
     const missing = await call(await offerEnv(null, { migrated: false }), "GET", "/owner/saved-quote-offer", undefined, { "X-Owner-Key": OWNER_KEY });
     assert.equal(missing.status, 503);
     assert.match(missing.body.error, /isn't set up/);

@@ -16,9 +16,9 @@ export type SavedQuoteOfferReport = { settings: PromotionalOfferSettings; stats:
 
 /** Joined each time: the publishing step rewrites any script constant that starts with /owner/ (owner-panel-fetch.ts). */
 const url = () => [resolveWorkerBaseUrl(), "owner", "saved-quote-offer"].join("/");
-export const savedQuoteOfferChoices = ({ website, minutes, minimumVehicleFareGbp }: PromotionalOfferChoices): PromotionalOfferChoices => ({ website, minutes, minimumVehicleFareGbp });
+export const savedQuoteOfferChoices = ({ website, minutes, minimumVehicleFareGbp, endsAt }: PromotionalOfferChoices): PromotionalOfferChoices => ({ website, minutes, minimumVehicleFareGbp, endsAt });
 export const sameSavedQuoteOfferChoices = (a: PromotionalOfferChoices, b: PromotionalOfferChoices) =>
-  a.website === b.website && a.minutes === b.minutes && a.minimumVehicleFareGbp === b.minimumVehicleFareGbp;
+  a.website === b.website && a.minutes === b.minutes && a.minimumVehicleFareGbp === b.minimumVehicleFareGbp && a.endsAt === b.endsAt;
 
 /** The settings as the server states them, or null when its reply doesn't state them all. Never guessed as "Off". */
 function stated(raw: unknown): PromotionalOfferSettings | null {

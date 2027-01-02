@@ -16,6 +16,7 @@ import { PRICE_OFFER_OFF, PRICE_OFFER_SETTINGS_KEY, parsePriceOfferSettings, typ
 import {
   isBelfastDublinOfferRoute,
   PROMOTIONAL_OFFER_MIN_MINUTES,
+  promotionalOfferEnded,
   promotionalOfferExpiresAt,
   promotionalOfferFor,
   type PromotionalOfferAmounts,
@@ -30,7 +31,7 @@ import { fareExplanationEligibility, type FareExplanationEligibility } from "./f
 import { listUpcomingPaidBookings } from "./paid-booking-store";
 import { listRecentPendingCheckouts } from "./pending-checkout-store";
 import { getPromoSettings, promoDb, type PromoEnv } from "./promo-store";
-import { offerDb, offerFareFloorGbp, promotionalOfferContactHash, promotionalOfferJourneyKeys, secretOf } from "./promotional-offer";
+import { anyOffer, NO_OFFERS, offerDb, offerFareFloorGbp, promotionalOfferContactHash, promotionalOfferJourneyKeys, secretOf } from "./promotional-offer";
 import {
   claimPromotionalOffer,
   movePromotionalOffer,
@@ -118,11 +119,15 @@ export async function handleOwnerPriceOffer(request: Request, env: { TRACKING_ST
 
 type OfferEnv = PromoEnv & { TRACKING_STORE: KVNamespace; OWNER_APPROVAL_WHATSAPP?: string };
 
-/** What the owner has on for this customer on WhatsApp: the general 10% offer, and Belfast ⇄ Dublin's own. Neither turns the other on. */
-export async function whatsAppOfferPermission(env: { TRACKING_STORE?: KVNamespace; OWNER_APPROVAL_WHATSAPP?: string }, phone: string): Promise<PromotionalOfferPermission> {
+/** What the owner has on for this customer on WhatsApp: the general 10% offer, and Belfast ⇄ Dublin's own. Neither turns the other on; the promotion's end stops both. */
+export async function whatsAppOfferPermission(env: PromoEnv & { TRACKING_STORE?: KVNamespace; OWNER_APPROVAL_WHATSAPP?: string }, phone: string, now = new Date(Date.now())): Promise<PromotionalOfferPermission> {
   const [general, route] = await Promise.all([readPriceOfferSettings(env.TRACKING_STORE), readBelfastDublinOfferSettings(env.TRACKING_STORE)]);
   const covers = (mode: "off" | "owner" | "on") => ownerSwitchCovers(mode, phone, env.OWNER_APPROVAL_WHATSAPP);
-  return { general: covers(general.whatsapp), belfastDublinPercent: covers(route.whatsapp) ? route.percent : null };
+  const permission = { general: covers(general.whatsapp), belfastDublinPercent: covers(route.whatsapp) ? route.percent : null };
+  if (!anyOffer(permission)) return permission;
+  // Can't be read: left as it is, because every offer reads the same settings again before it is made, and is refused then.
+  const db = offerDb(env), settings = db ? await readPromotionalOfferSettings(db).catch(() => null) : null;
+  return settings && promotionalOfferEnded(settings, now) ? NO_OFFERS : permission;
 }
 type Identity = Pick<PromotionalOfferClaim, "journeyKey" | "placeKey" | "pickupDate" | "contactHash">;
 
@@ -141,7 +146,7 @@ export type PriceOfferCheck =
     }
   | {
       ok: false;
-      reason: PromotionalOfferRefusal | "not_open" | "price_changed" | "not_set_up" | "already_had_one" | "already_booked" | "checkout_started" | Extract<FareExplanationEligibility, { ok: false }>["reason"];
+      reason: PromotionalOfferRefusal | "not_open" | "promotion_ended" | "price_changed" | "not_set_up" | "already_had_one" | "already_booked" | "checkout_started" | Extract<FareExplanationEligibility, { ok: false }>["reason"];
     };
 
 /** They have a booking that day, or a payment page for this quotation or day since it was made. */
@@ -191,6 +196,7 @@ export async function checkPriceOffer(
       (record.discountType ?? "none") !== "none" || Boolean(record.promotionalOffer || record.emptyRun || record.specialPriceEnded) || record.createdByOwner === true || record.pricingSource !== "website-pricing-engine";
     if (alreadyDiscounted) return no("discounted");
     const [settings, promo] = await Promise.all([readPromotionalOfferSettings(db), getPromoSettings(db)]);
+    if (promotionalOfferEnded(settings, now)) return no("promotion_ended");
 
     const busy = phone ? await alreadyBooking(store, record, phone) : null;
     if (busy) return no(busy);
@@ -223,7 +229,7 @@ export async function checkPriceOffer(
         fareFloorGbp: offerFareFloorGbp(fresh.ownerPricing, vehicleType, [j.airportCode, matchServedAirportCode(j.pickupAddress), matchServedAirportCode(j.dropoffAddress)], { airportCode: j.airportCode, fromAirport, ends: fresh.ends }),
       },
       settings,
-      await whatsAppOfferPermission(env, phone),
+      await whatsAppOfferPermission(env, phone, now),
     );
     if (!offer.ok) return no(offer.reason);
 
@@ -354,11 +360,12 @@ export async function issueSpokenPriceOffer(
     if (!db) return no("not_set_up");
     if (full.status !== "open" || !full.expiresAt || !quickQuoteStandsAt(full, now)) return no("not_open");
     const phone = to.channel === "whatsapp" ? to.contact : to.callerPhone;
-    const permission = await whatsAppOfferPermission(env, to.callerPhone || phone);
+    const permission = await whatsAppOfferPermission(env, to.callerPhone || phone, now);
     if (spoken.belfastDublin ? permission.belfastDublinPercent === null : !permission.general) return no("switched_off");
     const busy = phone ? await alreadyBooking(store, full, phone) : null;
     if (busy) return no(busy);
     const settings = await readPromotionalOfferSettings(db), j = full.journey;
+    if (promotionalOfferEnded(settings, now)) return no("promotion_ended");
     const expiresAt = promotionalOfferExpiresAt({
       now, minutes: settings.minutes, fullPriceUntil: full.expiresAt, pickupDate: j.outboundDate, pickupTime: j.outboundTime, noticeHours: spoken.noticeHours,
     });
