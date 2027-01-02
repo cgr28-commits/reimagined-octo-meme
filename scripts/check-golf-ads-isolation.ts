@@ -124,12 +124,15 @@ const PROTECTED: Array<[string, string]> = [
   // draft, merging needs his separate approval): no price on the vehicle cards, the offer and fare comparison move into the
   // desktop price panel, and the starting price shows only for the chosen request-only vehicle. Where figures are shown, not
   // what they are: no fare, tracking, attribution, conversion, payment or golf change; check-vehicle-choice-browser.mjs.
+  // #1319 (owner, 23 Dec 2026, refreshed 1 Jan 2027; merging needs his separate approval): the Smart Journey buttons show the
+  // full amount to pay, airport services included, and the panel is not shown beside a claimed
+  // 10% price. No Ads, golf, tracking or fare code changed; check-smart-journey-offer-browser.mjs asserts it.
   // Owner request 1 Jan 2027 (the 10% saved-quote offer also on the booking details page, and nothing said to be reserved
   // before payment; draft, merging needs his separate approval): where the existing offer is shown and how it is carried
   // on, plus one sentence. No fare, eligibility, tracking, conversion, payment or golf change; the booking-details
   // checks in check-website-saved-quote-offer-browser.mjs cover it. Same draft, same day: the owner's "Claim your 10% discount"
   // wording, and a second link to that same picker in the phone and tablet bar.
-  ["src/components/QuoteCard.tsx", "ca67d7e3ade0b25804dffd5007f7353641f5f64bf424d3c2b43435185c45fd59"],
+  ["src/components/QuoteCard.tsx", "60e2200747ee0f22aa18b3163a1de94c2bb49388d3abe5e430357a07447d99be"],
   // Email migration stage 3 (owner order, 8 Dec 2026: branded paid confirmations): one routing hook
   // around the existing customer confirmation send, plus two imports. No tracking, pricing,
   // payment or Ads code changed; scripts/check-paid-confirmation.ts asserts the hook.

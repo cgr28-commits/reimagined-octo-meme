@@ -23,6 +23,8 @@ import { DEFAULT_PROMO_SETTINGS } from '../shared/promo-code';
 import { standardFareTestDate } from './lib/standard-fare-date';
 import { saveBelfastDublinOfferSettings } from '../workers/addresses/src/belfast-dublin-offer';
 import { getOwnerPricingSettings, saveOwnerPricingSettings } from '../workers/addresses/src/owner-pricing-store';
+import { verifyQuoteReceipt } from '../workers/addresses/src/quote-receipt';
+import { shownTransferGbp } from '../workers/addresses/src/smart-journey-offers';
 
 const worker = workerModule.fetch ? workerModule : workerModule.default;
 installOfferStandIns();
@@ -65,7 +67,7 @@ function faultsIn(selector) {
   return faults;
 }
 
-async function start(browser, env, { width, height = width < 768 ? 844 : width < 1200 ? 1180 : 900, scale = 1, url = '/', date = nextDate(), from = HOME, to = 'BFS', locale = 'en-GB', reviewLine = false, promotionEndsAt, place: where = { lat: 54.66, lng: -5.67, countryCode: 'GB', postalCode: 'BT20 3AA' } }) {
+async function start(browser, env, { width, height = width < 768 ? 844 : width < 1200 ? 1180 : 900, scale = 1, url = '/', date = nextDate(), from = HOME, to = 'BFS', locale = 'en-GB', reviewLine = false, promotionEndsAt, smartJourneySavingGbp = 0, place: where = { lat: 54.66, lng: -5.67, countryCode: 'GB', postalCode: 'BT20 3AA' } }) {
   const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: width < 768 ? 2 : 1, isMobile: width < 768, hasTouch: width < 1200, reducedMotion: 'reduce', locale, timezoneId: 'Europe/London', serviceWorkers: 'block' });
   await skipCookieConsent(context);
   const errors = [], posts = [], lookups = [];
@@ -82,6 +84,13 @@ async function start(browser, env, { width, height = width < 768 ? 844 : width <
     }
     if (reviewLine && target.pathname === '/review/config' && reviewLine.on) return json({ notice: true, text: 'After your journey we may ask for a Google review.', optOutLabel: 'No thanks' });
     if (target.hostname === 'checkout.sumup.com') return route.fulfill({ status: 200, contentType: 'text/html', body: '<title>Card page</title><p>Stand-in card page</p>' });
+    // A Smart Journey fare for the signed fare of this very quote: the transfer price the Worker put in the receipt.
+    if (smartJourneySavingGbp && target.pathname === '/quote/smart-journey') {
+      const receipt = await verifyQuoteReceipt(request.postDataJSON().quoteReceipt, env.QUOTE_RECEIPT_SECRET, Date.now());
+      if (!receipt.ok) return json({ offer: null });
+      const normalFareGbp = shownTransferGbp(receipt.claims);
+      return json({ offer: { token: 'sjo1.ISOLATED-TEST-OFFER.SIGNATURE', priceGbp: Math.round((normalFareGbp - smartJourneySavingGbp) * 100) / 100, normalFareGbp, savingGbp: smartJourneySavingGbp, pickupDate: date, pickupTime: '12:00', requestedTime: '12:00', timeChanged: false, airportCollection: false, expiresAt: new Date(Date.now() + 20 * 60_000).toISOString() } });
+    }
     if (/^\/(quote\/|saved-quotes|quick-quotes|payments$|pricing\/public|booking-settings|promo\/config)/.test(target.pathname)) {
       const response = await worker.fetch(new Request(`https://internal.invalid${target.pathname}${target.search}`, {
         method: request.method(), headers: { Origin: 'https://www.myairporttaxini.co.uk', 'Content-Type': 'application/json', 'CF-Connecting-IP': `192.0.2.${1 + (posts.length % 250)}` }, ...(request.method() === 'POST' ? { body: request.postData() } : {}),
@@ -845,6 +854,63 @@ try {
       await continueButton(fresh.page).click();
       await fresh.page.locator('input[autocomplete="email"]:visible, #book-email:visible, input[type="email"]:visible').first().waitFor();
       await fresh.done();
+    });
+  }
+  // A Smart Journey fare beside the real quote (#1319): each button names the whole amount payable, airport charges
+  // included, and a claimed 10% offer leaves no button naming a fare the customer would not get.
+  for (const [width, scale] of [[320, 1], [390, 1], [390, 1.5], [820, 1], [1440, 1], [1440, 1.5]].filter(([w]) => !only || only.includes(w))) {
+    const at = `${width}px${scale === 1 ? '' : ' at 150% text'}`, tag = `${width}${scale === 1 ? '' : '-large-text'}`;
+    const sj = '[data-smart-journey-quote-offer]:visible';
+    const pounds = (text) => Number(amounts(text).at(-1).replace(/[£,]/g, ''));
+    const withAccess = async () => {
+      const env = await offerEnv();
+      const pricing = await getOwnerPricingSettings(env.TRACKING_STORE);
+      await saveOwnerPricingSettings(env.TRACKING_STORE, { ...pricing, terminalAccess: { ...pricing.terminalAccess, bfsGbp: 5, bhdGbp: 4, alwaysIncluded: true } });
+      clock.shift += 60000;
+      return env;
+    };
+    const city = { lat: 54.5965, lng: -5.9301, countryCode: 'GB', postalCode: 'BT1 5GS' };
+    for (const [name, route, services] of [
+      ['to Belfast International', {}, 5],
+      ['Belfast to Dublin Airport', { from: 'Belfast City Hall, Donegall Square N, Belfast BT1 5GS', to: 'DUB', place: city }, 0],
+      ['Dublin Airport to Belfast', { from: 'Dublin Airport, Co. Dublin, Ireland', to: 'BHD', place: { lat: 53.4264, lng: -6.2499, countryCode: 'IE', postalCode: '' } }, 4],
+    ]) await check(`${at}: ${name}, the Smart Journey buttons name the whole amount`, async () => {
+      const { page, done } = await start(browser, await withAccess(), { width, scale, smartJourneySavingGbp: 12, ...route });
+      await page.locator(sj).waitFor();
+      const full = pounds(await priceOf(page));
+      assert.equal(pounds(await page.locator(`${sj} [data-smart-journey-continue-original]`).textContent()), full, 'the original fare is the price on screen');
+      assert.equal(pounds(await page.locator(`${sj} [data-smart-journey-book]`).textContent()), Math.round((full - 12) * 100) / 100, 'the Smart Journey fare is that price less the saving');
+      const line = page.locator(`${sj} [data-smart-journey-quote-total]`);
+      assert.equal(await line.count() ? pounds(await line.textContent()) : 0, services, 'the airport charge on top, once');
+      assert.deepEqual(await page.evaluate(faultsIn, '[data-smart-journey-quote-offer]'), []);
+      await shot(page, `smart-journey-${route.to ?? 'BFS'}-${tag}`, '[data-smart-journey-quote-offer]');
+      await page.locator(`${sj} [data-smart-journey-book]`).click();
+      const pay = page.getByRole('button', { name: /Pay £.*Confirm Booking/ }).first();
+      await page.locator('#name').waitFor();
+      const inFull = page.getByRole('button', { name: /Pay in Full Online/ });
+      if (await inFull.count()) await inFull.first().click();
+      assert.equal(pounds(await pay.textContent()), Math.round((full - 12) * 100) / 100, 'and the same amount at payment');
+      assert.equal(await page.locator(box).count(), 0, 'a Smart Journey fare is never offered the 10% as well');
+      await done();
+    });
+    await check(`${at}: the 10% offer claimed beside a Smart Journey fare: one discount, and no button for the other`, async () => {
+      const { page, done } = await start(browser, await withAccess(), { width, scale, smartJourneySavingGbp: 12 });
+      await page.locator(sj).waitFor();
+      const [offerPrice] = amounts(await page.locator(`${box}:visible [data-sqo="prices"]`).textContent());
+      await shot(page, `smart-journey-both-${tag}`, '[data-smart-journey-quote-offer]');
+      await page.locator('[data-sqo-open]:visible').click();
+      await page.locator('[data-saved-quote-offer-dialog] input').fill(alex.email);
+      await page.locator('[data-offer-send]').click();
+      await page.locator('[data-saved-quote-offer="claimed"]:visible').waitFor();
+      assert.equal(await page.locator('[data-sqo-sticky-open]').count(), 0, 'nor a second claim in the bar');
+      assert.equal(await page.locator(sj).count(), 0, 'no Smart Journey button that would open the 10% quotation instead');
+      assert.equal(await priceOf(page), offerPrice, 'the 10% price alone');
+      await shot(page, `smart-journey-claimed-${tag}`);
+      await continueButton(page).click();
+      await page.waitForURL(/\/book-quote\/\?id=/);
+      await page.locator('[data-offer-summary]').waitFor();
+      assert.ok((await page.locator('body').textContent()).includes(offerPrice));
+      await done();
     });
   }
   for (const width of [390, 820, 1440].filter((w) => !only || only.includes(w))) {
