@@ -14,6 +14,11 @@ import { isolatedShortNoticeCoordinator } from "../fixtures/payment-coordinator"
 import { channelEnv, installOutsideStandIns } from "./fare-explanation-harness";
 
 export function d1(db: DatabaseSync): PromoDb {
+  // The database's own clock follows the test's. Only "now", written as the Worker asks for it.
+  db.function("strftime", { varargs: true }, (...args: unknown[]) => {
+    if (args[0] !== "%Y-%m-%dT%H:%M:%fZ" || args[1] !== "now" || args.length !== 2) throw new Error("strftime: not one the tests know");
+    return new Date(Date.now()).toISOString();
+  });
   const make = (sql: string, values: unknown[] = []): ReturnType<PromoDb["prepare"]> => ({
     bind: (...v: unknown[]) => make(sql, v),
     first: async <T>() => (db.prepare(sql).get(...(values as never[])) as T) ?? null,

@@ -1101,8 +1101,8 @@ async function main() {
     assert.equal(inTime.status, 200, JSON.stringify(inTime.body));
     assert.equal(checkouts.get(String(inTime.body.checkoutId))!.amount, offered.quotedAmount);
 
-    // Nothing saved, or choices missing: 30 minutes, never the longest by accident.
-    for (const json of [null, '{"website":"on"}']) {
+    // Nothing saved yet: 30 minutes, never the longest by accident.
+    for (const json of [null] as (string | null)[]) {
       const unset = await offerEnv();
       unset.sqlite.exec("DELETE FROM promotional_offer_settings");
       if (json) unset.sqlite.prepare("INSERT INTO promotional_offer_settings (id, json, updated_at) VALUES (1, ?, '2026-12-31')").run(json);
@@ -1111,7 +1111,7 @@ async function main() {
     }
 
     // Saved, and can't be read: it may have held the promotion's end (1 Jan 2027), so no offer is promised or made.
-    for (const json of ["not json", '{"website":"on","minutes":1440,"minimumVehicleFareGbp":0,"endsAt":"soon"}']) {
+    for (const json of ["not json", '{"website":"on"}', "[]", "null", '{"website":"on","minutes":1440,"minimumVehicleFareGbp":0,"endsAt":"soon"}']) {
       const unread = await offerEnv();
       unread.sqlite.prepare("UPDATE promotional_offer_settings SET json = ?").run(json);
       const { reply } = await quoteAndObject(unread);

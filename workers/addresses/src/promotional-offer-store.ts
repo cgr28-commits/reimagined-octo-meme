@@ -5,6 +5,7 @@
  */
 import {
   parsePromotionalOfferSettings,
+  readPromotionalOfferChoices,
   PROMOTIONAL_OFFER_OFF,
   PROMOTIONAL_OFFER_UNREADABLE,
   promotionalOfferEnded,
@@ -25,7 +26,8 @@ export async function readPromotionalOfferSettings(db: PromoDb): Promise<Promoti
   const row = await db.prepare("SELECT json, updated_at FROM promotional_offer_settings WHERE id = 1").first<{ json: string; updated_at: string }>();
   if (!row) return { ...PROMOTIONAL_OFFER_OFF };
   try {
-    return parsePromotionalOfferSettings({ ...JSON.parse(row.json), updatedAt: row.updated_at });
+    const saved: unknown = JSON.parse(row.json);
+    return readPromotionalOfferChoices(saved) ? parsePromotionalOfferSettings({ ...(saved as object), updatedAt: row.updated_at }) : { ...PROMOTIONAL_OFFER_UNREADABLE };
   } catch {
     return { ...PROMOTIONAL_OFFER_UNREADABLE };
   }
@@ -63,14 +65,21 @@ export type PromotionalOfferClaim = {
   expiresAt: string;
 };
 
-/** One value to bind: the time now. Settings that can't be read count as ended, as they do everywhere else. */
+/**
+ * Is the promotion still on, by the database's own clock as the statement runs (a request can wait on its way there), and by what is
+ * saved at that moment? Nothing saved yet: no end. Saved, but not a complete record with no end or a proper one: ended, as everywhere else.
+ */
 const PROMOTION_STILL_ON =
-  "NOT EXISTS (SELECT 1 FROM promotional_offer_settings WHERE id = 1 AND CASE WHEN json_valid(json) THEN json_extract(json, '$.endsAt') <= ? ELSE 1 END)";
+  "NOT EXISTS (SELECT 1 FROM promotional_offer_settings WHERE id = 1 AND NOT CASE WHEN json_valid(json) THEN " +
+  "COALESCE(json_extract(json, '$.website') IN ('on', 'off') AND json_type(json, '$.minutes') = 'integer' AND json_type(json, '$.minimumVehicleFareGbp') = 'integer' AND " +
+  "CASE COALESCE(json_type(json, '$.endsAt'), 'null') WHEN 'null' THEN 1 WHEN 'text' THEN " +
+  "json_extract(json, '$.endsAt') GLOB '[0-9][0-9][0-9][0-9]-[01][0-9]-[0-3][0-9]T[0-2][0-9]:[0-5][0-9]:[0-5][0-9].[0-9][0-9][0-9]Z' AND " +
+  "json_extract(json, '$.endsAt') > strftime('%Y-%m-%dT%H:%M:%fZ', 'now') ELSE 0 END, 0) ELSE 0 END)";
 
 /**
  * Reserve the one offer this journey may have. Refused when the journey has had one from either
  * channel (ended or not), or when the same contact had one in the last 24 hours or for the same day.
- * The promotion's end is checked in the same statement, by the clock at this moment and the end saved at this moment: a request
+ * The promotion's end is checked in the same statement, by the clock and the saved end as it runs: a request
  * that began before it and took too long, or an end the owner has just saved, gives no offer.
  */
 export async function claimPromotionalOffer(db: PromoDb, claim: PromotionalOfferClaim, now: Date): Promise<"claimed" | "journey_used" | "contact_busy" | "promotion_ended"> {
@@ -86,7 +95,7 @@ export async function claimPromotionalOffer(db: PromoDb, claim: PromotionalOffer
         claim.id, claim.source, claim.channel, claim.journeyKey, claim.placeKey, claim.pickupDate, claim.contactHash,
         claim.amounts.percent, claim.amounts.originalPence, claim.amounts.savingPence, claim.amounts.totalPence,
         at, claim.expiresAt,
-        claim.contactHash, claim.journeyKey, claim.pickupDate, new Date(now.getTime() - 86_400_000).toISOString(), new Date(Date.now()).toISOString(),
+        claim.contactHash, claim.journeyKey, claim.pickupDate, new Date(now.getTime() - 86_400_000).toISOString(),
       )
       .run();
     if (changes(result) === 1) return "claimed";
@@ -146,7 +155,7 @@ export async function movePromotionalOffer(db: PromoDb, fromId: string, to: Live
     .bind(
       to.id, to.channel, to.contactHash, to.amounts.percent, to.amounts.originalPence, to.amounts.savingPence, to.amounts.totalPence, to.expiresAt,
       fromId, at, options.restore ? 1 : 0, to.expiresAt, to.contactHash, fromId, new Date(now.getTime() - 86_400_000).toISOString(),
-      options.restore ? 1 : 0, new Date(Date.now()).toISOString(),
+      options.restore ? 1 : 0,
     )
     .run();
   return changes(result) === 1;

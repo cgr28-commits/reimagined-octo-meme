@@ -958,6 +958,28 @@ async function main() {
     assert.equal(await offered(e, trip()), undefined);
     assert.equal(await offered(e, trip({ from: robin.address })), undefined);
     assert.equal(await claimPromotionalOffer(db, made("damaged"), new Date()), "promotion_ended");
+    // Proper JSON, wrong contents, written after the offer was allowed: the claim itself refuses. A record from before the end date is fine.
+    const store = (json: string) => e.sqlite.prepare("UPDATE promotional_offer_settings SET json = ?").run(json);
+    const { endsAt: _none, ...legacy } = ON;
+    for (const [n, json] of [{ ...ON, endsAt: "soon" }, { ...ON, endsAt: "2099-01-06" }, { ...ON, endsAt: 4102444800000 }, { ...ON, endsAt: {} }, { website: "on" }, { ...ON, minutes: "1440" }, { endsAt: null }, [], null, "on"].entries()) {
+      store(JSON.stringify(json));
+      assert.equal(await claimPromotionalOffer(db, made(`wrong-${n}`), new Date()), "promotion_ended", JSON.stringify(json));
+      assert.equal(promotionalOfferEnded(await readPromotionalOfferSettings(db), new Date()), true, JSON.stringify(json));
+    }
+    for (const [n, json] of [legacy, ON, { ...ON, endsAt: new Date(Date.now() + MINUTE).toISOString() }].entries()) {
+      store(JSON.stringify(json));
+      assert.equal(await claimPromotionalOffer(db, made(`right-${n}`, "whatsapp"), new Date()), "claimed", JSON.stringify(json));
+    }
+    // Held up between the Worker and the database: the database's own clock decides.
+    const queued = { prepare: (sql: string) => {
+      const late = (statement: ReturnType<typeof db.prepare>): ReturnType<typeof db.prepare> => ({ ...statement, bind: (...v: unknown[]) => late(statement.bind(...v)), run: async () => { clock.shift += 2 * MINUTE; return statement.run(); } });
+      return late(db.prepare(sql));
+    } } as typeof db;
+    assert.equal(await claimPromotionalOffer(queued, made("queued"), new Date()), "promotion_ended");
+    clock.shift = was;
+    assert.equal(await movePromotionalOffer(queued, "right-2", { ...made("queued-move", "whatsapp"), contactHash: "contact-right-2" }, new Date()), false);
+    clock.shift = was;
+    store("{");
     // An old dashboard page saving over them doesn't bring the offers back either; a current one, stating the end, does.
     const { endsAt: _unsaid, ...older } = ON;
     await savePromotionalOfferSettings(db, { ...older, endsAt: null }, new Date(), { keepEnd: true });
