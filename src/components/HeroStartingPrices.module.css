@@ -128,6 +128,12 @@
   }
 }
 
+/* Nothing in a slide changes by transition. Said outright, because the site's reduced-motion rule gives everything a very
+   short one, and HeroBenefits would then measure words at the size they were a moment ago. */
+.stage .benefit,
+.stage .benefit * {
+  transition: none;
+}
 .stage,
 .cards {
   position: absolute;
@@ -189,8 +195,8 @@
   transform: none;
 }
 
-/* A slide: the whole frame. It comes down from the top and pushes the one before out at the bottom, edge to edge: never
-   an empty bar, and never two sets of words over one another. */
+/* A slide: the whole frame. Its words never move: one whole message is swapped for the next, so no sentence is ever cut
+   off, half there or over another, and the bar is never empty. Only the picture moves: it drops in from the top. */
 .benefit {
   position: absolute;
   inset: 0;
@@ -203,17 +209,29 @@
   color: #ffffff;
   -webkit-text-fill-color: currentColor;
   visibility: hidden;
-  transform: translateY(-100%);
 }
 .benefit[data-slide="in"] {
   visibility: visible;
-  transform: none;
-  transition: transform var(--change) cubic-bezier(0.4, 0, 0.2, 1);
 }
-.benefit[data-slide="out"] {
-  visibility: hidden;
-  transform: translateY(100%);
-  transition: transform var(--change) cubic-bezier(0.4, 0, 0.2, 1), visibility 0s linear var(--change);
+.benefit[data-slide="in"] > :is(.icon, [data-picture]) {
+  animation: drop var(--change) cubic-bezier(0.22, 0.8, 0.3, 1) backwards;
+}
+@keyframes drop {
+  from { opacity: 0; transform: translateY(-22%); }
+}
+/* To and from the photograph, the whole slide fades. */
+.stage[data-over-photo] .benefit[data-slide="in"] {
+  animation: appear 400ms ease-out backwards;
+}
+.stage[data-to-photo] .benefit[data-slide="out"] {
+  animation: disappear 400ms ease-in both;
+}
+@keyframes appear {
+  from { opacity: 0; }
+}
+@keyframes disappear {
+  from { opacity: 1; visibility: visible; }
+  to { opacity: 0; visibility: hidden; }
 }
 .journey {
   gap: clamp(10px, 4cqw, 26px);
@@ -380,9 +398,12 @@
 @media (prefers-reduced-motion: reduce) {
   .card::before,
   .card + .card::after,
-  .price,
-  .benefit[data-slide] {
+  .price {
     transition: none;
+  }
+  .stage .benefit[data-slide],
+  .stage .benefit[data-slide] > * {
+    animation: none !important;
   }
   .price {
     transform: none;

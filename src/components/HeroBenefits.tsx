@@ -18,7 +18,8 @@ import styles from "./HeroStartingPrices.module.css";
  * First the illustrated journey from booking to arrival (HeroJourneyStory; owner, 1 Jan 2027), then the benefits. On a
  * page with a photograph above its quote tool, the photograph shows in between, and after every three benefits, and
  * everything lies exactly over its frame. On a page without one: a navy bar of the same shape, one slide after another.
- * Each is a panel the size of the whole frame that comes down from the top and pushes the one before out at the bottom.
+ * Each is a panel the size of the whole frame. Its words never move: one whole message is swapped for the next, and only
+ * the picture drops in from the top.
  *
  * The words are in src/lib/hero-benefits.ts. The Google slide shows the live rating and count that the reviews badge
  * on the same page already asks for (one request between them); with no valid rating the slide is left out.
@@ -44,7 +45,7 @@ function fitWords(strip: HTMLElement) {
   const story = slides.filter((slide) => isStory(slide.dataset.benefit as HeroSlideId));
   const over = (slide: HTMLElement) => {
     const words = slide.querySelector<HTMLElement>("[data-words]")!;
-    const room = slide.clientHeight - parseFloat(getComputedStyle(slide).paddingTop) - 8;
+    const room = slide.clientHeight - parseFloat(getComputedStyle(slide).paddingTop) - Math.max(8, slide.clientHeight * 0.08);
     return words.offsetHeight > room || words.scrollWidth > words.clientWidth + 1 || words.offsetLeft < 6 || words.offsetLeft + words.offsetWidth > slide.clientWidth - 24;
   };
   for (const group of [story, ...slides.filter((slide) => !story.includes(slide)).map((slide) => [slide])]) {
@@ -54,7 +55,7 @@ function fitWords(strip: HTMLElement) {
     }
     if (!group.some(over)) continue;
     for (const slide of group) slide.setAttribute("data-plain", "");
-    for (let fit = 95; fit >= 30 && group.some(over); fit -= 5) for (const slide of group) slide.style.setProperty("--fit", String(fit / 100));
+    for (let fit = 98; fit >= 34 && group.some(over); fit -= 2) for (const slide of group) slide.style.setProperty("--fit", String(fit / 100));
   }
 }
 
@@ -139,7 +140,7 @@ export default function HeroBenefits({ journey, photo }: { journey: HeroBenefits
           return <li key={id}>{`${title}. ${text}`}</li>;
         })}
       </ul>
-      <div className={styles.stage} aria-hidden="true">
+      <div className={styles.stage} aria-hidden="true" data-over-photo={overPhoto && step.before === null ? "" : undefined} data-to-photo={step.now === null ? "" : undefined}>
         {list.map((id, n) => {
           const slide = step.now === n ? "in" : step.before === n ? "out" : "wait";
           if (isStory(id)) {

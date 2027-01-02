@@ -162,8 +162,7 @@ bar and no new picture. `/airports/` and `/airport-transfers-northern-ireland/` 
 - His wording: "Pre-booked for peace of mind" (was "Guaranteed collection"), "Driver tracking" (always with a visible line that
   the driver shares it) and "Fixed Price". The last two are also the headings beside and under the quote tool.
 - The Google slide shows the live rating and count (`useGoogleReviewSummary`), never written in; with no rating there is no slide.
-- The journey in four steps (owner, 1 Jan 2027) comes first: `src/components/HeroJourneyStory.tsx`. One simple picture, a large
-  heading and one short line each, no words in the picture, and every word always on show at any zoom. Illustration only: no
+- The journey in four pictures (owner, 1 Jan 2027) comes first: `src/components/HeroJourneyStory.tsx`. Illustration only: no
   price, name, time, address or real map, nothing to press, and live tracking only ever "when live sharing is available".
 - Presentation only: no title, meta description, H1, URL, canonical, link or structured data changes, and the slides' words
   are not in the pages' own HTML. Everything else in the freeze stands.
