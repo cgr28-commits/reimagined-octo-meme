@@ -608,7 +608,8 @@ try {
   for (const [width, height] of [[320, 548], [360, 640], [390, 664], [430, 740], [820, 1100], [1024, 700], [1280, 650], [1440, 800]].filter(([w]) => !only || only.includes(w))) {
     await check(`${width}×${height}: the offer is on the first screen, with the price, and above everything else`, async () => {
       const env = await offerEnv({}, { promoSettings: { ...DEFAULT_PROMO_SETTINGS, enabled: false, blackoutDates: [], journeyBefore: null } });
-      const { page, done } = await start(browser, env, { width, height });
+      // With the promotion's end date shown, which is the taller of the two.
+      const { page, done } = await start(browser, env, { width, height, promotionEndsAt: new Date(Date.now() - clock.shift + 30 * 86400000).toISOString() });
       const seen = () => page.evaluate(() => {
         const shown = (q) => [...document.querySelectorAll(q)].filter((el) => el.getClientRects().length);
         const [offer] = shown('[data-saved-quote-offer]'), r = offer.getBoundingClientRect(), item = offer.closest('[role="listitem"]');
@@ -654,7 +655,7 @@ try {
       assert.equal(was, full);
       assert.equal(Math.round((pounds(offerPrice) + pounds(saving)) * 100), Math.round(pounds(full) * 100), 'the three figures add up');
       assert.match(await offer.locator('[data-sqo="saving"]').textContent(), /^Save £[\d.]+ on this journey$/);
-      assert.match(await offer.locator('[data-sqo="small"]').textContent(), / Optional\. Valid for up to 24 hours from claiming\. 10% offer ends Wednesday 7 January 2099, 11:59pm\.$/);
+      assert.match(await offer.locator('[data-sqo="small"]').textContent(), /^Optional\. Valid for up to 24 hours from claiming\. 10% offer ends Wednesday 7 January 2099, 11:59pm\.$/);
       assert.equal(await offer.locator('[data-sqo-open]').textContent(), 'Claim your 10% discount');
       assert.deepEqual(await page.evaluate(faultsIn, box), []);
       const link = page.locator('[data-sqo-sticky-open]:visible');
@@ -669,8 +670,12 @@ try {
           const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
           // The words themselves: the button's own overflow is its invisible tap area.
           const range = document.createRange(); range.selectNodeContents(el); const w = range.getBoundingClientRect();
-          return { onTop: el.contains(top), touches, cut: w.left < 0 || w.right > r.right + 1 || w.height > r.height + parseFloat(getComputedStyle(el).fontSize) / 2 || r.top < 0 || r.bottom > innerHeight || others.some((b) => b.getBoundingClientRect().right > innerWidth + 1), colour: getComputedStyle(el).webkitTextFillColor, tap: Math.round(r.height - parseFloat(edge.top) - parseFloat(edge.bottom)) };
+          // Every neighbour, pressed at its middle and just inside each corner, still gets the press itself, and so does this link.
+          const gets = (b) => { const o = b.getBoundingClientRect(), x = o.width / 6, y = o.height / 4; return [[o.left + o.width / 2, o.top + o.height / 2], [o.left + x, o.top + y], [o.right - x, o.top + y], [o.left + x, o.bottom - y], [o.right - x, o.bottom - y]].every(([px, py]) => { const hit = document.elementFromPoint(px, py); return hit && b.contains(hit); }); };
+          const stolen = [el, ...others].filter((b) => !gets(b)).map((b) => b.textContent.trim());
+          return { stolen, onTop: el.contains(top), touches, cut: w.left < 0 || w.right > r.right + 1 || w.height > r.height + parseFloat(getComputedStyle(el).fontSize) / 2 || r.top < 0 || r.bottom > innerHeight || others.some((b) => b.getBoundingClientRect().right > innerWidth + 1), colour: getComputedStyle(el).webkitTextFillColor, tap: Math.round(r.height - parseFloat(edge.top) - parseFloat(edge.bottom)) };
         });
+        assert.deepEqual(clear.stolen, [], 'each button in the bar gets its own press');
         assert.ok(clear.tap >= 44, `it can be tapped over ${clear.tap}px`);
         assert.deepEqual([clear.onTop, clear.touches, clear.cut, clear.colour], [true, false, false, 'rgb(20, 97, 47)']);
         assert.deepEqual([await link.textContent(), await link.getAttribute('aria-label')], ['Claim 10% off', 'Claim your 10% discount']);
@@ -689,6 +694,32 @@ try {
       await done();
     });
   }
+  // Left open past the end, with nobody touching it: the page lets go of the offer by itself.
+  for (const width of [390, 1440].filter((w) => !only || only.includes(w))) {
+    await check(`${width}px: the promotion ended since the page was opened: the offer, its link and an open picker go by themselves`, async () => {
+      // By the browser's own clock: the Worker's is moved in these tests.
+      const blank = await browser.newPage(), ends = new Date(await blank.evaluate(() => Date.now()) + 12000).toISOString();
+      await blank.close();
+      const { page, posts, done } = await start(browser, await offerEnv(), { width, promotionEndsAt: ends });
+      await page.locator('[data-sqo-open]:visible').click();
+      await page.locator('[data-saved-quote-offer-dialog]:visible').waitFor();
+      const before = posts.length;
+      await page.locator('[data-saved-quote-offer-dialog]').waitFor({ state: 'detached', timeout: 15000 });
+      assert.ok(await page.evaluate(() => Date.now()) >= Date.parse(ends), 'not before the end');
+      assert.deepEqual([await page.locator(`${box}:visible`).count(), await page.locator('[data-sqo-sticky-open]:visible').count(), posts.length], [0, 0, before]);
+      assert.match(await priceOf(page), /^£/);
+      assert.ok(await continueButton(page).isEnabled());
+      await done();
+    });
+  }
+  await check('844×390: a phone on its side: the claim link and every button in the bar get their own press', async () => {
+    const { page, done } = await start(browser, await offerEnv(), { width: 844, height: 390 });
+    const stolen = await page.evaluate(() => [...document.querySelectorAll('[data-d2-sticky] button')].filter((b) => b.getClientRects().length).filter((b) => { const o = b.getBoundingClientRect(), hit = document.elementFromPoint(o.left + o.width / 2, o.top + o.height / 2); return !hit || !b.contains(hit); }).map((b) => b.textContent));
+    assert.deepEqual(stolen, []);
+    await page.locator('[data-sqo-sticky-open]:visible').click();
+    assert.equal(await page.locator('[data-saved-quote-offer-dialog]:visible').count(), 1);
+    await done();
+  });
   await check('the promotion has ended since the price was worked out: no offer, nothing in the bar, the ordinary price stays', async () => {
     const { page, done } = await start(browser, await offerEnv(), { width: 390, promotionEndsAt: '2026-12-31T23:59:00.000Z' });
     assert.deepEqual([await page.locator(`${box}:visible`).count(), await page.locator('[data-sqo-sticky-open]:visible').count()], [0, 0]);
