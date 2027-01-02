@@ -1,0 +1,105 @@
+/*
+ * The journey in four steps (HeroJourneyStory.tsx). Sizes follow the frame (cqw: its container is the strip in
+ * HeroStartingPrices.module.css), so nothing depends on the page around it. --fit and data-plain: see HeroBenefits.tsx.
+ *
+ * The rules draw every picture finished. The movement below them plays only on the slide that is showing, holds while
+ * the strip is paused, and is off for a visitor who has asked for less movement.
+ */
+.progress {
+  position: absolute;
+  top: clamp(5px, 1.6cqw, 11px);
+  left: 0;
+  right: 0;
+  display: flex;
+  justify-content: center;
+  gap: 4px;
+}
+.progress i {
+  width: clamp(12px, 4cqw, 26px);
+  height: 3px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.28);
+}
+.progress i[data-at] {
+  background: #2db84d;
+}
+.picture {
+  flex: none;
+  width: clamp(56px, 21.5cqw, 132px);
+  height: auto;
+  border-radius: clamp(9px, 2.8cqw, 16px);
+  background: #e3ecf4;
+  overflow: hidden;
+}
+.words {
+  flex: 1 1 0;
+  min-width: 0;
+  text-align: left;
+}
+.title {
+  display: block;
+  font-size: calc(clamp(16px, 5.5cqw, 32px) * var(--fit, 1));
+  font-weight: 800;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+.text {
+  display: block;
+  margin-top: clamp(2px, 1cqw, 7px);
+  font-size: calc(clamp(13px, 3.9cqw, 20px) * var(--fit, 1));
+  font-weight: 500;
+  line-height: 1.25;
+  color: #d3e3f1;
+  text-wrap: balance;
+}
+.route {
+  stroke-dasharray: 100;
+  stroke-dashoffset: 21;
+}
+.marker {
+  transform: translate(42px, 21px);
+}
+[data-plain] > .picture {
+  display: none;
+}
+[data-plain] > .words {
+  text-align: center;
+}
+
+/* ---------- The movement ---------- */
+@keyframes land {
+  from { opacity: 0; transform: scale(0.3); }
+  65% { opacity: 1; transform: scale(1.14); }
+  to { opacity: 1; transform: none; }
+}
+/* The marker follows ROUTE (22 along, 24 up, 20 along) and stops short of the pin; the green line keeps pace. */
+@keyframes drive-map {
+  from { transform: translate(14px, 45px); }
+  42% { transform: translate(36px, 45px); }
+  88% { transform: translate(36px, 21px); }
+  to { transform: translate(42px, 21px); }
+}
+@keyframes fill-route {
+  from { stroke-dashoffset: 100; }
+  42% { stroke-dashoffset: 66.7; }
+  88% { stroke-dashoffset: 30.3; }
+  to { stroke-dashoffset: 21; }
+}
+@keyframes drive-in {
+  from { transform: translateX(-50px); }
+  to { transform: none; }
+}
+[data-slide="in"] .tick { animation: land 520ms ease-out 900ms both; }
+[data-slide="in"] .marker { animation: drive-map 3000ms linear 500ms both; }
+[data-slide="in"] .route { animation: fill-route 3000ms linear 500ms both; }
+[data-slide="in"] .car { animation: drive-in 1700ms cubic-bezier(0.2, 0.7, 0.3, 1) 300ms both; }
+
+[data-paused] .picture * {
+  animation-play-state: paused !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .picture * {
+    animation: none !important;
+  }
+}
