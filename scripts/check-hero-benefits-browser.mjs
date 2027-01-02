@@ -10,7 +10,7 @@
  * pause button. First the journey in four pictures (owner, 1 Jan 2027), then the benefits: photograph, the four, photograph,
  * three benefits, photograph (or one slide after another), until every one has had its turn. Each fills the whole frame and
  * its words are swapped whole for the next, never moving, while its picture drops in from the top. The journey's drawings move only while they show. Never a price, a pound sign or a discount, and the server is never asked for one. Pause holds; reduced motion
- * stays put and never slides; all gone once quote results show.
+ * stays put and never slides; all gone once quote results show, and back as they were, with no error from the browser.
  *
  * The Google slide: the live rating and count, a lower rating with its stars part-filled, the last numbers kept by the
  * browser when Google's can't be had, and no slide at all without a rating.
@@ -21,6 +21,7 @@
  */
 import assert from 'node:assert/strict';
 import { mkdir, readdir, writeFile } from 'node:fs/promises';
+import { isDeepStrictEqual } from 'node:util';
 import { chromium, webkit } from 'playwright';
 import { skipCookieConsent } from './playwright-cookie-consent.mjs';
 import { routeWithSchedulePricing } from './playwright-schedule-pricing.mjs';
@@ -50,15 +51,50 @@ async function open(browser, size, { reducedMotion = 'no-preference', clock = fa
   const pictures = new Set();
   page.on('request', (q) => /images\/hero\//.test(q.url()) && pictures.add(q.url()));
   if (clock) await page.clock.install();
+  // What the browser reports as uncaught. A "ResizeObserver loop" is told to Playwright by Safari's engine only, so the
+  // page listens for it itself as well.
+  const uncaught = [];
+  page.on('pageerror', (error) => uncaught.push(error.message));
   await page.addInitScript(() => {
+    window.__errors = [];
+    window.addEventListener('error', (event) => window.__errors.push(String(event.message)));
     window.__changes = [];
     new MutationObserver((list) => {
       for (const x of list) window.__changes.push({ id: x.target.dataset.benefit, slide: x.target.dataset.slide, at: performance.now() });
     }).observe(document, { subtree: true, attributes: true, attributeFilter: ['data-slide'] });
   });
   await page.goto(`${base}${path}`, { waitUntil: 'load' });
-  return { context, page, pictures, asked, googled };
+  return { context, page, pictures, asked, googled, uncaught };
 }
+/** In the page: the words of any slide that reach outside it. (A line's box may overhang by a pixel; its letters do not.) */
+const cutOff = () => [...document.querySelectorAll('[data-hero-benefits] [data-benefit]')].flatMap((slide) => {
+  const own = slide.getBoundingClientRect(), found = [];
+  const walk = document.createTreeWalker(slide.querySelector('[data-words]'), NodeFilter.SHOW_TEXT);
+  while (walk.nextNode()) {
+    const range = document.createRange();
+    range.selectNodeContents(walk.currentNode);
+    if ([...range.getClientRects()].some((rect) => rect.left < own.left || rect.right > own.right || rect.top < own.top - 1 || rect.bottom > own.bottom + 1)) found.push(walk.currentNode.textContent);
+  }
+  return found;
+});
+/**
+ * Waits in the page until the bar has stopped changing: the window is the width asked for, its letters are loaded (a
+ * change of window size makes the browser load them again, and the bar is fitted once more when they arrive) and it has
+ * looked the same for eight frames.
+ */
+const settled = (page, width) => page.evaluate((wide) => new Promise((done) => {
+  const bar = document.querySelector('[data-hero-benefits]');
+  const look = () => { const box = bar.getBoundingClientRect(); return [box.width, box.height, bar.style.height, bar.querySelectorAll('[data-plain]').length, getComputedStyle(bar).display].join('|'); };
+  let last = look(), alike = 0, frames = 0;
+  const frame = () => {
+    const now = look();
+    alike = now === last && innerWidth === wide && document.fonts.status === 'loaded' ? alike + 1 : 0;
+    last = now;
+    if (alike >= 8 || (frames += 1) > 300) done();
+    else requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
+}), width);
 /** What shows now: a benefit's name, or "photo". */
 const showing = (page) => page.evaluate(() => document.querySelector('[data-hero-benefits] [data-slide="in"]')?.dataset.benefit ?? 'photo');
 /**
@@ -350,6 +386,59 @@ for (const [name, engine] of Object.entries(engines)) {
       assert.deepEqual(faults, [], `${name} ${path} ${width}x${height}: every word on show and readable`);
       await context.close();
     })), 6);
+    // A quote shows and the bar steps aside; back at the form it is exactly as it was. It is never fitted while it cannot
+    // be measured, and fitting it never sets off the browser's "ResizeObserver loop" error: not when it comes back, and
+    // not when a phone with larger text is turned on its side. (What follows a change is waited for, up to six seconds:
+    // how soon a browser passes on a new window size, and draws the next frame, is not the page's to decide.)
+    for (const path of ['/', '/airports/dublin/', '/locations/']) for (const larger of [1, 2]) {
+      const at = `${name} ${path}, text ${larger * 100}%`;
+      const { context, page, uncaught } = await open(browser, [390, 844], { path, reducedMotion: 'reduce' });
+      await page.waitForSelector(`${STRIP} button`, { state: 'attached', timeout: 10_000 });
+      const fitted = () => page.evaluate(() => {
+        const bar = document.querySelector('[data-hero-benefits]'), box = bar.getBoundingClientRect();
+        return { shown: getComputedStyle(bar).display !== 'none', width: Math.round(box.width), height: Math.round(box.height), own: bar.style.height, plain: bar.querySelectorAll('[data-plain]').length, fit: [...bar.querySelectorAll('[data-benefit]')].map((slide) => slide.style.getPropertyValue('--fit')).join(' ').trim() };
+      });
+      const eventually = async (read, right, what) => {
+        let seen;
+        for (let tries = 0; tries < 60; tries += 1) {
+          seen = await read();
+          if (right(seen)) return seen;
+          await page.waitForTimeout(100);
+        }
+        return assert.fail(`${at}: ${what} (${JSON.stringify(seen)})`);
+      };
+      const wholeWords = (when) => eventually(() => page.evaluate(cutOff), (cut) => cut.length === 0, `every word on show ${when}`);
+      if (larger !== 1) await page.evaluate((by) => {
+        const lines = [...document.querySelectorAll('[data-hero-benefits] [data-words] > span')];
+        const sizes = lines.map((el) => parseFloat(getComputedStyle(el).fontSize) / Number(getComputedStyle(el).getPropertyValue('--fit') || 1));
+        lines.forEach((el, i) => el.style.setProperty('font-size', `calc(${sizes[i] * by}px * var(--fit, 1))`));
+        window.dispatchEvent(new Event('resize'));
+      }, larger);
+      await settled(page, 390);
+      const before = await fitted();
+      assert.ok(before.shown && (larger === 1 ? !before.own && !before.plain : before.own && before.plain), `${at}: fitted to begin with (${JSON.stringify(before)})`);
+      await wholeWords('to begin with');
+      await page.evaluate(() => document.querySelector('#quote').insertAdjacentHTML('beforeend', '<div data-quote-results></div>'));
+      await eventually(fitted, (now) => !now.shown, 'gone while a quote shows');
+      await settled(page, 390);
+      await page.waitForTimeout(300);
+      const away = await fitted();
+      assert.deepEqual([away.shown, away.own, away.plain, away.fit], [false, before.own, before.plain, before.fit], `${at}: left as it was while it cannot be measured`);
+      await page.evaluate(() => document.querySelector('#quote > [data-quote-results]:last-child').remove());
+      await eventually(fitted, (now) => isDeepStrictEqual(now, before), 'back exactly as it was');
+      await wholeWords('when it is back');
+      await page.setViewportSize({ width: 844, height: 390 });
+      await eventually(fitted, (now) => now.shown && now.width > before.width, 'wider on its side');
+      await settled(page, 844);
+      await wholeWords('on its side');
+      await page.setViewportSize({ width: 390, height: 844 });
+      await eventually(fitted, (now) => isDeepStrictEqual(now, before), 'upright again, as it was');
+      await settled(page, 390);
+      await page.waitForTimeout(200);
+      assert.deepEqual(await fitted(), before, `${at}: and it stays so`);
+      assert.deepEqual([...uncaught, ...(await page.evaluate(() => window.__errors))].filter((message) => /ResizeObserver/.test(message)), [], `${at}: no "ResizeObserver loop" from the browser`);
+      await context.close();
+    }
     // The journey's drawings play while they show, hold while paused, and are finished pictures with less movement.
     {
       const state = (page, id) => page.evaluate((which) => document.querySelector(`[data-scene="${which}"]`).getAnimations({ subtree: true }).map((a) => a.playState), id);

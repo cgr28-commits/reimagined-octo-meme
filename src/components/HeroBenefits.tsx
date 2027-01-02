@@ -42,6 +42,8 @@ const isStory = (id: HeroSlideId): id is StoryId => id in STORY_TEXT;
  * the bar. At ordinary sizes none of this happens. The four steps of the journey change together, so they stay alike.
  */
 function fitWords(strip: HTMLElement) {
+  // Not on the page just now (a quote is showing): nothing can be measured, and what was fitted stays as it was.
+  if (!strip.clientWidth) return;
   const slides = [...strip.querySelectorAll<HTMLElement>("[data-benefit]")];
   const story = slides.filter((slide) => isStory(slide.dataset.benefit as HeroSlideId));
   const wordsOf = (slide: HTMLElement) => slide.querySelector<HTMLElement>("[data-words]")!;
@@ -104,19 +106,27 @@ export default function HeroBenefits({ journey, photo }: { journey: HeroBenefits
     const bar = strip.current;
     if (!ready || !bar) return;
     let width = bar.clientWidth;
+    let later = 0;
     const fit = () => fitWords(bar);
     fit();
-    // Its width only: its height is what fitting may change.
+    // Its width only: its height is what fitting may change. Fitted on the next frame and never in the observer's own
+    // call, where a change to the bar's size is what browsers report as a "ResizeObserver loop" error.
     const watcher = new ResizeObserver(() => {
       if (bar.clientWidth === width) return;
       width = bar.clientWidth;
-      fit();
+      cancelAnimationFrame(later);
+      later = requestAnimationFrame(fit);
     });
     watcher.observe(bar);
+    // Again whenever the page's own letters arrive, not only the first time: until then the words are drawn, and so were
+    // measured, in another typeface.
     document.fonts?.ready.then(fit);
+    document.fonts?.addEventListener?.("loadingdone", fit);
     window.addEventListener("resize", fit);
     return () => {
       watcher.disconnect();
+      cancelAnimationFrame(later);
+      document.fonts?.removeEventListener?.("loadingdone", fit);
       window.removeEventListener("resize", fit);
     };
   }, [ready, hasRating, journey]);
