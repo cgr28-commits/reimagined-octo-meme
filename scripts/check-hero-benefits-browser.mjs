@@ -436,9 +436,10 @@ for (const [name, engine] of Object.entries(engines)) {
       await page.waitForFunction(() => window.__changes.some((c) => c.slide === 'in'), null, { timeout: 12_000 });
       const still = await page.evaluate(() => {
         const strip = document.querySelector('[data-hero-benefits]'), panel = strip.querySelector('[data-slide="in"]');
-        return { apart: Math.abs(panel.getBoundingClientRect().left - strip.getBoundingClientRect().left), moves: [...strip.querySelectorAll('[data-slide]')].some((el) => el.getAnimations({ subtree: true }).length > 0) };
+        return { apart: Math.abs(panel.getBoundingClientRect().left - strip.getBoundingClientRect().left), moves: [...strip.querySelectorAll('[data-slide]')].flatMap((el) => el.getAnimations({ subtree: true })).filter((a) => Number(a.effect.getComputedTiming().endTime) > 1).map((a) => a.animationName || a.transitionProperty) };
       });
-      assert.ok(still.apart <= 0.5 && !still.moves, `${name}: with reduced motion a benefit is simply there, no slide`);
+      // (The site's reduced-motion rule leaves a change of a hundredth of a millisecond on everything: that is not movement.)
+      assert.ok(still.apart <= 0.5 && !still.moves.length, `${name}: with reduced motion a benefit is simply there, no slide (${still.moves})`);
       await context.close();
     }
     console.log(`OK  ${name}: benefits and no prices over the photograph, or in a bar, on the home page and ${PAGES.length - 1} others`);
