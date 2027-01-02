@@ -903,6 +903,7 @@ async function main() {
   });
 
   await check("the promotion's end on the website: shown with its date before it; not shown, and not claimable, from that minute; switches untouched", async () => {
+    const kept = days; // dates used here are given back: later checks need theirs before the next Christmas
     const e = await offerEnv({});
     await saveBelfastDublinOfferSettings(e.TRACKING_STORE as never, { website: "on", whatsapp: "off", percent: 10 });
     const t = trip(), south = trip({ from: robin.address }), before = trip();
@@ -930,9 +931,11 @@ async function main() {
     assert.equal(rows(e).length, 1);
     assert.equal((await pay(e, held!.id, before, person(alex))).status, 200, "the one claimed before the end is still theirs to pay with");
     assert.equal(Math.round(checkouts.at(-1)!.amount * 100), got.preview.totalPence);
+    days = kept;
   });
 
   await check("the promotion's end is checked again as the offer is claimed: a slow request, an end saved meanwhile, and settings that can't be read give none", async () => {
+    const kept = days; // dates used here are given back: later checks need theirs before the next Christmas
     const e = await offerEnv({}), db = e.DRIVER_DB, began = new Date();
     await saveBelfastDublinOfferSettings(e.TRACKING_STORE as never, { website: "on", whatsapp: "on", percent: 10 });
     const expiresAt = new Date(Date.now() + 24 * 60 * MINUTE).toISOString(), amounts = promotionalOfferAmounts(200, 191)!;
@@ -994,6 +997,7 @@ async function main() {
     assert.equal(promotionalOfferEnded(await readPromotionalOfferSettings(db), new Date()), true);
     await savePromotionalOfferSettings(db, ON, new Date());
     assert.ok(await offered(e, trip()));
+    days = kept;
   });
 
   await check("the owner's settings: his key only, in range only, and says so when the database step is missing", async () => {
