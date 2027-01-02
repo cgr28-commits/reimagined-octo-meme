@@ -72,7 +72,7 @@ function Preview() {
         <div className="w-full !max-w-none">
         <div className="mx-auto w-full max-w-[35rem] px-4">
           <p role="note" className="mb-3 rounded-xl border border-[#e0b44c] bg-[#fff4d6] px-3 py-3 text-sm font-semibold text-[#5c3d00]">
-            Preview only. Made-up addresses and example prices, not your real fares. Nothing can be booked.
+            Preview only. Made-up addresses, with example mileage and prices, not your real fares. Nothing can be booked.
           </p>
           <p className="mb-3 text-sm text-[#071c38]">Type any letter in an address box and choose from the list.</p>
           <div id="quote">
@@ -119,7 +119,7 @@ function Preview() {
           </div>
           {problem ? <p role="alert" className="mt-3 rounded-xl bg-[#fde8e8] px-3 py-3 text-sm font-semibold text-[#9f1c1c]">{problem}</p> : null}
           {price ? (
-            <div ref={answer} data-preview-price role="status" className="mt-4 space-y-3 rounded-2xl border border-[#071c38]/15 bg-white p-4 text-[#071c38] shadow-sm sm:p-5">
+            <div ref={answer} data-preview-price role="status" className="mt-4 space-y-3 md:max-[1199px]:mt-12 rounded-2xl border border-[#071c38]/15 bg-white p-4 text-[#071c38] shadow-sm sm:p-5">
               <div>
                 <p className="text-sm font-semibold">Example price</p>
                 <p className="text-4xl font-bold">{money(price.amount)}</p>

@@ -30,7 +30,7 @@ try {
     await main.waitFor({ timeout: 60_000 });
     const decline = page.getByRole("button", { name: /decline all/i });
     await decline.waitFor({ timeout: 6_000 }).then(() => decline.click()).catch(() => {});
-    await main.getByText("Made-up addresses and example prices").waitFor();
+    await main.getByText("with example mileage and prices").waitFor();
     const pick = async (box, typed, choose) => {
       await box.click();
       await box.pressSequentially(typed, { delay: 15 });
@@ -92,6 +92,11 @@ try {
     const parts = await adds();
     assert.equal(parts.at(-2), -Math.round((parts[0] + parts[1] + parts[2]) * 0.05 + 1e-6), "5% off the fare, the extra miles and the stops");
     await page.waitForTimeout(600);
+    const benefits = main.locator("[data-d2-benefits]");
+    if (await benefits.isVisible()) {
+      const lowest = await benefits.evaluate((list) => Math.max(...[...list.querySelectorAll("span")].map((word) => word.getBoundingClientRect().bottom)));
+      assert.ok((await main.locator("[data-preview-price]").boundingBox()).y >= lowest, "the price box is clear of the benefits");
+    }
     await page.screenshot({ path: `${folder}/preview-${engine}-${width}-price.png`, fullPage: true });
 
     await stops("outbound").getByRole("button", { name: "Remove stop 1" }).click();
