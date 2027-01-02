@@ -127,7 +127,10 @@ const PROTECTED: Array<[string, string]> = [
   // #1319 (owner, 23 Dec 2026, refreshed 1 Jan 2027; merging needs his separate approval): the Smart Journey buttons show the
   // full amount to pay, airport services included, and the panel is not shown beside a claimed
   // 10% price. No Ads, golf, tracking or fare code changed; check-smart-journey-offer-browser.mjs asserts it.
-  ["src/components/QuoteCard.tsx", "15444b15876e457b8e5eeab98ffdace05f7910e2f264bcb8946da0e2bd9316fa"],
+  // Follow-up to #1319 (owner, 2 Jan 2027: this draft only; merging needs his separate approval): a Smart Journey offer is
+  // kept with the signed quote it was asked for with, and used only beside that quote. Nothing else in the file changed: no
+  // fare, tracking, attribution, conversion, payment or golf change; check-smart-journey-offer-browser.mjs asserts it.
+  ["src/components/QuoteCard.tsx", "cf9c6b8bf0d66a605adcce729b409937e469545bb0fda9df7c19ac91ecb84063"],
   // Email migration stage 3 (owner order, 8 Dec 2026: branded paid confirmations): one routing hook
   // around the existing customer confirmation send, plus two imports. No tracking, pricing,
   // payment or Ads code changed; scripts/check-paid-confirmation.ts asserts the hook.

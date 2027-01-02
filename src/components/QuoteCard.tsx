@@ -3580,7 +3580,10 @@ function QuoteCard({
   // Smart Journey (Stage 2c): an optional fare offered beside the normal quote. Asked for only
   // with the signed receipt of the quote shown; the normal quote stays selected unless chosen.
   const smartJourneyReceipt = !returnJourney ? currentServerFareParts?.quoteReceipt ?? null : null;
-  const [smartJourneyOffer, setSmartJourneyOffer] = useState<SmartJourneyCustomerOffer | null>(null);
+  // Kept with the receipt it was asked for with, and used only beside that exact quote: never beside another journey, date
+  // or vehicle, even at the same price, and never for the moment before the effect below clears it (review, 2 Jan 2027).
+  const [smartJourneyHeld, setSmartJourneyOffer] = useState<{ receipt: string; offer: SmartJourneyCustomerOffer } | null>(null);
+  const smartJourneyOffer = smartJourneyHeld && smartJourneyHeld.receipt === smartJourneyReceipt ? smartJourneyHeld.offer : null;
   const [smartJourneyChosen, setSmartJourneyChosen] = useState(false);
   // The customer chose the original fare while the Smart Journey fare was on the quote screen (owner decision,
   // 22 Dec 2026): it is not offered again at payment. An offer that only arrived after they moved on still is.
@@ -3596,7 +3599,7 @@ function QuoteCard({
     if (!smartJourneyReceipt) return;
     const controller = new AbortController();
     void fetchSmartJourneyOffer(smartJourneyReceipt, controller.signal).then((offer) => {
-      if (!controller.signal.aborted) setSmartJourneyOffer(offer);
+      if (!controller.signal.aborted) setSmartJourneyOffer(offer ? { receipt: smartJourneyReceipt, offer } : null);
     });
     return () => controller.abort();
   }, [smartJourneyReceipt]);

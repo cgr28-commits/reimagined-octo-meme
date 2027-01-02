@@ -73,15 +73,19 @@ const OFFER = (over = {}) => ({
 const TEN_PERCENT = { percent: 10, originalPence: 7000, vehicleFarePence: 7000, savingPence: 700, totalPence: 6300 };
 const GONE = "Sorry, that Smart Journey fare is no longer available. Your normal quote is still available.";
 const RECEIPT = "v4-optional-terminal-access.ISOLATED.RECEIPT";
+/** Another date at the same £70 fare: its own receipt, and its own offer. */
+const OTHER_DATE = standardFareTestDate(16, "11:00");
+const OTHER_DATE_RECEIPT = "v4-optional-terminal-access.ISOLATED.OTHER-DATE-RECEIPT";
+const OTHER_DATE_OFFER = () => OFFER({ token: "sjo1.ISOLATED-OTHER-DATE-OFFER.SIGNATURE", priceGbp: 58, savingGbp: 12, pickupDate: OTHER_DATE });
 const ESTATE_RECEIPT = "v4-optional-terminal-access.ISOLATED.ESTATE-RECEIPT";
 
 /** Opens the homepage, asks for a quote and stops on the quote screen (no personal details entered). */
-async function start({ width = 390, offer = OFFER(), offerAfterPayment, payment = "uncertain", payPage = "serve", offerMode = "normal", offerDelayMs = 0, reducedMotion = "reduce", servicesGbp = 0, tenPercent = false } = {}) {
+async function start({ width = 390, offer = OFFER(), offerAfterPayment, payment = "uncertain", payPage = "serve", offerMode = "normal", offerDelayMs = 0, reducedMotion = "reduce", servicesGbp = 0, tenPercent = false, sameFare = false, replyFor } = {}) {
   const browser = await { chromium, webkit }[engine].launch();
   browsers.push(browser);
   const profile = width < 768 ? { ...devices["iPhone 13"], viewport: { width, height: 844 } } : { viewport: { width, height: 900 } };
   const context = await browser.newContext({ ...profile, reducedMotion, locale: "en-GB", timezoneId: "Europe/London" });
-  const seen = { offerRequests: [], payments: [], payPageLoads: 0 };
+  const seen = { answered: [], offerRequests: [], payments: [], payPageLoads: 0 };
   await context.route("**/*", async (route) => {
     const req = route.request();
     const u = new URL(req.url());
@@ -108,8 +112,8 @@ async function start({ width = 390, offer = OFFER(), offerAfterPayment, payment 
     if (u.pathname.endsWith("/quote/calculate")) {
       const j = req.postDataJSON();
       const estate = /estate/i.test(String(j.vehicleType ?? ""));
-      const fare = estate ? 75 : 70;
-      return json({ ok: true, amount: fare + servicesGbp, amountLabel: `£${fare + servicesGbp}`, vehicleType: j.vehicleType, vehicleChoice: estate ? "Estate" : "Saloon", premiumApplied: false, returnJourney: Boolean(j.returnJourney), journeyFareGbp: fare, airportFixedCostsGbp: servicesGbp, nightWeekendSurchargeGbp: 0, distanceKm: 62, durationMinutes: 48, quoteReceipt: estate ? ESTATE_RECEIPT : RECEIPT, ...(tenPercent ? { savedQuoteOffer: { ...TEN_PERCENT, minutes: 60, whatsapp: false } } : {}) });
+      const fare = estate && !sameFare ? 75 : 70;
+      return json({ ok: true, amount: fare + servicesGbp, amountLabel: `£${fare + servicesGbp}`, vehicleType: j.vehicleType, vehicleChoice: estate ? "Estate" : "Saloon", premiumApplied: false, returnJourney: Boolean(j.returnJourney), journeyFareGbp: fare, airportFixedCostsGbp: servicesGbp, nightWeekendSurchargeGbp: 0, distanceKm: 62, durationMinutes: 48, quoteReceipt: estate ? ESTATE_RECEIPT : j.outboundDate === OTHER_DATE ? OTHER_DATE_RECEIPT : RECEIPT, ...(tenPercent ? { savedQuoteOffer: { ...TEN_PERCENT, minutes: 60, whatsapp: false } } : {}) });
     }
     if (u.pathname.endsWith("/saved-quotes/settings")) return json(tenPercent ? { settings: { enabled: true, emailEnabled: true, whatsappEnabled: false } } : { settings: { enabled: false } });
     if (req.method() === "POST" && u.pathname.endsWith("/saved-quotes")) return json({ token: "ISOLATED-SAVED-QUOTE", reference: "ISOLATED", offerMessage: "sent", offer: { ...TEN_PERCENT, channel: "email", expiresAt: new Date(Date.now() + 60 * 60_000).toISOString(), untilLabel: "Monday 1 February, 12:00pm (UK time)", bookingUrl: `${base}/book-isolated-ten-percent/` } });
@@ -120,6 +124,13 @@ async function start({ width = 390, offer = OFFER(), offerAfterPayment, payment 
       if (offerMode === "hang") {
         await new Promise((r) => setTimeout(r, 25_000));
         return json({ offer: null }).catch(() => undefined);
+      }
+      // One answer per receipt, each after its own wait: { offer, delayMs }.
+      if (replyFor) {
+        const { offer: own, delayMs = 0 } = replyFor(req.postDataJSON().quoteReceipt);
+        if (delayMs) await new Promise((r) => setTimeout(r, delayMs));
+        seen.answered.push(req.postDataJSON().quoteReceipt);
+        return json({ offer: own }).catch(() => undefined);
       }
       if (offerDelayMs) await new Promise((r) => setTimeout(r, offerDelayMs));
       // Once a payment page exists the server may offer another drive (the page holds the first one).
@@ -467,6 +478,74 @@ try {
     assert.equal(await payAmount(page), 60, "the Estate's Smart Journey fare at payment");
     await context.close();
     console.log(`PASS ${engine}: changing the vehicle asks for a new offer; the new fare is the one carried to payment`);
+  }
+
+  // 4b2. The same fare for another vehicle or date: the price can't tell the two quotes apart, so the offer must belong to
+  // the exact quote (review of #1319, 2 Jan 2027). Records every state, drawn or not, with the vehicle chosen in it.
+  {
+    const { context, page } = await start({ width: 390, sameFare: true, replyFor: (receipt) => (receipt === ESTATE_RECEIPT ? { offer: OFFER({ token: "sjo1.ISOLATED-ESTATE-OFFER.SIGNATURE", priceGbp: 60, savingGbp: 10 }), delayMs: 1500 } : { offer: OFFER() }) });
+    await quoteOffer(page).waitFor();
+    await page.evaluate(() => {
+      window.__sjPairs = [];
+      new MutationObserver(() => {
+        const vehicle = document.querySelector('button[data-vehicle-category="estate"]')?.getAttribute("aria-pressed") === "true" ? "estate" : "saloon";
+        const price = document.querySelector("[data-smart-journey-book]")?.textContent.match(/£[\d.]+/)?.[0] ?? "none";
+        const pair = `${vehicle} ${price}`;
+        if (window.__sjPairs.at(-1) !== pair) window.__sjPairs.push(pair);
+      }).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
+    });
+    await page.locator('button[data-vehicle-category="estate"]:visible').first().click();
+    await page.waitForFunction(() => /£60/.test(document.querySelector("[data-smart-journey-quote-offer]")?.textContent || ""), null, { timeout: 15_000 });
+    // And back again, when the first vehicle's price may already be held.
+    await page.locator('button[data-vehicle-category="saloon"]:visible').first().click();
+    await page.waitForFunction(() => /£56/.test(document.querySelector("[data-smart-journey-quote-offer]")?.textContent || ""), null, { timeout: 15_000 });
+    const pairs = await page.evaluate(() => window.__sjPairs);
+    assert.ok(!pairs.includes("saloon £60"), `nor the Estate's with the Saloon chosen: ${JSON.stringify(pairs)}`);
+    assert.deepEqual(pairs.filter((pair) => pair === "estate £56"), [], `the Saloon's offer is never on screen with the Estate chosen: ${JSON.stringify(pairs)}`);
+    assert.ok(pairs.includes("estate £60"), "the observer saw the Estate's own offer");
+    await context.close();
+    console.log(`PASS ${engine}: another vehicle at the same fare never shows the first vehicle's offer, even while its own is on the way`);
+  }
+  for (const late of ["the new date's offer", "the first date's offer"]) {
+    const firstIsLate = late === "the first date's offer";
+    const { context, page, seen } = await start({
+      width: 1280,
+      replyFor: (receipt) => (receipt === OTHER_DATE_RECEIPT ? { offer: OTHER_DATE_OFFER(), delayMs: firstIsLate ? 0 : 4000 } : { offer: OFFER(), delayMs: firstIsLate ? 9000 : 0 }),
+    });
+    if (firstIsLate) assert.equal(await page.locator("[data-smart-journey-quote-offer]").count(), 0, "the first date's offer is still on the way");
+    else await quoteOffer(page).waitFor();
+    await page.locator("[data-results-journey-edit]:visible, [data-d2-edit]:visible").first().click();
+    await page.evaluate(() => {
+      window.__sjPairs = [];
+      new MutationObserver(() => {
+        const price = document.querySelector("[data-smart-journey-book]")?.textContent.match(/£[\d.]+/)?.[0] ?? "none";
+        const pair = `${document.querySelector("#date")?.value} ${price}`;
+        if (window.__sjPairs.at(-1) !== pair) window.__sjPairs.push(pair);
+      }).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
+    });
+    await page.locator("#date").fill(OTHER_DATE);
+    await page.getByRole("button", { name: /Get My Fixed Price/ }).last().click();
+    await chooseVehicle(page);
+    await page.waitForFunction(() => /£58/.test(document.querySelector("[data-smart-journey-quote-offer]")?.textContent || ""), null, { timeout: 15_000 });
+    if (firstIsLate) {
+      assert.ok(!seen.answered.includes(RECEIPT), "the new date was answered first");
+      await until(() => seen.answered.includes(RECEIPT), "the first date's late reply");
+      await page.waitForTimeout(500);
+    }
+    assert.match(await quoteOffer(page).innerText(), /£58[\s\S]*instead of £70/, "the new date's own offer stays");
+    const pairs = await page.evaluate(() => window.__sjPairs);
+    assert.ok(!pairs.includes(`${OTHER_DATE} £56`), `the first date's offer is never on screen with the new date: ${JSON.stringify(pairs)}`);
+    await goOn(page, quoteOffer(page).locator("[data-smart-journey-book]"));
+    assert.equal(await payAmount(page), 58);
+    await fillDetails(page);
+    await payButton(page).click();
+    await until(() => seen.payments.length === 1, "the payment request");
+    const sent = seen.payments[0];
+    assert.equal(sent.smartJourneyOffer, OTHER_DATE_OFFER().token, "the new date's offer is sent");
+    assert.equal(sent.quoteReceipt, OTHER_DATE_RECEIPT, "with the new date's own quote");
+    assert.equal(sent.booking.tripDate, OTHER_DATE);
+    await context.close();
+    console.log(`PASS ${engine}: another date at the same fare, with ${late} arriving late: only the new date's offer is shown and sent to payment`);
   }
 
   // 4c. A payment page made at the Smart Journey fare keeps that fare for its whole payment window (owner, 22 Dec 2026).
