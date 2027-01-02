@@ -7,7 +7,8 @@
  */
 
 import { addressFitsPlace } from "../shared/address-place-match";
-import { geocodeAddress, resolveGooglePlaceLocation } from "../shared/google-places";
+import { geocodeAddress, rememberedPlace, resolveGooglePlaceLocation } from "../shared/google-places";
+import { addressStatesGreatBritain, isOnIslandOfIreland } from "../shared/ireland-service-area";
 import {
   isGetAddressPlaceId,
   resolveGetAddressDetails,
@@ -17,6 +18,7 @@ import {
   resolveIdealPostcodesDetails,
 } from "../shared/ideal-postcodes";
 import {
+  resolveRoutePointWithPlaceId,
   resolveTripRouteMetricsForAddresses,
   resolveTripRouteMetricsOutcome,
   type RouteResolveFailureReason,
@@ -132,6 +134,7 @@ function buildPlaceIdResolver(env: WorkerRouteMetricsEnv) {
     if (google.ok) {
       return {
         point: { lat: google.lat, lng: google.lng },
+        address: google.address,
         ...(addressHint && !addressFitsPlace(addressHint, google.address) ? { addressMismatch: true } : {}),
       };
     }
@@ -140,6 +143,35 @@ function buildPlaceIdResolver(env: WorkerRouteMetricsEnv) {
     }
     return { point: null };
   };
+}
+
+/**
+ * Where the server places one stop (#1462): its own lookup of the chosen place, never a position from the request.
+ * No text search to fall back on, so a stop costs one place lookup at most.
+ */
+export async function resolveWorkerStopPoint(
+  stop: { address: string; placeId: string },
+  env: WorkerRouteMetricsEnv,
+): Promise<{ ok: true; point: { lat: number; lng: number }; labels: string[] } | { ok: false; reason: "outside_service_area" | "address_mismatch" | "provider_unavailable" | "place_unresolved" }> {
+  if (addressStatesGreatBritain(stop.address)) return { ok: false, reason: "outside_service_area" };
+  const lookUp = buildPlaceIdResolver({ getAddressApiKey: env.getAddressApiKey, googlePlacesApiKey: env.googlePlacesApiKey });
+  let ownAddress = "";
+  const found = await resolveRoutePointWithPlaceId({
+    address: stop.address,
+    placeId: stop.placeId,
+    trustClientCoordinates: false,
+    geocode: async () => null,
+    resolvePlaceId: async (placeId, hint) => {
+      const place = await lookUp(placeId, hint);
+      if ("address" in place && place.address) ownAddress = place.address;
+      return place;
+    },
+  });
+  if (!found.point) return { ok: false, reason: found.providerError ? "provider_unavailable" : "place_unresolved" };
+  if (!isOnIslandOfIreland(found.point.lat, found.point.lng)) return { ok: false, reason: "outside_service_area" };
+  if (found.addressMismatch) return { ok: false, reason: "address_mismatch" };
+  // What the server itself knows this place as, whatever text came with it.
+  return { ok: true, point: found.point, labels: [...new Set([ownAddress, ...(rememberedPlace(stop.placeId)?.labels ?? [])].filter(Boolean))] };
 }
 
 /** The two ends a route was measured between, and how the server came by each position. */

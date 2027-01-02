@@ -1,0 +1,83 @@
+name: Add a stop review
+# Add a stop (#1462): the published build in Chrome's engine and Safari's, answered by the Worker's own code with
+# in-memory storage and stand-ins. No live service, no secrets.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - 'shared/journey-stops.ts'
+      - 'workers/addresses/src/journey-stops.ts'
+      - 'workers/addresses/src/quote-handlers.ts'
+      - 'workers/addresses/src/resolve-route-metrics.ts'
+      - 'src/lib/trip-route.ts'
+      - 'src/lib/journey-stops-api.ts'
+      - 'src/components/AddressInput.tsx'
+      - 'src/components/HomepageQuoteFields.tsx'
+      - 'src/components/JourneyStops.tsx'
+      - 'src/components/AddAStopPreviewClient.tsx'
+      - 'src/lib/add-a-stop-preview.ts'
+      - 'src/app/owner/pricing-preview/stops/**'
+      - 'src/components/OwnerJourneyStopsClient.tsx'
+      - 'src/app/owner/add-a-stop/**'
+      - 'scripts/check-journey-stops*'
+      - 'scripts/check-add-a-stop-preview*'
+      - '.github/workflows/journey-stops-review.yml'
+permissions:
+  contents: read
+
+concurrency:
+  # A newer push to the same pull request cancels this run; the newest commit always gets every check.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  journey-stops:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        shell: bash ${{ github.workspace }}/scripts/ci/test-shell.sh {0}
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    timeout-minutes: 45
+    env:
+      # Nothing listens here: the browser check answers it.
+      NEXT_PUBLIC_ADDRESSES_API_URL: http://localhost:8787/addresses
+      NEXT_PUBLIC_BOOKINGS_API_URL: http://localhost:8787/bookings
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci && npm ci --prefix workers/addresses
+      - run: node scripts/sync-worker-shared.mjs
+      - run: node --import tsx scripts/check-journey-stops.ts
+      - name: Build static export
+        run: |
+          for attempt in 1 2 3; do
+            GITHUB_PAGES=true npm run build && exit 0
+            echo "build attempt ${attempt} failed; retrying..."
+            sleep $((attempt * 5))
+          done
+          exit 1
+      - run: npm install --no-save --package-lock=false playwright@1.58.2
+      - name: Reuse the test browsers downloaded by earlier runs
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-ms-playwright-${{ github.workflow }}-${{ hashFiles('package-lock.json') }}
+      - run: npx playwright install --with-deps chromium webkit
+      - name: Stops and trial price on phones, tablets and desktop, in both engines
+        run: |
+          python3 -m http.server 3000 --directory out &
+          status=0
+          for engine in chromium webkit; do
+            PLAYWRIGHT_BROWSER="$engine" node --import tsx scripts/check-journey-stops-browser.mjs || status=1
+            PLAYWRIGHT_BROWSER="$engine" node --import tsx scripts/check-add-a-stop-preview-browser.mjs || status=1
+          done
+          exit "$status"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: journey-stops
+          path: test-results/journey-stops/
+          if-no-files-found: warn

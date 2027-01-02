@@ -88,6 +88,8 @@ const TEMPLATES = [
   "src/components/DublinCityTransferLanding.tsx",
   "src/components/VitoGroupLanding.tsx",
 ];
+/** Not a public page: the Add a stop preview (#1462) draws the quote card as those pages do. Previews only, never live. */
+const PREVIEW = "src/components/AddAStopPreviewClient.tsx";
 {
   const found: string[] = [];
   const walk = (dir: string) => {
@@ -98,7 +100,8 @@ const TEMPLATES = [
     }
   };
   walk("src");
-  assert.deepEqual(found.sort(), [...TEMPLATES, "src/app/page.tsx"].sort(), "the hook is on the home page and these templates, nowhere else");
+  assert.deepEqual(found.sort(), [...TEMPLATES, "src/app/page.tsx", PREVIEW].sort(), "the hook is on the home page and these templates, nowhere else");
+  assert.match(read(PREVIEW), /hostnameIsPricingPreview\(window\.location\.hostname\)/, "the preview shows nothing on the live website");
   for (const file of TEMPLATES) {
     const text = read(file);
     assert.match(text, /<HeroSlideshow\b/, `${file}: shows the shared hero and quote tool`);
