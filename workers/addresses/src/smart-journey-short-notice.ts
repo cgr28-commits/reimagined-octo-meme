@@ -111,7 +111,10 @@ function heldInLedger(ledger: LedgerNow, record: PaidBookingRecord, id: string, 
   const named = mine.filter((x) => legOfKey(x.idempotencyKey) === leg);
   const over = mine.filter((x) => x.startMs <= pickupMs && x.endMs > pickupMs);
   const x = named[0];
-  return needs.length === 1 && named.length === 1 && over.length === 1 && over[0] === x && x!.kind === "booking" && x!.stage === "confirmed" && !x!.conflict && x!.driver === OWNER_DRIVER && x!.vehicle === needs[0]!.vehicle && x!.startMs === needs[0]!.startMs;
+  return needs.length === 1 && named.length === 1 && over.length === 1 && over[0] === x && x!.kind === "booking" && x!.stage === "confirmed" && !x!.conflict && x!.driver === OWNER_DRIVER && x!.vehicle === needs[0]!.vehicle && x!.startMs === needs[0]!.startMs &&
+    // And for all of it: the airport wait, the drive and the margins as the booking needs them now. Longer is safe; shorter,
+    // or a different record of the airport handover (older entries have none), is not.
+    x!.endMs >= needs[0]!.endMs && JSON.stringify(x!.handover ?? null) === JSON.stringify(needs[0]!.handover ?? null);
 }
 
 /** Every anchor proved now, each with its stamp; or the first reason it can't be. Never throws. */

@@ -9,18 +9,19 @@ import assert from "node:assert/strict";
 import worker from "../workers/addresses/src/index";
 import { saveBookingSettings, getBookingSettings } from "../workers/addresses/src/booking-settings-store";
 import { getPaidBookingRecord, savePaidBookingRecord } from "../workers/addresses/src/paid-booking-store";
-import { createTrackingJobFromBooking, saveTrackingJob } from "../workers/addresses/src/tracking-store";
+import { createTrackingJobFromBooking, listTrackingJobsForDateRange, saveTrackingJob } from "../workers/addresses/src/tracking-store";
 import { proveShortNoticeAnchors, shortNoticeAnchorProblem } from "../workers/addresses/src/smart-journey-short-notice";
 import { PILOT_KEY } from "../workers/addresses/src/smart-journey-pilot";
 import { normalizeCorridorPilot } from "../shared/smart-journey-corridor";
 import { reservationLedger } from "../workers/addresses/src/booking-reservations-do";
-import { bookingChanged, confirmPaid, driverAssigned } from "../workers/addresses/src/booking-reservations-wiring";
+import { finalizePaidCheckout } from "../workers/addresses/src/finalize-paid-checkout";
+import { getPendingCheckout } from "../workers/addresses/src/pending-checkout-store";
 import { saveOwnerAccountProfile } from "../workers/addresses/src/owner-profile-store";
 import { PRIMARY_DRIVER_LABEL } from "../shared/paid-booking-record";
 import { parseLondonLocalDateTime } from "../shared/uk-time";
 import { fictionalCustomer } from "./fixtures/fictional-customers";
 import { CITY_HALL, DUB } from "./lib/fare-explanation-harness";
-import { checkouts, clock, installOfferStandIns } from "./lib/offer-harness";
+import { checkouts, clock, installOfferStandIns, OWNER_KEY, paidIds } from "./lib/offer-harness";
 import { smartJourneyEnv } from "./lib/smart-journey-harness";
 import { standardFareTestDate } from "./lib/standard-fare-date";
 
@@ -37,9 +38,9 @@ type Offer = { token: string; priceGbp: number; normalFareGbp: number };
 
 /** Sets the Worker's clock to this long before the collection. */
 const at = (msBefore: number) => { clock.shift += COLLECTION_MS - msBefore - Date.now(); };
-async function call(env: Env, path: string, body: unknown): Promise<{ status: number; body: any }> {
+async function call(env: Env, path: string, body: unknown, more: Record<string, string> = {}): Promise<{ status: number; body: any }> {
   const r = await (worker as unknown as { fetch: (r: Request, e: unknown, c: unknown) => Promise<Response> }).fetch(
-    new Request(`https://internal.invalid${path}`, { method: "POST", headers: { Origin: SITE, "Content-Type": "application/json", "CF-Connecting-IP": `192.0.2.${1 + Math.floor(Math.random() * 250)}` }, body: JSON.stringify(body) }),
+    new Request(`https://internal.invalid${path}`, { method: "POST", headers: { Origin: SITE, "Content-Type": "application/json", "CF-Connecting-IP": `192.0.2.${1 + Math.floor(Math.random() * 250)}`, ...more }, body: JSON.stringify(body) }),
     env,
     { waitUntil(p: Promise<unknown>) { void p.catch(() => undefined); }, passThroughOnException() {} },
   );
@@ -221,7 +222,7 @@ async function main() {
   });
   await check("only the booking's own journey counts: its other journey in the ledger proves nothing", async () => {
     const env = await ready();
-    await change(env, { returnJourney: true, tripDate: DAY, tripTime: "06:00", returnDate: DAY, returnTime: "16:00" });
+    await change(env, { returnJourney: true, pickupLabel: CITY_HALL, dropoffLabel: DUB, isFromAirport: false, tripDate: DAY, tripTime: "06:00", returnDate: DAY, returnTime: "16:00", returnRouteDurationMinutes: 110 });
     await accepted(env, { ...OWNER, journeyLeg: "return" }); // the 4:00pm job sheet is now the return's
     const listed = await reservationLedger(env.BOOKING_RESERVATIONS).list(COLLECTION_MS - 48 * HOUR, COLLECTION_MS + 48 * HOUR);
     const prove = (reservations: typeof listed.reservations, invalidSources = listed.invalidSources) => proveShortNoticeAnchors(env.TRACKING_STORE, { reservations, invalidSources }, [`${REF}:return`], "test", Date.now());
@@ -233,44 +234,74 @@ async function main() {
     assert.ok(good.ok, JSON.stringify(good));
     const outbound = { ...stored, startMs: COLLECTION_MS - 11 * HOUR, endMs: COLLECTION_MS - 7 * HOUR };
     for (const [what, rows] of [["only the other journey", [outbound]], ["the other journey stretched over this pickup", [{ ...outbound, endMs: mine.endMs }]], ["both, with the other stretched over it", [mine, { ...outbound, endMs: mine.endMs }]],
-      ["two entries for this journey", [mine, { ...mine, id: "second" }]], ["a key that names no journey", [{ ...mine, idempotencyKey: `amend:${REF}:x` }]], ["a start that isn't this booking's", [{ ...mine, startMs: mine.startMs - HOUR }]], ["another car", [{ ...mine, vehicle: "minibus" }]], ["released", [{ ...mine, live: false, stage: "released" as const }]], ["not yet paid", [{ ...mine, stage: "held" as const }]], ["on another driver", [{ ...mine, driver: "other" }]],
+      ["two entries for this journey", [mine, { ...mine, id: "second" }]], ["a key that names no journey", [{ ...mine, idempotencyKey: `amend:${REF}:x` }]], ["a start that isn't this booking's", [{ ...mine, startMs: mine.startMs - HOUR }]], ["another car", [{ ...mine, vehicle: "minibus" }]], ["an end a minute short", [{ ...mine, endMs: mine.endMs - 60_000 }]], ["an end just after the pickup", [{ ...mine, endMs: COLLECTION_MS + 60_000 }]], ["no record of the airport handover", [{ ...mine, handover: undefined }]], ["another handover", [{ ...mine, handover: { ...mine.handover!, endsByMs: mine.handover!.endsByMs - HOUR } }]], ["released", [{ ...mine, live: false, stage: "released" as const }]], ["not yet paid", [{ ...mine, stage: "held" as const }]], ["on another driver", [{ ...mine, driver: "other" }]],
       ["double-booked", [{ ...mine, conflict: { withIds: ["x"], reason: "test" } }]]] as const) {
       assert.deepEqual(await prove([...rows] as never), { ok: false, reason: "not_in_ledger" }, what);
     }
+    assert.ok((await prove([{ ...mine, endMs: mine.endMs + HOUR }])).ok, "held for longer than needed is safe");
+    await change(env, { returnRouteDurationMinutes: 170 });
+    assert.deepEqual(await prove([mine]), { ok: false, reason: "not_in_ledger" }, "the booking's drive is longer now than the entry allows");
+    await change(env, { returnRouteDurationMinutes: 110 });
     assert.ok((await prove([mine, outbound])).ok, "both journeys present, each at its own time");
     assert.deepEqual(await prove([mine], [{ sourceRef: `${REF}:return`, reason: "cancelled", atMs: 1 }]), { ok: false, reason: "not_in_ledger" });
   });
-  // The customer is on the card page when the collection changes. The booking system's own change steps withdraw the unpaid
-  // fare; a payment that still gets through is honoured and flagged for the owner, never lost or quietly double-booked.
-  const whileOpen: [string, (env: Env) => Promise<unknown>][] = [
-    ["cancelled", async (e) => { const was = (await getPaidBookingRecord(e.TRACKING_STORE, REF))!; await change(e, { status: "cancelled", operationalStatus: "cancelled" }); await bookingChanged(e as never, was as never, { ...was, status: "cancelled", operationalStatus: "cancelled" } as never); }],
-    ["moved", async (e) => { const was = (await getPaidBookingRecord(e.TRACKING_STORE, REF))!; await change(e, { tripTime: "17:00" }); await bookingChanged(e as never, was as never, { ...was, tripTime: "17:00" } as never); }],
-    ["given to another driver", async (e) => { const was = (await getPaidBookingRecord(e.TRACKING_STORE, REF))!; await accepted(e, OTHER); await driverAssigned(e as never, was as never, "outbound", { name: other.name, email: other.email, mobile: other.mobile, registration: "TE57 OTH" }); }],
+  // The customer is on the card page when the collection changes, through the owner's and the driver's own routes. The unpaid
+  // fare is withdrawn; a payment that still gets through is booked once and flagged for the owner, never lost.
+  const owner = (env: Env, path: string, body: unknown, key = OWNER_KEY, header = "X-Owner-Key") => call(env, path, body, { [header]: key });
+  const whileOpen: [string, (env: Env) => Promise<{ status: number; body: any }>][] = [
+    ["cancelled by the owner", (e) => owner(e, "/bookings/refund", { paymentReference: REF, actionKind: "cancel_no_refund", confirmOwnerKey: OWNER_KEY, reason: "Test", ownerNotes: "Made-up cancellation", notes: "Made-up cancellation", idempotencyKey: `test-cancel-${Math.random().toString(36).slice(2)}` })],
+    ["moved by the owner", (e) => owner(e, "/paid-bookings/edit", { paymentReference: REF, tripTime: "17:00" })],
+    ["accepted by another driver in the Driver app", async (e) => {
+      await accepted(e, { ...OTHER, assignmentStatus: "pending", assignedDriverName: other.name.split(" ")[0] });
+      const job = (await listTrackingJobsForDateRange(e.TRACKING_STORE, DAY, DAY)).find((j) => j.paymentReference === REF)!;
+      Object.assign(e, { DRIVER_ACCESS_KEY: "test-driver-key", DRIVER_NAME: other.name.split(" ")[0] });
+      return owner(e, "/driver/assignment", { token: job.token, action: "accept" }, "test-driver-key", "X-Driver-Key");
+    }],
   ];
+  const smart = async (env: Env) => (await reservationLedger(env.BOOKING_RESERVATIONS).list(COLLECTION_MS - 48 * HOUR, COLLECTION_MS + 48 * HOUR)).reservations.filter((x) => x.kind === "smart_journey");
+  const finish = async (env: Env, id: string) => {
+    paidIds.add(id);
+    const pending = await getPendingCheckout(env.TRACKING_STORE, id);
+    const done = await finalizePaidCheckout({ env: env as never, checkoutId: id, booking: pending!.booking, logPaidBookingCalendar: async () => ({ logged: true, events: 0, eventIds: [] }) as never });
+    assert.equal(done.ok, true, JSON.stringify(done));
+    return (await getPaidBookingRecord(env.TRACKING_STORE, (done as { paymentReference: string }).paymentReference))!;
+  };
   for (const [what, make] of whileOpen) {
-    await check(`the collection is ${what} while the card page is open: the unpaid fare is withdrawn, and a payment that got through is kept and flagged`, async () => {
+    await check(`the collection is ${what} while the card page is open: the unpaid fare is withdrawn, and a payment that got through is booked once and flagged`, async () => {
       const env = await ready();
       const a = await ask(env);
-      const paid = await pay(env, a);
-      assert.equal(paid.pages, 1, JSON.stringify(paid.body));
-      const mine = async () => (await reservationLedger(env.BOOKING_RESERVATIONS).list(COLLECTION_MS - 48 * HOUR, COLLECTION_MS + 48 * HOUR)).reservations.filter((x) => x.kind === "smart_journey");
-      assert.deepEqual((await mine()).map((x) => x.stage), ["held"]);
-      await make(env);
-      assert.deepEqual((await mine()).map((x) => x.stage), ["invalidated"], "withdrawn at once");
+      const page = await pay(env, a);
+      assert.equal(page.pages, 1, JSON.stringify(page.body));
+      const id = checkouts.at(-1)!.id;
+      assert.deepEqual((await smart(env)).map((x) => x.stage), ["held"]);
+      const changed = await make(env);
+      assert.equal(changed.status, 200, JSON.stringify(changed.body));
+      for (let i = 0; i < 50 && (await smart(env))[0]!.stage === "held"; i++) await new Promise((done) => setTimeout(done, 20));
+      assert.deepEqual((await smart(env)).map((x) => x.stage), ["invalidated"], "withdrawn");
       // Moved, the collection is still certain, so a fresh fare for the new time is right. Otherwise there is none.
       const again = (await ask(env)).offer;
-      if (what === "moved") assert.notEqual(again?.token, a.offer!.token);
+      if (what.startsWith("moved")) assert.notEqual(again?.token, a.offer!.token);
       else assert.equal(again, null, "and not offered again");
-      const reference = checkouts.at(-1)!.reference;
-      const r = await confirmPaid(env as never, {
-        booking: { pickupLabel: CITY_HALL, dropoffLabel: DUB, tripDate: DAY, tripTime: "13:00", vehicle: SALOON, returnJourney: false, routeDurationMinutes: 146 } as never,
-        checkoutReference: reference, paymentReference: "pi_test_late",
-      });
-      const after = (await mine()).filter((x) => x.paymentReference === "pi_test_late");
-      assert.deepEqual(after.map((x) => x.stage), ["confirmed"], `honoured once: ${JSON.stringify(r)}`);
+      const booked = await finish(env, id);
+      assert.equal(Math.round(booked.amount * 100), Math.round(a.offer!.priceGbp * 100), "at the price the customer paid");
+      await finish(env, id); // the card company says so twice
+      const after = (await smart(env)).filter((x) => x.paymentReference === booked.paymentReference);
+      assert.deepEqual(after.map((x) => x.stage), ["confirmed"], "one entry");
       assert.ok(after[0]!.conflict?.reason, "flagged for the owner");
     });
   }
+  await check("paid with nothing changed: one booking at the Smart Journey fare, its time held, nothing flagged", async () => {
+    const env = await ready();
+    const a = await ask(env);
+    assert.equal((await pay(env, a)).pages, 1);
+    const booked = await finish(env, checkouts.at(-1)!.id);
+    assert.equal(Math.round(booked.amount * 100), Math.round(a.offer!.priceGbp * 100));
+    assert.deepEqual([booked.tripDate, booked.tripTime, booked.status], [DAY, "13:00", "confirmed"]);
+    assert.equal((booked as { smartJourney?: { normalFareGbp: number } }).smartJourney?.normalFareGbp, a.normal, "the normal fare is kept beside it");
+    const mine = (await smart(env)).filter((x) => x.paymentReference === booked.paymentReference);
+    assert.deepEqual(mine.map((x) => [x.stage, x.conflict, x.driver]), [["confirmed", null, "owner"]]);
+    assert.equal((await ask(env)).offer, null, "the drive is used");
+  });
   await check("the collection's flight is delayed while the card page is open: nothing withdraws the fare, and the payment stands", async () => {
     const env = await ready();
     assert.equal((await pay(env, await ask(env))).pages, 1);
