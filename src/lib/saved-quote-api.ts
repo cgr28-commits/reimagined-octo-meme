@@ -59,6 +59,11 @@ export type SaveQuoteResult = {
   quote: SavedQuotePublicSummary;
 };
 
+/** The server's own answer that a quote was not saved, with its reason. Anything else (no answer at all) is not one. */
+export class SaveQuoteRefused extends Error {
+  constructor(message: string, readonly code: string) { super(message); }
+}
+
 async function parseJson(response: Response): Promise<Record<string, unknown>> {
   const payload = await response.json().catch(() => null);
   if (!payload || typeof payload !== "object") {
@@ -91,7 +96,10 @@ export async function saveQuote(input: SaveQuoteRequest): Promise<SaveQuoteResul
   });
   const payload = await parseJson(response);
   if (!response.ok) {
-    throw new Error(String(payload.error || "Could not save your quote. Please try again."));
+    const message = String(payload.error || "Could not save your quote. Please try again.");
+    const code = typeof payload.code === "string" ? payload.code : "";
+    // A server fault without a reason may have come after the work was done, so it is not a refusal.
+    throw response.status < 500 || code ? new SaveQuoteRefused(message, code) : new Error(message);
   }
   if (!payload.token || !payload.reference) {
     throw new Error("Could not save your quote. Please try again.");

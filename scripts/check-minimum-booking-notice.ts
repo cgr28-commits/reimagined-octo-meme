@@ -362,7 +362,16 @@ check("Quote / owner / payment wiring keeps fare visible and delays SumUp", () =
   const bookQuote = read("src/app/book-quote/BookQuoteCustomerClient.tsx");
 
   assert.match(card, /Book Now — /);
-  assert.match(card, /Your transfer is reserved for your selected pickup time/);
+  // Nothing is held until the customer goes to payment, so neither booking page says it is (owner, 1 Jan 2027).
+  for (const page of [card, bookQuote]) {
+    // True of a card that is only held, too: nothing is confirmed until the payment itself is complete.
+    assert.match(page, /"Your booking is confirmed once your payment is complete\."/);
+    assert.match(page, /\? "Your booking is confirmed once your deposit is paid\."/);
+    assert.doesNotMatch(page, /Your transfer is reserved for your selected pickup time/);
+  }
+  // A request waiting for the owner never shows it: it has its own wording in the other branch.
+  assert.match(card, /!isAvailabilityRequest && !activeOpenCheckout \? \(\s*<p [^>]*>\s*\{selectedDepositCash \|\| selectedCardBalance/);
+  assert.match(bookQuote, /\{isAvailabilityRequest \? \(\s*<ShortNoticePaymentFollowUp[^>]*\/>\s*\) : \(\s*<p [^>]*>\s*\{depositChosen/);
   assert.match(card, /classifyPickupLeadWindow/);
   assert.match(index, /shouldForceShortNotice/);
   assert.match(index, /createShortNoticeRequest/);

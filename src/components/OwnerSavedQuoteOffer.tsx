@@ -88,7 +88,7 @@ export default function OwnerSavedQuoteOffer({ ownerKey }: { ownerKey: string })
       <div>
         <h3 className="text-base font-semibold text-white">10% website offer</h3>
         <p className="mt-1 text-sm text-white/75">
-          On the quote screen, beside the price: “Save 10% — send me my quote”. The customer asks for the quote, gets one message with a Book now button, and can carry straight on at the lower price.
+          On the quote screen, beside the price: “Claim your 10% discount”, with the saving in pounds. The customer asks for the quote, gets one message with a Book now button, and can carry straight on at the lower price.
         </p>
       </div>
       {!report && reading ? <p role="status" className="text-sm text-white/80">Loading your settings…</p> : null}
