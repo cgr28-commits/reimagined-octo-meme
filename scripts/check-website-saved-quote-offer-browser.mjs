@@ -711,6 +711,23 @@ try {
       assert.ok(await continueButton(page).isEnabled());
       await done();
     });
+    await check(`${width}px: details page: coming back to the tab, before and after the promotion ends, loses nothing typed and sends nothing`, async () => {
+      const blank = await browser.newPage(), ends = new Date(await blank.evaluate(() => Date.now()) + 20000).toISOString();
+      await blank.close();
+      const { page, posts, done } = await start(browser, await offerEnv(), { width, promotionEndsAt: ends });
+      await continueButton(page).click();
+      const email = page.locator('form input[type="email"]:visible').first(), name = page.locator('input[autocomplete="name"]:visible').first(), phone = page.locator('input[type="tel"]:visible').first();
+      await name.fill(alex.name); await email.fill(alex.email); await phone.fill(alex.mobile);
+      const before = posts.length;
+      const back = () => page.evaluate(() => { document.dispatchEvent(new Event('visibilitychange')); window.dispatchEvent(new Event('focus')); });
+      const kept = async () => assert.deepEqual([await name.inputValue(), await email.inputValue(), (await phone.inputValue()).replace(/\D/g, '').slice(-9), posts.length], [alex.name, alex.email, alex.mobile.replace(/\D/g, '').slice(-9), before]);
+      await back(); await kept();
+      assert.equal(await page.locator(`${box}:visible`).count(), 1, 'still offered before the end');
+      await page.locator(`${box}:visible`).waitFor({ state: 'detached', timeout: 30000 });
+      await back(); await kept();
+      assert.ok(await page.evaluate(() => Date.now()) >= Date.parse(ends));
+      await done();
+    });
   }
   await check('844×390: a phone on its side: the claim link and every button in the bar get their own press', async () => {
     const { page, done } = await start(browser, await offerEnv(), { width: 844, height: 390 });

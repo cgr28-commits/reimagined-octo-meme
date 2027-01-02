@@ -296,6 +296,7 @@ import {
 } from "@/components/QuoteFareTrust";
 import { WebsiteFareComparisonPanel } from "@/components/WebsiteFareComparison";
 import type { WebsiteQuoteOffer } from "../../shared/promotional-offer";
+import { usePromotionEnd } from "@/lib/use-promotion-end";
 import { claimOfferLabel, SavedQuoteOfferDialog, SavedQuoteOfferPanel, UnsettledOfferDialog, type ClaimedQuoteOffer, type UnsettledOffer } from "@/components/SavedQuoteOffer";
 import { offerContactFrom, rememberOfferContact } from "@/lib/offer-contact";
 import { websiteFareComparisonFor } from "../../shared/website-fare-comparison";
@@ -3568,32 +3569,10 @@ function QuoteCard({
 
   // The optional 10% offer (#1407): claimed for one exact journey, vehicle and party on this page.
   const [offerDialogOpen, setOfferDialogOpen] = useState(false);
-  // The whole promotion can end while this page is left open: looked at again at that moment, and when a sleeping phone
-  // or a hidden tab comes back, so an ended offer is never left showing. One already being sent keeps its box until answered.
-  const promotionEndsAt = currentServerFareParts?.savedQuoteOffer?.promotionEndsAt ?? null;
-  const [, setPromotionLookedAt] = useState(0);
-  useEffect(() => {
-    const ends = promotionEndsAt ? Date.parse(promotionEndsAt) : NaN;
-    if (!Number.isFinite(ends)) return;
-    let timer: number | undefined;
-    const look = () => {
-      window.clearTimeout(timer);
-      if (Date.now() < ends) {
-        timer = window.setTimeout(look, Math.min(ends - Date.now(), 3_600_000));
-        return;
-      }
-      if (!offerBeingClaimedRef.current) setOfferDialogOpen(false);
-      setPromotionLookedAt(ends);
-    };
-    look();
-    document.addEventListener("visibilitychange", look);
-    window.addEventListener("focus", look);
-    return () => {
-      window.clearTimeout(timer);
-      document.removeEventListener("visibilitychange", look);
-      window.removeEventListener("focus", look);
-    };
-  }, [promotionEndsAt]);
+  // An ended promotion is never left showing on an open page. One already being sent keeps its box until answered.
+  usePromotionEnd(currentServerFareParts?.savedQuoteOffer?.promotionEndsAt ?? null, () => {
+    if (!offerBeingClaimedRef.current) setOfferDialogOpen(false);
+  });
   /** The offer now being sent for, until the server answers. Nothing is paid at the full price meanwhile. */
   const offerBeingClaimedRef = useRef<WebsiteQuoteOffer | null>(null);
   /** Sent, or perhaps sent, without this page getting it: the full price is then paid only if the customer says so. */
