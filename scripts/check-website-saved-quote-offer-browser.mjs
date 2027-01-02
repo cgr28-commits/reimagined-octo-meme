@@ -357,7 +357,13 @@ try {
     const full = async (page) => Number((await payButton(page).textContent()).match(/£([\d.,]*\d)/)[1].replace(/,/g, ''));
     const paid = async (page) => { for (let i = 0; i < 60 && !checkouts.length; i += 1) await page.waitForTimeout(100); return checkouts.map((c) => c.amount); };
     const offersSent = () => emails.filter((e) => /10% off/.test(e.subject)).length;
-    const ask = async (page) => { await page.locator('[data-sqo-open]:visible').click(); await page.locator('[data-offer-send]').click(); };
+    const ask = async (page) => {
+      await page.locator('[data-sqo-open]:visible').click();
+      await page.locator('[data-offer-send]').click().catch(async (error) => {
+        const shows = await page.evaluate((offer) => ({ picker: document.querySelectorAll('[data-saved-quote-offer-dialog]').length, offer: document.querySelector(offer)?.innerText ?? null, focus: document.activeElement?.outerHTML.slice(0, 120) }), box);
+        throw new Error(`the picker's send button: ${error.message.split('\n')[0]} ${JSON.stringify(shows)}`);
+      });
+    };
     /** What happens to each request for the offer, in turn: lost on the way there, done but the answer lost, or as usual. */
     const connection = async ({ context, answer }, fates) => {
       await context.route('**/saved-quotes', async (route) => {

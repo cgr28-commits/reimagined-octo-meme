@@ -72,12 +72,15 @@
 [data-vehicle-confidence-list] > li > span { min-width: 0; text-wrap: balance; }
 [data-vehicle-option-copy] > span:not([data-vehicle-name]) { text-wrap: balance; }
 
+/* "(Executive Sedan)" stays in one piece while it fits a line of its own, and wraps when it is wider than the card. Not left
+   to a container query: Safari's engine was seen to cut it at 200% text on a desktop screen. */
+[data-vehicle-option-copy] [data-vehicle-name] [data-vehicle-name-bracket] { display: inline-block; max-width: 100%; white-space: normal; }
+
 /* Very large text (a phone set to about 150%): the picture goes above the words, so names and buttons are never cut off,
    and the bottom bar's button leaves room for the price. Measured in rem, so ordinary text sizes never reach these. */
 @media (max-width: 1199.98px) { [data-quote-vehicle-categories] [role="listitem"], [data-d2-sticky] { container-type: inline-size; } }
 @layer base {
   @container (max-width: 15.5rem) {
-    [data-vehicle-option-copy] [data-vehicle-name] [data-vehicle-name-bracket] { white-space: normal !important; }
     html:root:root:root:root:root:root:root:root:root:root[data-mobile-d3] [data-d2="vehicle"] [role="listitem"] [data-vehicle-category] [data-vehicle-option-layout] {
       grid-template-columns: minmax(0, 1fr) !important;
       grid-template-areas: "art" "copy" "action" !important;
@@ -207,7 +210,6 @@
     html:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) :is(.homepage-hero, [data-hub-quote]) #quote-results-summary [data-quote-vehicle-categories] [data-vehicle-option-layout][data-vehicle-option-layout] { grid-template-columns: minmax(0, 1fr) !important; }
     html:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) :is(.homepage-hero, [data-hub-quote]) #quote-results-summary [data-quote-vehicle-categories] [data-vehicle-option-layout] > :is([data-vehicle-desktop-request], [data-vehicle-desktop-select]) { grid-column: 1 !important; }
     html:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) :is(.homepage-hero, [data-hub-quote]) #quote-results-summary [data-quote-vehicle-categories] [data-vehicle-option-layout] > [data-vehicle-option-copy][data-vehicle-option-copy] { grid-column: 1 !important; grid-row: 2 !important; }
-    html:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) :is(.homepage-hero, [data-hub-quote]) #quote-results-summary [data-quote-vehicle-categories] [data-vehicle-option-copy] [data-vehicle-name-bracket] { white-space: normal !important; }
   }
 }
 /* The header on this step, at large text: the three steps move to a row of their own under the logo, at the customer's full
