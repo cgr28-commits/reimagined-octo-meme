@@ -319,14 +319,21 @@ for (const [name, engine] of Object.entries(engines)) {
     await sideBySide(CLOSELY.flatMap((path) => sizes.map(([width, height]) => async () => {
       const { context, page } = await openStill(browser, [width, height], path);
       const faults = await page.evaluate(async () => {
-        const bar = document.querySelector('[data-hero-benefits]'), found = [], pause = bar.querySelector('button').getBoundingClientRect();
+        const bar = document.querySelector('[data-hero-benefits]'), found = [];
         const lines = [...bar.querySelectorAll('[data-words] > span')], size = (el) => parseFloat(getComputedStyle(el).fontSize);
         const plain = lines.map(size), full = lines.map((el) => size(el) / Number(getComputedStyle(el).getPropertyValue('--fit') || 1));
+        const width = bar.getBoundingClientRect().width;
         for (const by of [1, 1.3, 1.5, 2]) {
           if (by !== 1) lines.forEach((el, i) => el.style.setProperty('font-size', `calc(${full[i] * by}px * var(--fit, 1))`));
           window.dispatchEvent(new Event('resize'));
-          // Larger text is never answered with smaller words than the visitor had before (give or take the 2% steps they are fitted in).
-          lines.forEach((el, i) => { if (size(el) < plain[i] * 0.96 || (innerWidth >= 320 && size(el) < 11.5)) found.push(`text ${by * 100}%: "${el.textContent}" only ${size(el)}px, from ${plain[i]}px`); });
+          // The words are as large as was asked for. (Under 320px, one long word alone can be wider than the bar.)
+          lines.forEach((el, i) => { if (size(el) < (innerWidth >= 320 ? Math.max(11.5, full[i] * by - 0.1) : plain[i] * 0.95)) found.push(`text ${by * 100}%: "${el.textContent}" only ${size(el)}px, from ${plain[i]}px`); });
+          // The bar grows for them, never over the quote tool, and not at all at ordinary sizes.
+          const box = bar.getBoundingClientRect(), tool = document.querySelector('[data-quote-presentation]').getBoundingClientRect();
+          if (Math.abs(box.width - width) > 0.5 || box.left < 0 || box.right > innerWidth) found.push(`text ${by * 100}%: the bar went from ${width}px to ${box.width}px wide`);
+          if (by === 1 && innerWidth >= 320 && bar.style.height) found.push(`grew to ${bar.style.height} at the ordinary size`);
+          if (box.right > tool.left && box.left < tool.right && box.bottom > tool.top + 0.5 && box.top < tool.bottom) found.push(`text ${by * 100}%: the bar lies over the quote tool`);
+          const pause = bar.querySelector('button').getBoundingClientRect();
           for (const slide of bar.querySelectorAll('[data-benefit]')) {
             const own = slide.getBoundingClientRect(), picture = slide.querySelector('[data-scene]')?.getBoundingClientRect();
             const walk = document.createTreeWalker(slide.querySelector('[data-words]'), NodeFilter.SHOW_TEXT);

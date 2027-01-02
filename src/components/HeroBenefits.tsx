@@ -36,27 +36,37 @@ const FIRST_MS = 1000;
 const isStory = (id: HeroSlideId): id is StoryId => id in STORY_TEXT;
 
 /**
- * Every word of every slide is always on show. Where a slide does not fit its frame (a phone zoomed in, or larger text
- * chosen in the browser) its picture gives way to the words first, and only then do the words get smaller. The four
- * steps of the journey change together, so they stay alike.
+ * Every word of every slide is always on show, at the size the visitor chose. Where a slide does not fit its frame (a
+ * phone zoomed in, or larger text chosen in the browser) its picture gives way to the words, and if they still need
+ * more room the bar grows, and what is under it moves down. Words only get smaller where one word alone is wider than
+ * the bar. At ordinary sizes none of this happens. The four steps of the journey change together, so they stay alike.
  */
 function fitWords(strip: HTMLElement) {
   const slides = [...strip.querySelectorAll<HTMLElement>("[data-benefit]")];
   const story = slides.filter((slide) => isStory(slide.dataset.benefit as HeroSlideId));
-  const over = (slide: HTMLElement) => {
-    const words = slide.querySelector<HTMLElement>("[data-words]")!;
-    const room = slide.clientHeight - parseFloat(getComputedStyle(slide).paddingTop) - Math.max(8, slide.clientHeight * 0.08);
-    return words.offsetHeight > room || words.scrollWidth > words.clientWidth + 1 || words.offsetLeft < 6 || words.offsetLeft + words.offsetWidth > slide.clientWidth - 24;
+  const wordsOf = (slide: HTMLElement) => slide.querySelector<HTMLElement>("[data-words]")!;
+  const needs = (slide: HTMLElement) => wordsOf(slide).offsetHeight + parseFloat(getComputedStyle(slide).paddingTop) + Math.max(8, strip.clientWidth * 0.0225);
+  const tall = (slide: HTMLElement) => needs(slide) > slide.clientHeight;
+  const wide = (slide: HTMLElement) => {
+    const words = wordsOf(slide);
+    return words.scrollWidth > words.clientWidth + 1 || words.offsetLeft < 6 || words.offsetLeft + words.offsetWidth > slide.clientWidth - 24;
   };
+  strip.style.removeProperty("height");
+  strip.style.removeProperty("aspect-ratio");
   for (const group of [story, ...slides.filter((slide) => !story.includes(slide)).map((slide) => [slide])]) {
     for (const slide of group) {
       slide.removeAttribute("data-plain");
       slide.style.removeProperty("--fit");
     }
-    if (!group.some(over)) continue;
+    if (!group.some((slide) => tall(slide) || wide(slide))) continue;
     for (const slide of group) slide.setAttribute("data-plain", "");
-    for (let fit = 98; fit >= 34 && group.some(over); fit -= 2) for (const slide of group) slide.style.setProperty("--fit", String(fit / 100));
+    for (let fit = 98; fit >= 34 && group.some(wide); fit -= 2) for (const slide of group) slide.style.setProperty("--fit", String(fit / 100));
   }
+  if (!slides.some(tall)) return;
+  // Taller only: left with its shape, it would grow wider too.
+  const height = Math.ceil(Math.max(...slides.map(needs)));
+  strip.style.aspectRatio = "auto";
+  strip.style.height = `${height}px`;
 }
 
 /** Five stars, filled to the actual rating: 4.6 fills four and six tenths. */
@@ -93,9 +103,15 @@ export default function HeroBenefits({ journey, photo }: { journey: HeroBenefits
   useLayoutEffect(() => {
     const bar = strip.current;
     if (!ready || !bar) return;
+    let width = bar.clientWidth;
     const fit = () => fitWords(bar);
     fit();
-    const watcher = new ResizeObserver(fit);
+    // Its width only: its height is what fitting may change.
+    const watcher = new ResizeObserver(() => {
+      if (bar.clientWidth === width) return;
+      width = bar.clientWidth;
+      fit();
+    });
     watcher.observe(bar);
     document.fonts?.ready.then(fit);
     window.addEventListener("resize", fit);
