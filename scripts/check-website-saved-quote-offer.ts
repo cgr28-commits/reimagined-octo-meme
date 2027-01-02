@@ -961,12 +961,12 @@ async function main() {
     // Proper JSON, wrong contents, written after the offer was allowed: the claim itself refuses. A record from before the end date is fine.
     const store = (json: string) => e.sqlite.prepare("UPDATE promotional_offer_settings SET json = ?").run(json);
     const { endsAt: _none, ...legacy } = ON;
-    for (const [n, json] of [{ ...ON, endsAt: "soon" }, { ...ON, endsAt: "2099-01-06" }, { ...ON, endsAt: 4102444800000 }, { ...ON, endsAt: {} }, { website: "on" }, { ...ON, minutes: "1440" }, { endsAt: null }, [], null, "on"].entries()) {
+    for (const [n, json] of [{ ...ON, endsAt: "soon" }, { ...ON, endsAt: "2099-01-06" }, { ...ON, endsAt: 4102444800000 }, { ...ON, endsAt: {} }, { website: "on" }, { ...ON, minutes: "1440" }, { ...ON, minutes: 1441 }, { ...ON, minutes: 4 }, { ...ON, minutes: 30.5 }, { ...ON, minimumVehicleFareGbp: -1 }, { ...ON, minimumVehicleFareGbp: 1001 }, { ...ON, website: true }, { ...ON, endsAt: "2099-19-39T29:59:59.000Z" }, { ...ON, endsAt: "2099-02-29T12:00:00.000Z" }, { ...ON, endsAt: "2099-02-28T24:00:00.000Z" }, { ...ON, endsAt: "2099-01-06T23:59:00Z" }, { endsAt: null }, [], null, "on"].entries()) {
       store(JSON.stringify(json));
       assert.equal(await claimPromotionalOffer(db, made(`wrong-${n}`), new Date()), "promotion_ended", JSON.stringify(json));
       assert.equal(promotionalOfferEnded(await readPromotionalOfferSettings(db), new Date()), true, JSON.stringify(json));
     }
-    for (const [n, json] of [legacy, ON, { ...ON, endsAt: new Date(Date.now() + MINUTE).toISOString() }].entries()) {
+    for (const [n, json] of [legacy, ON, { ...ON, endsAt: "2096-02-29T23:59:59.999Z" }, { ...ON, minutes: 5, minimumVehicleFareGbp: 1000 }, { ...ON, endsAt: new Date(Date.now() + MINUTE).toISOString() }].entries()) {
       store(JSON.stringify(json));
       assert.equal(await claimPromotionalOffer(db, made(`right-${n}`, "whatsapp"), new Date()), "claimed", JSON.stringify(json));
     }
@@ -977,8 +977,16 @@ async function main() {
     } } as typeof db;
     assert.equal(await claimPromotionalOffer(queued, made("queued"), new Date()), "promotion_ended");
     clock.shift = was;
-    assert.equal(await movePromotionalOffer(queued, "right-2", { ...made("queued-move", "whatsapp"), contactHash: "contact-right-2" }, new Date()), false);
+    assert.equal(await movePromotionalOffer(queued, "right-4", { ...made("queued-move", "whatsapp"), contactHash: "contact-right-4" }, new Date()), false);
     clock.shift = was;
+    for (const damaged of ["{", '{"website":"on"}', JSON.stringify({ ...legacy, minutes: 1441 })]) {
+      store(damaged);
+      await savePromotionalOfferSettings(db, { ...legacy, endsAt: null }, new Date(), { keepEnd: true });
+      assert.equal(promotionalOfferEnded(await readPromotionalOfferSettings(db), new Date()), true, damaged);
+    }
+    store(JSON.stringify(legacy));
+    await savePromotionalOfferSettings(db, { ...legacy, endsAt: null }, new Date(), { keepEnd: true });
+    assert.equal((await readPromotionalOfferSettings(db)).endsAt, null, "a good record from before the end date still has none");
     store("{");
     // An old dashboard page saving over them doesn't bring the offers back either; a current one, stating the end, does.
     const { endsAt: _unsaid, ...older } = ON;

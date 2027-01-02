@@ -6,6 +6,8 @@
 import {
   parsePromotionalOfferSettings,
   readPromotionalOfferChoices,
+  PROMOTIONAL_OFFER_MAX_MINUTES,
+  PROMOTIONAL_OFFER_MIN_MINUTES,
   PROMOTIONAL_OFFER_OFF,
   PROMOTIONAL_OFFER_UNREADABLE,
   promotionalOfferEnded,
@@ -34,6 +36,21 @@ export async function readPromotionalOfferSettings(db: PromoDb): Promise<Promoti
 }
 
 /**
+ * SQL for readPromotionalOfferChoices, to the same limits: 1 only for a complete record whose end is absent, null, or an exact real
+ * instant (30 February comes back as another day). Anything else, a NULL along the way included, is 0. CASE keeps the order.
+ */
+function completeRecord(json: string): string {
+  const number = (key: string, min: number, max: number) => `json_type(${json}, '$.${key}') = 'integer' AND json_extract(${json}, '$.${key}') BETWEEN ${min} AND ${max}`;
+  const end = `json_extract(${json}, '$.endsAt')`;
+  return (
+    `COALESCE(CASE WHEN json_valid(${json}) THEN json_type(${json}, '$.website') = 'text' AND json_extract(${json}, '$.website') IN ('on', 'off') AND ` +
+    `${number("minutes", PROMOTIONAL_OFFER_MIN_MINUTES, PROMOTIONAL_OFFER_MAX_MINUTES)} AND ${number("minimumVehicleFareGbp", 0, 1000)} AND ` +
+    `CASE COALESCE(json_type(${json}, '$.endsAt'), 'null') WHEN 'null' THEN 1 WHEN 'text' THEN ` +
+    `${end} GLOB '[0-9][0-9][0-9][0-9]-*T*Z' AND strftime('%Y-%m-%dT%H:%M:%fZ', ${end}) = ${end} ELSE 0 END ELSE 0 END, 0)`
+  );
+}
+
+/**
  * `keepEnd`: sent by a dashboard from before there was an end date, which says nothing about one. The end already saved stays, in the
  * same statement, so one being saved at that moment is never lost; if what is saved can't be read, it still counts as ended.
  */
@@ -43,7 +60,7 @@ export async function savePromotionalOfferSettings(db: PromoDb, choices: Promoti
       "INSERT INTO promotional_offer_settings (id, json, updated_at) VALUES (1, ?, ?) " +
         "ON CONFLICT(id) DO UPDATE SET json = " +
         (options.keepEnd
-          ? `json_set(excluded.json, '$.endsAt', CASE WHEN json_valid(promotional_offer_settings.json) THEN json_extract(promotional_offer_settings.json, '$.endsAt') ELSE '${PROMOTIONAL_OFFER_UNREADABLE.endsAt}' END)`
+          ? `json_set(excluded.json, '$.endsAt', CASE WHEN ${completeRecord("promotional_offer_settings.json")} THEN json_extract(promotional_offer_settings.json, '$.endsAt') ELSE '${PROMOTIONAL_OFFER_UNREADABLE.endsAt}' END)`
           : "excluded.json") +
         ", updated_at = excluded.updated_at",
     )
@@ -67,14 +84,11 @@ export type PromotionalOfferClaim = {
 
 /**
  * Is the promotion still on, by the database's own clock as the statement runs (a request can wait on its way there), and by what is
- * saved at that moment? Nothing saved yet: no end. Saved, but not a complete record with no end or a proper one: ended, as everywhere else.
+ * saved at that moment? Nothing saved yet: no end. Saved, but not a record the settings reader would take: ended, as everywhere else.
  */
 const PROMOTION_STILL_ON =
-  "NOT EXISTS (SELECT 1 FROM promotional_offer_settings WHERE id = 1 AND NOT CASE WHEN json_valid(json) THEN " +
-  "COALESCE(json_extract(json, '$.website') IN ('on', 'off') AND json_type(json, '$.minutes') = 'integer' AND json_type(json, '$.minimumVehicleFareGbp') = 'integer' AND " +
-  "CASE COALESCE(json_type(json, '$.endsAt'), 'null') WHEN 'null' THEN 1 WHEN 'text' THEN " +
-  "json_extract(json, '$.endsAt') GLOB '[0-9][0-9][0-9][0-9]-[01][0-9]-[0-3][0-9]T[0-2][0-9]:[0-5][0-9]:[0-5][0-9].[0-9][0-9][0-9]Z' AND " +
-  "json_extract(json, '$.endsAt') > strftime('%Y-%m-%dT%H:%M:%fZ', 'now') ELSE 0 END, 0) ELSE 0 END)";
+  `NOT EXISTS (SELECT 1 FROM promotional_offer_settings WHERE id = 1 AND NOT (${completeRecord("json")} AND ` +
+  "(json_extract(json, '$.endsAt') IS NULL OR json_extract(json, '$.endsAt') > strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))))";
 
 /**
  * Reserve the one offer this journey may have. Refused when the journey has had one from either

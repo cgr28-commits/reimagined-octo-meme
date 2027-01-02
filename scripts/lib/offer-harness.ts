@@ -13,11 +13,12 @@ import { savePromotionalOfferSettings } from "../../workers/addresses/src/promot
 import { isolatedShortNoticeCoordinator } from "../fixtures/payment-coordinator";
 import { channelEnv, installOutsideStandIns } from "./fare-explanation-harness";
 
+const own = new DatabaseSync(":memory:");
 export function d1(db: DatabaseSync): PromoDb {
-  // The database's own clock follows the test's. Only "now", written as the Worker asks for it.
+  // The database's own clock follows the test's. Everything else strftime is asked goes to SQLite's own, untouched.
   db.function("strftime", { varargs: true }, (...args: unknown[]) => {
-    if (args[0] !== "%Y-%m-%dT%H:%M:%fZ" || args[1] !== "now" || args.length !== 2) throw new Error("strftime: not one the tests know");
-    return new Date(Date.now()).toISOString();
+    const at = args[1] === "now" ? new Date(Date.now()).toISOString() : args[1];
+    return (own.prepare("SELECT strftime(?, ?) AS at").get(args[0] as string, at as string) as { at: string | null }).at;
   });
   const make = (sql: string, values: unknown[] = []): ReturnType<PromoDb["prepare"]> => ({
     bind: (...v: unknown[]) => make(sql, v),
