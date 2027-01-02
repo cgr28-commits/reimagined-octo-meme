@@ -34,6 +34,7 @@ const settings = defaultOwnerPricingSettings();
 settings.minibus = { ...settings.minibus, publicEnabled: true, requestQuote: true };
 settings.executive = { ...settings.executive, requestQuote: true };
 const date = standardFareTestDate();
+const returnDate = standardFareTestDate(20);
 
 const browser = await pw[engine].launch(engine === 'chromium' ? { args: ['--no-sandbox'], ...(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {}) } : {});
 let passed = 0;
@@ -96,13 +97,14 @@ try {
         return json(id ? { ...place, address: place.formattedAddress, provider: 'google' } : { suggestions: [{ id: place.placeId, label: place.formattedAddress, mainText: place.placeName, secondaryText: 'Northern Ireland' }] });
       }
       if (u.pathname === '/saved-quotes/settings') return json({ enabled: true, popupEnabled: false, popupDelaySeconds: 20, validityDays: 7, emailEnabled: true, whatsappEnabled: true });
+      if (u.pathname === '/pricing/public' && trip.owner) return json({ config: toPublicOwnerPricingConfig({ ...settings, version: 2, ...trip.owner }) });
       if (u.pathname === '/pricing/public') return json({ config: toPublicOwnerPricingConfig(trip.version > 1 ? { ...settings, version: trip.version, terminalAccess: { ...settings.terminalAccess, alwaysIncluded: true } } : settings) });
       if (u.pathname === '/quote/availability') return json({ blocked: false, available: true, alternativeTimes: [] });
       if (u.pathname === '/quote/smart-journey') return json({ ok: true, offer: null });
       if (u.pathname.endsWith('/quote/calculate')) {
         const j = req.postDataJSON(); calculated.push(j);
         if (hold) await new Promise((go) => release.push(go));
-        if (/minibus|executive/i.test(j.vehicleType)) return json({ ok: false, reason: 'personal_quote_required', message: 'On request' });
+        if (/minibus|executive/i.test(j.vehicleType) && !trip.owner?.instant) return json({ ok: false, reason: 'personal_quote_required', message: 'On request' });
         const fare = (/estate/i.test(j.vehicleType) ? FARES.estate : FARES.saloon) * (j.returnJourney ? 2 : 1);
         return json({ ok: true, amount: fare, amountLabel: `£${fare}`, vehicleType: j.vehicleType, returnJourney: Boolean(j.returnJourney), journeyFareGbp: fare, airportFixedCostsGbp: 0, nightWeekendSurchargeGbp: 0, distanceKm: 62, durationMinutes: 48 });
       }
@@ -122,6 +124,9 @@ try {
       await setQuoteCount(page, 'suitcases', suitcases);
       if (!(await page.locator('#date').inputValue())) await page.locator('#date').fill(date);
       if (!(await page.locator('#time').inputValue())) await page.locator('#time').fill('12:00');
+      // 5+ suitcases: the form's own, older step asks the customer to confirm space with us first.
+      const space = page.locator('[data-homepage-capacity-check] input:visible');
+      if (await space.count()) await space.check();
       await page.getByRole('button', { name: /Get My Fixed Price/ }).last().click();
       await page.locator('[data-quote-results="ready"]').waitFor({ state: 'attached' });
       await page.locator('[data-vehicle-category]').filter({ visible: true }).first().waitFor();
@@ -313,6 +318,57 @@ try {
       await bottom.evaluate((el) => { el.scrollIntoView({ block: 'start' }); scrollBy(0, -180); }); await shot('10-large-text-guide');
       await page.locator('[data-vehicle-category="estate"]:visible').evaluate((el) => { el.scrollIntoView({ block: 'start' }); scrollBy(0, -180); }); await shot('10-large-text-cards');
       pass(`${width}px: starting prices, luggage guide and 150% text`);
+      await page.evaluate(() => { document.documentElement.style.fontSize = ''; });
+
+      // 7. Five or more suitcases, a return, and vehicles the owner has switched off or sells at an instant price.
+      const restart = async (owner) => {
+        trip.metres = 62000; trip.owner = owner;
+        await page.goto(`${base}/`); await page.locator('#pickup').waitFor(); await page.waitForTimeout(600);
+        await fillRoute([['pickup', 'Belfast City Hall'], ['dropoff', 'Newry Town Hall']]);
+      };
+      const ALL = ['saloon', 'estate', 'executive', 'minibus'];
+      await restart({});
+      await page.getByRole('button', { name: /^Return/ }).filter({ visible: true }).first().click();
+      await page.locator('#returnDate').fill(returnDate); await page.locator('#returnTime').fill('12:00');
+      await ask(2, 2); await choose('saloon'); now = await look(page);
+      assert.match(`${now.sticky ?? ''} ${now.panel ?? ''}`, /£1[12]\d/, `${width}: return total: ${now.sticky} ${now.panel}`);
+      await ask(2, 4); now = await look(page);
+      assert.deepEqual([now.cards, now.chosen, now.money, now.recommended], [ALL, [], [], ['estate']], `${width}: return: more suitcases asks again and drops the old total`);
+      await choose('saloon'); now = await look(page);
+      assert.deepEqual([now.chosen, now.money], [['saloon'], []], `${width}: return over the guide: a request with no price`);
+      await ask(5, 4); now = await look(page);
+      assert.deepEqual([now.chosen, now.blocked, now.recommended], [[], ['saloon', 'estate', 'executive'], ['minibus']], `${width}: return: one passenger too many can't keep the Saloon`);
+      await ask(2, 2); await choose('estate'); now = await look(page);
+      assert.match(`${now.sticky ?? ''} ${now.panel ?? ''}`, /£1[34]\d/, `${width}: return: back to a fitting party, its own fare again`);
+      pass(`${width}px: return journeys keep, drop and price the choice correctly`);
+
+      await restart({}); await ask(2, 5); now = await look(page);
+      assert.deepEqual([now.cards, now.confirm, now.blocked, now.recommended], [ALL, ['saloon', 'estate', 'executive'], [], ['minibus']], `${width}: 5+ suitcases`);
+      assert.match(now.minibus, /We.ll confirm space for your bags/, `${width}: the 8-seater's space is always confirmed, never promised`);
+      await choose('estate'); now = await look(page);
+      assert.deepEqual([now.chosen, now.money], [['estate'], []], `${width}: an Estate for 5+ is a request`);
+      await page.locator('[data-vehicle-category="estate"]:visible').evaluate((el) => { el.scrollIntoView({ block: 'start' }); scrollBy(0, -110); });
+      await shot('11-five-suitcases');
+
+      // Sold at an instant price in the dashboard: the price is back, but never over the guide.
+      await restart({ instant: true, executive: { ...settings.executive, requestQuote: false, shortJourneyQuoteEnabled: false, instantFromMiles: 0 }, minibus: { ...settings.minibus, requestQuote: false } });
+      await ask(2, 2); await choose('executive'); now = await look(page);
+      assert.match(`${now.sticky ?? ''} ${now.panel ?? ''}`, /£\d/, `${width}: instant Business Class has its fare`);
+      await ask(2, 3); await choose('executive'); now = await look(page);
+      assert.deepEqual([now.chosen, now.money], [['executive'], []], `${width}: instant Business Class over its guide is a request, with no fare and no starting price`);
+
+      // Switched off: shown, labelled, and never chosen or recommended, even for the party that needs it.
+      await restart({ executive: { ...settings.executive, publicEnabled: false }, minibus: { ...settings.minibus, publicEnabled: false } });
+      await ask(2, 2); now = await look(page);
+      assert.deepEqual([now.cards, now.blocked, now.recommended], [ALL, ['executive', 'minibus'], ['saloon']], `${width}: switched off vehicles are shown but blocked`);
+      for (const text of [now.executive, now.minibus]) assert.match(text, /Not available to book online/, `${width}: and say so`);
+      for (const text of [now.executive, now.minibus]) assert.doesNotMatch(text, /Select$|Request (a quote|availability)|Subject to availability/, `${width}: and offer nothing to press: ${text}`);
+      await page.locator('[data-vehicle-category="minibus"]:visible').click({ force: true }); await settled();
+      assert.deepEqual((await look(page)).chosen, [], `${width}: pressing one does nothing`);
+      await page.locator('[data-vehicle-category="executive"]:visible').evaluate((el) => { el.scrollIntoView({ block: 'start' }); scrollBy(0, -110); });
+      await shot('12-switched-off');
+      trip.owner = null;
+      pass(`${width}px: 5+ suitcases, instant and switched-off vehicles`);
       assert.deepEqual(errors, [], `${width}: page errors`);
       assert.deepEqual(writes, [], `${width}: no bookings, messages or payments`);
     } catch (error) { await shot('failure', { fullPage: true }); throw error; } finally { await context.close(); }
