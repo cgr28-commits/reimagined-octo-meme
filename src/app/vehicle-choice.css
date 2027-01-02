@@ -145,8 +145,8 @@
     html:root:root:root:root:root:root:root:root:root:root:root[data-mobile-d3] [data-d2="vehicle"] [data-vehicle-category] [data-vehicle-option-copy] > span > svg { display: none !important; }
   }
 }
-/* 320px phones: "8-Seater Minibus · one way" fits beside the button without being cut short. */
-@media (max-width: 359.98px) {
+/* 320 to 374px phones: "8-Seater Minibus · one way" fits beside the button without being cut short. */
+@media (max-width: 374.98px) {
   @layer base {
     html:root:root:root:root:root:root:root:root:root[data-mobile-d3] [data-d2-sticky] [data-d2-sticky-label] { font-size: 0.72rem !important; letter-spacing: -0.02em; }
   }
@@ -163,4 +163,64 @@
   }
   html:root:root #bookingRequestResult#bookingRequestResult > div:first-child p { display: block !important; }
   html:root:root #bookingRequestResult#bookingRequestResult > div:first-child h2 { color: #fff !important; -webkit-text-fill-color: #fff; font-size: 1.6rem !important; }
+}
+
+/* Desktop with the browser's text set large (about 150% and more). The margin that keeps the page clear of the WhatsApp button
+   and the price panel both grew with the text, and squeezed the vehicle list to a sliver. They keep a limit now; at ordinary
+   text size neither limit is reached. */
+@media (min-width: 1200px) {
+  html:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) :is(.homepage-hero, [data-hub-quote]):has(.quote-flow[data-quote-results="ready"]) .homepage-hero-layout.homepage-hero-layout {
+    padding-right: min(max(2.5rem, calc((80rem - 100vw) / 2 + 74px)), 120px) !important;
+  }
+  html:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) :is(.homepage-hero, [data-hub-quote]) .quote-flow[data-quote-results="ready"] { --u-right: min(22rem, 34vw); }
+  html:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) :is(.homepage-hero, [data-hub-quote]) #quote-results-summary [data-quote-vehicle-categories] [role="listitem"] { container-type: inline-size; }
+  @container (max-width: 30rem) {
+    html:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) :is(.homepage-hero, [data-hub-quote]) #quote-results-summary [data-quote-vehicle-categories] [data-vehicle-option-layout][data-vehicle-option-layout] { grid-template-columns: 7rem minmax(0, 1fr) !important; row-gap: 0.6rem !important; }
+    html:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) :is(.homepage-hero, [data-hub-quote]) #quote-results-summary [data-quote-vehicle-categories] [data-vehicle-option-layout] > [data-vehicle-art-size="option"][data-vehicle-art-size="option"] { width: 7rem !important; height: auto !important; min-width: 0 !important; grid-column: 1 !important; grid-row: 1 !important; }
+    html:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) :is(.homepage-hero, [data-hub-quote]) #quote-results-summary [data-quote-vehicle-categories] [data-vehicle-option-layout] > [data-vehicle-option-copy][data-vehicle-option-copy] { grid-column: 2 !important; grid-row: 1 !important; }
+    html:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) :is(.homepage-hero, [data-hub-quote]) #quote-results-summary [data-quote-vehicle-categories] [data-vehicle-option-layout] > :is([data-vehicle-desktop-request], [data-vehicle-desktop-select]) { grid-column: 2 !important; grid-row: auto !important; justify-self: start !important; align-items: flex-start !important; margin: 0 !important; border: 0; }
+    html:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) :is(.homepage-hero, [data-hub-quote]) #quote-results-summary [data-quote-vehicle-categories] [data-vehicle-option-layout] > [data-vehicle-desktop-select] { border: 1.5px solid currentColor; align-items: center !important; }
+  }
+  html:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) :is(.homepage-hero, [data-hub-quote]) [data-results-included] * { text-wrap: balance; }
+  @container (max-width: 18rem) {
+    html:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) :is(.homepage-hero, [data-hub-quote]) #quote-results-summary [data-quote-vehicle-categories] [data-vehicle-option-layout][data-vehicle-option-layout] { grid-template-columns: minmax(0, 1fr) !important; }
+    html:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) :is(.homepage-hero, [data-hub-quote]) #quote-results-summary [data-quote-vehicle-categories] [data-vehicle-option-layout] > :is([data-vehicle-desktop-request], [data-vehicle-desktop-select]) { grid-column: 1 !important; }
+    html:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) :is(.homepage-hero, [data-hub-quote]) #quote-results-summary [data-quote-vehicle-categories] [data-vehicle-option-layout] > [data-vehicle-option-copy][data-vehicle-option-copy] { grid-column: 1 !important; grid-row: 2 !important; }
+    html:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) :is(.homepage-hero, [data-hub-quote]) #quote-results-summary [data-quote-vehicle-categories] [data-vehicle-option-copy] [data-vehicle-name-bracket] { white-space: normal !important; }
+  }
+}
+/* The same, for the header on this step: the logo and the three steps share one row, so neither grows into the other. */
+@media (min-width: 1200px) {
+  html:root:root:root:root:root:root:root:root:not([data-mobile-d3]) body:has(:is(.homepage-hero, [data-hub-quote]) .quote-flow[data-quote-results="ready"]) [data-checkout-progress] { font-size: min(0.875rem, 1.2vw) !important; gap: min(0.75rem, 1.0vw) !important; }
+  html:root:root:root:root:root:root:root:root:not([data-mobile-d3]) body:has(:is(.homepage-hero, [data-hub-quote]) .quote-flow[data-quote-results="ready"]) [data-checkout-progress] li { gap: min(0.45rem, 0.60vw) !important; }
+  html:root:root:root:root:root:root:root:root:not([data-mobile-d3]) body:has(:is(.homepage-hero, [data-hub-quote]) .quote-flow[data-quote-results="ready"]) [data-checkout-progress] li > [data-checkout-progress-link] { gap: min(0.45rem, 0.60vw) !important; }
+  html:root:root:root:root:root:root:root:root:not([data-mobile-d3]) body:has(:is(.homepage-hero, [data-hub-quote]) .quote-flow[data-quote-results="ready"]) [data-checkout-progress] li + li::before { width: min(1.75rem, 2.4vw) !important; }
+  html:root:root:root:root:root:root:root:root:not([data-mobile-d3]) body:has(:is(.homepage-hero, [data-hub-quote]) .quote-flow[data-quote-results="ready"]) [data-checkout-progress] li span[aria-hidden] { width: min(1.5rem, 2.1vw) !important; height: min(1.5rem, 2.1vw) !important; font-size: min(0.75rem, 1.03vw) !important; }
+  @layer base { html:root:root:root:root:root:root:root:root:not([data-mobile-d3]) body:has(:is(.homepage-hero, [data-hub-quote]) .quote-flow[data-quote-results="ready"]) header[data-site-header] .quote-header-logo-wide { height: min(3.4rem, 4.6vw) !important; } }
+}
+@media (min-width: 1440px) {
+  html:root:root:root:root:root:root:root:root:not([data-mobile-d3]) body:has(:is(.homepage-hero, [data-hub-quote]) .quote-flow[data-quote-results="ready"]) [data-checkout-progress] { font-size: min(0.875rem, 1.0vw) !important; gap: min(0.75rem, 0.85vw) !important; }
+  html:root:root:root:root:root:root:root:root:not([data-mobile-d3]) body:has(:is(.homepage-hero, [data-hub-quote]) .quote-flow[data-quote-results="ready"]) [data-checkout-progress] li { gap: min(0.45rem, 0.51vw) !important; }
+  html:root:root:root:root:root:root:root:root:not([data-mobile-d3]) body:has(:is(.homepage-hero, [data-hub-quote]) .quote-flow[data-quote-results="ready"]) [data-checkout-progress] li > [data-checkout-progress-link] { gap: min(0.45rem, 0.51vw) !important; }
+  html:root:root:root:root:root:root:root:root:not([data-mobile-d3]) body:has(:is(.homepage-hero, [data-hub-quote]) .quote-flow[data-quote-results="ready"]) [data-checkout-progress] li + li::before { width: min(1.75rem, 2.0vw) !important; }
+  html:root:root:root:root:root:root:root:root:not([data-mobile-d3]) body:has(:is(.homepage-hero, [data-hub-quote]) .quote-flow[data-quote-results="ready"]) [data-checkout-progress] li span[aria-hidden] { width: min(1.5rem, 1.7vw) !important; height: min(1.5rem, 1.7vw) !important; font-size: min(0.75rem, 0.86vw) !important; }
+  @layer base { html:root:root:root:root:root:root:root:root:not([data-mobile-d3]) body:has(:is(.homepage-hero, [data-hub-quote]) .quote-flow[data-quote-results="ready"]) header[data-site-header] .quote-header-logo-wide { height: min(4.6rem, 5.2vw) !important; } }
+}
+/* The price panel's buttons, and Book with confidence, at the same large text sizes only. */
+@media (min-width: 1200px) {
+  html:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) :is(.homepage-hero, [data-hub-quote]) :is([data-quote-result-main-action], [data-results-secondary-actions], [data-vehicle-confidence]) { container-type: inline-size; }
+  @layer base {
+    @container (max-width: 16rem) {
+      html:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) :is(.homepage-hero, [data-hub-quote]) #quote#quote#quote#quote [data-quote-result-card] [data-results-secondary-row] { grid-template-columns: minmax(0, 1fr) !important; }
+      html:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) :is(.homepage-hero, [data-hub-quote]) #quote#quote#quote#quote [data-quote-result-card] [data-results-secondary-row] > * { min-width: 0 !important; max-width: 100% !important; }
+      html:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) :is(.homepage-hero, [data-hub-quote]) #quote#quote#quote#quote [data-quote-result-card] [data-results-secondary-row] :is(button, .desktop-results-link) { height: auto !important; padding-inline: 0.5rem !important; white-space: normal !important; text-wrap: balance; }
+      html:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) :is(.homepage-hero, [data-hub-quote]) #quote#quote#quote#quote [data-quote-result-card] [data-quote-result-main-action] button, html:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) :is(.homepage-hero, [data-hub-quote]) #quote#quote#quote#quote [data-quote-result-card] [data-quote-result-main-action] button > span { white-space: normal !important; text-wrap: balance; }
+      html:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) :is(.homepage-hero, [data-hub-quote]) #quote#quote#quote#quote [data-quote-result-card] [data-quote-result-main-action] button { height: auto !important; padding-inline: 1rem !important; }
+      html:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) :is(.homepage-hero, [data-hub-quote]) #quote#quote#quote#quote [data-results-secondary-row] { width: 100% !important; }
+    }
+    @container (max-width: 22rem) {
+      html:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) :is(.homepage-hero, [data-hub-quote]) #quote#quote#quote#quote [data-vehicle-confidence-list] > li { max-width: 100% !important; white-space: normal !important; }
+      html:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) :is(.homepage-hero, [data-hub-quote]) #quote#quote#quote#quote [data-confidence-rating-phone] * { flex-wrap: wrap !important; white-space: normal !important; }
+    }
+  }
 }

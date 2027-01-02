@@ -10178,8 +10178,9 @@ function QuoteCard({
         publicMinibusEnabled={publicMinibusEnabled}
         publicExecutiveEnabled={publicExecutiveEnabled}
         requestQuoteVehicles={enabledVehicleTypesForQuote({ publicMinibusEnabled, publicExecutiveEnabled }).filter((v) => vehicleIsRequestOnly(v))}
-        // The same figure as the bottom bar and the price panel, only when it can be booked at that price now.
-        selectedTotal={vehicleChosen && !isVehiclePersonalQuote && !isEnquiryOnly && !isManualQuoteJourney && !currentPositioningBlock() &&
+        // The same figure as the bottom bar and the price panel, only when the server has signed the fare for exactly this
+        // journey, party and vehicle, and it can be booked at that price now.
+        selectedTotal={vehicleChosen && currentServerFareParts?.quoteReceipt &&  !isVehiclePersonalQuote && !isEnquiryOnly && !isManualQuoteJourney && !currentPositioningBlock() &&
           !authoritativeQuoteFailed && vehicleStepTotal != null ? formatQuote(vehicleStepTotal) : null}
         selectedTotalNote={returnJourney ? "fixed price, return" : "fixed price, one way"}
         recommendedVehicle={currentPositioningBlock() || ownerNoAvailabilityBlocked || authoritativeQuoteFailed ? null

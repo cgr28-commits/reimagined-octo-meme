@@ -106,7 +106,7 @@ try {
         if (hold) await new Promise((go) => release.push(go));
         if (/minibus|executive/i.test(j.vehicleType) && !trip.owner?.instant) return json({ ok: false, reason: 'personal_quote_required', message: 'On request' });
         const fare = (/estate/i.test(j.vehicleType) ? FARES.estate : FARES.saloon) * (j.returnJourney ? 2 : 1);
-        return json({ ok: true, amount: fare, amountLabel: `£${fare}`, vehicleType: j.vehicleType, returnJourney: Boolean(j.returnJourney), journeyFareGbp: fare, airportFixedCostsGbp: 0, nightWeekendSurchargeGbp: 0, distanceKm: 62, durationMinutes: 48 });
+        return json({ ok: true, amount: fare, amountLabel: `£${fare}`, vehicleType: j.vehicleType, ...(trip.unsigned ? {} : { quoteReceipt: 'v4-optional-terminal-access.STAND.IN' }), returnJourney: Boolean(j.returnJourney), journeyFareGbp: fare, airportFixedCostsGbp: 0, nightWeekendSurchargeGbp: 0, distanceKm: 62, durationMinutes: 48 });
       }
       if (sending && req.method() === 'POST' && /a2a-quotes|bookings|checkout|payment/.test(u.pathname)) { sentTo.push(u.pathname); let body = {}; try { body = req.postDataJSON(); } catch {} requests.push(body); return json({ ok: true, success: true, reference: 'MATNI-AQ-ISOLATED-TEST', bookingReference: 'MATNI-AQ-ISOLATED-TEST', bookingSaved: true, emailSent: true, status: 'AWAITING_QUOTE' }); }
       if (req.method() === 'POST' && /"quoteTransactionId"/.test(req.postData() ?? '')) { leads.push(req.postData()); return json({ ok: true, recorded: true, emailed: true }); }
@@ -188,6 +188,11 @@ try {
       assert.equal(now.choose, 0);
       assert.equal(now.party, false, `${width}: private-party line gone from the chosen card and total`);
       await shot('2-estate-chosen');
+      if (width >= 1200) {
+        // Ordinary text: the large-text rules must not touch this. Save and Email sit side by side, as before.
+        const row = await page.evaluate(() => [...document.querySelectorAll('[data-results-secondary-row] > *')].filter((el) => el.getClientRects().length).map((el) => Math.round(el.getBoundingClientRect().top)));
+        assert.ok(row.length === 2 && row[0] === row[1], `${width}: the two small buttons stay on one row at ordinary text size: ${row}`);
+      }
       await choose('saloon'); now = await look(page);
       assert.deepEqual(now.chosen, ['saloon']);
       assert.match(`${now.sticky ?? ''} ${now.panel ?? ''}`, /£60/, `${width}: Saloon total`);
@@ -315,12 +320,26 @@ try {
         while (walk.nextNode()) { const node = walk.currentNode; if (!node.parentElement.getClientRects().length) continue;
           for (const word of node.data.matchAll(/[A-Za-z]{4,}/g)) { range.setStart(node, word.index); range.setEnd(node, word.index + word[0].length); if (new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size > 1) found.push(word[0]); } }
         return found; }));
-      if (width < 1200) assert.deepEqual(split, [], `${width}: no word split across lines with ${size} text`);
+      assert.deepEqual(split, [], `${width}: no word split across lines with ${size} text`);
       // The request button's words are drawn by the stylesheet, so they can only be measured by their box.
       const spill = await page.evaluate(() => [...document.querySelectorAll('[data-vehicle-desktop-request-action]')].filter((el) => el.getClientRects().length && (el.scrollWidth > el.clientWidth + 1 || parseFloat(getComputedStyle(el, '::before').width) > el.getBoundingClientRect().width)).length);
       if (width < 1200) assert.equal(spill, 0, `${width}: request buttons hold their words with ${size} text`);
-      // Phones and tablets. The shared 1200px+ two-column layout narrows its list at 150% text with or without this change.
-      if (width < 1200) assert.deepEqual(cut, [], `${width}: no card text cut off with ${size} text`);
+      if (width >= 1200) {
+        const desk = await page.evaluate(() => {
+          const box = (sel) => [...document.querySelectorAll(sel)].find((el) => el.getClientRects().length)?.getBoundingClientRect();
+          const logo = box('.quote-header-logo-wide'), steps = box('[data-checkout-progress]'), panel = box('[data-quote-result-card]'), list = box('[data-quote-vehicle-categories]');
+          const out = [...document.querySelectorAll('[data-quote-result-card] button, [data-quote-result-card] a')].filter((el) => el.getClientRects().length && (el.scrollWidth > el.clientWidth + 1 || el.getBoundingClientRect().right > panel.right || el.getBoundingClientRect().left < panel.left)).map((el) => el.innerText);
+          const sure = box('[data-vehicle-confidence]');
+          return { sure: Math.round(sure.right) <= Math.round(list.right) + 1, clear: logo.right <= steps.left && steps.right <= innerWidth, list: Math.round(list.width), panelClear: list.right <= panel.left, out };
+        });
+        assert.ok(desk.clear && desk.sure && desk.panelClear && desk.list >= 380 && !desk.out.length, `${width}: desktop header, list and panel keep apart with ${size} text: ${JSON.stringify(desk)}`);
+      }
+      const covered = await page.evaluate(() => [...document.querySelectorAll('[data-vehicle-option-layout]')].filter((el) => el.getClientRects().length).filter((el) => {
+        const parts = [...el.children].filter((part) => part.getClientRects().length && !part.matches('[data-vehicle-selection-indicator]')).map((part) => part.getBoundingClientRect());
+        return parts.some((a, i) => parts.some((b, j) => j > i && Math.min(a.right, b.right) - Math.max(a.left, b.left) > 2 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 2));
+      }).length);
+      assert.equal(covered, 0, `${width}: no picture, text or button over another on a card with ${size} text`);
+      assert.deepEqual(cut, [], `${width}: no card text cut off with ${size} text`);
       if (width < 1200) {
         const bar = await page.evaluate(() => {
           const right = (sel) => { const el = document.querySelector(`[data-d2-sticky] ${sel}`); const r = document.createRange(); r.selectNodeContents(el); return { text: r.getBoundingClientRect().right, cut: el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflowX !== 'visible' }; };
@@ -375,6 +394,11 @@ try {
       assert.deepEqual(now.onCards, [], `${width}: in the summary only; cards show it for Saloon and Estate`);
       await ask(2, 3); await choose('executive'); now = await look(page);
       assert.deepEqual([now.chosen, now.money], [['executive'], []], `${width}: instant Business Class over its guide is a request, with no fare and no starting price`);
+
+      // A fare the server didn't sign stays in the summary, as today, but never goes on the card.
+      trip.unsigned = true; await restart({}); await ask(2, 2); await choose('estate'); now = await look(page);
+      assert.deepEqual([now.chosen, now.onCards], [['estate'], []], `${width}: no card price without a signed fare`);
+      trip.unsigned = false;
 
       // Switched off: shown, labelled, and never chosen or recommended, even for the party that needs it.
       await restart({ executive: { ...settings.executive, publicEnabled: false }, minibus: { ...settings.minibus, publicEnabled: false } });
