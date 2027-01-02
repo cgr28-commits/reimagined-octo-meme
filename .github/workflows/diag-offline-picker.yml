@@ -1,0 +1,45 @@
+name: Diagnostic - offline offer picker (temporary)
+# TEMPORARY, this branch only, never merged (#1482). Repeats one existing case at 1440px in Safari's engine, on main and on
+# the #1482 head, with in-memory stand-ins. No live service, no secrets, nothing deployed.
+on:
+  push:
+    branches: [claude/diag-offline-picker]
+permissions:
+  contents: read
+concurrency:
+  group: diag-offline-picker
+  cancel-in-progress: true
+jobs:
+  repeat:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash ${{ github.workspace }}/scripts/ci/test-shell.sh {0}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: main, ref: 1ed458ba31059e3ca983085d407795fad2751f42 }
+          - { name: pr-1482, ref: 7b780d00dbdac7179ef74758abc88f05b30e5ec9 }
+    name: ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: '${{ matrix.ref }}' }
+      - uses: actions/checkout@v4
+        with: { path: diag }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci && npm ci --prefix workers/addresses
+      - run: node scripts/sync-worker-shared.mjs
+      - run: node diag/scripts/diag-offline-picker.mjs . && rm -rf diag
+      - run: GITHUB_PAGES=true npm run build || GITHUB_PAGES=true npm run build
+      - run: npm install --no-save --package-lock=false playwright@1.58.2
+      - run: npx playwright install --with-deps webkit
+      - name: The same case ten times
+        run: |
+          python3 -m http.server 3000 --directory out >/dev/null 2>&1 &
+          WIDTHS=1440 TIMES=10 PLAYWRIGHT_BROWSER=webkit SHOTS=test-results/diag node --import tsx scripts/zz-diag-offline-picker.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'diag-${{ matrix.name }}', path: test-results/diag/, if-no-files-found: ignore }
