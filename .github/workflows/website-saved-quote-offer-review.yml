@@ -45,7 +45,8 @@ jobs:
       run:
         shell: bash ${{ github.workspace }}/scripts/ci/test-shell.sh {0}
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
-    timeout-minutes: 45
+    # Both engines, and since #1319 the Smart Journey cases in each: 42 minutes of browser time on 2 Jan 2027, with one case set left.
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
